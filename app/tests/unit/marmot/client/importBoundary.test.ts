@@ -113,10 +113,10 @@ describe('client module import graph (AC-TRANS-1, boundary rules)', () => {
   });
 
   it('stays inside src/lib/marmot/client (imports no old flow module, no ndkClient)', () => {
-    // The pure AppKinds registry and its declaration-only inputs are the one shared seam outside client/.
-    const registry = new Set(['kinds.ts', 'kindRegistryInputs.ts'].map((file) => join(MARMOT_DIR, file)));
+    // Allow shared values for app kinds and the publication refs used by the guard and senders.
+    const shared = new Set(['kinds.ts', 'kindRegistryInputs.ts', 'publicationRefs.ts'].map((file) => join(MARMOT_DIR, file)));
     const outside = files.filter(
-      (f) => !f.startsWith(join(MARMOT_DIR, 'client') + '/') && !registry.has(f),
+      (f) => !f.startsWith(join(MARMOT_DIR, 'client') + '/') && !shared.has(f),
     );
     expect(outside.map((f) => relative(APP_ROOT, f))).toEqual([]);
   });

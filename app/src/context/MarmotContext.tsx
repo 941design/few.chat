@@ -22,6 +22,7 @@ import { buildInvitationCardViewModels } from '@/src/lib/marmot/invitations';
 import { createGroupSessionHistory } from '@/src/lib/marmot/groupSessionHistory';
 import { createGroupSessionMembership } from '@/src/lib/marmot/groupSessionMembership';
 import { createGroupProfileActions } from '@/src/lib/marmot/groupSessionProfile';
+import { isDeclinePublicationRef } from '@/src/lib/marmot/publicationRefs';
 import { createGroupImageService, type GroupImageService } from '@/src/lib/media/imageMessage';
 import { blossomMediaPorts } from '@/src/lib/media/blossomClient';
 import { groupMediaCachePort } from '@/src/lib/marmot/mediaPersistence';
@@ -30,6 +31,7 @@ import { loadAllGroups, loadGroup, loadMemberProfiles } from '@/src/lib/marmot/g
 import { loadPendingJoinRequests, type PendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
 import { type JoinRequestSender } from '@/src/lib/marmot/joinRequestSender';
 import { getPendingDirectInviteMarker } from '@/src/lib/marmot/pendingDirectInviteStorage';
+import type { PendingInviteSelection } from '@/src/lib/marmot/membership/cancelInvitation';
 import type { GroupRumorSender } from '@/src/lib/marmot/send';
 import { getActiveGroupId } from '@/src/lib/activeViewStore';
 import { getEffectiveRelays } from '@/src/lib/relay';
@@ -39,8 +41,8 @@ import { loadVerifiedNip46Account, parseSignerAccountPubkey } from '@/src/lib/ni
 import { loadKnownPeers, markKnownPeersMigrationComplete, rememberKnownPeers } from '@/src/lib/knownPeers';
 import { MAINTAINER_PUBKEYS_HEX } from '@/src/config/maintainer';
 import { purgeStrangerContacts } from '@/src/lib/contacts';
-import { appendMessage, purgeStrangerDmThreads } from '@/src/lib/marmot/chatPersistence';
-import { resolvePendingSignalsForSlot } from '@/src/lib/messageEdits/api';
+import { purgeStrangerDmThreads } from '@/src/lib/marmot/chatPersistence';
+import { sendGroupNotice as publishGroupNotice } from '@/src/lib/marmot/sendGroupNotice';
 import { purgeStrangerDmReactions, refreshReactionsFromStorage } from '@/src/lib/reactions/api';
 import { initInviteExpiries, initJoinRequestCounts, initUnreadCounts, purgeStrangerDmCounters, scopeInviteExpiriesToOwner } from '@/src/lib/unreadStore';
 import { subscribeStoreChanged } from '@/src/lib/crossTab';
@@ -115,8 +117,8 @@ interface MarmotContextValue {
   approveJoinRequest(request: PendingJoinRequest): Promise<GroupActionResult>;
   denyJoinRequest(request: PendingJoinRequest): Promise<void>;
   sendJoinRequest: JoinRequestSender['send'];
-  getPendingDirectInvites(groupId: string, members: readonly string[]): Promise<Map<string, string>>;
-  cancelPendingInvitation(groupId: string, pubkey: string, inviteeRef: string): Promise<GroupActionResult>;
+  getPendingDirectInvites(groupId: string, members: readonly string[]): Promise<Map<string, PendingInviteSelection>>;
+  cancelPendingInvitation(groupId: string, pubkey: string, selection: PendingInviteSelection): Promise<GroupActionResult>;
   removeMember(groupId: string, pubkey: string): Promise<GroupActionResult>;
   requestProfilesIfStale(groupId: string): Promise<void>;
   acceptPendingInvitation(id: string): Promise<void>;
@@ -351,6 +353,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
           signerKind: signerMode,
           relays: defaults,
           signal,
+          guardApplicationPublications: true,
           onAccountResolved(pubkey) {
             if (!live || signal.aborted) return;
             if (changes && relayChange.current === changes && changes.pubkey !== pubkey) {
@@ -396,7 +399,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
               return handle.client.groups.get(id);
             };
             const inbound = createGroupSessionHistory({
-              pubkey: handle.pubkey, groupOf, enqueue: handle.enqueue, getActiveGroupId,
+              pubkey: handle.pubkey, groupOf, leaseHeld: handle.leaseHeld, enqueue: handle.enqueue, getActiveGroupId,
+              onLegacyPublications: (report) => console.warn('[marmot] Legacy publication is holding the application queue', report),
               sendOwnProfile: (groupId) => available().profile.sendOwnProfile(groupId),
               onChatChanged: bumpChat, onProfilesChanged: bumpProfiles,
               onReactionsChanged: bumpReactions, onPollsChanged: bumpPolls,
@@ -404,7 +408,9 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
             });
             const groupProfile = createGroupProfileActions({
               pubkey: handle.pubkey, signer: eventSigner, sender: inbound.sender, groupOf,
-              profile: () => ui.current.profile, writable: () => handle.leaseHeld() && !signal.aborted,
+              profile: () => ui.current.profile,
+              writable: () => handle.leaseHeld() && !signal.aborted,
+              isFenced: (id) => opened?.membership.isGroupFenced(id) ?? false,
             });
             const groupMembership = createGroupSessionMembership({
               handle, transport, defaultRelays: defaults, attachGroup,
@@ -443,6 +449,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
             });
             const value = available();
             value.listedGroupIds = listedSnapshot.map(({ id }) => id);
+            for (const id of value.listedGroupIds) value.inbound.recoverPublications(id);
             await reconcileOverlayGroups({
               hasLease: () => value.handle.leaseHeld() && !signal.aborted,
               overlayGroups: (await loadAllGroups())
@@ -470,12 +477,23 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
           clientEvents: {
             groupRemoved: (event) => membership().onGroupRemoved(event),
             inboxDisposition: (event) => membership().onInboxDisposition(event),
-            welcomeDeclined: (event) => membership().onWelcomeDeclined(event),
+            welcomeRecorded: (event) => membership().onWelcomeRecorded(event),
+            declineCandidate: (event) => membership().onDeclineCandidate(event),
+            cleanupDisposition: (event) => membership().onCleanupDisposition(event),
+            publication: (event) => {
+              if (isDeclinePublicationRef(event.operationRef)) membership().onDeclinePublication(event);
+              else available().inbound.onPublication(event);
+            },
+            groupJoined: () => membership().onInvitationCommitted(),
             intentFailed: (event) => available().inbound.tracker.onIntentFailed(event),
-            groupBranchSwitched: (event) => available().inbound.tracker.onGroupBranchSwitched(event),
+            groupBranchSwitched: (event) => {
+              available().inbound.tracker.onGroupBranchSwitched(event);
+              membership().onInvitationCommitted();
+            },
             storeIncompatible: () => {},
-          },
+          } satisfies Required<Omit<BootstrapInput['clientEvents'], 'welcomeDeclined'>>,
           onGroupNotification: (group, notification) => membership().onGroupNotification(group, notification),
+          onGroupAvailability: (groupId, availability) => membership().onGroupAvailability(groupId, availability),
           inboxHandlers: {
             joinRequest: (event, meta) => membership().inboxHandlers.joinRequest(event, meta),
             inviteContext: (event, meta) => membership().inboxHandlers.inviteContext(event, meta),
@@ -529,9 +547,10 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
         const ids = opened.membership.listLiveGroupIds();
         void initUnreadCounts(ids, opened.handle.pubkey).catch(console.warn);
         void initJoinRequestCounts(ids).catch(console.warn);
+        const writableIds = ids.filter((id) => !opened.membership.isGroupFenced(id));
         // Accept can be durable before a reload interrupts its first profile send.
-        void opened.profile.recoverMissingOwnProfiles(opened.listedGroupIds.filter((id) => ids.includes(id))).catch(console.warn);
-        void opened.profile.requestProfiles(ids).catch(console.warn);
+        void opened.profile.recoverMissingOwnProfiles(opened.listedGroupIds.filter((id) => writableIds.includes(id))).catch(console.warn);
+        void opened.profile.requestProfiles(writableIds).catch(console.warn);
       },
     });
 
@@ -563,6 +582,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const active = session?.handle;
     if (!session || !active?.leaseHeld()) return;
+    let currentSweep = true;
+    const canSweep = () => currentSweep && active.leaseHeld();
     const membership = selectDmMembership(groups, session.membership.listLiveGroups(), active.leaseHeld());
     const peers = membership.flatMap(({ memberPubkeys }) => memberPubkeys.filter((peer) => peer !== active.pubkey));
     rememberKnownPeers([...MAINTAINER_PUBKEYS_HEX, ...peers]);
@@ -574,11 +595,12 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     });
     purgeStrangerDmCounters(whitelist);
     purgeStrangerContacts(whitelist);
-    if (active.leaseHeld()) {
-      void Promise.all([purgeStrangerDmThreads(whitelist), purgeStrangerDmReactions(whitelist)])
-        .then(() => { if (active.leaseHeld()) markKnownPeersMigrationComplete(); })
+    if (canSweep()) {
+      void Promise.all([purgeStrangerDmThreads(whitelist, canSweep), purgeStrangerDmReactions(whitelist, canSweep)])
+        .then(() => { if (canSweep()) markKnownPeersMigrationComplete(); })
         .catch(console.warn);
     }
+    return () => { currentSweep = false; };
   }, [session, groups, notifyKnownPeersChanged]);
 
   useEffect(() => subscribeStoreChanged((message) => applyStoreChanged(message, {
@@ -610,9 +632,13 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   }, [liveSession]);
   const getPendingDirectInvites = useCallback(async (groupId: string, members: readonly string[]) => {
     const sponsor = liveSession()?.handle.pubkey;
-    if (!sponsor) return new Map<string, string>();
+    if (!sponsor) return new Map<string, PendingInviteSelection>();
     const markers = await Promise.all(members.map((member) => getPendingDirectInviteMarker(groupId, member, sponsor)));
-    return new Map(markers.flatMap((marker) => marker && !marker.declined && !marker.viaJoinRequest ? [[marker.pubkey, marker.inviteeRef]] : []));
+    return new Map<string, PendingInviteSelection>(markers.flatMap((marker) =>
+      marker && !marker.declined && !marker.viaJoinRequest && !marker.issuanceUnavailable &&
+        marker.operationRef && marker.operationId && marker.candidateId
+        ? [[marker.pubkey, { inviteeRef: marker.inviteeRef, operationRef: marker.operationRef, candidateId: marker.candidateId }]]
+        : []));
   }, [liveSession]);
   const rebuildForRelays = useCallback((next: string[]): Promise<void> => {
     const owner = resolvedAccount.current;
@@ -737,21 +763,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       throw error;
     }
   }, [pubkeyHex, signerMode, signerAccountPubkey, wipeIdentityKey, deviceResetGeneration, restartLifecycle]);
-  const sendGroupNotice = useCallback(async (groupId: string, content: string) => {
-    const active = liveSession();
-    if (!active || active.handle.pubkey !== pubkeyHex) throw new Error('Group session unavailable');
-    const group = await active.handle.client.groups.get(groupId);
-    if (!group || liveSession() !== active) throw new Error('Group sender unavailable');
-    const { rumor, send } = active.inbound.sender.prepare(group, 9, content, []);
-    await send();
-    if (liveSession() !== active) return;
-    // Keep the local row when the UI navigates before the library delivers its echo.
-    if (await appendMessage(groupId, {
-      id: rumor.id, content, groupId, senderPubkey: active.handle.pubkey,
-      createdAt: rumor.created_at * 1000,
-    })) bumpChat();
-    await resolvePendingSignalsForSlot({ kind: 'group', groupId }, rumor.id, active.handle.pubkey).catch(console.warn);
-  }, [liveSession, pubkeyHex]);
+  const sendGroupNotice = useCallback((groupId: string, content: string) =>
+    publishGroupNotice(liveSession, pubkeyHex, bumpChat, groupId, content), [liveSession, pubkeyHex, bumpChat]);
 
   const action = useCallback(async (op: (membership: Session['membership']) => Promise<unknown>): Promise<GroupActionResult> => {
     try {
@@ -807,9 +820,9 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     acceptPendingInvitation: async (id) => { await requireSession().membership.accept(id); },
     declinePendingInvitation: async (id) => { await requireSession().membership.decline(id); },
     removeMember: (groupId, pubkey) => action((membership) => membership.removeMember(groupId, pubkey)),
-    cancelPendingInvitation: (groupId, pubkey, ref) => action(async (membership) => ({
+    cancelPendingInvitation: (groupId, pubkey, selection) => action(async (membership) => ({
       ok: true,
-      changed: await membership.cancelInvitation(groupId, { account: pubkey, inviteeRef: ref }),
+      changed: await membership.cancelInvitation(groupId, { account: pubkey, ...selection }),
     })),
     grantAdmin: (groupId, pubkey) => action((membership) => membership.grantAdmin(groupId, pubkey)),
     renameGroup: (groupId, name) => action(async (membership) => { await membership.rename(groupId, name); return { ok: true, changed: true }; }),

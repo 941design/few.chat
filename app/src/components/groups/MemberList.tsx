@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   VStack,
   Text,
@@ -429,15 +429,22 @@ function MemberListItem({
   const [isCancelling, setIsCancelling] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
   const [isMakingAdmin, setIsMakingAdmin] = useState(false);
+  const pendingCancel = useRef<typeof onCancelInvite>(undefined);
+
+  function closeCancel() {
+    pendingCancel.current = undefined;
+    cancelDisclosure.onClose();
+  }
 
   async function handleConfirmCancel() {
-    if (!onCancelInvite) return;
+    const cancel = pendingCancel.current;
+    if (!cancel) return;
     setIsCancelling(true);
     try {
-      await onCancelInvite(pubkey);
+      await cancel(pubkey);
     } finally {
       setIsCancelling(false);
-      cancelDisclosure.onClose();
+      closeCancel();
     }
   }
 
@@ -521,7 +528,10 @@ function MemberListItem({
             )}
             {affordance === 'cancel-invite' && onCancelInvite && (
               <RejectButton
-                onClick={cancelDisclosure.onOpen}
+                onClick={() => {
+                  pendingCancel.current = onCancelInvite;
+                  cancelDisclosure.onOpen();
+                }}
                 data-testid={`cancel-invite-${prefix}`}
               >
                 {cancelInviteLabel}
@@ -547,7 +557,7 @@ function MemberListItem({
         }
       />
 
-      <Modal isOpen={cancelDisclosure.isOpen} onClose={cancelDisclosure.onClose} isCentered>
+      <Modal isOpen={cancelDisclosure.isOpen} onClose={closeCancel} isCentered>
         <ModalOverlay />
         <ModalContent>
           <ModalHeader>{cancelInviteTitle}</ModalHeader>
@@ -557,7 +567,7 @@ function MemberListItem({
             <Text fontSize="sm" color="textMuted">{cancelInviteBody}</Text>
           </ModalBody>
           <ModalFooter>
-            <Button variant="ghost" mr={3} onClick={cancelDisclosure.onClose} isDisabled={isCancelling}>
+            <Button variant="ghost" mr={3} onClick={closeCancel} isDisabled={isCancelling}>
               {cancelLabel}
             </Button>
             <Button

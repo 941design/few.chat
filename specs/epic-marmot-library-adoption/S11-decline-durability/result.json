@@ -1,6 +1,8 @@
 {
   "story_id": "S11",
-  "status": "in_progress",
+  "status": "done",
+  "final_outcome": "accepted_with_caveats",
+  "completed_at": "2026-11-23T22:39:34Z",
   "files_created": [
     "app/src/lib/marmot/invitations/declineDurability.ts",
     "app/tests/unit/marmot/invitations/declineDurability.store.test.ts",
@@ -8,13 +10,17 @@
     "app/tests/unit/marmot/invitations/declineDurability.harness.test.ts",
     "specs/epic-marmot-library-adoption/S11-decline-durability/architecture.json",
     "specs/epic-marmot-library-adoption/S11-decline-durability/baseline.json",
-    "specs/epic-marmot-library-adoption/S11-decline-durability/result.json"
+    "specs/epic-marmot-library-adoption/S11-decline-durability/result.json",
+    "app/src/lib/marmot/invitations/admissionDecline.ts",
+    "app/tests/unit/marmot/invitations/admissionDecline.test.ts",
+    "app/src/lib/marmot/invitations/declinePublication.ts"
   ],
   "files_modified": [
     "app/src/lib/marmot/pendingDirectInviteStorage.ts",
     "app/src/lib/marmot/invitations/index.ts",
     "specs/epic-marmot-library-adoption/S11-decline-durability/verification.json",
-    "specs/epic-marmot-library-adoption/architecture.md"
+    "specs/epic-marmot-library-adoption/architecture.md",
+    "app/src/lib/marmot/groupSessionMembership.ts"
   ],
   "adjacent_fixes": [],
   "tests_added": {},
@@ -23,7 +29,7 @@
     "final": 8001
   },
   "mocks": [],
-  "remediation_rounds": 0,
+  "remediation_rounds": 5,
   "architect_skipped": false,
   "modules_touched": [
     "invitations",
@@ -91,7 +97,28 @@
     "completed_at": "2026-11-17T21:45:00Z"
   },
   "verification_evidence": {
-    "app": "109 focused tests passed for marker persistence, pre-removal persistence failure, restart, notice archive on re-invite, and library-backed decline flows. The new marker and leaf survive old notice replay.",
-    "open": "Pinned Marmot only emits one callback after its durable transition and has no read-only recovery query. Its account-level removal cannot atomically match an admission. AC-DECL-1 stays open."
+    "marker_reconciliation": "Confirmed alpha.3 Welcome outcomes carry exact candidate identity. The live event and paged delivery recovery promote matching provisional markers. Candidate changes are transactional and scoped to sponsor, group, recipient, reference and ID. The 30-day deadline starts even for an actionable decline first discovered while fenced. A revisable cleanup can be announced and the marker stays declined until the matching digest settles, unless another retirement condition applies.",
+    "same_key_package": "A real SDK and FakeRelay harness recovers an authenticated decline after restart. The later invitation uses the same KeyPackage event, has a different candidate ID and retains its marker and admission through replay and another restart.",
+    "open": "Pre-upgrade issuance records without a durable Add anchor stay unproven and cannot authorize delivery-specific actions. Reference-less legacy sends still require a rollout decision. AC-OBS-4 still asks for one physical publish, separate from Few’s stable logical notice ID.",
+    "alpha3_checks": [
+      "make test-unit passed with 7,446 checks and one skip before the final retirement and expiry changes.",
+      "All 198 affected tests in seven suites passed after the final source changes. The Marmot test type check and export guard passed.",
+      "Production build and the static Chromium two-account round trip passed.",
+      "The four targeted Chromium suites passed all 30 cases before the final retirement and expiry changes. The earlier run stopped at a blank page before sending an invitation.",
+      "On the final source, the clean relay Chromium run passed all 15 cases from the retained direct-invitation and invitation-announcement suites."
+    ],
+    "alpha4_checkpoint": "A real relay harness recovered a lost app marker write from SDK issuance, kept the conditioned notice at zero handoffs without proof, and after sponsor restart delivered the same operation once the cleanup was confirmed. The same-KeyPackage re-invite has a distinct operation and candidate and survives replay and another restart.",
+    "alpha4_review": "Independent review found overlapping reservation loss, invite ordering tied to the application clock, repeated direct terminal refusals, and missed notice retraction. Fixes preserve each operation through a provisional retry, compare durable reservation order, persist direct terminal refusals, and recover on message withdrawal. Adversarial follow-up also normalized predecessor identity across provisional promotion, invalidated the roster on committed marker changes, and checkpointed confirmed carrier evidence during terminal reconciliation. Two recovery regressions failed in an isolated pre-fix copy and all 119 affected checks passed after applying the fixes.",
+    "alpha4_checks": [
+      "The full alpha.4 make test-unit passed 7,478 checks with one skip before the last narrow adversarial fixes.",
+      "The four retained Chromium suites passed all 30 cases at that checkpoint.",
+      "Final Marmot typing and export checks passed and all 291 affected tests passed in ten files.",
+      "Final production build and static Chromium encrypted round trip passed. The final clean-relay run passed all 15 directly affected retained invite and announcement cases. The canonical full gate remains open."
+    ],
+    "alpha5_release_check": "Both npm tags resolve to alpha.5 on 2026-11-23. Tarball integrity matched npm. The issued-delivery implementation and declarations are byte-identical to alpha.4. Alpha.5 membership reads describe the local device and supply no sponsor-side current-issued-delivery verdict. The alpha.4 baseline passed 142 tests across three focused suites.",
+    "alpha6_checkpoint": "Verified alpha.6 provides sponsor-side current issuance. Few binds operation-backed markers only from a fresh occupying verdict, preserves exact candidate deadlines across displacement and re-drives, withholds actions for unproven or ended issuance, and captures exact candidate and operation at cancellation. Expiry retires the candidate while preserving discovery of a different issuance in its operation. Recorded, never-bound candidates can start their deadline when a decline is discovered. The SDK-backed FakeRelay harness and 202 affected checks passed.",
+    "alpha6_review": "Structural and adversarial review found premature promotion after a direct outcome, stale dialog identity, omitted remote refresh, loss of a displaced invite, and expiry evidence lost across displacement, re-drive or discovery after replacement. Structural rereview accepted those fixes. Final adversarial review identified the S14-owned legacy cancellation fallback. An independent adjudicator inspected the S14 fix and confirmed that it clears the remaining AC-DECL-1 finding. Manual cancellation verifies the displayed issuance before submitting the account-wide AC-MEM-2 operation. Automatic decline uses exact SDK removal.",
+    "alpha6_browser": "The production build, a two-account encrypted round trip on the static export, and all 23 retained direct-invite, cancellation and announcement Chromium cases passed on the final code. This was a focused browser run.",
+    "alpha6_full_unit": "make test-unit exited zero with 348 files, 7,505 tests passed and one skipped. The Marmot test typecheck and export guard passed."
   }
 }

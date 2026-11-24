@@ -9,7 +9,7 @@
  * settles. Entries are per account, so another account in this tab never sees them.
  */
 import type { ChatMessage } from '@/src/lib/marmot/chatPersistence';
-import type { OwnRowStatusPort } from '@/src/lib/marmot/send';
+import type { OwnRowAttempt, OwnRowRecoveryPort, OwnRowStatusPort } from '@/src/lib/marmot/send';
 
 /**
  * `replacedIds` are earlier ids of the same send (an image send's temp id): a view
@@ -44,6 +44,8 @@ type Entry = {
 };
 
 const entries = new Map<string, Entry>();
+const retainedAttempts = new Map<string, { owner: string; attempt: OwnRowAttempt }>();
+const MAX_RETAINED_ATTEMPTS = 500;
 const listeners = new Set<(event: PendingSendSettled) => void>();
 const changeListeners = new Set<(event: PendingSendChanged) => void>();
 
@@ -88,6 +90,7 @@ export function replacePendingOwnSend(owner: string, previousId: string, message
   const previousKey = entryKey(owner, previousId);
   const previous = entries.get(previousKey);
   entries.delete(previousKey);
+  retainedAttempts.delete(previousKey);
   const key = keyOf(owner, message.id);
   for (const [from, to] of aliases) if (to === previousKey) aliases.set(from, key);
   aliases.set(keyOf(owner, previousId), key);
@@ -153,6 +156,7 @@ export function settlePendingOwnSend(owner: string, id: string, persisted: boole
 /** Removes a pending entry (and its aliases) and tells the settle listeners. A `confirmed` status record held back by a deferred settle ends with it. */
 function removeEntry(key: string, entry: Entry, persisted: boolean): void {
   entries.delete(key);
+  retainedAttempts.delete(key);
   for (const [from, to] of aliases) if (to === key) aliases.delete(from);
   if (statuses.get(keyOf(entry.owner, entry.message.id))?.status === 'confirmed') statuses.delete(keyOf(entry.owner, entry.message.id));
   notify(listeners, {
@@ -342,9 +346,37 @@ export function pendingOwnSendsStatusPort(owner: string): OwnRowStatusPort {
   };
 }
 
+/** Transfers the attempt of each pending group row to the account's next tracker in this document. */
+export function pendingOwnSendsRecoveryPort(owner: string): OwnRowRecoveryPort {
+  const who = owner.toLowerCase();
+  const matchesPendingRow = (key: string, attempt: OwnRowAttempt) =>
+    attempt.rumor.pubkey === who && entries.get(key)?.message.groupId === attempt.groupId;
+  return {
+    take() {
+      const attempts: OwnRowAttempt[] = [];
+      for (const [key, saved] of retainedAttempts) {
+        if (saved.owner !== who) continue;
+        retainedAttempts.delete(key);
+        if (matchesPendingRow(key, saved.attempt)) attempts.push(saved.attempt);
+      }
+      return attempts;
+    },
+    retain(attempt) {
+      const key = keyOf(who, attempt.rumor.id);
+      if (!matchesPendingRow(key, attempt)) return;
+      retainedAttempts.set(key, { owner: who, attempt });
+      if (retainedAttempts.size > MAX_RETAINED_ATTEMPTS) {
+        const oldest = retainedAttempts.values().next().value!;
+        forgetOwnRowStatus(oldest.owner, oldest.attempt.rumor.id, oldest.attempt.groupId);
+      }
+    },
+  };
+}
+
 /** Test seam: drops every entry and listener. */
 export function _resetPendingOwnSends(): void {
   entries.clear();
+  retainedAttempts.clear();
   aliases.clear();
   listeners.clear();
   changeListeners.clear();

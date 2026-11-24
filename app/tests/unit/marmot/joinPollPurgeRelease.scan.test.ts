@@ -12,6 +12,7 @@ describe('join choke point releases the poll purge mark', () => {
       'utf8',
     );
     expect(membership).toMatch(/const attachGroup = \(group: MarmotGroup[^]*?assertLease\(\);\s*releasePollPurgeMark\(id\);/);
-    expect(membership).toMatch(/createInvitationActions\(\{[^}]*\battachGroup\b/);
+    const actionWiring = membership.split('createInvitationActions({')[1]?.split('}),')[0];
+    expect(actionWiring).toMatch(/\battachGroup\b/);
   });
 });

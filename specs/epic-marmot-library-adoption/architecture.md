@@ -177,16 +177,19 @@ Typed cross-story contracts (planner-populated; mirrored in `stories.json#seams`
   - `inviteeRef`: `string`
   - `pubkey`: `string`
   - `declined`: `boolean`
-  - `leafKey?`: `string` — signature key of the leaf the invite added (recorded only when exactly one new leaf is derivable); the decline is bound to this leaf, not to the account
-  - `phase?`: `'declined' | 'removing' | 'announce-pending'` — absent = `'declined'`; written `removing` before the Remove commit and `announce-pending` after it resolved
+  - `leafKey?`: `string` — legacy signature key retained on marker records
+  - `phase?`: `'declined' | 'removing' | 'announce-pending'` — `removing` is a legacy phase; the SDK now records submission and confirmation
+  - `candidateId?`: `string` — SDK identity of a durably recorded Welcome delivery
+  - `expectedCandidateId?`: `string` — provisional SDK identity pending issued-delivery evidence
+  - `operationRef?` and SDK lineage identify the original invite action across a lost reply or re-drive
 - Invariants:
-  - inviteeRef (and leafKey when derivable) persisted at invite time
-  - declined set durably before any removal work
-  - the marker is re-read inside the queued op; a replaced (other inviteeRef) or cleared marker aborts the removal
-  - only the declined leaf is removed: other leaves of the account are never evicted (`superseded`)
-  - marker cleared only by compare-and-clear on inviteeRef, after the Remove resolved and the announcement was sent (at-least-once, stable dedup id `groupId:inviteeRef`)
-  - an unknown inviteeRef is kept as an orphan decline (max 50, 7-day TTL) and adopted by a later record of that ref
-  - legacy markers without inviteeRef are ignored without throwing
+  - persist `inviteeRef`, the recipient and available delivery identity at invite time
+  - promote the provisional identity only after an exact account, group, recipient, reference and candidate match from `welcomeRecorded` or `deliveries()`
+  - use the SDK's durable candidate and its current disposition to authorize cleanup; `removeAdmission` rechecks the original admission when building the commit or a re-drive
+  - reserve an invite operation reference before the SDK submission. Match durable delivery lineage and use `currentIssuance()` to select the current candidate for the exact group, operation and recipient reference. Keep delivery-specific roster actions unavailable while selection or occupancy is unproven. Preserve displaced operations for a later rewind. An earlier operation can take over a newer row only when the SDK proves the earlier issuance occupies the selected history and the newer operation has ended or its Add is off that history. Retain each known candidate’s original decline deadline and retirement through re-drives, so expiring one candidate cannot prevent discovery of another issuance.
+  - persist the notice operation before sending through the shared group rumor sender. The SDK validates the exact cleanup at each handoff. A confirmed publication provides its carrier ID for withdrawal recovery. The logical ID remains `groupId:candidateId`
+  - use the durable cleanup attempt outcome to identify terminal failure after a lost callback
+  - mark and retire roster entries using the exact recorded delivery identity. Legacy markers without this identity are untouched by decline reconciliation
 
 ### `GroupDataPurger` — Local group purge (abandon) path
 - Producer: S13 `app/src/lib/marmot/membership/purgeLocalGroup.ts` -> Consumer: S17 `app/src/lib/marmot/client/reconcile.ts`
@@ -202,7 +205,7 @@ Typed cross-story contracts (planner-populated; mirrored in `stories.json#seams`
 ## Implementation Constraints
 
 - **Dependency pins:**
-  - `@941design/marmot@0.2.0-alpha.0`, `@941design/marmot-engine@0.2.0-alpha.0` and `@941design/nostr-events@0.2.0-alpha.0` are pinned exact.
+  - `@941design/marmot@0.2.0-alpha.6`, `@941design/marmot-engine@0.2.0-alpha.0` and `@941design/nostr-events@0.2.0-alpha.1` are pinned exact.
   - `nostr-tools@2.23.3` is pinned exact.
   - Remove `@internet-privacy/marmot-ts` and the `ts-mls` git dep.
   - Remove `@hpke/*` and `@noble/post-quantum` only if nothing else imports them.
@@ -242,9 +245,9 @@ Typed cross-story contracts (planner-populated; mirrored in `stories.json#seams`
 2. **Own-send lifecycle** (optimistic row → `send()` → sink confirmation | `intentFailed` | `groupBranchSwitched` | 60 s timeout)
    - Modules: `send` (`app/src/lib/marmot/send/`), `history`.
    - Guarantee: the detection triggers (send reject, `intentFailed`, `groupBranchSwitched`, 60 s timer) never downgrade a row already confirmed through the sink, and an unconfirmed row reaches failed/retry under any trigger ordering. An explicit sink `withdraw` of an own entry (observed: confirmed own messages on a losing branch ARE withdrawn) moves the row to failed/retry, never deletes it (AC-WDR-2).
-3. **Invitation flow** (Welcome → `inboxDisposition: pending` → deny/cap filter → invite-context arrival in either order → accept/decline; decline → durable marker → removal after `synced()` across restarts)
+3. **Invitation flow** (Welcome → `inboxDisposition: pending` → deny/cap filter → invite-context arrival in either order → accept/decline; decline → durable SDK candidate → scoped removal after `synced()` → confirmed notice)
    - Modules: `invitations` (`app/src/lib/marmot/invitations/`), `joinRequests`.
-   - Guarantees: correct result in either context/invitation order; a decline is never lost across an offline or unsynced sponsor; auto-accept happens at most once per outbound request.
+   - Guarantees: context and invitation can arrive in either order. The sponsor recovers actionable declines across restart and uses the exact admission for cleanup. One bound outbound request is consumed after its exact Welcome outcome confirms adoption.
 4. **Lifecycle / lease** (lease acquire → client build → `groups.list()` → reconciliation purge → `inbox.start()`; `storeIncompatible` wipe at most once per load; tab hand-over)
    - Module: `client` (`app/src/lib/marmot/client/`).
    - Guarantee: no group write or membership-derived sweep happens without the lease, and a wipe never loops.

@@ -3,7 +3,7 @@
   "status": "in_progress",
   "phase": "IN_PROGRESS",
   "created_at": "2026-11-17T08:07:10Z",
-  "updated_at": "2026-11-18T17:51:01.584778+00:00",
+  "updated_at": "2026-11-24T08:15:31.803Z",
   "pre_existing_dirty_files": [
     ".clauded.yaml",
     "package.json.copy",
@@ -20,6 +20,7 @@
     "S8",
     "S9",
     "S10",
+    "S11",
     "S12",
     "S13",
     "S14",
@@ -70,8 +71,8 @@
     },
     {
       "gate_id": "e2e",
-      "outcome": "fired_pass",
-      "detail": "Final make build and canonical make test exited zero. Static Chromium round trip passed. Vitest 7363 passed and 1 skipped. Chromium 72 non-relay passed and 353 relay passed with 19 baseline skips. No INVALID browser run."
+      "outcome": "escalated",
+      "detail": "Retained post-leave assertion again fails Playwright strict mode when a text locator matches both the group and the Next.js route announcer. Isolated retained suite passed 7 cases once. Combined clean-relay checkpoint reported 16 passes, 1 failure, and 5 serial cases unrun. Canonical retries were interrupted for code-review corrections or the reproduced browser failure."
     }
   ],
   "ownership_ledger_path": "ownership-ledger.json",
@@ -104,7 +105,7 @@
     "note": "owner asked to pause after S13; resume with S14",
     "reached_at": "2026-11-17T22:44:05Z"
   },
-  "resume_point": "The canonical production build, static Chromium proof and make test passed. S29 is accepted. Resume S11 and S19 after deciding how to reconcile the pinned SDK limits and conflicting acceptance clauses. The acceptance ledger records the remaining implementation and proof gaps by criterion.",
+  "resume_point": "S11 is complete with Marmot alpha.6. S19 has production-entry-point lifecycle, own-send recovery and exact consent coverage. AC-OBS-3 still conflicts with retry of a pending accept, and AC-OBS-4 requires one physical publication across an uncertain relay acknowledgement. See the acceptance ledger for the remaining epic criteria and rollout decisions.",
   "legacy_gate_runs": [
     {
       "gate_id": "s1_relay_bucket_baseline",
@@ -133,24 +134,24 @@
     {
       "ac_id": "AC-GATE-6",
       "status": "met",
-      "evidence": "The production build after the final context and consent fixes exited zero using NEXT_PUBLIC_RELAYS=ws://localhost:7777 make build. Chromium created a group, invited and accepted a second account and exchanged one encrypted message each way using app/out. No development globals were present.",
+      "evidence": "The final alpha.6 source passed make build with local test relays. Chromium served app/out, created a group, invited and accepted a second account, and exchanged encrypted messages in both directions using the production bundle.",
       "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-DECL-1",
-      "status": "unmet",
-      "evidence": "The public library emits a decline once after a durable transition and provides no read API for replay of that transition after interruption. Its account-level removal cannot enforce admission-specific identity atomically with the commit. Focused tests cover stored-marker replay, stale orphans and wrong-leaf refusal."
+      "status": "met",
+      "evidence": "Alpha.6 SDK-backed FakeRelay covers lost invite replies, restart, proof-conditioned cleanup and notice handoff, and an independent same-KeyPackage re-invite. Focused regressions cover selected-history rewinds within and across operations, candidate retirement and original 30-day deadlines in either discovery order, guarded cancellation, and preservation of newer markers. All 202 focused checks and all 23 retained direct-invite, cancellation and announcement Chromium cases passed.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-OBS-4",
       "status": "unmet",
-      "evidence": "Seeded properties pass ordinary and concurrent persisted-marker replays. AC-DECL-1 explicitly permits a resend with the same ID after publish-before-clear interruption. Receiver deduplication makes the announcement visible once. Acceptance of the earlier literal wording remains open."
+      "evidence": "The real SDK relay harness proves zero handoffs while cleanup proof is unproven and recovery of the same operation after restart. The production publisher passed 200 seeded cases including an interrupted app checkpoint after SDK confirmation. Receivers deduplicate logical notices across replacement carriers. Alpha.6 can retry following an uncertain transport result, and AC-OBS-4 still requires one physical publish."
     },
     {
       "ac_id": "AC-GATE-3",
-      "status": "met",
-      "evidence": "The final production make build and canonical make test commands exited zero. Vitest passed 7,363 tests with one skip. Chromium passed all 72 non-relay tests, and 353 relay tests passed with 19 baseline skips. Neither E2E bucket was invalid.",
-      "closure_basis": "evidence"
+      "status": "unmet",
+      "evidence": "The final build and unit stage passed. The unchanged groups-poll-after-leave suite passed seven cases in isolation during the S19 run. On the next clean-relay targeted run, 16 cases passed and the retained soft-leave assertion failed in Playwright strict mode because its text locator matched the group and the Next.js route announcer. The five later serial cases did not run. This reproduces the earlier canonical gate failure. A canonical pass remains unverified."
     },
     {
       "ac_id": "AC-TEST-1",
@@ -188,7 +189,7 @@
     {
       "ac_id": "AC-DEP-1",
       "status": "met",
-      "evidence": "The package manifest pins all three 941design packages to 0.2.0-alpha.0 and nostr-tools to 2.23.3."
+      "evidence": "Marmot alpha.6 is exact-pinned from npm\u2019s alpha tag. The downloaded tarball hashes to the SHA512 in the lockfile and isolated package-lock-only make deps produced the identical lockfile. Installed dependency checks verify Marmot, nostr-events alpha.1, engine alpha.0 and nostr-tools 2.23.3."
     },
     {
       "ac_id": "AC-GATE-4",
@@ -233,7 +234,7 @@
     {
       "ac_id": "AC-BOOT-5",
       "status": "met",
-      "evidence": "The real-library history harness holds the append after the application handler returns and observes the append settle before the guarded send and the second job. Fake timers confirm same-group overlap, unrelated progression, rejected callbacks and disposal. Production profile and inbox flows pass browser checks.",
+      "evidence": "The existing fake timer and real library history harness cover the FIFO callback barrier. admissionDecline.test.ts holds decline discovery on the FIFO until a page settles and separately demonstrates per-group sync waits never block another group.",
       "closure_basis": "evidence"
     },
     {
@@ -320,7 +321,7 @@
     {
       "ac_id": "AC-BOOT-4",
       "status": "met",
-      "evidence": "bootstrap.sequence.test.ts records startup and sweep boundaries, dispose then close, event forwarding and exact timing options. bootstrap.harness.test.ts verifies account-scoped storage.",
+      "evidence": "bootstrap.sequence.test.ts asserts the ten production events individually, including publication. The production client forwards reserved notice publications to membership and the ordinary ones to the existing history session.",
       "closure_basis": "evidence"
     },
     {
@@ -343,8 +344,9 @@
     },
     {
       "ac_id": "AC-BOOT-3b",
-      "status": "unmet",
-      "evidence": "client/lease.test.ts covers aborted bootstrap and disposal of an account resolving late. The provider is keyed to signer and identity. The specified composed sign-out and signer-mode replacement test is still missing."
+      "status": "met",
+      "evidence": "The composed provider regression interrupts an in-flight bootstrap for both sign-out and actual Settings NIP-07 replacement. The old client disposes before store close, and replacement bootstraps only the new account. The 200-run entry-point property also covers already-ready teardown.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-HIST-1",
@@ -499,12 +501,12 @@
     {
       "ac_id": "AC-WDR-7",
       "status": "unmet",
-      "evidence": "Slot, reaction and poll oracle suites exercise branch recomputation and duplicate carriers. Independent review found that shared pending edit and reaction buffer caps still allow cross-message eviction, and the slot oracle excludes prior replacement IDs with pending entries. Exact stored-state equality for those sequences remains open."
+      "evidence": "A cap-evicted pending signal for message A does not return after withdrawing a later signal for B, although the survivor oracle includes A. Independent review reproduced the shared reaction quota and global edit quota cases using production helpers. The slot oracle also excludes prior replacement IDs with pending entries. Exact stored-state equality for those sequences remains open."
     },
     {
       "ac_id": "AC-WDR-9",
       "status": "unmet",
-      "evidence": "Atomic IDB marker tests exercise rollback of an interrupted multi-row mark and full recorded batch replay. Independent review confirmed that timed-out retracts cannot apply a stale fold and that reaction replay uses the persisted receipt clock. Exact convergence remains open for AC-WDR-7's shared-buffer cases."
+      "evidence": "Atomic IDB marker tests exercise rollback of an interrupted multi-row mark and full recorded batch replay. Startup replays the same narrow retract and retains the AC-WDR-7 shared-buffer discrepancy. Reactions need group-wide ordered replay across base arrivals. Delete/edit eviction also spans DMs, outside the group history source."
     },
     {
       "ac_id": "AC-SEND-1",
@@ -526,8 +528,9 @@
     },
     {
       "ac_id": "AC-SEND-3",
-      "status": "unmet",
-      "evidence": "Production call sites use the shared sender and browser checks exercise the real user flows. The specified fake-group producer-by-producer matrix is incomplete."
+      "status": "met",
+      "evidence": "The real shared sender reaches a fake group.send from production chat, reaction, poll open/vote/close, edit/delete, image, call notice, profile and announcement producers. The matrix verifies kinds and payload markers, including the kind-9 edit and kind-5 companion and the image imeta tag.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-SEND-4",
@@ -631,8 +634,9 @@
     },
     {
       "ac_id": "AC-AUTO-1",
-      "status": "unmet",
-      "evidence": "The join harness and all 27 focused Chromium checks pass. The owner-scoped transaction binds one consent to one Welcome and releases a newly acquired binding after a known veto while the lease remains held. A transient consume transaction failure is retried. Lease loss during acquisition or interruption between library commit and application cleanup can still strand the consent until expiry. The pinned client cannot reliably distinguish an interrupted attempt from an unstarted one on restart."
+      "status": "met",
+      "evidence": "The SDK exposes the exact Welcome outcome. Unit and relay tests cover transactionally unique consent, late competing sends, retained bindings through expiry and eviction, and consumption after confirmed adoption without another accept. An incomplete attempt may resume only the exact bound invitation. Focused Chromium passed all 24 approved-requester and awaiting-confirmation cases, including reload recovery, automatic acceptance and the atomic card transition.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-AUTO-2",
@@ -683,13 +687,13 @@
     {
       "ac_id": "AC-DECL-2",
       "status": "met",
-      "evidence": "declineDurability.test.ts, declineDurability.store.test.ts and the real harness cover unknown references, account-scoped storage and ignoring legacy bare markers.",
+      "evidence": "The alpha.6 SDK-backed FakeRelay harness recovered the first marker after a lost app write and restarted with a held conditioned notice. It re-invited with the exact same KeyPackage event and verified that replay and another restart preserved the later admission and marker. Unit cases cover ambiguous candidates and expiry of a displaced marker while a later invitation stays live.",
       "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-DEL-2",
       "status": "met",
-      "evidence": "declineDurability.test.ts, declineDurability.store.test.ts and the real harness cover unknown references, account-scoped storage and ignoring legacy bare markers.",
+      "evidence": "declineDurability.store.test.ts covers persisted marker shape and safe reads of legacy bare values. The production decline path relies exclusively on SDK determination of admission eligibility.",
       "closure_basis": "evidence"
     },
     {
@@ -724,7 +728,7 @@
     {
       "ac_id": "AC-MEM-2",
       "status": "met",
-      "evidence": "adminOps.test.ts, groupNotifications.test.ts, leave.harness.test.ts and purgeLocalGroup.realStores.test.ts cover admin gating, remote removal, cancellation, roster updates and startup purge. The named retained admin, rename, remove and cancellation checks passed in Chromium.",
+      "evidence": "adminOps.test.ts preserves exact marker retirement and overlay refresh. groupSessionMembership.test.ts requires fresh occupying proof, rejects stale or legacy cancellation requests and exercises the successful Remove. The eight retained cancellation Chromium cases passed on the final alpha.6 code.",
       "closure_basis": "evidence"
     },
     {
@@ -741,18 +745,21 @@
     },
     {
       "ac_id": "AC-MEM-5",
-      "status": "unmet",
-      "evidence": "The disband notification and startup marker update the UI. The pinned public GroupNotification union lacks a fence notification. Current intent-failure wiring updates message status only."
+      "status": "met",
+      "evidence": "Tests cover synchronous fence observation from groups.list, live updates and unsubscribe. The group detail shows the fence separately from disband and startup. Profile sends and the contact invitation picker refuse fenced groups, and a fence in one group does not stop a profile sweep for another.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-MT-1",
-      "status": "unmet",
-      "evidence": "lease.test.ts and the real two-page browser test verify waiting, overlay visibility and same-document takeover. The specified composed two-provider fake-lock test does not yet assert every sweep and group write through handoff."
+      "status": "met",
+      "evidence": "The composed two-provider lease test checks whenReady resolution, a read-only overlay, zero writes, and zero calls to all named sweeps in the waiting tab. The retained Chromium two-tab check verifies the same visible waiting state against the real lease.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-MT-2",
-      "status": "unmet",
-      "evidence": "lease.test.ts and the real two-page browser test verify waiting, overlay visibility and same-document takeover. The specified composed two-provider fake-lock test does not yet assert every sweep and group write through handoff."
+      "status": "met",
+      "evidence": "The composed test shows the waiting provider acquires the released lease and becomes ready with fresh sweeps and group writes. The retained Chromium case verifies real same-document takeover with no reload.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-MT-3",
@@ -957,25 +964,25 @@
     {
       "ac_id": "AC-OBS-1",
       "status": "met",
-      "evidence": "The seeded history, own-row and invitation-flow properties exercise append, echo and restart interleavings, context ordering and caps, and at-most-once auto-accept. Complementary stores and harnesses cover the exact data paths.",
+      "evidence": "The seeded history, own-row and invitation-flow properties exercise append, echo and restart interleavings, context ordering and caps, and one durable adoption after a lost accept reply. Complementary stores and harnesses cover the exact data paths. The pending-accept retry is tracked separately under AC-OBS-3.",
       "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-OBS-2",
       "status": "met",
-      "evidence": "The seeded history, own-row and invitation-flow properties exercise append, echo and restart interleavings, context ordering and caps, and at-most-once auto-accept. Complementary stores and harnesses cover the exact data paths.",
+      "evidence": "The 200-run seeded own-send property exercises real chat persistence and the production status port. The sender remembers its operation reference before dispatch. History-session tests cover early terminal outcomes, same-document replacement, manual retry when the SDK has no record, and a post-sync deadline despite unresolved confirmation or journal reads. The generator varies sync independently and checks one row, confirmation precedence, failed/retry state and no auto-resend. The separate bounded store property exercises carrier withdrawal.",
       "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-OBS-3",
-      "status": "met",
-      "evidence": "The seeded history, own-row and invitation-flow properties exercise append, echo and restart interleavings, context ordering and caps, and at-most-once auto-accept. Complementary stores and harnesses cover the exact data paths.",
-      "closure_basis": "evidence"
+      "status": "unmet",
+      "evidence": "Three 200-run seeded properties cover context ordering, held caps and exact consent over IndexedDB. A committed adoption with a lost reply does not trigger another accept. The separate recovery path retries the exact authorized invitation if the SDK leaves it pending after failure. The at-most-once call wording still conflicts with that case."
     },
     {
       "ac_id": "AC-OBS-5",
-      "status": "unmet",
-      "evidence": "The seeded lifecycle property now loses the lease during real membership create and listed-group reconciliation as well as between transitions. Lease, wipe and teardown tests cover the three clauses. Sign-out, signer change and relay save still share a simulated restart path."
+      "status": "met",
+      "evidence": "Two 200-run properties drive membership and the actual provider and Settings entry points through lease loss, sign-out, signer and relay changes, incompatible-store notifications, and teardown. Real queue regressions revoke the lease before DM thread and reaction sweeps can mutate. Captured senders recheck their lease at the SDK boundary. Evidence covers zero unleased writes or sweeps, at most one wipe per load, and dispose-before-close.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-OBS-6",

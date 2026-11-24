@@ -52,6 +52,7 @@ import { useMarmot } from '@/src/context/MarmotContext';
 import { useProfile } from '@/src/context/ProfileContext';
 import { npubToPubkeyHex } from '@/src/lib/nostrKeys';
 import { useOutboundJoinRequests } from '@/src/hooks/useOutboundJoinRequests';
+import { hasUnresolvedOutboundJoinClaim } from '@/src/lib/marmot/outboundJoinRequests';
 import { isWelcomeJoinRequestDisabled } from '@/src/components/groups/JoinRequestCard';
 import { resolveInviteBannerState, computeGroupsPathAfterJoinSend } from '@/src/lib/inviteBannerState';
 
@@ -78,22 +79,16 @@ export default function InviteAwaitingBanner({ nonce, adminNpub, groupName }: In
   }, [profile.nickname]);
 
   const adminPubkeyHex = npubToPubkeyHex(adminNpub);
-
-  // Mirrors JoinRequestCard's alreadyMemberGroupId derivation exactly
-  // (AC-BANNER-4): match on both admin membership AND group name so a
-  // multi-group admin doesn't block a join to a DIFFERENT group of theirs.
-  const alreadyMemberGroupId = adminPubkeyHex
-    ? groups.find(
-        (g) =>
-          g.name === groupName &&
-          g.memberPubkeys.includes(adminPubkeyHex) &&
-          pubkeyHex &&
-          g.memberPubkeys.includes(pubkeyHex),
-      )?.id
-    : null;
-
   const account = pubkeyHex?.toLowerCase();
-  const nonceHasUnexpiredRecord = !!account && records.some((r) => r.accountPubkey === account && r.nonce === nonce);
+  const record = account ? records.find((r) => r.accountPubkey === account && r.nonce === nonce) : undefined;
+
+  // The exact binding survives a rename. Otherwise match both name and
+  // membership so a multi-group admin's other groups cannot block the link.
+  const exactGroupId = record?.claimedGroupId;
+  const alreadyMemberGroupId = groups.find((group) => exactGroupId !== undefined
+    ? group.id === exactGroupId
+    : group.name === groupName && !!adminPubkeyHex && !!pubkeyHex &&
+      group.memberPubkeys.includes(adminPubkeyHex) && group.memberPubkeys.includes(pubkeyHex))?.id;
 
   const state = resolveInviteBannerState({
     hasJoinParams: true,
@@ -102,7 +97,7 @@ export default function InviteAwaitingBanner({ nonce, adminNpub, groupName }: In
     // here, so it is always passed as false.
     isFreshIdentity: false,
     isAlreadyMember: !!alreadyMemberGroupId,
-    nonceHasUnexpiredRecord,
+    nonceHasUnexpiredRecord: record !== undefined,
     loaded,
   });
 
@@ -129,6 +124,7 @@ export default function InviteAwaitingBanner({ nonce, adminNpub, groupName }: In
   }
 
   if (state === 'awaiting') {
+    if (record && hasUnresolvedOutboundJoinClaim(record)) return null;
     return (
       <Box data-testid="invite-awaiting-banner" mb={6}>
         <Alert status="info" borderRadius="md">

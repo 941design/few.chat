@@ -5,6 +5,9 @@
  */
 
 import { createStore, get, getMany, set, del, delMany, entries, clear, promisifyRequest } from 'idb-keyval';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import type { CurrentIssuanceReport, DeclineCandidate, IssuedDelivery, WelcomeOutcome } from '@941design/marmot';
 
 // ---------------------------------------------------------------------------
 // IDB store
@@ -20,15 +23,33 @@ const pendingInviteMarkerStore = createStore(
 type InviteRefKey = [groupId: string, inviteeRef: string] | [groupId: string, inviteeRef: string, sponsorPubkey: string];
 const announcementKey = (groupId: string, inviteeRef: string, sponsorPubkey?: string): InviteRefKey =>
   sponsorPubkey === undefined ? [groupId, inviteeRef] : [groupId, inviteeRef, sponsorPubkey];
-type InviteStoreKey = string | InviteRefKey;
+// Preserve the group and sponsor positions used by the bulk-clear paths.
+type DeclineReceiptKey = [groupId: string, candidateId: string, sponsorPubkey: string, 'decline-receipt'];
+const declineReceiptKey = (groupId: string, candidateId: string, sponsor: string): DeclineReceiptKey =>
+  [groupId, candidateId, sponsor, 'decline-receipt'];
+type NoticePublicationKey = [string, string, string, 'notice-publication'];
+const noticePublicationKey = (groupId: string, candidateId: string, sponsor: string): NoticePublicationKey =>
+  [groupId, candidateId, sponsor, 'notice-publication'];
+type CleanupRefusalKey = [string, string, string, 'cleanup-refusal'];
+const cleanupRefusalKey = (groupId: string, candidateId: string, sponsor: string): CleanupRefusalKey =>
+  [groupId, candidateId, sponsor, 'cleanup-refusal'];
+type InviteOperationKey = [string, string, string, 'invite-operation', string];
+const inviteOperationKey = (groupId: string, pubkey: string, sponsor: string, operationRef: string): InviteOperationKey =>
+  [groupId, pubkey.toLowerCase(), sponsor, 'invite-operation', operationRef];
+type InviteStoreKey = string | InviteRefKey | DeclineReceiptKey | NoticePublicationKey | CleanupRefusalKey | InviteOperationKey;
+
+function inviteOperationRange(groupId: string, pubkey: string, sponsor: string): IDBKeyRange {
+  const prefix = [groupId, pubkey.toLowerCase(), sponsor, 'invite-operation'];
+  return IDBKeyRange.bound(prefix, [...prefix, []], false, true);
+}
 
 /** Read and change rows in one transaction, including across sessions with different account leases. */
 function changeInviteRows(
-  keys: [InviteStoreKey, ...InviteStoreKey[]],
+  keys: [InviteStoreKey | IDBKeyRange, ...Array<InviteStoreKey | IDBKeyRange>],
   change: (store: IDBObjectStore, rows: unknown[]) => boolean,
 ): Promise<boolean> {
   return pendingInviteMarkerStore('readwrite', (store) => {
-    const reads = keys.map((key) => store.get(key));
+    const reads = keys.map((key) => key instanceof IDBKeyRange ? store.getAll(key) : store.get(key));
     let changed = false;
     // The requests complete in order, and the transaction is active in this callback.
     reads[reads.length - 1].onsuccess = () => { changed = change(store, reads.map((read) => read.result)); };
@@ -62,10 +83,18 @@ export function markerKey(groupId: string, pubkey: string): string {
 /** Clears a marker following explicit removal or a reset. */
 export async function clearPendingDirectInvite(groupId: string, pubkey: string): Promise<void> {
   const key = markerKey(groupId, pubkey);
-  await serialisedOnKey(key, async () => {
-    await del(key, pendingInviteMarkerStore);
-    return true;
-  });
+  const recipient = pubkey.toLowerCase();
+  const scope = IDBKeyRange.bound([groupId, recipient], [groupId, recipient, []], true, true);
+  await serialisedOnKey(key, () => pendingInviteMarkerStore('readwrite', (store) => {
+    const keys = store.getAllKeys(scope);
+    store.delete(key);
+    keys.onsuccess = () => {
+      for (const key of keys.result) {
+        if (Array.isArray(key) && key[3] === 'invite-operation') store.delete(key);
+      }
+    };
+    return promisifyRequest(store.transaction).then(() => true);
+  }));
 }
 
 /** A forwarded profile affects the roster display but does not prove the invitee joined. */
@@ -153,6 +182,16 @@ export async function consumePendingDirectInviteMarker(
     const marker = parseMarker(value);
     if (!matchesSponsor(marker, sponsorPubkey) || marker.declined) return false;
     store.delete(key);
+    if (marker.sponsorPubkey && marker.operationOrder !== undefined) {
+      const sponsor = marker.sponsorPubkey;
+      const order = marker.operationOrder;
+      const pending = store.getAll(inviteOperationRange(groupId, pubkey, sponsor));
+      pending.onsuccess = () => {
+        for (const operation of scopeOperations(pending.result, sponsor)) {
+          if (operation.order < order) store.delete(inviteOperationKey(groupId, pubkey, sponsor, operation.operationRef));
+        }
+      };
+    }
     return !marker.viaJoinRequest && !marker.profileForwarded;
   }));
 }
@@ -162,9 +201,22 @@ export async function consumePendingDirectInviteMarker(
 // ---------------------------------------------------------------------------
 
 /** Seam `PendingDirectInviteMarker`: what is stored per (group, invitee) from invite time on. */
-interface PendingDirectInviteMarker {
+export interface PendingDirectInviteMarker {
   /** The library's invite reference (`WelcomeOutcome.inviteeRef`): what `welcomeDeclined` carries. */
   inviteeRef: string;
+  /** The SDK's recorded identity for this issuance. */
+  candidateId?: string;
+  /** The identity predicted at invite time, pending a matching recorded delivery. */
+  expectedCandidateId?: string;
+  operationRef?: string;
+  operationOrder?: number;
+  operationId?: string;
+  issuance?: IssuedDelivery['issuance'];
+  issuedAt?: number;
+  /** Selection currently provides no occupying proof for this issuance. Retain lineage for a later rewind. */
+  issuanceUnavailable?: true;
+  /** Prior Welcome candidates of this operation can become selected again after a rewind. */
+  priorIssuances?: InviteCandidateState[];
   /** The invitee account, lowercase hex. */
   pubkey: string;
   /** The sponsor that owns the reference and any resulting decline notice. */
@@ -182,11 +234,17 @@ interface PendingDirectInviteMarker {
   /**
    * Progress of an owed removal (only meaningful when `declined`); absent = `'declined'`:
    * `'declined'` nothing done yet; `'removing'` the Remove commit was started (it may or may not have landed);
-   * `'announce-pending'` the Remove resolved, the `declined` announcement is still owed.
+   * `'announce-pending'` records the legacy owed announcement after a Remove resolved.
    */
   phase?: DeclinePhase;
   /** Epoch ms the decline was recorded (the orphan's arrival time when the decline preceded the record). Bounds the owed removal's age (`DECLINED_MARKER_MAX_AGE_MS`). */
   declinedAt?: number;
+}
+
+interface InviteCandidateState {
+  candidateId: string;
+  declinedAt?: number;
+  retired?: true;
 }
 
 type DeclinePhase = 'declined' | 'removing' | 'announce-pending';
@@ -210,11 +268,31 @@ interface DeclineReplay {
  */
 function parseMarker(value: unknown): PendingDirectInviteMarker | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { inviteeRef, pubkey, declined, leafKey, phase, declinedAt, viaJoinRequest, invitedAt, profileForwarded } = value as Record<string, unknown>;
+  const {
+    inviteeRef, pubkey, declined, leafKey, phase, declinedAt, viaJoinRequest, invitedAt, profileForwarded,
+    candidateId, expectedCandidateId, operationRef, operationOrder, operationId, issuance, issuedAt, issuanceUnavailable, priorIssuances,
+  } = value as Record<string, unknown>;
   if (typeof inviteeRef !== 'string' || inviteeRef === '') return undefined;
   if (typeof pubkey !== 'string' || pubkey === '') return undefined;
   if (typeof declined !== 'boolean') return undefined;
   const marker: PendingDirectInviteMarker = { inviteeRef, pubkey, declined };
+  if (typeof candidateId === 'string' && candidateId !== '') marker.candidateId = candidateId;
+  if (typeof expectedCandidateId === 'string' && expectedCandidateId !== '') marker.expectedCandidateId = expectedCandidateId;
+  if (typeof operationRef === 'string' && operationRef !== '') marker.operationRef = operationRef;
+  if (typeof operationOrder === 'number' && Number.isSafeInteger(operationOrder) && operationOrder > 0) marker.operationOrder = operationOrder;
+  if (typeof operationId === 'string' && operationId !== '') marker.operationId = operationId;
+  if (issuance === 'initial' || issuance === 'redrive') marker.issuance = issuance;
+  if (typeof issuedAt === 'number' && Number.isFinite(issuedAt)) marker.issuedAt = issuedAt;
+  if (issuanceUnavailable === true) marker.issuanceUnavailable = true;
+  if (Array.isArray(priorIssuances)) {
+    marker.priorIssuances = priorIssuances.flatMap((state) => {
+      if (!state || typeof state.candidateId !== 'string' || !state.candidateId) return [];
+      const parsed: InviteCandidateState = { candidateId: state.candidateId };
+      if (typeof state.declinedAt === 'number' && Number.isFinite(state.declinedAt)) parsed.declinedAt = state.declinedAt;
+      if (state.retired === true) parsed.retired = true;
+      return [parsed];
+    });
+  }
   const sponsorPubkey = storedSponsor(value);
   if (sponsorPubkey !== undefined) marker.sponsorPubkey = sponsorPubkey;
   if (viaJoinRequest === true) marker.viaJoinRequest = true;
@@ -244,10 +322,17 @@ function matchesSponsor(marker: PendingDirectInviteMarker | undefined, sponsorPu
   return marker !== undefined && (sponsorPubkey === undefined || marker.sponsorPubkey === sponsorPubkey);
 }
 
-function sameDecline(current: PendingDirectInviteMarker, expected: PendingDirectInviteMarker, archived = false): boolean {
+function sameInvite(current: PendingDirectInviteMarker, expected: PendingDirectInviteMarker): boolean {
   return current.pubkey === expected.pubkey && current.sponsorPubkey === expected.sponsorPubkey &&
     current.inviteeRef === expected.inviteeRef && current.invitedAt === expected.invitedAt &&
-    current.leafKey === expected.leafKey && (current.declinedAt === expected.declinedAt || (archived && expected.declinedAt === undefined));
+    current.operationRef === expected.operationRef &&
+    current.candidateId === expected.candidateId && current.expectedCandidateId === expected.expectedCandidateId &&
+    current.leafKey === expected.leafKey;
+}
+
+function sameDecline(current: PendingDirectInviteMarker, expected: PendingDirectInviteMarker, archived = false): boolean {
+  return sameInvite(current, expected) &&
+    (current.declinedAt === expected.declinedAt || (archived && expected.declinedAt === undefined));
 }
 
 /** The group part of a `${groupId}:${pubkey}` key (the pubkey is hex, so the LAST colon splits). */
@@ -262,9 +347,9 @@ function groupIdOfKey(key: string): string | undefined {
  * best-effort). A re-invite replaces the current marker and atomically saves any owed announcement by reference.
  * `removingBeforeInvite` carries the earlier marker when a successful queued Add verified account leaf absence.
  *
- * An unconsumed ORPHAN decline of this very `(groupId, inviteeRef)` (the decline arrived before this record
- * landed) is consumed here: the marker starts `declined: true` and the returned marker says so, so the caller
- * can enqueue the removal. Resolves with the marker written.
+ * Legacy records may adopt an unconsumed orphan decline of `(groupId, inviteeRef)` and start declined.
+ * SDK outcomes carry exact identities or set `adoptLegacyOrphans: false` when the identity is uncertain.
+ * Resolves with the marker written.
  *
  * `invitedAt` (epoch ms, taken by the caller BEFORE the invite ran): an orphan is adopted only when it arrived at or
  * after it (`orphan.receivedAt >= invitedAt`); an older orphan of the same ref is a stale decline of an earlier
@@ -277,21 +362,31 @@ export async function recordPendingDirectInvite(
   leafKey?: string,
   invitedAt?: number,
   viaJoinRequest = false,
-  options: { sponsorPubkey?: string; removingBeforeInvite?: PendingDirectInviteMarker } = {},
+  options: {
+    sponsorPubkey?: string;
+    removingBeforeInvite?: PendingDirectInviteMarker;
+    candidateId?: string;
+    expectedCandidateId?: string;
+    adoptLegacyOrphans?: boolean;
+  } = {},
 ): Promise<PendingDirectInviteMarker> {
   if (typeof groupId !== 'string' || groupId === '') throw new TypeError('recordPendingDirectInvite: groupId is required');
   if (typeof pubkey !== 'string' || pubkey === '') throw new TypeError('recordPendingDirectInvite: pubkey is required');
   if (typeof inviteeRef !== 'string' || inviteeRef === '') throw new TypeError('recordPendingDirectInvite: inviteeRef is required');
   const key = markerKey(groupId, pubkey);
   const sponsorPubkey = options.sponsorPubkey?.toLowerCase();
+  const operations = sponsorPubkey === undefined ? undefined : inviteOperationRange(groupId, pubkey, sponsorPubkey);
   const marker: PendingDirectInviteMarker = { inviteeRef, pubkey: pubkey.toLowerCase(), declined: false };
+  if (options.candidateId) marker.candidateId = options.candidateId;
+  if (options.expectedCandidateId) marker.expectedCandidateId = options.expectedCandidateId;
   if (sponsorPubkey !== undefined) marker.sponsorPubkey = sponsorPubkey;
   if (viaJoinRequest) marker.viaJoinRequest = true;
   if (invitedAt !== undefined) marker.invitedAt = invitedAt;
   if (typeof leafKey === 'string' && leafKey !== '') marker.leafKey = leafKey;
+  const adoptLegacyOrphans = options.adoptLegacyOrphans !== false && !marker.candidateId && !marker.expectedCandidateId;
   await serialisedOnKey(key, async () => {
     const orphanId = orphanKey(groupId, inviteeRef, sponsorPubkey);
-    const orphan = parseOrphan(await get(orphanId, orphanStore));
+    const orphan = adoptLegacyOrphans ? parseOrphan(await get(orphanId, orphanStore)) : undefined;
     const adopted =
       orphan !== undefined &&
       Date.now() - orphan.receivedAt <= ORPHAN_TTL_MS &&
@@ -302,23 +397,28 @@ export async function recordPendingDirectInvite(
     }
     await changeInviteRows([key], (store, [value]) => {
       const previous = parseMarker(value);
-      const before = options.removingBeforeInvite;
-      // An already owed notice keeps its original sponsor. Only the sponsor of a
-      // matching removing marker may turn its own successful Add into recovery evidence.
-      const recovered = previous?.phase === 'removing' && before?.phase === 'removing' &&
-        previous.sponsorPubkey === sponsorPubkey && sameDecline(previous, before);
-      store.put(marker, key);
-      if (previous?.declined && (previous.sponsorPubkey !== undefined || sponsorPubkey === undefined) &&
-        (previous.phase === 'announce-pending' || recovered)) {
-        store.put({ ...previous, phase: 'announce-pending', declinedAt: previous.declinedAt ?? previous.invitedAt ?? Date.now() },
-          announcementKey(groupId, previous.inviteeRef, previous.sponsorPubkey));
-      }
+      replaceInviteMarker(store, key, groupId, marker, previous, options.removingBeforeInvite);
+      if (operations) store.delete(operations);
       return true;
     });
     if (orphan !== undefined) await del(orphanId, orphanStore);
     return true;
   });
   return { ...marker };
+}
+
+function replaceInviteMarker(
+  store: IDBObjectStore, key: string, groupId: string, marker: PendingDirectInviteMarker,
+  previous: PendingDirectInviteMarker | undefined, before: PendingDirectInviteMarker | undefined,
+): void {
+  const recovered = previous?.phase === 'removing' && before?.phase === 'removing' &&
+    previous.sponsorPubkey === marker.sponsorPubkey && sameDecline(previous, before);
+  store.put(marker, key);
+  if (previous?.declined && (previous.sponsorPubkey !== undefined || marker.sponsorPubkey === undefined) &&
+      (previous.phase === 'announce-pending' || recovered)) {
+    store.put({ ...previous, phase: 'announce-pending', declinedAt: previous.declinedAt ?? previous.invitedAt ?? Date.now() },
+      announcementKey(groupId, previous.inviteeRef, previous.sponsorPubkey));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -389,9 +489,8 @@ export async function getPendingDirectInviteMarker(
 }
 
 /**
- * Durably marks the invite of `inviteeRef` in `groupId` as declined and returns its entry. When no record-shaped
- * marker of that group carries this ref (an unknown ref, or only legacy markers) nothing is marked: the decline
- * is persisted as an ORPHAN (`recordOrphanDecline`; a later `recordPendingDirectInvite` of that ref consumes it
+ * Durably marks a ref-only invite as declined and returns its entry. When no eligible marker carries this ref,
+ * the decline is persisted as an ORPHAN (`recordOrphanDecline`; a later legacy `recordPendingDirectInvite` consumes it
  * and starts declined) and `undefined` is returned. Idempotent: an already-declined marker is returned unchanged.
  * The read-modify-write runs serialised on the key (never idb-keyval `update()`), and re-reads the key right
  * before writing so a marker cleared meanwhile is never resurrected.
@@ -420,11 +519,14 @@ async function markMatchingDeclined(groupId: string, inviteeRef: string, receive
   for (const [key, value] of all) {
     if (typeof key !== 'string' || !key.startsWith(prefix)) continue;
     const found = parseMarker(value);
-    if (!matchesSponsor(found, sponsorPubkey) || found.inviteeRef !== inviteeRef) continue;
+    if (!matchesSponsor(found, sponsorPubkey) || found.inviteeRef !== inviteeRef ||
+        found.candidateId || found.expectedCandidateId || found.operationRef) continue;
     let result: PendingDirectInviteMarkerEntry | undefined;
     await serialisedOnKey(key, () => changeInviteRows([key], (store, [value]) => {
       const current = parseMarker(value);
-      if (!matchesSponsor(current, sponsorPubkey) || current.inviteeRef !== inviteeRef || (current.invitedAt !== undefined && current.invitedAt > receivedAt)) return false;
+      if (!matchesSponsor(current, sponsorPubkey) || current.inviteeRef !== inviteeRef ||
+          current.candidateId || current.expectedCandidateId || current.operationRef ||
+          (current.invitedAt !== undefined && current.invitedAt > receivedAt)) return false;
       const next: PendingDirectInviteMarker = current.declined ? current : { ...current, declined: true, declinedAt: receivedAt };
       if (!current.declined) store.put(next, key);
       result = { groupId, marker: next };
@@ -553,15 +655,488 @@ export const pendingDirectInviteMarkerStore: DeclineMarkerStore = {
   clearAnnouncement: clearDeclineAnnouncement,
 };
 
+export interface AdmissionDeclineReceiptStore {
+  getAnnouncementDigest: (groupId: string, candidateId: string) => Promise<string | undefined>;
+  recordAnnouncementDigest: (groupId: string, candidateId: string, digest: string) => Promise<void>;
+  getNoticePublication(groupId: string, candidateId: string): Promise<NoticePublication | undefined>;
+  recordNoticePublication(groupId: string, candidateId: string, value: NoticePublication): Promise<void>;
+  hasCleanupRefusal(groupId: string, candidateId: string): Promise<boolean>;
+  recordCleanupRefusal(groupId: string, candidateId: string): Promise<void>;
+}
+
+export interface NoticePublication {
+  operationRef: string;
+  eventId?: string;
+  createdAt?: number;
+}
+
+interface InviteOperation {
+  operationRef: string;
+  invitedAt: number;
+  viaJoinRequest?: boolean;
+  leafKey?: string;
+}
+
+interface ReservedInviteOperation extends InviteOperation {
+  sponsorPubkey: string;
+  order: number;
+  previousToken?: string;
+  previousRemovalToken?: string;
+  inviteeRef?: string;
+  candidateId?: string;
+  expectedCandidateId?: string;
+  operationId?: string;
+  issuance?: IssuedDelivery['issuance'];
+  /** Retains verified candidate state for an operation that has no visible roster marker. */
+  displacedMarker?: PendingDirectInviteMarker;
+}
+
+export interface InviteOperationStore {
+  prepareInviteOperation(groupId: string, recipient: string, operation: InviteOperation): Promise<void>;
+  recordInviteOperationOutcome(
+    groupId: string, recipient: string, operationRef: string, outcome: WelcomeOutcome,
+  ): Promise<void>;
+  discardInviteOperation(groupId: string, recipient: string, operationRef: string): Promise<void>;
+}
+
+export type CandidateMarkerIdentity = Pick<DeclineCandidate, 'groupId' | 'candidateId' | 'recipient' | 'inviteeRef'>;
+type DeclinedCandidateMarker = CandidateMarkerIdentity & { declinedAt: number };
+
+export interface ExactDeclineMarkerStore {
+  listExpectedCandidateIds(): Promise<Set<string>>;
+  listInviteOperationRefs(): Promise<Set<string>>;
+  listDeclinedCandidateMarkers(): Promise<DeclinedCandidateMarker[]>;
+  /** True when this delivery newly binds or restores its marker. Visibility changes also notify observers. */
+  bindRecordedDelivery(
+    delivery: IssuedDelivery, selection?: CurrentIssuanceReport, previousSelection?: CurrentIssuanceReport,
+  ): Promise<boolean>;
+  markCandidateDeclined(candidate: CandidateMarkerIdentity): Promise<number | undefined>;
+  /** Retains modern lineage for a possible rewind after revisable removal. */
+  endCandidateOccupancy(candidate: CandidateMarkerIdentity): Promise<boolean>;
+  retireCandidateMarker(candidate: CandidateMarkerIdentity): Promise<boolean>;
+}
+
+function readInviteOperation(value: unknown, sponsor: string, operationRef?: string): ReservedInviteOperation | undefined {
+  const operation = value as ReservedInviteOperation | undefined;
+  if (storedSponsor(value) !== sponsor || typeof operation?.operationRef !== 'string' || !operation.operationRef ||
+      !Number.isFinite(operation.invitedAt) || !Number.isSafeInteger(operation.order) || operation.order <= 0 ||
+      (operationRef !== undefined && operation.operationRef !== operationRef)) return undefined;
+  return operation;
+}
+
+function markerToken(marker: PendingDirectInviteMarker, removal = false): string {
+  const { sponsorPubkey, pubkey, operationRef, inviteeRef, invitedAt, candidateId, expectedCandidateId, leafKey, declinedAt } = marker;
+  const identity = operationRef && !removal
+    ? [sponsorPubkey, pubkey, operationRef]
+    : [sponsorPubkey, pubkey, operationRef, inviteeRef, invitedAt, candidateId ?? expectedCandidateId, leafKey];
+  if (removal) identity.push(declinedAt);
+  return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(identity))));
+}
+
+function scopeOperations(rows: unknown, sponsor: string): ReservedInviteOperation[] {
+  return (rows as unknown[]).flatMap((row) => {
+    const operation = readInviteOperation(row, sponsor);
+    return operation ? [operation] : [];
+  });
+}
+
+function saveDisplacedOperation(store: IDBObjectStore, groupId: string, marker: PendingDirectInviteMarker): void {
+  const { sponsorPubkey, operationRef, operationOrder, invitedAt, inviteeRef, operationId, viaJoinRequest, leafKey, pubkey } = marker;
+  if (!sponsorPubkey || !operationRef || operationOrder === undefined || invitedAt === undefined || !operationId) return;
+  store.put({
+    sponsorPubkey, operationRef, order: operationOrder, invitedAt, inviteeRef, operationId,
+    viaJoinRequest, leafKey, displacedMarker: marker,
+  } satisfies ReservedInviteOperation, inviteOperationKey(groupId, pubkey, sponsorPubkey, operationRef));
+}
+
+function withPriorIssuance(marker: PendingDirectInviteMarker, state: InviteCandidateState): PendingDirectInviteMarker {
+  const remaining = marker.priorIssuances?.filter((prior) => prior.candidateId !== state.candidateId) ?? [];
+  return { ...marker, priorIssuances: [...remaining, state] };
+}
+
+function rememberIssuance(marker: PendingDirectInviteMarker, candidateId: string): PendingDirectInviteMarker {
+  if (marker.candidateId === candidateId || marker.priorIssuances?.some((state) => state.candidateId === candidateId)) return marker;
+  return withPriorIssuance(marker, { candidateId });
+}
+
+function markerForOperation(operation: ReservedInviteOperation, pubkey: string, inviteeRef: string): PendingDirectInviteMarker {
+  const { operationRef, sponsorPubkey, invitedAt, viaJoinRequest, leafKey, order } = operation;
+  return parseMarker(operation.displacedMarker) ?? {
+    pubkey, inviteeRef, sponsorPubkey, operationRef, operationOrder: order, invitedAt, declined: false,
+    ...(viaJoinRequest && { viaJoinRequest: true }),
+    ...(leafKey && { leafKey }),
+  };
+}
+
+function selectMarkerIssuance(marker: PendingDirectInviteMarker, delivery: IssuedDelivery): PendingDirectInviteMarker | undefined {
+  const { candidateId, operationId, issuance, issuedAt } = delivery;
+  const previous = marker.candidateId === candidateId ? undefined
+    : marker.priorIssuances?.find((state) => state.candidateId === candidateId);
+  if (previous?.retired) return undefined;
+  const next = marker.candidateId && marker.candidateId !== candidateId
+    ? withPriorIssuance(marker, { candidateId: marker.candidateId, declinedAt: marker.declinedAt })
+    : { ...marker };
+  if (marker.candidateId !== candidateId) {
+    next.declined = previous?.declinedAt !== undefined;
+    if (previous?.declinedAt !== undefined) next.declinedAt = previous.declinedAt;
+    else delete next.declinedAt;
+    delete next.phase;
+    if (previous) next.priorIssuances = next.priorIssuances?.filter((state) => state.candidateId !== candidateId);
+  }
+  Object.assign(next, { candidateId, operationId, issuance, issuedAt });
+  delete next.expectedCandidateId;
+  delete next.issuanceUnavailable;
+  return next;
+}
+
+function promoteInviteOperation(
+  store: IDBObjectStore, key: string, operationKey: InviteOperationKey, previous: PendingDirectInviteMarker | undefined,
+  operation: ReservedInviteOperation, delivery: IssuedDelivery, previousSelection?: CurrentIssuanceReport,
+): boolean {
+  const { inviteeRef } = delivery;
+  const [groupId, pubkey] = operationKey;
+  const { sponsorPubkey, order } = operation;
+  const previousOrder = previous?.sponsorPubkey === sponsorPubkey ? previous.operationOrder : undefined;
+  if (previous && previousOrder !== undefined && order <= previousOrder &&
+      !issuanceDoesNotOccupy(previousSelection, groupId, previous)) return false;
+  if (previous && previousOrder === undefined && markerToken(previous) !== operation.previousToken) return false;
+  const recoveredRemoval = previous?.sponsorPubkey === sponsorPubkey && previous.phase === 'removing' &&
+    operation.previousRemovalToken === markerToken(previous, true);
+  const marker = selectMarkerIssuance(markerForOperation(operation, pubkey, inviteeRef), delivery);
+  if (!marker) return false;
+  replaceInviteMarker(store, key, groupId, marker, previous, recoveredRemoval ? previous : undefined);
+  // Both operations can be selected again after a branch rewind.
+  if (previousOrder !== undefined && previous) saveDisplacedOperation(store, groupId, previous);
+  store.delete(operationKey);
+  return true;
+}
+
+function issuanceDoesNotOccupy(
+  selection: CurrentIssuanceReport | undefined, groupId: string, marker: PendingDirectInviteMarker,
+): boolean {
+  return selection?.lastKnown === false && selection.groupId === groupId &&
+    selection.operationId === marker.operationId && selection.inviteeRef === marker.inviteeRef &&
+    ((selection.status === 'none' && selection.cause === 'add-off-path') ||
+     (selection.status === 'current' && selection.occupancy === 'ended'));
+}
+
+function hasLineage(delivery: Pick<IssuedDelivery, 'operationRef' | 'operationId' | 'issuance'>): boolean {
+  return delivery.operationRef !== undefined || delivery.operationId !== undefined || delivery.issuance !== undefined;
+}
+
+function matchesLineage(
+  delivery: Pick<IssuedDelivery, 'operationRef' | 'operationId' | 'issuance'>, operationRef?: string, operationId?: string,
+): boolean {
+  return Boolean(operationRef && delivery.operationRef === operationRef && delivery.operationId &&
+    (operationId === undefined || delivery.operationId === operationId) &&
+    (delivery.issuance === 'initial' || delivery.issuance === 'redrive'));
+}
+
+function hideMarkerIssuance(store: IDBObjectStore, key: string, marker: PendingDirectInviteMarker): boolean {
+  if (marker.issuanceUnavailable) return false;
+  store.put({ ...marker, issuanceUnavailable: true }, key);
+  return true;
+}
+
+async function bindRecordedDelivery(
+  sponsor: string, delivery: IssuedDelivery, selection?: CurrentIssuanceReport,
+  previousSelection?: CurrentIssuanceReport, onMarkerChanged?: () => void,
+): Promise<boolean> {
+  const { groupId, recipient, inviteeRef, candidateId, operationId, issuance, issuedAt } = delivery;
+  if (!groupId || !recipient || !inviteeRef || !candidateId) return false;
+  const modern = hasLineage(delivery);
+  if (modern && (!matchesLineage(delivery, delivery.operationRef) || !Number.isFinite(issuedAt) ||
+      selection?.groupId !== groupId ||
+      selection.operationId !== operationId || selection.inviteeRef !== inviteeRef)) return false;
+  const canBind = !modern || (selection?.lastKnown === false && selection.status === 'current' &&
+    selection.occupancy === 'occupying' && selection.candidateId === candidateId);
+  const pubkey = recipient.toLowerCase();
+  const key = markerKey(groupId, pubkey);
+  const operationKey = delivery.operationRef
+    ? inviteOperationKey(groupId, pubkey, sponsor, delivery.operationRef) : undefined;
+  const keys: [InviteStoreKey, ...InviteStoreKey[]] = operationKey ? [key, operationKey] : [key];
+  let bound = false;
+  let rosterChanged = false;
+  await serialisedOnKey(key, () => changeInviteRows(keys, (store, [value, reserved]) => {
+    const marker = parseMarker(value);
+    const operation = readInviteOperation(reserved, sponsor, delivery.operationRef);
+    if (operationKey && operation) {
+      if ((operation.inviteeRef && operation.inviteeRef !== inviteeRef) ||
+          !matchesLineage(delivery, operation.operationRef, operation.operationId)) return false;
+      if (canBind && promoteInviteOperation(store, key, operationKey, marker, operation, delivery, previousSelection)) {
+        bound = rosterChanged = true;
+        return true;
+      }
+      // A recorded delivery can establish historical identity while the selector still withholds occupancy.
+      const dormant = markerForOperation(operation, pubkey, inviteeRef);
+      const remembered = rememberIssuance(dormant, candidateId);
+      if (remembered === dormant) return false;
+      store.put({ ...operation, inviteeRef, operationId, displacedMarker: { ...remembered, operationId } }, operationKey);
+      return true;
+    }
+    if (marker?.sponsorPubkey !== sponsor || marker.pubkey !== pubkey || marker.inviteeRef !== inviteeRef) return false;
+
+    if (!modern) {
+      if (marker.operationId || marker.issuance || marker.candidateId || marker.expectedCandidateId !== candidateId) return false;
+      delete marker.expectedCandidateId;
+      delete marker.issuanceUnavailable;
+      store.put({ ...marker, candidateId }, key);
+      bound = rosterChanged = true;
+      return true;
+    }
+    if (!matchesLineage(delivery, marker.operationRef, marker.operationId)) return false;
+
+    if (!canBind) {
+      // Another row of this operation can arrive before or after the selected row.
+      const alreadySelected = selection?.status === 'current' &&
+        selection.occupancy === 'occupying' &&
+        selection.candidateId !== candidateId && selection.candidateId === marker.candidateId;
+      const remembered = rememberIssuance(marker, candidateId);
+      if (selection?.lastKnown === false && !alreadySelected) {
+        rosterChanged = hideMarkerIssuance(store, key, remembered);
+        if (rosterChanged) return true;
+      }
+      if (remembered === marker) return false;
+      store.put(remembered, key);
+      return true;
+    }
+
+    const sameCandidate = marker.candidateId === candidateId;
+    if (sameCandidate && marker.operationId === operationId && marker.issuance === issuance &&
+        marker.issuedAt !== undefined && !marker.issuanceUnavailable) return false;
+    const next = selectMarkerIssuance(marker, delivery);
+    if (!next) {
+      rosterChanged = hideMarkerIssuance(store, key, marker);
+      return rosterChanged;
+    }
+    store.put(next, key);
+    bound = rosterChanged = true;
+    return true;
+  }));
+  if (rosterChanged) onMarkerChanged?.();
+  return bound;
+}
+
+function liveMarkerKeyRange(): IDBKeyRange {
+  // Live marker keys are strings. The array keys for notices and receipts sort after them.
+  return IDBKeyRange.bound('', [], false, true);
+}
+
+async function changeCandidateMarker(
+  sponsor: string,
+  candidate: CandidateMarkerIdentity,
+  includeDisplaced: boolean,
+  change: (
+    marker: PendingDirectInviteMarker, state: InviteCandidateState,
+    write: (next?: PendingDirectInviteMarker, retainOperation?: boolean) => void,
+  ) => boolean,
+  onMarkerChanged?: () => void,
+): Promise<boolean> {
+  const { groupId, recipient, inviteeRef, candidateId } = candidate;
+  if (!candidateId) return false;
+  const pubkey = recipient.toLowerCase();
+  const key = markerKey(groupId, pubkey);
+  const keys: [InviteStoreKey, ...IDBKeyRange[]] = includeDisplaced
+    ? [key, inviteOperationRange(groupId, pubkey, sponsor)] : [key];
+  const find = (marker: PendingDirectInviteMarker): InviteCandidateState | undefined => {
+    if (marker.sponsorPubkey !== sponsor || marker.pubkey !== pubkey || marker.inviteeRef !== inviteeRef) return undefined;
+    if (marker.candidateId === candidateId) return { candidateId, declinedAt: marker.declinedAt };
+    if (includeDisplaced) return marker.priorIssuances?.find((state) => state.candidateId === candidateId && !state.retired);
+    return undefined;
+  };
+  let changedRoster = false;
+  const changed = await serialisedOnKey(key, () => changeInviteRows(keys, (store, [value, pending]) => {
+    const live = parseMarker(value);
+    const liveState = live && find(live);
+    if (live && liveState) {
+      const changed = change(live, liveState, (next, retainOperation) => {
+        if (retainOperation && next) saveDisplacedOperation(store, groupId, next);
+        if (next && !retainOperation) store.put(next, key);
+        else store.delete(key);
+      });
+      changedRoster = changed && live.candidateId === candidateId;
+      return changed;
+    }
+    if (!includeDisplaced) return false;
+    for (const operation of scopeOperations(pending, sponsor)) {
+      const displaced = parseMarker(operation.displacedMarker);
+      const state = displaced && find(displaced);
+      if (!displaced || !state) continue;
+      const operationKey = inviteOperationKey(groupId, pubkey, sponsor, operation.operationRef);
+      return change(displaced, state, (next) => {
+        if (next) store.put({ ...operation, displacedMarker: next }, operationKey);
+        else store.delete(operationKey);
+      });
+    }
+    return false;
+  }));
+  if (changedRoster) onMarkerChanged?.();
+  return changed;
+}
+
 /** Production sessions handle only their own references. Origin-less rows are never adopted. */
-export function createSponsorDeclineMarkerStore(pubkey: string): DeclineMarkerStore {
+export function createSponsorDeclineMarkerStore(pubkey: string, onMarkerChanged?: () => void): DeclineMarkerStore & AdmissionDeclineReceiptStore & ExactDeclineMarkerStore & InviteOperationStore {
   const sponsor = pubkey.toLowerCase();
   return {
     record: (groupId, invitee, ref, leaf, at, via, options) =>
       recordPendingDirectInvite(groupId, invitee, ref, leaf, at, via, { ...options, sponsorPubkey: sponsor }),
+    prepareInviteOperation: async (groupId, recipient, operation) => {
+      const key = markerKey(groupId, recipient);
+      const operationKey = inviteOperationKey(groupId, recipient, sponsor, operation.operationRef);
+      const scope = inviteOperationRange(groupId, recipient, sponsor);
+      await serialisedOnKey(key, () => changeInviteRows([key, operationKey, scope], (store, [value, existing, pending]) => {
+        if (readInviteOperation(existing, sponsor, operation.operationRef)) return false;
+        const previous = parseMarker(value);
+        const ownPrevious = previous?.sponsorPubkey === sponsor ? previous : undefined;
+        const highestOrder = scopeOperations(pending, sponsor).reduce(
+          (highest, entry) => Math.max(highest, entry.order), ownPrevious?.operationOrder ?? 0,
+        );
+        const reservation: ReservedInviteOperation = {
+          ...operation, sponsorPubkey: sponsor, order: highestOrder + 1,
+          ...(previous && { previousToken: markerToken(previous) }),
+          ...(ownPrevious?.phase === 'removing' && { previousRemovalToken: markerToken(ownPrevious, true) }),
+        };
+        store.put(reservation, operationKey);
+        return true;
+      }));
+    },
+    recordInviteOperationOutcome: async (groupId, recipient, operationRef, outcome) => {
+      const { inviteeRef, candidateId, expectedCandidateId, operationId, issuance } = outcome;
+      if (!inviteeRef || outcome.pubkey.toLowerCase() !== recipient.toLowerCase() ||
+          (hasLineage(outcome) && (!candidateId || !matchesLineage(outcome, operationRef)))) return;
+      const key = markerKey(groupId, recipient);
+      const operationKey = inviteOperationKey(groupId, recipient, sponsor, operationRef);
+      // An invite reply can arrive before the Add is proven on the selected history.
+      await serialisedOnKey(key, () => changeInviteRows([operationKey], (store, [reserved]) => {
+        const operation = readInviteOperation(reserved, sponsor, operationRef);
+        if (!operation || operation.displacedMarker || (operation.inviteeRef && operation.inviteeRef !== inviteeRef) ||
+            (operation.operationId && operation.operationId !== operationId) ||
+            (operation.candidateId && !candidateId)) return false;
+        if (operation.inviteeRef === inviteeRef && operation.candidateId === candidateId &&
+            operation.expectedCandidateId === expectedCandidateId && operation.operationId === operationId &&
+            operation.issuance === issuance) return false;
+        store.put({ ...operation, inviteeRef, candidateId, expectedCandidateId, operationId, issuance }, operationKey);
+        return true;
+      }));
+    },
+    discardInviteOperation: async (groupId, recipient, operationRef) => {
+      const key = markerKey(groupId, recipient);
+      const operationKey = inviteOperationKey(groupId, recipient, sponsor, operationRef);
+      await serialisedOnKey(key, () => changeInviteRows([operationKey], (store, [value]) => {
+        const operation = readInviteOperation(value, sponsor, operationRef);
+        if (!operation || operation.displacedMarker) return false;
+        store.delete(operationKey);
+        return true;
+      }));
+    },
     get: (groupId, invitee) => getPendingDirectInviteMarker(groupId, invitee, sponsor),
     getDeclined: (groupId, invitee, ref) => getDeclinedInvite(groupId, invitee, ref, sponsor),
     markDeclined: (groupId, ref) => markPendingDirectInviteDeclined(groupId, ref, sponsor),
+    listExpectedCandidateIds: async () => {
+      const rows = await pendingInviteMarkerStore('readonly', (store) => promisifyRequest(store.getAll(liveMarkerKeyRange())));
+      const ids = new Set<string>();
+      for (const row of rows) {
+        const marker = parseMarker(row);
+        if (marker?.sponsorPubkey === sponsor && !marker.candidateId && marker.expectedCandidateId) {
+          ids.add(marker.expectedCandidateId);
+        }
+      }
+      return ids;
+    },
+    listInviteOperationRefs: async () => {
+      const rows = await entries<InviteStoreKey, unknown>(pendingInviteMarkerStore);
+      const refs = new Set<string>();
+      for (const [key, row] of rows) {
+        if (storedSponsor(row) !== sponsor) continue;
+        const operationRef = typeof key === 'string' ? parseMarker(row)?.operationRef
+          : key[2] === sponsor && key[3] === 'invite-operation' ? readInviteOperation(row, sponsor, key[4])?.operationRef : undefined;
+        if (operationRef) refs.add(operationRef);
+      }
+      return refs;
+    },
+    listDeclinedCandidateMarkers: async () => {
+      const rows = await entries<InviteStoreKey, unknown>(pendingInviteMarkerStore);
+      const declined: DeclinedCandidateMarker[] = [];
+      for (const [key, value] of rows) {
+        const groupId = typeof key === 'string' ? groupIdOfKey(key) : key[0];
+        const marker = typeof key === 'string' ? parseMarker(value)
+          : key[2] === sponsor && key[3] === 'invite-operation'
+            ? parseMarker(readInviteOperation(value, sponsor, key[4])?.displacedMarker) : undefined;
+        if (!groupId || marker?.sponsorPubkey !== sponsor) continue;
+        const { candidateId, pubkey: recipient, inviteeRef, declinedAt } = marker;
+        if (marker.declined && candidateId && declinedAt !== undefined) {
+          declined.push({ groupId, candidateId, recipient, inviteeRef, declinedAt });
+        }
+        for (const state of marker.priorIssuances ?? []) {
+          if (!state.retired && state.declinedAt !== undefined) {
+            declined.push({ groupId, recipient, inviteeRef, candidateId: state.candidateId, declinedAt: state.declinedAt });
+          }
+        }
+      }
+      return declined;
+    },
+    bindRecordedDelivery: (delivery, selection, previousSelection) =>
+      bindRecordedDelivery(sponsor, delivery, selection, previousSelection, onMarkerChanged),
+    markCandidateDeclined: async (candidate) => {
+      let declinedAt: number | undefined;
+      await changeCandidateMarker(sponsor, candidate, true, (marker, state, write) => {
+        declinedAt = state.declinedAt ?? Date.now();
+        if (state.declinedAt !== undefined) return false;
+        write(marker.candidateId === state.candidateId
+          ? { ...marker, declined: true, declinedAt }
+          : withPriorIssuance(marker, { ...state, declinedAt }));
+        return true;
+      }, onMarkerChanged);
+      return declinedAt;
+    },
+    endCandidateOccupancy: (candidate) => changeCandidateMarker(sponsor, candidate, false, (marker, _state, write) => {
+      if (marker.operationRef && marker.operationId && marker.issuance) {
+        if (marker.issuanceUnavailable) return false;
+        write({ ...marker, issuanceUnavailable: true });
+      } else {
+        write();
+      }
+      return true;
+    }, onMarkerChanged),
+    retireCandidateMarker: (candidate) => changeCandidateMarker(sponsor, candidate, true, (marker, state, write) => {
+      if (!marker.operationRef || !marker.operationId || marker.operationOrder === undefined || marker.invitedAt === undefined) {
+        write();
+        return true;
+      }
+      const next = withPriorIssuance(marker, { candidateId: state.candidateId, retired: true });
+      if (marker.candidateId === state.candidateId) {
+        delete next.candidateId;
+        delete next.declinedAt;
+        delete next.phase;
+        next.declined = false;
+        write(next, true);
+      } else {
+        write(next);
+      }
+      return true;
+    }, onMarkerChanged),
+    getAnnouncementDigest: async (groupId, candidateId) => {
+      const digest = await get<unknown>(declineReceiptKey(groupId, candidateId, sponsor), pendingInviteMarkerStore);
+      return typeof digest === 'string' && digest !== '' ? digest : undefined;
+    },
+    recordAnnouncementDigest: (groupId, candidateId, digest) =>
+      set(declineReceiptKey(groupId, candidateId, sponsor), digest, pendingInviteMarkerStore),
+    getNoticePublication: async (groupId, candidateId) => {
+      const value = await get<Partial<NoticePublication>>(noticePublicationKey(groupId, candidateId, sponsor), pendingInviteMarkerStore);
+      if (typeof value?.operationRef !== 'string' || !value.operationRef) return undefined;
+      const { operationRef, eventId, createdAt } = value;
+      return {
+        operationRef,
+        ...(typeof eventId === 'string' && eventId ? { eventId } : {}),
+        ...(typeof createdAt === 'number' && Number.isFinite(createdAt) ? { createdAt } : {}),
+      };
+    },
+    recordNoticePublication: (groupId, candidateId, value) =>
+      set(noticePublicationKey(groupId, candidateId, sponsor), value, pendingInviteMarkerStore),
+    hasCleanupRefusal: async (groupId, candidateId) =>
+      await get(cleanupRefusalKey(groupId, candidateId, sponsor), pendingInviteMarkerStore) === true,
+    recordCleanupRefusal: (groupId, candidateId) =>
+      set(cleanupRefusalKey(groupId, candidateId, sponsor), true, pendingInviteMarkerStore),
     listDeclined: (onInvalid) => loadDeclinedPendingDirectInvites(onInvalid, sponsor),
     setPhase: (groupId, invitee, ref, phase) => setPendingDirectInvitePhase(groupId, invitee, ref, phase, sponsor),
     clearIfRef: (groupId, invitee, ref) => clearPendingDirectInviteIfRef(groupId, invitee, ref, sponsor),
@@ -600,10 +1175,21 @@ async function clearInviteData(groupId: string | undefined, includesOwner: (owne
       store.delete(key);
       return true;
     }))] : []));
-  // A re-invite ahead of a marker delete on its chain can have moved a notice.
-  const remaining = await entries<InviteStoreKey, unknown>(pendingInviteMarkerStore);
-  const owed = remaining.flatMap(([key]) => Array.isArray(key) && includesGroup(key[0]) && includesOwner(key[2]) ? [key] : []);
-  if (owed.length > 0) await delMany(owed, pendingInviteMarkerStore);
+  // A re-invite can move a notice or promote a reservation while the first scan
+  // runs. Clear both locations together with the receipts.
+  await pendingInviteMarkerStore('readwrite', (store) => {
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const key = cursor.key as InviteStoreKey;
+      const id = typeof key === 'string' ? groupIdOfKey(key) : key[0];
+      const owner = typeof key === 'string' ? storedSponsor(cursor.value) : key[2];
+      if (includesGroup(id) && includesOwner(owner)) cursor.delete();
+      cursor.continue();
+    };
+    return promisifyRequest(store.transaction);
+  });
   const orphans = await entries<InviteStoreKey, unknown>(orphanStore);
   const stale = orphans.flatMap<InviteStoreKey>(([key]) => {
     if (typeof key === 'string') return includesOwner(undefined) && (groupId === undefined || key.startsWith(`${groupId}:`)) ? [key] : [];

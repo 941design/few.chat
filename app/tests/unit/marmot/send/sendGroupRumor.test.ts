@@ -132,6 +132,34 @@ describe('sendGroupRumor', () => {
     expect(tracker.statusOf(GROUP, out.id)).toBe('confirmed');
   });
 
+  it('correlates concurrent guarded attempts and uses a fresh reference when retrying the same rumor', async () => {
+    const { tracker, group } = setup();
+    const sent: Parameters<SendableGroup['send']>[0][] = [];
+    group.send = async (intent) => { sent.push(intent); };
+    group.pendingIntents = async () => sent.map(({ operationRef }, index) => ({
+      intentId: String(index), kind: 'application', state: 'awaiting-sync', operationRef,
+    }));
+    const sender = createGroupRumorSender({ ownPubkey: OWN, tracker, guardApplicationPublications: true });
+    const [first, second] = await Promise.all([
+      sender.sendGroupRumor(group, 9, 'first', []),
+      sender.sendGroupRumor(group, 9, 'second', []),
+    ]);
+    expect(sent[0].operationRef).toMatch(/^few:send:/);
+    expect(sent[1].operationRef).toMatch(/^few:send:/);
+    expect(sent[0].operationRef).not.toBe(sent[1].operationRef);
+    tracker.onIntentFailed({ groupId: GROUP, intentId: '1' });
+    expect(tracker.statusOf(GROUP, first.id)).toBe('sending');
+    expect(tracker.statusOf(GROUP, second.id)).toBe('failed');
+
+    await sender.retry(group, second.id);
+    expect(sent[2].rumor).toEqual(sent[1].rumor);
+    expect(sent[2].operationRef).not.toBe(sent[1].operationRef);
+    tracker.onIntentFailed({ groupId: GROUP, intentId: '1' });
+    expect(tracker.statusOf(GROUP, second.id)).toBe('sending');
+    tracker.onIntentFailed({ groupId: GROUP, intentId: '2' });
+    expect(tracker.statusOf(GROUP, second.id)).toBe('failed');
+  });
+
   it('carries the signal rumor for a later recompute only while the send is unconfirmed', async () => {
     const { sender, group, tracker } = setup();
     const prepared = sender.prepare(group, 11, '{"pollId":"p"}', []);

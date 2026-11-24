@@ -428,6 +428,11 @@
         "app/src/lib/marmot/send/sendGroupRumor.ts",
         "app/src/lib/marmot/send/ownRowTracker.ts",
         "app/src/lib/marmot/send/groupOpQueue.ts",
+        "app/src/lib/marmot/sendGroupNotice.ts",
+        "app/tests/unit/marmot/send/providerProducers.test.ts",
+        "app/tests/unit/marmot/groupMessageEdits.test.ts",
+        "app/tests/unit/calls/callManager.test.ts",
+        "app/tests/unit/marmot/groupSessionProfile.test.ts",
         "app/tests/unit/marmot/send/sendGroupRumor.test.ts",
         "app/tests/unit/marmot/send/groupOpQueue.test.ts",
         "app/tests/unit/marmot/send/ownRowTracker.test.ts",
@@ -533,6 +538,33 @@
       ]
     },
     {
+      "surfaces_touched": [
+        "app/src/lib/marmot/invitations/admissionDecline.ts",
+        "app/src/lib/marmot/invitations/declineDurability.ts",
+        "app/src/lib/marmot/invitations/index.ts",
+        "app/src/lib/marmot/pendingDirectInviteStorage.ts",
+        "app/src/lib/marmot/groupSessionMembership.ts",
+        "app/tests/unit/marmot/invitations/admissionDecline.test.ts",
+        "app/tests/unit/marmot/invitations/declineDurability.test.ts",
+        "app/tests/unit/marmot/pendingDirectInviteStorage.test.ts",
+        "specs/epic-marmot-library-adoption/S11-decline-durability/result.json",
+        "app/tests/unit/marmot/invitations/declineDurability.store.test.ts",
+        "specs/epic-marmot-library-adoption/S11-decline-durability/architecture.json",
+        "specs/epic-marmot-library-adoption/S11-decline-durability/baseline.json",
+        "app/src/lib/marmot/invitations/declinePublication.ts",
+        "app/src/lib/marmot/invitations/invite.ts",
+        "app/src/lib/marmot/publicationRefs.ts",
+        "app/src/lib/marmot/groupSessionHistory.ts",
+        "app/tests/unit/marmot/invitations/invite.test.ts",
+        "app/src/lib/marmot/membership/cancelInvitation.ts",
+        "app/src/components/groups/MemberList.tsx",
+        "app/pages/groups.tsx",
+        "app/tests/unit/marmot/groupSessionMembership.test.ts",
+        "app/src/context/MarmotContext.tsx"
+      ],
+      "story_id": "S11"
+    },
+    {
       "story_id": "S12",
       "surfaces_touched": [
         "app/src/lib/marmot/joinRequestApproval.ts",
@@ -554,10 +586,14 @@
         "app/src/lib/marmot/joinRequestSender.ts",
         "app/src/lib/marmot/joinRequestStorage.ts",
         "app/src/lib/marmot/outboundJoinRequests.ts",
+        "app/src/lib/marmot/invitations/acceptDecline.ts",
+        "app/src/lib/marmot/groupSessionMembership.ts",
         "app/src/lib/marmot/invitations/index.ts",
         "app/src/lib/directMessages.ts",
         "app/pages/groups.tsx",
         "app/src/components/groups/InviteAwaitingBanner.tsx",
+        "app/src/components/groups/OutboundJoinRequestCard.tsx",
+        "app/tests/unit/pages/groups-availability.test.ts",
         "app/tests/unit/marmot/client/importBoundary.test.ts",
         "app/tests/unit/marmot/joinRequestSender.test.ts",
         "app/tests/unit/marmot/outboundJoinRequests.test.ts",
@@ -610,7 +646,10 @@
         "app/src/lib/marmot/membership/index.ts",
         "app/src/lib/marmot/handlers/groupRumorDispatch.ts",
         "app/tests/unit/marmot/handlers/groupRumorDispatch.test.ts",
-        "app/tests/unit/marmot/membership/leave.harness.test.ts"
+        "app/tests/unit/marmot/membership/leave.harness.test.ts",
+        "app/src/context/MarmotContext.tsx",
+        "app/src/lib/marmot/groupSessionMembership.ts",
+        "app/tests/unit/marmot/groupSessionMembership.test.ts"
       ],
       "findings": [
         {
@@ -624,6 +663,12 @@
           "description": "Refresh remained skipped on marker clear failure after a successful Remove. Refresh is now exercised on cleanup failure.",
           "resolved": true,
           "resolved_at": "2026-11-17T23:15:09Z"
+        },
+        {
+          "category": "guarantee_violated",
+          "description": "Legacy sponsor-owned markers could authorize Cancel Invite without current occupancy proof. Roster selection and confirmation now require exact operation-backed identity. Explicit Remove Member keeps its existing scope.",
+          "resolved": true,
+          "resolved_at": "2026-11-23T22:32:14Z"
         }
       ]
     },
@@ -692,6 +737,16 @@
       "story_id": "S22",
       "surfaces_touched": [
         "legacy protocol, transport and storage deletion"
+      ]
+    },
+    {
+      "story_id": "S19",
+      "surfaces_touched": [
+        "app/tests/unit/marmot/properties/history.property.test.ts",
+        "app/tests/unit/marmot/properties/invitationFlow.property.test.ts",
+        "app/tests/unit/marmot/properties/lifecycleLease.property.test.ts",
+        "app/tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts",
+        "app/tests/unit/marmot/invitations/admissionDecline.test.ts"
       ]
     },
     {

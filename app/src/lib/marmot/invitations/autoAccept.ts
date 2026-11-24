@@ -1,49 +1,16 @@
 /**
- * Auto-accept of an invitation that answers an outbound join request (D8, AC-AUTO-1 / AC-AUTO-2).
- *
- * ONE mechanism: on `clientEvents.inboxDisposition` of kind `pending` the correlation runs against the outbound
- * join requests this device sent, and a match is accepted through `invitations.accept(id)` (the S9 actions). There is no
- * Welcome manifest and no `keyPackages.offer` / `expectWelcome`: everything that does not correlate simply stays pending
- * (ADR-002, pull-only).
- *
- * The existing AC-AUTO correlation rules are kept unchanged. A request is matched on the SPONSOR (the admin this device
- * asked: `sponsorAccount === record.adminPubkeyHex`) and only for the authenticated requester, while the request
- * is unexpired and the invitation was received at or after the request's send time. The
- * requester never learns the group id (an invite link carries admin, nonce and name), so "the same group" is the group
- * NAME, compared after the same normalisation the invite context uses (`sanitizeContextName`):
- *   - the invitation's name is known (a context from that sponsor for that group is held): retry its matching claim
- *     if present, otherwise require exactly one unclaimed record of that name;
- *   - the name is NOT known (no context yet, or none ever): NEVER auto-accepted, even with a single record. The sponsor
- *     alone is not enough consent (a sponsor we asked about one group could invite us into another); the invitation stays
- *     a manual card, and `evaluate()` re-runs the correlation when the context arrives.
- * A record of another admin never matches, so an invitation from anyone else (stranger, other group or other sponsor)
- * stays pending with zero accept calls.
- *
- * The owned queue runs one job at a time. Inside the group lock, the accept action calls back into auto-accept
- * to recheck eligibility and commit a claim binding the request to the invitation id. A failed accept leaves
- * the invitation available for manual acceptance or retry.
- * A successful accept is remembered in the session, then the claimed record is deleted. If deletion fails or the
- * process stops before cleanup, the persisted claim prevents another invitation from using the record.
- * Only invitations returned by `view.refresh()` are considered, so a blocked sponsor's invitation is never auto-accepted.
- * The job's last action is `view.scheduleRefresh()`.
- *
- * Purge exclusion: the accept goes through `actions.accept`, which runs the library accept inside the purger's per-group
- * lock, so it waits for a running purge of the invitation's group and a purge started meanwhile waits for it. The
- * `purge` port is required (validated at construction); the correlation also waits out a running purge first, so
- * nothing is consumed behind a purge. (S13 edited this S12 path.)
- *
- * `evaluate()` re-runs the same job without a new event: for startup (after `view.seed()`) and for a context arriving
- * after the invitation (the name just became known).
- *
- * Re-entrancy: `onInboxDisposition` is a client listener: synchronous, no client call, enqueue last. `view.refresh`,
- * `actions.accept` and the store ports run inside the job only. Ports are injected and validated at construction.
+ * Correlates visible Welcomes with outbound join consent on the account queue.
+ * New claims require a matching sponsor and context name. Once a claim is bound
+ * to a Welcome, the SDK's exact invitation outcome controls recovery and cleanup.
  */
-import type { PendingInvitation } from '@941design/marmot';
+import type { InvitationOutcome, PendingInvitation } from '@941design/marmot';
 import { sanitizeContextName } from './inviteContext';
 import type { InvitationActions, VerifyInvitationAccept } from './acceptDecline';
 import type { LocalGroupPurger } from '../membership/purgeLocalGroup';
 import {
   isOutboundJoinRequestExpired,
+  withOutboundJoinRequestLock,
+  type MatchOutboundJoinRequest,
   type OutboundJoinRequestClaimResult,
   type OutboundJoinRequestConsent,
 } from '../outboundJoinRequests';
@@ -60,14 +27,24 @@ interface AutoAcceptDeps {
   actions: {
     /** Runs beforeJoin inside the group lock. False or rejection aborts before calling the SDK. */
     accept: (id: string, beforeJoin: VerifyInvitationAccept) => ReturnType<InvitationActions['accept']>;
+    /** Resumes a joining Welcome outside pending(), with beforeJoin inside the same group lock. */
+    resume: (id: string, groupId: string, beforeJoin: VerifyInvitationAccept) => Promise<void>;
+    /** Under the group lock and lease, idempotently attach and persist the overlay if the group still exists. */
+    attachJoined: (groupId: string) => Promise<void>;
   };
+  invitations: { outcome: (id: string) => Promise<InvitationOutcome> };
+  isBlockedSponsor: (sponsorAccount: string) => boolean;
   /** `AccountClientHandle.enqueue`; `false` = not accepted (queue disposed). */
   enqueue: (job: () => Promise<void>) => boolean | void;
   outbound: {
+    /** Account-bound claims, including expired sends that may still need cleanup. */
+    loadBound: (accountPubkey: string) => Promise<readonly OutboundRequestRef[]>;
     /** The UNEXPIRED outbound records of one admin (production: `loadUnexpiredOutboundJoinRequestsForAdmin`). */
     loadUnexpiredForAdmin: (accountPubkey: string, adminPubkeyHex: string) => Promise<readonly OutboundRequestRef[]>;
-    /** Returns an acquisition token only when this call created the claim. */
-    claim: (accountPubkey: string, record: OutboundRequestRef, invitationId: string) => Promise<OutboundJoinRequestClaimResult>;
+    /** A new claim requires a unique match in the write transaction. A bound record can only confirm its claim. */
+    claim: (accountPubkey: string, record: OutboundRequestRef, invitationId: string, match?: MatchOutboundJoinRequest, groupId?: string) => Promise<OutboundJoinRequestClaimResult>;
+    /** Associates a legacy claim with its exact group after the SDK proves adoption. */
+    associateGroup?: (accountPubkey: string, record: OutboundRequestRef, invitationId: string, groupId: string) => Promise<void>;
     /** Clears the exact acquisition and returns false if it has already changed or disappeared. */
     releaseClaim: (accountPubkey: string, record: OutboundRequestRef, invitationId: string, token: string) => Promise<boolean>;
     /** Deletes this send only if it is still claimed by this invitation id. */
@@ -85,6 +62,8 @@ interface AutoAcceptDeps {
 }
 
 interface AutoAccept {
+  /** Repairs already-adopted groups before the initial overlay is published. */
+  reconcileJoinedAtStartup: () => Promise<void>;
   /** Client-listener entry (`clientEvents.inboxDisposition`): frame-safe, only enqueues the correlation job. */
   onInboxDisposition: (disposition: { readonly kind: string }) => void;
   /** Enqueues the correlation job (startup, a late invite context). Frame-safe. */
@@ -99,6 +78,7 @@ function requireFn(value: unknown, name: string): void {
 }
 
 const lower = (s: string) => s.toLowerCase();
+const RETRY_DELAYS_MS = [1_000, 5_000, 30_000, 120_000] as const;
 
 export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
   if (!deps) throw new TypeError('createAutoAccept: dependencies are required');
@@ -109,122 +89,335 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
   requireFn(deps.view?.refresh, 'view.refresh');
   requireFn(deps.view?.scheduleRefresh, 'view.scheduleRefresh');
   requireFn(deps.actions?.accept, 'actions.accept');
+  requireFn(deps.actions?.resume, 'actions.resume');
+  requireFn(deps.actions?.attachJoined, 'actions.attachJoined');
+  requireFn(deps.invitations?.outcome, 'invitations.outcome');
+  requireFn(deps.isBlockedSponsor, 'isBlockedSponsor');
   requireFn(deps.enqueue, 'enqueue');
+  requireFn(deps.outbound?.loadBound, 'outbound.loadBound');
   requireFn(deps.outbound?.loadUnexpiredForAdmin, 'outbound.loadUnexpiredForAdmin');
   requireFn(deps.outbound?.claim, 'outbound.claim');
   requireFn(deps.outbound?.releaseClaim, 'outbound.releaseClaim');
   requireFn(deps.outbound?.consume, 'outbound.consume');
   requireFn(deps.groupNameOf, 'groupNameOf');
   requireFn(deps.purge?.whenPurged, 'purge.whenPurged');
-  const { accountPubkey, assertLease, view, actions, enqueue, outbound, groupNameOf } = deps;
+  const { accountPubkey, assertLease, view, actions, invitations, enqueue, outbound, groupNameOf, isBlockedSponsor } = deps;
   const now = deps.now ?? Date.now;
   const onError = deps.onError ?? ((e: unknown) => console.error('[marmot/invitations] auto-accept', e));
 
   let disposed = false;
   let queued = false;
   let running: Promise<void> = Promise.resolve();
-  /** Invitation ids whose accept succeeded: never accepted twice. */
-  const accepted = new Set<string>();
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryStep = 0;
 
-  /** The single outbound record this invitation answers, or `undefined` (never guesses). */
-  async function resolveRecord(invitation: PendingInvitation): Promise<OutboundRequestRef | undefined> {
+  function canRetry(): boolean {
+    if (disposed) return false;
+    try {
+      assertLease();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function scheduleRetry(): void {
+    if (retryTimer !== undefined || !canRetry()) return;
+    const delay = RETRY_DELAYS_MS[retryStep];
+    retryStep = Math.min(retryStep + 1, RETRY_DELAYS_MS.length - 1);
+    retryTimer = setTimeout(() => {
+      if (!canRetry()) {
+        retryTimer = undefined;
+        return;
+      }
+      try {
+        if (enqueue(async () => {
+          retryTimer = undefined;
+          if (!canRetry()) return;
+          const run = reconcileOnly();
+          running = run.catch(() => undefined);
+          await run;
+          if (retryTimer === undefined) retryStep = 0;
+        }) === false) {
+          retryTimer = undefined;
+          retryStep = 0;
+        }
+      } catch (e) {
+        retryTimer = undefined;
+        retryStep = 0;
+        onError(e);
+      }
+    }, delay);
+  }
+
+  async function loadBindings(): Promise<Map<string, OutboundRequestRef | null>> {
+    const bindings = new Map<string, OutboundRequestRef | null>();
+    for (const record of await outbound.loadBound(accountPubkey)) {
+      const id = record.claimedInvitationId;
+      if (!id || record.accountPubkey !== accountPubkey) continue;
+      // Earlier versions could bind multiple sends to one Welcome. None can be attributed safely.
+      bindings.set(id, bindings.has(id) ? null : record);
+    }
+    return bindings;
+  }
+
+  async function bindingStillExists(record: OutboundRequestRef, id: string): Promise<boolean> {
+    const current = (await loadBindings()).get(id);
+    return !!current && current.nonce === record.nonce && current.sentAt === record.sentAt &&
+      current.adminPubkeyHex === record.adminPubkeyHex && current.groupName === record.groupName;
+  }
+
+  function consentMatcher(invitation: PendingInvitation): MatchOutboundJoinRequest {
     const sponsor = lower(invitation.sponsorAccount);
-    const candidates = await outbound.loadUnexpiredForAdmin(accountPubkey, sponsor);
-    const claimed = groupNameOf(invitation);
-    if (claimed === undefined) return undefined; // consent needs the sponsor-claimed name
-    const name = sanitizeContextName(claimed);
-    if (name.length === 0) return undefined;
-    const checkedAt = now();
-    const byName = candidates.filter((record) =>
+    const name = sanitizeContextName(groupNameOf(invitation) ?? '');
+    return (record, checkedAt) => name.length > 0 &&
       record.accountPubkey === accountPubkey &&
+      typeof record.adminPubkeyHex === 'string' &&
       lower(record.adminPubkeyHex) === sponsor &&
       invitation.receivedAt >= record.sentAt &&
       !isOutboundJoinRequestExpired(record, checkedAt) &&
-      sanitizeContextName(record.groupName) === name,
-    );
-    const existing = byName.filter((c) => c.claimedInvitationId === invitation.id);
-    const eligible = existing.length > 0 ? existing : byName.filter((c) => c.claimedInvitationId === undefined);
+      sanitizeContextName(record.groupName) === name;
+  }
+
+  /** Resolve an existing binding before testing current consent. */
+  async function resolveRecord(
+    invitation: PendingInvitation,
+    bindings: ReadonlyMap<string, OutboundRequestRef | null>,
+    match = consentMatcher(invitation),
+  ): Promise<OutboundRequestRef | undefined> {
+    const bound = bindings.get(invitation.id);
+    if (bound === null) return undefined;
+    const sponsor = lower(invitation.sponsorAccount);
+    const candidates = bound ? [bound] : (await outbound.loadUnexpiredForAdmin(accountPubkey, sponsor))
+      .filter((record) => record.claimedInvitationId === undefined);
+    const checkedAt = now();
+    const eligible = candidates.filter((record) => match(record, checkedAt));
     return eligible.length === 1 ? eligible[0] : undefined;
   }
 
-  async function authorizeJoin(invitation: PendingInvitation, record: OutboundRequestRef): Promise<boolean> {
+  async function releaseAcquisition(record: OutboundRequestRef, id: string, token: string): Promise<void> {
+    try {
+      assertLease();
+      await outbound.releaseClaim(accountPubkey, record, id, token);
+    } catch (error) {
+      onError(new Error('Could not release the new outbound join request claim after the accept veto', { cause: error }));
+    }
+  }
+
+  async function authorizeJoin(invitation: PendingInvitation, record: OutboundRequestRef, acquired: (token: string) => void): Promise<boolean> {
     if (disposed) return false;
     assertLease();
     const current = (await view.refresh()).find((item) => item.id === invitation.id);
     if (!current || current.groupId !== invitation.groupId ||
       lower(current.sponsorAccount) !== lower(invitation.sponsorAccount)) return false;
+    if (disposed) return false;
+    assertLease();
+    if ((await invitations.outcome(invitation.id)).status !== 'pending' || disposed) return false;
 
-    const fresh = await resolveRecord(current);
+    const bindings = await loadBindings();
+    const match = consentMatcher(current);
+    const fresh = await resolveRecord(current, bindings, match);
     if (disposed || !fresh || fresh.nonce !== record.nonce || fresh.sentAt !== record.sentAt ||
       fresh.adminPubkeyHex !== record.adminPubkeyHex || fresh.groupName !== record.groupName) return false;
     assertLease();
-    const claim = await outbound.claim(accountPubkey, fresh, invitation.id);
+    const claim = await outbound.claim(accountPubkey, fresh, invitation.id, match, current.groupId);
     if (claim?.kind !== 'acquired' && claim?.kind !== 'existing') return false;
 
     let authorized = false;
     try {
-      if (disposed) return false;
+      if (disposed || current.sponsors.some(isBlockedSponsor) ||
+        isBlockedSponsor(lower(current.sponsorAccount))) return false;
       const name = groupNameOf(current);
       if (name === undefined || sanitizeContextName(name) !== sanitizeContextName(fresh.groupName)) return false;
       assertLease();
       authorized = !isOutboundJoinRequestExpired(fresh, now());
+      if (authorized && claim.kind === 'acquired') acquired(claim.token);
       return authorized;
     } finally {
       // A veto here precedes SDK accept. An earlier claim may already have reached the SDK.
       if (!authorized && claim.kind === 'acquired') {
-        try {
-          assertLease();
-          await outbound.releaseClaim(accountPubkey, fresh, invitation.id, claim.token);
-        } catch (error) {
-          onError(new Error('Could not release the new outbound join request claim after the accept veto', { cause: error }));
-        }
+        await releaseAcquisition(fresh, invitation.id, claim.token);
       }
+    }
+  }
+
+  async function authorizeResume(record: OutboundRequestRef, id: string, groupId: string): Promise<boolean> {
+    if (disposed || isOutboundJoinRequestExpired(record, now())) return false;
+    assertLease();
+    const outcome = await invitations.outcome(id);
+    if (disposed || outcome.status !== 'joining' || outcome.groupId !== groupId) return false;
+    assertLease();
+    const claim = await outbound.claim(accountPubkey, record, id, undefined, groupId);
+    if (disposed || claim.kind !== 'existing') return false;
+
+    // pending() omits joining records and the pending view can have discarded their context.
+    // The exact binding already passed the name and received-time checks before the SDK began.
+    const sponsorAccount = lower(record.adminPubkeyHex);
+    const currentName = groupNameOf({ id, groupId, sponsorAccount });
+    if (isBlockedSponsor(sponsorAccount) ||
+      (currentName !== undefined && sanitizeContextName(currentName) !== sanitizeContextName(record.groupName))) return false;
+    assertLease();
+    return !isOutboundJoinRequestExpired(record, now());
+  }
+
+  async function consumeJoined(record: OutboundRequestRef, id: string, groupId: string): Promise<void> {
+    if (disposed) return;
+    assertLease();
+    await deps.purge.whenPurged(groupId);
+    if (disposed) return;
+    assertLease();
+    await outbound.associateGroup?.(accountPubkey, record, id, groupId);
+    // A historical join may outlive its group. The attachment port resolves without recreating it.
+    await actions.attachJoined(groupId);
+    for (let attempt = 0; attempt < 2 && !disposed; attempt += 1) {
+      assertLease();
+      try {
+        await outbound.consume(accountPubkey, record, id);
+        return;
+      } catch (e) {
+        onError(e);
+      }
+    }
+    scheduleRetry();
+  }
+
+  async function attemptJoin(
+    record: OutboundRequestRef,
+    id: string,
+    groupId: string,
+    run: (verify: VerifyInvitationAccept) => Promise<unknown>,
+    verify: (acquired: (token: string) => void) => Promise<boolean>,
+    resuming = false,
+  ): Promise<void> {
+    await deps.purge.whenPurged(groupId);
+    if (disposed) return;
+    assertLease();
+    let authorized: boolean | undefined;
+    let acquisitionToken: string | undefined;
+    let handedOff = false;
+    try {
+      const authorize: VerifyInvitationAccept = async () => {
+        authorized = await verify((token) => { acquisitionToken = token; });
+        return authorized;
+      };
+      authorize.commit = async (accept) => {
+        const { inFlight } = await withOutboundJoinRequestLock(accountPubkey, record.nonce, async () => {
+          const bound = await bindingStillExists(record, id);
+          const sponsorAccount = lower(record.adminPubkeyHex);
+          const currentName = groupNameOf({ id, groupId, sponsorAccount });
+          const contextMatches = currentName === undefined ? resuming
+            : sanitizeContextName(currentName) === sanitizeContextName(record.groupName);
+          if (!bound || disposed || isOutboundJoinRequestExpired(record, now()) ||
+              !contextMatches || isBlockedSponsor(sponsorAccount)) {
+            authorized = false;
+            throw new Error('Outbound join consent is no longer available');
+          }
+          assertLease();
+          // Start the SDK call while cancellation is excluded. The SDK may
+          // continue asynchronously after the lock is released.
+          handedOff = true;
+          const inFlight = accept();
+          void inFlight.catch(() => undefined);
+          return { inFlight };
+        });
+        return inFlight;
+      };
+      await run(authorize);
+    } catch (e) {
+      if (authorized === undefined && record.claimedInvitationId === id) scheduleRetry();
+      if (authorized !== false) onError(e);
+    } finally {
+      if (!handedOff && acquisitionToken) await releaseAcquisition(record, id, acquisitionToken);
+    }
+    if (!authorized || disposed) return;
+
+    // A handle can be returned without adoption, and a committed join can still throw.
+    try {
+      assertLease();
+      const outcome = await invitations.outcome(id);
+      if (outcome.status === 'joined') await consumeJoined(record, id, outcome.groupId);
+    } catch (e) {
+      scheduleRetry();
+      throw e;
+    }
+  }
+
+  async function reconcileBound(
+    bindings: ReadonlyMap<string, OutboundRequestRef | null>,
+    resumeJoining: boolean,
+  ): Promise<Set<string>> {
+    const skipPending = new Set<string>();
+    let visible: readonly PendingInvitation[] | undefined;
+    for (const [id, record] of bindings) {
+      if (disposed) break;
+      skipPending.add(id);
+      if (!record) continue;
+      try {
+        assertLease();
+        const outcome = await invitations.outcome(id);
+        if (disposed) break;
+        if (outcome.status === 'pending') {
+          skipPending.delete(id);
+          if (record.claimedGroupId === undefined && outbound.associateGroup) {
+            visible ??= await view.refresh();
+            const pending = visible.find((item) => item.id === id && lower(item.sponsorAccount) === lower(record.adminPubkeyHex));
+            if (!disposed && pending) {
+              assertLease();
+              await outbound.associateGroup(accountPubkey, record, id, pending.groupId);
+            }
+          }
+        } else if (outcome.status === 'joined') {
+          await consumeJoined(record, id, outcome.groupId);
+        } else if (outcome.status === 'not-joined' && (outcome.reason === 'declined' || outcome.reason === 'rejected')) {
+          assertLease();
+          await outbound.consume(accountPubkey, record, id);
+        } else if (resumeJoining && outcome.status === 'joining' && outcome.groupId && !isOutboundJoinRequestExpired(record, now())) {
+          const groupId = outcome.groupId;
+          await attemptJoin(record, id, groupId, (verify) => actions.resume(id, groupId, verify),
+            () => authorizeResume(record, id, groupId), true);
+        }
+      } catch (e) {
+        scheduleRetry();
+        onError(e);
+      }
+    }
+    return skipPending;
+  }
+
+  async function reconcileOnly(): Promise<void> {
+    try {
+      // Timer work only repairs joined claims. It never initiates an SDK accept.
+      await reconcileBound(await loadBindings(), false);
+    } catch (e) {
+      scheduleRetry();
+      onError(e);
     }
   }
 
   async function correlate(): Promise<void> {
     try {
       assertLease();
-      const shown = await view.refresh();
-      for (const invitation of shown) {
+      const bindings = await loadBindings();
+      const skipPending = await reconcileBound(bindings, true);
+      if (disposed) return;
+      assertLease();
+      for (const invitation of await view.refresh()) {
         if (disposed) return;
-        if (accepted.has(invitation.id)) continue;
-        let record: OutboundRequestRef | undefined;
+        const { id, groupId } = invitation;
+        if (skipPending.has(id)) continue;
         try {
-          record = await resolveRecord(invitation);
+          assertLease();
+          const record = await resolveRecord(invitation, bindings);
+          if (!record || disposed) continue;
+          await attemptJoin(record, id, groupId, (verify) => actions.accept(id, verify),
+            (acquired) => authorizeJoin(invitation, record, acquired));
         } catch (e) {
           onError(e);
-          continue; // correlation never blocks the pending fallback
-        }
-        if (!record) continue;
-        let authorized: boolean | undefined;
-        try {
-          await deps.purge.whenPurged(invitation.groupId);
-          if (disposed) return;
-          await actions.accept(invitation.id, async () => {
-            authorized = await authorizeJoin(invitation, record);
-            return authorized;
-          });
-        } catch (e) {
-          if (authorized !== false) onError(e);
-          continue;
-        }
-        if (!authorized) continue;
-        accepted.add(invitation.id);
-        for (let attempt = 0; attempt < 2 && !disposed; attempt += 1) {
-          assertLease();
-          try {
-            await outbound.consume(accountPubkey, record, invitation.id);
-            break;
-          } catch (e) {
-            onError(e);
-          }
         }
       }
     } catch (e) {
       onError(e);
     } finally {
-      // Last action: the pending list changed (an invitation was accepted, or the refresh itself failed).
       if (!disposed) {
         try {
           view.scheduleRefresh();
@@ -256,6 +449,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
   };
 
   return {
+    reconcileJoinedAtStartup: reconcileOnly,
     onInboxDisposition: (disposition) => {
       if (disposition.kind === 'pending') schedule();
     },
@@ -268,6 +462,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
     dispose: () => {
       disposed = true;
       queued = false;
+      clearTimeout(retryTimer);
     },
   };
 }

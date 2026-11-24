@@ -138,6 +138,41 @@ describe('groups while waiting for the lease', () => {
   });
 });
 
+it('shows a fenced group as unavailable without rendering writable controls or the disband notice', () => {
+  query = { id: 'garden' };
+  Object.assign(marmot, {
+    ready: true,
+    waitingForLease: false,
+    groups: [{ id: 'garden', name: 'Garden club', createdAt: 1, relays: [], memberPubkeys: [own], fenced: true }],
+  });
+  const html = renderPage();
+  expect(html).toContain('data-testid="group-fenced"');
+  expect(html).toContain(copy.groups.groupFenced('Garden club'));
+  expect(html).not.toContain('group-disbanded');
+  expect(html).not.toContain('chat-input');
+});
+
+it.each(['associated', 'legacy'] as const)('shows the joined group without a stale %s awaiting card', (claim) => {
+  const request = { accountPubkey: own, adminPubkeyHex: admin, groupName: 'Garden club', sentAt: Date.now() };
+  query = { ...joinQuery, name: 'Former group name' };
+  outboundRecords = [
+    { ...request, nonce: query.join, claimedInvitationId: invitation.id, ...(claim === 'associated' && { claimedGroupId: 'garden' }) },
+    { ...request, nonce: 'other-request', claimedGroupId: 'another-garden' },
+  ];
+  Object.assign(marmot, {
+    ready: true,
+    waitingForLease: false,
+    groups: [{ id: 'garden', name: 'Garden club', createdAt: 1, relays: [], memberPubkeys: [own] }],
+  });
+
+  const html = renderPage();
+  expect(html).toContain('data-testid="group-card-garden"');
+  expect(html).not.toContain('data-testid="outbound-request-card-nonce"');
+  expect(html).not.toContain('data-testid="invite-awaiting-banner"');
+  expect(html).not.toContain('invite-awaiting-request-btn');
+  expect(html).toContain('data-testid="outbound-request-card-other-"');
+});
+
 describe('group startup status', () => {
   it.each([
     { route: 'list', params: {} },

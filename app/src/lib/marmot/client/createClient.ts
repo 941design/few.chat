@@ -52,6 +52,8 @@ import type {
   MarmotClient,
   MarmotClientEvents,
   MarmotGroup,
+  GroupAvailability,
+  PublicationGuard,
 } from '@941design/marmot';
 import type { Signer } from '@941design/nostr-events/signer';
 import type { WritableStores } from '@941design/marmot/storage';
@@ -62,6 +64,7 @@ import {
   type SignerKind,
 } from './signerAdapter';
 import { APP_INBOX_KINDS } from '../kinds';
+import { declinePublicationCandidateId, isDeclinePublicationRef, isOrdinaryPublicationRef } from '../publicationRefs';
 import { createClientTransport, type ClientTransport } from './transport';
 import { openAccountStores, type OpenStoresResult } from './storage';
 import { createJobQueue, INBOX_CALLBACK, type ClientJobQueue, type JobQueue } from './fifo';
@@ -82,7 +85,6 @@ const CLIENT_TIMING_OPTIONS = { leaveTimeoutMs: 10_000, removalSettleMs: 5_000 }
 export const CLIENT_EVENT_NAMES = [
   'groupRemoved',
   'inboxDisposition',
-  'welcomeDeclined',
   'intentFailed',
   'storeIncompatible',
   'groupBranchSwitched',
@@ -90,7 +92,9 @@ export const CLIENT_EVENT_NAMES = [
 type ClientEventName = (typeof CLIENT_EVENT_NAMES)[number];
 type ClientEventHandlers = {
   [E in ClientEventName]: (payload: MarmotClientEvents[E]) => void;
-};
+} & Partial<{
+  [E in 'welcomeDeclined' | 'welcomeRecorded' | 'declineCandidate' | 'cleanupDisposition' | 'groupJoined' | 'publication']: (payload: MarmotClientEvents[E]) => void;
+}>;
 
 /** Seam `InboxRelayListEnsure`: publishes the account's kind-10050 when policy allows (policy is not owned here). */
 export interface InboxRelayListEnsure {
@@ -161,6 +165,9 @@ export interface BootstrapInput {
   clientEvents: ClientEventHandlers;
   inboxHandlers: { joinRequest: InboxRumorHandler; inviteContext: InboxRumorHandler };
   onGroupNotification: (group: MarmotGroup, notification: GroupNotification) => void;
+  onGroupAvailability?: (groupId: string, availability: GroupAvailability) => void;
+  /** Opt in when the application's group senders attach Few publication references. */
+  guardApplicationPublications?: boolean;
   inboxRelayList: InboxRelayListEnsure;
   /** Overrides on top of `CLIENT_TIMING_OPTIONS` (tests lower history timeouts). */
   clientOptions?: ClientOptions;
@@ -373,6 +380,20 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       if (!isActive()) throw new Error('Publishing requires an active account lease');
       if (legacyDiscovery.pending) throw new Error('Previous relay ownership is unresolved. Save relay settings to retry.');
     };
+    const publicationGuard: PublicationGuard = (context) => {
+      if (!isActive() || context.signal.aborted || context.account !== pubkey) return 'defer';
+      if (isDeclinePublicationRef(context.operationRef)) {
+        const candidateId = declinePublicationCandidateId(context.operationRef);
+        if (!candidateId) return 'revoke';
+        if (context.cleanupProof) return context.cleanupProof.candidateId === candidateId ? 'allow' : 'revoke';
+        const state = context.cleanupState;
+        if (state?.lastKnown === false && state.attempt?.status === 'ended') return 'revoke';
+        // Alpha.4 can omit both fields after a transient proof read failure or an
+        // unknown candidate. Keep the conditioned intent available for recovery.
+        return 'defer';
+      }
+      return isOrdinaryPublicationRef(context.operationRef) ? 'allow' : 'revoke';
+    };
     let activeInboxRelays: Set<string> | undefined;
     let inboxFallbackRelays: readonly string[] | undefined;
 
@@ -447,6 +468,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       budget: accountSigner.budget,
       transport: transport.transport,
       stores,
+      ...(input.guardApplicationPublications ? { publicationGuard } : {}),
       relays: { defaults: [...input.relays], mode: 'discover' },
       history: {
         append: (entry) => queue.runInCallback(entry.groupId, () => input.history.append(entry)),
@@ -476,15 +498,29 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
           }
         }),
       );
+      const onAvailability = input.onGroupAvailability;
+      if (onAvailability) {
+        const id = group.id;
+        unsubscribers.push(group.observeAvailability((observation) => {
+          if (observation.type !== 'availability' || !isActive()) return;
+          try {
+            onAvailability(id, observation.availability);
+          } catch (error) {
+            reportError('listener', error);
+          }
+        }));
+      }
     };
 
     input.onAccountOpened?.(handle, transport.transport, attachGroup);
 
     // 4. listeners (attached before groups load: groupRemoved for offline-settled removals fires on first load)
-    for (const name of CLIENT_EVENT_NAMES) {
-      const handler = input.clientEvents[name] as (payload: unknown) => void;
+    for (const name of [...CLIENT_EVENT_NAMES, 'welcomeDeclined', 'welcomeRecorded', 'declineCandidate', 'cleanupDisposition', 'publication'] as const) {
+      const handler = input.clientEvents[name] as ((payload: unknown) => void) | undefined;
+      if (!handler) continue;
       unsubscribers.push(
         liveClient.on(name, (payload: unknown) => {
+          if (name === 'publication' && !isActive()) return;
           try {
             handler(payload);
           } catch (error) {
@@ -497,7 +533,14 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     // call: it only enqueues (as its last action) a job that fetches the handle and attaches it.
     for (const name of ['groupCreated', 'groupJoined'] as const) {
       unsubscribers.push(
-        liveClient.on(name, (payload: { groupId: string }) => {
+        liveClient.on(name, (payload) => {
+          if (name === 'groupJoined' && 'invitationId' in payload) {
+            try {
+              input.clientEvents.groupJoined?.(payload);
+            } catch (error) {
+              reportError('listener', error);
+            }
+          }
           const groupId = payload.groupId;
           queue.enqueue(async () => {
             if (tornDown) return;

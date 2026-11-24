@@ -18,8 +18,10 @@ import {
   clearPendingDirectInvite,
   loadPendingDirectInviteMarkers,
   clearPendingDirectInvitesForGroup,
+  clearSponsorPendingDirectInvites,
   clearAllPendingDirectInvites,
   consumePendingDirectInviteMarker,
+  createSponsorDeclineMarkerStore,
 } from '@/src/lib/marmot/pendingDirectInviteStorage';
 
 const GROUP_A = 'group-a';
@@ -226,4 +228,32 @@ describe('pendingDirectInviteStorage — full clear (AC-MARKER-9 account-reset h
     // full-clear export reaches every group.
     expect(await loadPendingDirectInviteMarkers(GROUP_B)).toEqual(new Set([CAROL]));
   });
+});
+
+it('isolates persistent receipts by sponsor, group, and candidate and clears them with invite data', async () => {
+  const store = createSponsorDeclineMarkerStore(ALICE);
+  const other = createSponsorDeclineMarkerStore(CAROL);
+  await store.record(GROUP_A, BOB, 'same-ref');
+  await store.recordAnnouncementDigest(GROUP_A, 'first', 'first-digest');
+  await store.recordAnnouncementDigest(GROUP_A, 'second', 'second-digest');
+  await store.recordAnnouncementDigest(GROUP_B, 'first', 'other-group-digest');
+  await other.recordAnnouncementDigest(GROUP_A, 'first', 'other-sponsor-digest');
+
+  const reloaded = createSponsorDeclineMarkerStore(ALICE.toUpperCase());
+  expect(await reloaded.getAnnouncementDigest(GROUP_A, 'first')).toBe('first-digest');
+  expect(await reloaded.getAnnouncementDigest(GROUP_A, 'second')).toBe('second-digest');
+  expect(await reloaded.get(GROUP_A, BOB)).toMatchObject({ inviteeRef: 'same-ref', declined: false });
+  expect(await reloaded.listDeclined()).toEqual([]);
+
+  await clearPendingDirectInvitesForGroup(GROUP_A, ALICE);
+  expect(await reloaded.getAnnouncementDigest(GROUP_A, 'first')).toBeUndefined();
+  expect(await reloaded.getAnnouncementDigest(GROUP_A, 'second')).toBeUndefined();
+  expect(await reloaded.getAnnouncementDigest(GROUP_B, 'first')).toBe('other-group-digest');
+  expect(await other.getAnnouncementDigest(GROUP_A, 'first')).toBe('other-sponsor-digest');
+
+  await clearSponsorPendingDirectInvites(ALICE);
+  expect(await reloaded.getAnnouncementDigest(GROUP_B, 'first')).toBeUndefined();
+  expect(await other.getAnnouncementDigest(GROUP_A, 'first')).toBe('other-sponsor-digest');
+  await clearAllPendingDirectInvites();
+  expect(await other.getAnnouncementDigest(GROUP_A, 'first')).toBeUndefined();
 });

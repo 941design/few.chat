@@ -1163,11 +1163,13 @@ export async function clearAllGroupMessages(): Promise<void> {
  */
 export async function purgeStrangerDmThreads(
   getWhitelist: () => walledGarden.WhitelistArgs,
+  canSweep = () => true,
 ): Promise<{ deleted: number }> {
   const { isAllowedDmSender } = walledGarden;
   const start = performance.now();
 
   const allKeys = await keys();
+  if (!canSweep()) return { deleted: 0 };
   const dmPrefix = 'few:messages:dm:';
   const dmKeys = allKeys.filter(
     (k): k is string => typeof k === 'string' && k.startsWith(dmPrefix),
@@ -1184,6 +1186,13 @@ export async function purgeStrangerDmThreads(
 
   // Optimization guard: delMany([]) is a no-op; this guard avoids the call.
   if (strangerKeys.length > 0) {
+    // Keep the thread key discoverable until its edit state has been cleared.
+    // Another lease holder can then retry if this sweep is interrupted.
+    const { clearMessageEditsStateForThread } = await import('@/src/lib/messageEdits/api');
+    await Promise.all(
+      strangerKeys.map((key) => clearMessageEditsStateForThread(key.slice('few:messages:'.length), canSweep)),
+    );
+
     // Drain in-flight append queue entries for the stranger keys BEFORE delMany.
     // Without this, an appendMessage that is mid-flight when delMany fires may
     // resolve AFTER the delete, re-creating the key (in-flight write race).
@@ -1195,28 +1204,12 @@ export async function purgeStrangerDmThreads(
     if (inflightForKeys.length > 0) {
       await Promise.allSettled(inflightForKeys);
     }
+    if (!canSweep()) return { deleted: 0 };
     for (const key of strangerKeys) {
       appendQueues.delete(key);
     }
     await delMany(strangerKeys);
 
-    // Edit/delete epic hygiene (S3 round-2 remediation finding 5): prune
-    // messageEdits/api.ts's own pending-signal / delete-marker / slot-meta
-    // aux state for each purged DM thread too. Privacy-relevant: a
-    // stranger's buffered delete/edit signal must not survive the purge.
-    // Dynamic import to avoid a circular import (messageEdits/api.ts imports
-    // THIS module), mirroring storage.ts's existing wiring for the same
-    // module. Best-effort: failure here must not fail the purge itself
-    // (deleted:strangerKeys.length must still reflect the message-row purge
-    // that already succeeded above).
-    try {
-      const { clearMessageEditsStateForThread } = await import('@/src/lib/messageEdits/api');
-      await Promise.all(
-        strangerKeys.map((key) => clearMessageEditsStateForThread(key.slice('few:messages:'.length))),
-      );
-    } catch (err) {
-      console.warn('[chatPersistence] purgeStrangerDmThreads: messageEdits aux cleanup failed', err);
-    }
   }
 
   const elapsed = performance.now() - start;

@@ -110,6 +110,7 @@ export type Copy = {
     unsupportedNip44: string;
     activeInAnotherTab: string;
     groupDisbanded: (name: string) => string;
+    groupFenced: (name: string) => string;
     noGroups: string;
     noGroupsBody: string;
     createGroup: string;
@@ -820,6 +821,7 @@ const copy: Record<LanguageCode, Copy> = {
       heading: 'Groups',
       activeInAnotherTab: 'Groups are active in another tab.',
       groupDisbanded: (name) => `${name} has been disbanded.`,
+      groupFenced: (name) => `${name} is unavailable on this device. The encrypted group state can no longer be verified.`,
       unsupportedNip44: 'Groups are unavailable: your signer does not support NIP-44 encryption, which group chats require.',
       noGroups: 'You are not in any groups yet.',
       noGroupsBody: 'Create a group or wait for an invitation from a friend.',
@@ -1417,6 +1419,7 @@ const copy: Record<LanguageCode, Copy> = {
       heading: 'Gruppen',
       activeInAnotherTab: 'Gruppen sind in einem anderen Tab aktiv.',
       groupDisbanded: (name) => `${name} wurde aufgelöst.`,
+      groupFenced: (name) => `${name} ist auf diesem Gerät nicht verfügbar. Der verschlüsselte Gruppenzustand kann nicht mehr überprüft werden.`,
       unsupportedNip44: 'Gruppen sind nicht verfügbar: Dein Signer unterstützt keine NIP-44-Verschlüsselung, die Gruppenchats benötigen.',
       noGroups: 'Du bist noch in keiner Gruppe.',
       noGroupsBody: 'Erstelle eine Gruppe oder warte auf eine Einladung von einem Freund.',

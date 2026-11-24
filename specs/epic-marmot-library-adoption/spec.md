@@ -26,7 +26,7 @@ library the app hand-rolls nearly all of the protocol plumbing:
 `MarmotContext.tsx` (3.1k lines) is the composition root for all of this. The
 total is roughly 14.6k lines in `app/src/lib/marmot` plus the context.
 
-`@941design/marmot@0.2.0-alpha.0` is a full Marmot client that owns all of
+`@941design/marmot@0.2.0-alpha.6` is a full Marmot client that owns all of
 the above. It has:
 
 - the account-scoped `createMarmotClient`
@@ -81,7 +81,7 @@ Rebuild the group feature as a thin **app-domain layer over one
 4. **Native group operations**:
    - create: `groups.create(name)`
    - invite: fetch the invitee's kind-30443 key packages, then `group.invite`
-   - accept / decline: `invitations.*`; a decline makes the sponsor run `removeMember` on `welcomeDeclined`
+   - accept / decline: `invitations.*`; the sponsor uses a verified decline candidate to clean up the original admission with `removeAdmission`
    - leave: `group.leave`, with app eligibility kept (last member abandons, last admin blocked)
    - remove member and cancel invitation: `removeMember`
    - grant admin: `setAdmins`
@@ -99,7 +99,7 @@ Rebuild the group feature as a thin **app-domain layer over one
 
 ### In Scope
 - Dependencies, pinned exactly:
-  - add `@941design/marmot@0.2.0-alpha.0`, `@941design/marmot-engine@0.2.0-alpha.0` (exact direct dep: it defines the stored format and provides `createInboxRelayListEvent`) and `@941design/nostr-events@0.2.0-alpha.0`
+  - add `@941design/marmot@0.2.0-alpha.6`, `@941design/marmot-engine@0.2.0-alpha.0` (exact direct dep: it defines the stored format and provides `createInboxRelayListEvent`) and `@941design/nostr-events@0.2.0-alpha.1`
   - pin `nostr-tools@2.23.3` to match marmot-engine's exact pin, so one copy is shared by the app and `@941design/*` (applesauce-core keeps its own nested copy)
   - remove `@internet-privacy/marmot-ts`, `ts-mls` and any `@hpke/*` / `@noble/post-quantum` deps that only they needed
   - update the `next.config.mjs` swc-loader include list: add the `@941design/*` packages and keep `/node_modules\/ts-mls/` (the engine's aliased ts-mls fork still needs it)
@@ -166,11 +166,11 @@ Ratified by a Fable decider 2026-11-17 (D1 ratified, D2–D12 amended, D13–D16
   - Join requests are sent with `extensions.sendInboxRumor`.
   - Handlers take the sender only from the delivered `rumor.pubkey` (the library binds it to the seal pubkey) and dedupe by `rumor.id`.
   - Pairing-ack moves from the deleted `welcomeSubscription.ts` to the existing NDK DM listener, which silently skips kinds it does not own (444, 4460–4462, join request, invite context).
-  - Decline DM kind 21063 is deleted in favour of the native decline (4462 → `welcomeDeclined` → sponsor `removeMember`).
-  - Decline durability: at invite time the sponsor persists `inviteeRef → pubkey` in the pending-direct-invite marker. On `welcomeDeclined` (which carries `inviteeRef` and fires once) the marker is set `declined` durably. The removal runs outside the listener, after `await group.synced()`, and is retried for every `declined` marker at startup. The marker is cleared and the `declined` announcement sent only after `removeMember` resolves.
+  - Native decline kind 4462 replaces decline DM kind 21063. The sponsor subscribes to `declineCandidate` and scans `invitations.declineCandidates()` at startup.
+  - The sponsor records `inviteeRef → pubkey` at invite time. An actionable candidate with current eligibility can schedule admission-scoped cleanup outside the listener, after `await group.synced()`. The sponsor uses `cleanupDisposition` to recover interrupted submissions and announce its own confirmed cleanup. The app retains the notice checkpoint while that confirmation remains revisable.
 - **D8 Join requests.** Keep the app protocol (invite-link nonce, requester name/avatar inside the gift wrap, mute, dedup). Approve by key-package fetch (D10) plus `group.invite`.
   - No `keyPackages.offer` and no `expectWelcome`.
-  - Auto-accept has one mechanism: on `inboxDisposition: pending`, correlate the `PendingInvitation` (`groupId`, `sponsorAccount`) against unexpired outbound join requests under the existing AC-AUTO rules. On a match, consume the request once and call `invitations.accept(id)` outside the listener frame. Everything else stays pending (ADR-002).
+  - Auto-accept correlates the authenticated sponsor and sponsor-claimed group name with one unexpired outbound join request. Bind consent to the exact Welcome before calling `invitations.accept(id)` outside the listener frame. Consume that consent after `invitations.outcome(id)` confirms the exact Welcome joined. Reconcile existing bindings at startup, including when the Welcome has left `pending()`.
   - A requester whose account already holds a leaf in the group: approval is a no-op success. The request is marked approved and consumed, no `group.invite` is issued, and no error is shown.
   - `sendInboxRumor` persists and retries nothing, so a join request with outcome `retryable` or `failed` shows the existing send-failure state.
 - **D9 Leave [HR].** `group.leave()` replaces leave_intent, admin auto-commit, the pending-removal store, tombstones and the left-group sweep.
@@ -242,11 +242,11 @@ signer (adapter)
   → createIndexedDbStorage().openForWrite(pubkey)   [lease]
   → createMarmotClient({signer, budget, transport, stores,
        relays:{defaults: user relays, mode:'discover'}, history: appHistoryBackend})
-  → client.on(groupRemoved | inboxDisposition | welcomeDeclined | intentFailed
-              | storeIncompatible | groupBranchSwitched)
+  → client.on(groupRemoved | inboxDisposition | declineCandidate | cleanupDisposition
+              | groupJoined | intentFailed | storeIncompatible | groupBranchSwitched)
   → registerInboxHandler(joinRequestKind 21059, …), registerInboxHandler(inviteContextKind 21064, …)
   → await client.groups.list()
-  → per group: group.onNotification(...)
+  → per group: group.onNotification(...) and group.observeAvailability(...)
   → await appHistoryBackend.sweep()   (non-fatal; untouched groups only)
   → await client.inbox.start()
   → ensure key package (count() === 0 → create({lastResort:true}))
@@ -330,7 +330,7 @@ The planner expands these into `acceptance-criteria.md`. Every behavioral AC mus
   - `list` returns rows in `seq` order.
 - **AC-BLK-1 (D14).** An invitation, invite context or join request from a blocked peer yields no pending entry and no bell. The invitation is declined with `declineRumor:false`.
 - **AC-CAP-1 (D14).** Excess invitations are declined silently; trusted sponsors are retained first, stranger invitations expire after 14 days, and a stranger flood cannot displace a trusted invitation.
-- **AC-AUTO-1 (D8).** An invitation matching an unexpired outbound join request is auto-accepted exactly once; a non-matching one stays pending.
+- **AC-AUTO-1 (D8).** Bind one matching Welcome to each authorized send. Consume it once its durable outcome confirms adoption. A non-matching invitation stays pending.
 - **AC-LEAVE-1/2 (D9).**
   - The sole admin is blocked from leaving; the last member abandons.
   - Otherwise the group disappears at once and the library group is gone within 15 s.
@@ -339,7 +339,7 @@ The planner expands these into `acceptance-criteria.md`. Every behavioral AC mus
   - A second tab shows "active in another tab", performs no group write and no membership-derived sweep, and resolves `whenReady()` once the lease outcome is known.
   - The second tab takes over without reload after the holder closes.
 - **AC-KP-1 (D10).** `invite` is called with exactly one key-package event per invitee. An invalid newest candidate falls through to the next; exhaustion reports "no usable key package".
-- **AC-DECL-1 (D7).** A decline received while the sponsor's group is unsynced, or while the sponsor is offline, results in `removeMember` after sync or at the next startup. The marker is cleared only afterwards.
+- **AC-DECL-1 (D7).** A proven decline received while the sponsor's group is unsynced or while the sponsor is offline results in cleanup of the original admission after sync. The SDK's confirmed cleanup outcome gates the announcement.
 - **AC-CTX-1 (D3).**
   - The invitation card shows the group name from an invite context only when the context's sender matches the sponsor; otherwise it shows the generic label.
   - The holding store respects its 8/64/7-day caps.
@@ -380,6 +380,11 @@ The planner splits these. Expected seams:
 No manual-validation rows are claimed; all ACs are automated (unit, library-backed two-client harness, or e2e).
 
 ## Amendments
+
+- 2026-11-23: Adopt Marmot alpha.6 for selected-history Welcome issuance. Few reconciles its operation-backed markers from fresh SDK evidence across re-drives and rewinds.
+- 2026-11-22: Adopt Marmot alpha.4 for cleanup-conditioned handoff, recoverable invite lineage and terminal cleanup attempts, and own-message history evidence. Keep AC-OBS-4’s physical-publish wording open.
+- 2026-11-21: Pin Marmot alpha.3 for the durable candidate identity on recorded Welcome outcomes. A provisional expected identity is reconciled from live or persisted issued-delivery evidence. This supplies the association required to update the original invitation marker after a decline. AC-OBS-4 still requires a single physical publish.
+- 2026-11-20: Adopt the published alpha.1 client and nostr-events with the existing engine and nostr-tools pins. The app uses durable decline candidates, admission-scoped removal, exact invitation outcomes and availability observations. The account queue owns discovery while per-group workers wait for sync. A confirmed cleanup can be announced while its branch remains revisable. Alpha.1 provided no invite-time candidate identity for exact roster-marker reconciliation.
 
 - 2026-11-17 (S12 reviews): auto-accept requires the sponsor-claimed group name (invite context) to be known and to match the outbound join request; without it the invitation stays a manual card (no silent join into a different group of the same admin). Pending join requests are capped per group and globally with a TTL. AC-AUTO-1 amended.
 

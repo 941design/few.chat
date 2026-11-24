@@ -169,6 +169,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
   const real = client.invitations;
   const invitations = {
     pending: () => real.pending(),
+    outcome: (id: string) => real.outcome(id),
     decline: (id: string, o?: { readonly declineRumor?: boolean }) => real.decline(id, o),
     accept: (id: string) => (acceptCalls.push(id), real.accept(id)),
   };
@@ -185,23 +186,44 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
     accountPubkey: pubkey,
     assertLease: () => { if (!account.handle.leaseHeld()) throw new Error('Account lease lost'); },
     view,
-    actions,
+    actions: {
+      ...actions,
+      resume: (id, groupId, beforeJoin) => noPurge.withGroupLock(groupId, async () => {
+        if (await beforeJoin()) account.attachGroup(await invitations.accept(id));
+      }),
+      attachJoined: async (groupId) => {
+        const group = await client.groups.get(groupId);
+        if (group) account.attachGroup(group);
+      },
+    },
+    invitations,
+    isBlockedSponsor: (sponsor) => denyLayer.isBlocked(sponsor),
     purge: noPurge,
     enqueue: account.handle.enqueue,
     outbound: {
+      loadBound: async (owner) => outbound.filter((r) => r.accountPubkey === owner && r.claimedInvitationId !== undefined),
       loadUnexpiredForAdmin: async (owner, admin) => outbound.filter((r) => r.accountPubkey === owner && r.adminPubkeyHex === admin),
-      claim: async (owner, record, invitationId) => {
+      claim: async (owner, record, invitationId, match) => {
         const at = outbound.findIndex((r) => r.accountPubkey === owner && r.nonce === record.nonce && r.sentAt === record.sentAt);
-        if (at < 0) return { kind: 'unavailable' };
+        if (at < 0 || outbound.some((r, index) =>
+          index !== at && r.accountPubkey === owner && r.claimedInvitationId === invitationId)) return { kind: 'unavailable' };
         const current = outbound[at];
+        if (record.claimedInvitationId !== undefined && current.claimedInvitationId !== record.claimedInvitationId) {
+          return { kind: 'unavailable' };
+        }
         if (current.claimedInvitationId !== undefined) return { kind: current.claimedInvitationId === invitationId ? 'existing' : 'unavailable' };
+        const checkedAt = Date.now();
+        if (match && outbound.filter((r) => r.claimedInvitationId === undefined && match(r, checkedAt)).length !== 1) {
+          return { kind: 'unavailable' };
+        }
         outbound[at] = { ...current, claimedInvitationId: invitationId };
         return { kind: 'acquired', token: invitationId };
       },
       releaseClaim: async () => false,
       consume: async (owner, record, invitationId) => {
         const at = outbound.findIndex((r) => r.accountPubkey === owner && r.nonce === record.nonce && r.sentAt === record.sentAt && r.claimedInvitationId === invitationId);
-        if (at >= 0) outbound.splice(at, 1);
+        if (at >= 0 && !outbound.some((r, index) =>
+          index !== at && r.accountPubkey === owner && r.claimedInvitationId === invitationId)) outbound.splice(at, 1);
       },
     },
     // The sponsor-claimed name (invite context) is simulated as the name the requester's own record carries for that

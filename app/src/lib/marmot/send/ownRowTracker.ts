@@ -63,12 +63,32 @@ export interface OwnRowStatusPort {
 
 interface OwnRowTrackerOptions {
   ports: OwnRowStatusPort;
+  recovery?: OwnRowRecoveryPort;
   /** D6 trigger (d): ms a row may stay unconfirmed after `send()` resolved. Default 60 000. */
   timeoutMs?: number;
   /** Confirmed rows kept (for carrier bookkeeping); the oldest beyond this are forgotten. Default 500. */
   maxConfirmedRetained?: number;
   /** Failed rows kept (for retry / a late echo); the oldest beyond this are forgotten. Default 500. */
   maxFailedRetained?: number;
+}
+
+export interface OwnRowAttempt {
+  groupId: string;
+  rumor: Rumor;
+  signal: boolean;
+  status: 'sending' | 'failed';
+  attempt: number;
+  operationRef?: string;
+  intentIds: readonly string[];
+  confirmationDeadline?: number;
+  waitingForSync?: boolean;
+  publicationConfirmed?: boolean;
+  queuedAfterRejection?: boolean;
+}
+
+export interface OwnRowRecoveryPort {
+  take: () => OwnRowAttempt[];
+  retain: (attempt: OwnRowAttempt) => void;
 }
 
 export const OWN_SEND_CONFIRM_TIMEOUT_MS = 60_000;
@@ -92,13 +112,19 @@ export interface OwnRowTracker {
   attemptOf: (groupId: string, rumorId: string) => number | undefined;
   /** `group.send` resolved: the 60 s confirmation clock starts (unless the row is already confirmed or failed). */
   sendResolved: (groupId: string, rumorId: string, attempt?: number) => void;
+  waitForConfirmationSync: (groupId: string, rumorId: string, synced: () => Promise<void>, attempt?: number) => void;
+  resumeConfirmationSync: (groupId: string, synced: () => Promise<void>) => void;
+  hasRestoredUnsettledSends: (groupId: string) => boolean;
+  reconcileRestoredSends: (groupId: string, pendingByRef?: ReadonlyMap<string, string>) => void;
+  onPublicationConfirmed: (groupId: string, operationRef: string | undefined) => void;
   /**
    * (`attempt`, here and in `sendResolved` / `sendRejected`: ignored unless it is the row's current generation, see `attemptOf`; omitted = current.)
    * Records the library intent that carries the row's send (an application intent id, or the queue id of a queued
    * rumor). `intentFailed` fails only rows bound to the failed intent's id: the library never reports which
    * rumor an intent carries, the sender infers the id from `pendingIntents()`.
    */
-  bindIntent: (groupId: string, rumorId: string, intentId: string, attempt?: number) => void;
+  bindIntent: (groupId: string, rumorId: string, intentId: string, attempt?: number, options?: { queuedAfterRejection: boolean }) => void;
+  bindOperationRef: (groupId: string, rumorId: string, operationRef: string, attempt?: number) => void;
   /**
    * Retry of a `failed` row: returns the STORED rumor (same id) and returns the row to `sending` (reported to the
    * port); undefined for a row that is not `failed` or has no stored rumor. Never rebuilds the rumor.
@@ -120,7 +146,7 @@ export interface OwnRowTracker {
    */
   onOwnWithdrawn: (groupId: string, rumorId: string, eventId?: string) => void;
   /** `intentFailed` listener (trigger b): the unconfirmed rows bound to `intentId` fail; an intent no row is bound to (not an own send, another session) is ignored. */
-  onIntentFailed: (event: { groupId: string; intentId: string }) => void;
+  onIntentFailed: (event: { groupId: string; intentId: string; operationRef?: string }) => void;
   /** `groupBranchSwitched` listener (trigger c): every unconfirmed row of the group fails. */
   onGroupBranchSwitched: (event: { groupId: string }) => void;
   statusOf: (groupId: string, rumorId: string) => OwnRowStatus | undefined;
@@ -145,9 +171,17 @@ interface Row {
   attempt: number;
   /** Library intents carrying the current send of the row. */
   intentIds: Set<string>;
+  operationRef?: string;
   /** Kind-445 event ids that confirmed this row (only the ones the caller reported). */
   carriers: Set<string>;
   timer: ReturnType<typeof setTimeout> | undefined;
+  confirmationDeadline?: number;
+  waitingForSync?: boolean;
+  syncWaitAttached?: boolean;
+  needsReplacementSync?: boolean;
+  publicationConfirmed?: boolean;
+  queuedAfterRejection?: boolean;
+  needsJournalCheck?: boolean;
 }
 
 const keyOf = (groupId: string, rumorId: string) => `${groupId}\u0000${rumorId}`;
@@ -188,9 +222,15 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
       globalThis.clearTimeout(row.timer);
       row.timer = undefined;
     }
+    row.confirmationDeadline = undefined;
   };
   const set = (row: Row, status: 'confirmed' | 'failed') => {
     clearTimer(row);
+    row.waitingForSync = false;
+    row.syncWaitAttached = false;
+    row.needsReplacementSync = false;
+    row.needsJournalCheck = false;
+    row.queuedAfterRejection = false;
     if (row.status === status) return;
     row.status = status;
     // A failed signal is not carried over a recompute (pendingSignals returns `sending` rows only); the
@@ -201,6 +241,30 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
   };
   const failIfUnconfirmed = (row: Row) => {
     if (row.status === 'sending') set(row, 'failed');
+  };
+  const startTimer = (row: Row, deadline: number) => {
+    row.confirmationDeadline = deadline;
+    row.timer = globalThis.setTimeout(() => {
+      if (!disposed) failIfUnconfirmed(row);
+    }, Math.max(0, deadline - Date.now()));
+  };
+  const waitForSync = (row: Row, synced: () => Promise<void>) => {
+    const attempt = row.attempt;
+    row.needsReplacementSync = false;
+    row.syncWaitAttached = true;
+    const isCurrent = () => !disposed && rows.get(keyOf(row.groupId, row.rumorId)) === row
+      && row.status === 'sending' && row.attempt === attempt;
+    void synced().then(
+      () => {
+        if (!isCurrent()) return;
+        row.waitingForSync = false;
+        row.syncWaitAttached = false;
+        startTimer(row, Date.now() + timeoutMs);
+      },
+      () => {
+        if (isCurrent()) failIfUnconfirmed(row);
+      },
+    );
   };
   const prune = (status: 'confirmed' | 'failed', cap: number, keep?: Row) => {
     let count = 0;
@@ -214,12 +278,28 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
       }
     }
   };
-  const failGroup = (groupId: string, intentId?: string) => {
+  const failGroup = (groupId: string, intentId?: string, operationRef?: string) => {
     if (disposed) return;
     for (const row of [...rows.values()]) {
-      if (row.groupId === groupId && (intentId === undefined || row.intentIds.has(intentId))) failIfUnconfirmed(row);
+      const matches = operationRef === undefined
+        ? intentId === undefined || row.intentIds.has(intentId)
+        : row.operationRef === operationRef;
+      if (row.groupId === groupId && matches) failIfUnconfirmed(row);
     }
   };
+
+  for (const saved of options.recovery?.take() ?? []) {
+    const { confirmationDeadline, ...attempt } = saved;
+    const restoredWithoutDeadline = attempt.status === 'sending' && confirmationDeadline === undefined;
+    const row: Row = {
+      ...attempt, rumorId: attempt.rumor.id, intentIds: new Set(attempt.intentIds), carriers: new Set(), timer: undefined,
+      // An explicit queued rejection never started a live timer. Recovery still checks exact journal evidence.
+      needsReplacementSync: restoredWithoutDeadline && !attempt.queuedAfterRejection,
+      needsJournalCheck: restoredWithoutDeadline && !attempt.waitingForSync && !attempt.publicationConfirmed,
+    };
+    rows.set(keyOf(row.groupId, row.rumorId), row);
+    if (row.status === 'sending' && confirmationDeadline !== undefined) startTimer(row, confirmationDeadline);
+  }
 
   return {
     register(groupId, rumorId, opts) {
@@ -233,10 +313,18 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
 
     attemptOf: (groupId, rumorId) => rows.get(keyOf(groupId, rumorId))?.attempt,
 
-    bindIntent(groupId, rumorId, intentId, attempt) {
+    bindIntent(groupId, rumorId, intentId, attempt, binding) {
       if (disposed) return;
       const row = rows.get(keyOf(groupId, rumorId));
-      if (row && (attempt === undefined || attempt === row.attempt)) row.intentIds.add(intentId);
+      if (!row || (attempt !== undefined && attempt !== row.attempt)) return;
+      row.intentIds.add(intentId);
+      if (binding?.queuedAfterRejection && row.status === 'sending') row.queuedAfterRejection = true;
+    },
+
+    bindOperationRef(groupId, rumorId, operationRef, attempt) {
+      if (disposed) return;
+      const row = rows.get(keyOf(groupId, rumorId));
+      if (row && (attempt === undefined || attempt === row.attempt)) row.operationRef = operationRef;
     },
 
     retry(groupId, rumorId) {
@@ -245,6 +333,8 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
       if (!row || row.status !== 'failed' || !row.rumor) return undefined;
       clearTimer(row);
       row.intentIds.clear();
+      row.operationRef = undefined;
+      row.publicationConfirmed = false;
       row.attempt += 1;
       row.status = 'sending';
       report(groupId, rumorId, 'sending');
@@ -255,10 +345,54 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
       if (disposed) return;
       const row = rows.get(keyOf(groupId, rumorId));
       if (!row || (attempt !== undefined && attempt !== row.attempt) || row.status !== 'sending' || row.timer !== undefined) return;
-      row.timer = globalThis.setTimeout(() => {
-        row.timer = undefined;
-        if (!disposed) failIfUnconfirmed(row);
-      }, timeoutMs);
+      startTimer(row, Date.now() + timeoutMs);
+    },
+
+    waitForConfirmationSync(groupId, rumorId, synced, attempt) {
+      if (disposed) return;
+      const row = rows.get(keyOf(groupId, rumorId));
+      if (!row || row.status !== 'sending' || row.syncWaitAttached || row.timer !== undefined
+        || (attempt !== undefined && attempt !== row.attempt)) return;
+      // A live send reached the SDK. A replacement fallback alone cannot establish that on a later rebuild.
+      row.waitingForSync = true;
+      waitForSync(row, synced);
+    },
+
+    resumeConfirmationSync(groupId, synced) {
+      if (disposed) return;
+      for (const row of rows.values()) {
+        if (row.groupId === groupId && row.needsReplacementSync && row.timer === undefined) {
+          waitForSync(row, synced);
+        }
+      }
+    },
+
+    hasRestoredUnsettledSends(groupId) {
+      return [...rows.values()].some((row) => row.groupId === groupId && row.needsJournalCheck);
+    },
+
+    reconcileRestoredSends(groupId, pendingByRef) {
+      if (disposed) return;
+      for (const row of [...rows.values()]) {
+        if (row.groupId !== groupId || !row.needsJournalCheck) continue;
+        // Production binds a reference before dispatch. Without a reference this row never entered the SDK.
+        if (row.operationRef !== undefined && pendingByRef === undefined) continue;
+        row.needsJournalCheck = false;
+        const intentId = row.operationRef === undefined ? undefined : pendingByRef?.get(row.operationRef);
+        if (intentId === undefined) failIfUnconfirmed(row);
+        else row.intentIds.add(intentId);
+      }
+    },
+
+    onPublicationConfirmed(groupId, operationRef) {
+      if (disposed || operationRef === undefined) return;
+      for (const row of rows.values()) {
+        if (row.groupId === groupId && row.operationRef === operationRef && row.status === 'sending') {
+          // A durable confirmation can be acknowledged before recovery runs. The persisted echo settles the row.
+          row.publicationConfirmed = true;
+          row.needsJournalCheck = false;
+        }
+      }
     },
 
     sendRejected(groupId, rumorId, attempt) {
@@ -294,7 +428,7 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
       set(row, 'failed');
     },
 
-    onIntentFailed: (event) => failGroup(event.groupId, event.intentId),
+    onIntentFailed: (event) => failGroup(event.groupId, event.intentId, event.operationRef),
     onGroupBranchSwitched: (event) => failGroup(event.groupId),
 
     statusOf: (groupId, rumorId) => rows.get(keyOf(groupId, rumorId))?.status,
@@ -316,8 +450,19 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
     },
 
     dispose() {
+      if (disposed) return;
       disposed = true;
-      for (const row of rows.values()) clearTimer(row);
+      for (const row of rows.values()) {
+        if (options.recovery && row.rumor && row.status !== 'confirmed') {
+          options.recovery.retain({
+            groupId: row.groupId, rumor: row.rumor, signal: row.signal, status: row.status, attempt: row.attempt,
+            operationRef: row.operationRef, intentIds: [...row.intentIds], confirmationDeadline: row.confirmationDeadline,
+            waitingForSync: row.waitingForSync, publicationConfirmed: row.publicationConfirmed,
+            queuedAfterRejection: row.queuedAfterRejection,
+          });
+        }
+        clearTimer(row);
+      }
       rows.clear();
     },
   };

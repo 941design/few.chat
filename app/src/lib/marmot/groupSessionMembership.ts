@@ -1,11 +1,11 @@
-import type { GroupNotification, MarmotGroup, PendingInvitation } from '@941design/marmot';
+import type { GroupAvailability, GroupNotification, MarmotGroup, PendingInvitation } from '@941design/marmot';
 import type { Group } from '@/src/types';
 import type { AccountClientHandle } from './client/createClient';
 import type { ClientTransport } from './client/transport';
 import { INBOX_CALLBACK, type ClientCallbackScope } from './client';
 import { createGroupOpQueue, type GroupRumorSender } from './send';
 import { createLocalGroupPurger, createGroupLeaver, createGroupRemovalHandlers, createDisbandMarker, removeMember, renameGroup, grantAdmin, cancelInvitation } from './membership';
-import { createPendingInvitationView, createDenyLayer, createTrustedSponsorPredicate, createInviteContextStore, bindInviteContextToPendingView, createInviteContextHandler, createInvitationActions, withInviteContextCleanup, createKeyPackageLookup, createKeyPackageInviter, createMarkerRecordingInviter, createDeclineDurability, createInviteContextSender, createContextSendingInviter, createAutoAccept } from './invitations';
+import { createPendingInvitationView, createDenyLayer, createTrustedSponsorPredicate, createInviteContextStore, bindInviteContextToPendingView, createInviteContextHandler, createInvitationActions, withInviteContextCleanup, createKeyPackageLookup, createKeyPackageInviter, createMarkerRecordingInviter, createAdmissionDecline, createInviteContextSender, createContextSendingInviter, createAutoAccept } from './invitations';
 import { createGroupNotificationRouter } from './handlers/groupRumorDispatch';
 import { createIdbInviteContextPort } from './inviteContextIdbPort';
 import { loadBlockedPeers } from '../blockedPeers';
@@ -24,10 +24,14 @@ import { clearInviteLinksForGroup, incrementInviteLinkUsage } from './inviteLink
 import { clearPendingDirectInvitesForGroup, clearSponsorPendingDirectInvites, createSponsorDeclineMarkerStore } from './pendingDirectInviteStorage';
 import { createJoinRequestInboxHandler, joinRequestStorePorts } from './joinRequestHandler';
 import { createJoinRequestSender } from './joinRequestSender';
+import { createDeclinePublication } from './invitations/declinePublication';
+import type { PendingInviteSelection } from './membership/cancelInvitation';
 import { createJoinRequestApproval } from './joinRequestApproval';
 import {
+  associateOutboundJoinRequestGroup,
   saveOutboundJoinRequest,
   loadUnexpiredOutboundJoinRequestsForAdmin,
+  loadBoundOutboundJoinRequests,
   claimOutboundJoinRequest,
   releaseOutboundJoinRequestClaim,
   consumeOutboundJoinRequestClaim,
@@ -58,6 +62,8 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   const baseQueue = createGroupOpQueue();
   const live = new Map<string, MarmotGroup>();
   const liveAdmins = new Map<string, string>();
+  const fenced = new Set<string>();
+  const synced = new Set<string>();
   const hidden = new Set<string>();
   const joined = new Set<string>();
   let disposed = false;
@@ -79,14 +85,23 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   };
   const saveOverlay = guarded(saveGroup);
   const contextPort = createIdbInviteContextPort(pubkey);
-  const sponsorMarkers = createSponsorDeclineMarkerStore(pubkey);
+  const sponsorMarkers = createSponsorDeclineMarkerStore(pubkey, () => {
+    if (!disposed && handle.leaseHeld()) deps.onGroupsChanged();
+  });
   const markers = {
     ...sponsorMarkers,
     record: guarded(sponsorMarkers.record),
-    markDeclined: guarded(sponsorMarkers.markDeclined),
-    setPhase: guarded(sponsorMarkers.setPhase),
+    prepareInviteOperation: guarded(sponsorMarkers.prepareInviteOperation),
+    recordInviteOperationOutcome: guarded(sponsorMarkers.recordInviteOperationOutcome),
+    discardInviteOperation: guarded(sponsorMarkers.discardInviteOperation),
+    bindRecordedDelivery: guarded(sponsorMarkers.bindRecordedDelivery),
+    markCandidateDeclined: guarded(sponsorMarkers.markCandidateDeclined),
+    retireCandidateMarker: guarded(sponsorMarkers.retireCandidateMarker),
+    endCandidateOccupancy: guarded(sponsorMarkers.endCandidateOccupancy),
+    recordAnnouncementDigest: guarded(sponsorMarkers.recordAnnouncementDigest),
+    recordNoticePublication: guarded(sponsorMarkers.recordNoticePublication),
+    recordCleanupRefusal: guarded(sponsorMarkers.recordCleanupRefusal),
     clearIfRef: guarded(sponsorMarkers.clearIfRef),
-    clearAnnouncement: guarded(sponsorMarkers.clearAnnouncement),
   };
   const queue: typeof baseQueue = { ...baseQueue, runCommit: (group, op, options) => { assertLease(); return baseQueue.runCommit(group, () => { assertLease(); return op(); }, options); } };
   const enqueue = (job: () => Promise<void>, scope?: ClientCallbackScope) => {
@@ -142,20 +157,25 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       const group = await loadGroup(id, pubkey);
       if (group) await saveOverlay({ ...group, accountPubkey: pubkey, unloadable: true });
     },
-    onPurged: (id) => { if (!disposed && handle.leaseHeld()) { live.delete(id); liveAdmins.delete(id); hidden.delete(id); joined.delete(id); deps.onJoinRequestsChanged(id); deps.onGroupsChanged(); } },
+    onPurged: (id) => { if (!disposed && handle.leaseHeld()) { live.delete(id); liveAdmins.delete(id); fenced.delete(id); synced.delete(id); hidden.delete(id); joined.delete(id); deps.onJoinRequestsChanged(id); deps.onGroupsChanged(); } },
     onError: (_id, failure) => report(failure.error),
   });
   const purger = { ...rawPurger, purgeLocalGroup: async (...args: Parameters<typeof rawPurger.purgeLocalGroup>) => {
     assertLease();
     const id = args[0];
     purging.set(id, (purging.get(id) ?? 0) + 1);
+    decline.forgetGroup(id);
     try {
       await Promise.allSettled([...overlayWrites.get(id) ?? []]);
       assertLease();
       return await rawPurger.purgeLocalGroup(...args);
     } finally {
       const remaining = (purging.get(id) ?? 1) - 1;
-      if (remaining) purging.set(id, remaining); else purging.delete(id);
+      if (remaining) purging.set(id, remaining);
+      else {
+        purging.delete(id);
+        if (started && !disposed && handle.leaseHeld()) decline.startupRetry();
+      }
     }
   } };
   const attachGroup = (group: MarmotGroup, skipOverlay = false) => {
@@ -180,23 +200,70 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     });
     if (!accepted) joined.delete(id);
   };
-  const actions = withInviteContextCleanup({ actions: createInvitationActions({ invitations: client.invitations, view: pendingView, purge: purger, attachGroup, onError: report }), view: pendingView, store: contexts });
-  const decline = createDeclineDurability({ store: markers, getGroup, queue, enqueue,
-    announce: async (group, content) => { const full = await getGroup(group.id); if (!full) throw new Error('Group missing'); return sender.sendGroupRumor(full, 9, content, []); }, onError: report });
+  const acceptCommittedInvitation = async (id: string) => {
+    const group = await client.invitations.accept(id);
+    const result = await client.invitations.outcome(id);
+    assertLease();
+    if (result.status !== 'joined' || result.groupId !== group.id) throw new Error('Invitation did not join the group');
+    return group;
+  };
+  const actions = withInviteContextCleanup({
+    actions: createInvitationActions({
+      invitations: { ...client.invitations, accept: acceptCommittedInvitation },
+      view: pendingView, purge: purger, attachGroup, onError: report,
+    }),
+    view: pendingView, store: contexts,
+  });
+  const decline = createAdmissionDecline({ invitations: client.invitations, store: markers, getGroup, queue, enqueue, assertLease,
+    isGroupPurging: (id) => purging.has(id),
+    publication: createDeclinePublication(sender, markers), onError: report });
   const lookup = createKeyPackageLookup({ transport: deps.transport, defaultRelays: deps.defaultRelays });
   const baseInviter = createKeyPackageInviter({ lookup, queue });
-  const markerInviter = createMarkerRecordingInviter({ inviter: baseInviter, store: markers, onRecordedDeclined: decline.replayMarker, onError: report });
+  const markerInviter = createMarkerRecordingInviter({ inviter: baseInviter, store: markers, onRecordedDeclined: decline.startupRetry, onError: report });
   const inviter = createContextSendingInviter({ inviter: markerInviter, sender: createInviteContextSender({ inbox: client.extensions, ownPubkey: pubkey, now: Date.now, onError: report }), onError: report });
-  const autoAccept = createAutoAccept({ accountPubkey: pubkey, assertLease, view: pendingView, actions, enqueue: enqueueInbox, purge: purger,
+  const autoAccept = createAutoAccept({ accountPubkey: pubkey, assertLease, view: pendingView, enqueue: enqueueInbox, purge: purger,
+    invitations: client.invitations,
+    isBlockedSponsor: (sponsor) => denyLayer.isBlocked(sponsor),
+    actions: {
+      ...actions,
+      async attachJoined(groupId) {
+        await purger.withGroupLock(groupId, async () => {
+          const group = await getGroup(groupId);
+          if (!group?.members().includes(pubkey)) return;
+          await syncOverlay(group);
+          attachGroup(group, true);
+        });
+      },
+      async resume(id, groupId, beforeJoin) {
+        await purger.withGroupLock(groupId, async () => {
+          if (!await beforeJoin()) return;
+          const accept = () => acceptCommittedInvitation(id);
+          attachGroup(await (beforeJoin.commit ? beforeJoin.commit(accept) : accept()));
+        });
+      },
+    },
     outbound: {
       loadUnexpiredForAdmin: loadUnexpiredOutboundJoinRequestsForAdmin,
+      loadBound: loadBoundOutboundJoinRequests,
       claim: guarded(claimOutboundJoinRequest),
+      associateGroup: guarded(associateOutboundJoinRequestGroup),
       releaseClaim: guarded(releaseOutboundJoinRequestClaim),
       consume: guarded(consumeOutboundJoinRequestClaim),
     },
     groupNameOf: (invitation) => contexts.snapshot().find((c) => c.groupId === invitation.groupId && c.sender === invitation.sponsorAccount.toLowerCase() && c.matched)?.name, onError: report });
-  const offContexts = contexts.subscribe(() => { deps.onInvitationsChanged(pendingView.pending()); if (started) autoAccept.evaluate(); });
-  const offPending = pendingView.onChange(() => deps.onInvitationsChanged(pendingView.pending()));
+  // A correlated Welcome can be adopted before it needs a manual card. Read
+  // the pending view after correlation on the same queue.
+  let invitationPublicationRevision = 0;
+  const publishPendingInvitations = () => {
+    if (!started) return;
+    const revision = ++invitationPublicationRevision;
+    autoAccept.evaluate();
+    enqueueInbox(async () => {
+      if (revision === invitationPublicationRevision) deps.onInvitationsChanged(pendingView.pending());
+    });
+  };
+  const offContexts = contexts.subscribe(publishPendingInvitations);
+  const offPending = pendingView.onChange(publishPendingInvitations);
   const removal = createGroupRemovalHandlers({ ownPubkey: pubkey, purger, enqueue, onError: (_id, error) => report(error) });
   const disband = createDisbandMarker({ overlay: { load: async (id) => await loadGroup(id, pubkey) as (Group & { [key: string]: unknown }) | undefined, save: async (row) => saveOverlay({ ...row, accountPubkey: pubkey } as Group) }, now: Date.now, onMarked: deps.onGroupsChanged, onError: (_id, error) => report(error) });
   type OverlayRefresh = { force: boolean };
@@ -260,7 +327,9 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     ownPubkey: pubkey,
     now: Date.now,
     saveOutbound: guarded(async (record: OutboundJoinRequestRecord) => {
-      await saveOutboundJoinRequest({ ...record, accountPubkey: pubkey });
+      if (!await saveOutboundJoinRequest({ ...record, accountPubkey: pubkey })) {
+        throw new Error('Delivered join request could not be saved for automatic acceptance');
+      }
       // An approval and its context can arrive while the request record is saving.
       autoAccept.evaluate();
     }),
@@ -308,18 +377,49 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   return {
     purger, pendingView, contexts, inboxHandlers, hiddenGroups: hidden,
     onInboxDisposition: (event: { readonly kind: string }) => { if (!started) { pendingDisposition = true; return; } pendingView.onInboxDisposition(event); autoAccept.onInboxDisposition(event); },
-    onWelcomeDeclined: decline.onWelcomeDeclined, onGroupRemoved: removal.onGroupRemoved,
+    onWelcomeRecorded: decline.onWelcomeRecorded,
+    onDeclineCandidate: decline.onDeclineCandidate,
+    onCleanupDisposition: decline.onCleanupDisposition,
+    onDeclinePublication: decline.onPublication,
+    onGroupRemoved: removal.onGroupRemoved,
+    onInvitationCommitted() {
+      if (started) {
+        autoAccept.evaluate();
+        decline.startupRetry();
+      }
+    },
+    onGroupAvailability(id: string, availability: GroupAvailability) {
+      if (disposed || !handle.leaseHeld()) return;
+      const hadSynced = synced.has(id);
+      if (availability.sync === 'synced') synced.add(id);
+      else synced.delete(id);
+      if (started && !hadSynced && synced.has(id)) decline.startupRetry();
+      const wasFenced = fenced.has(id);
+      const isFenced = availability.fence.state === 'fenced';
+      if (isFenced === wasFenced) return;
+      if (isFenced) fenced.add(id);
+      else fenced.delete(id);
+      deps.onGroupsChanged();
+    },
     onGroupNotification(group: MarmotGroup, notification: GroupNotification) {
       if (disposed || !handle.leaseHeld()) return;
       const id = group.id;
       route(id, notification);
+      const membershipChanged = notification.type === 'applied' &&
+        (notification.kind === 'memberAdded' || notification.kind === 'memberRemoved' || notification.kind === 'selfRemoved');
+      if (started && (notification.type === 'withdrawn' || notification.type === 'message-withdrawn' ||
+          notification.type === 'own-change-reapplied' || notification.type === 'own-change-lost' ||
+          notification.type === 'leaf-removed' || notification.type === 'leaf-removal-withdrawn' ||
+          membershipChanged)) decline.startupRetry();
       const refresh = scheduled.get(id);
       if (refresh && notification.type === 'own-change-lost') refresh.force = true;
     },
     syncOverlay: (group: MarmotGroup) => syncOverlay(group),
+    isGroupFenced: (id: string) => fenced.has(id),
     listLiveGroupIds: () => [...live.keys()].filter((id) => !hidden.has(id)),
     listLiveGroups: () => [...live.entries()].filter(([id]) => !hidden.has(id)).map(([, group]) => group),
-    visibleGroups: (groups: readonly Group[]) => groups.filter((group) => !hidden.has(group.id)),
+    visibleGroups: (groups: readonly Group[]) => groups.filter((group) => !hidden.has(group.id))
+      .map((group) => fenced.has(group.id) ? { ...group, fenced: true } : group),
     async syncListed(groups: readonly MarmotGroup[]) {
       assertLease();
       const snapshot = groups.flatMap((group) => { try { return [{ id: group.id, group }]; } catch { return []; } });
@@ -339,10 +439,24 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       assertLease();
       await disband.syncListed(kept);
     },
-    async start() { assertLease(); await pendingView.seed(); assertLease(); await contextBinding.reconcileNow(); assertLease(); started = true; deps.onInvitationsChanged(pendingView.pending()); if (pendingDisposition) pendingView.scheduleRefresh(); decline.startupRetry(); autoAccept.evaluate(); },
+    async start() {
+      assertLease();
+      await pendingView.seed();
+      assertLease();
+      await contextBinding.reconcileNow();
+      assertLease();
+      await autoAccept.reconcileJoinedAtStartup();
+      assertLease();
+      started = true;
+      if (pendingDisposition) pendingView.scheduleRefresh();
+      decline.startupRetry();
+      publishPendingInvitations();
+    },
     async create(name: string, options?: Parameters<typeof client.groups.create>[1]) { assertLease(); const group = await client.groups.create(name, options); await syncOverlay(group); attachGroup(group, true); return group; },
     async invite(id: string, account: string) {
+      if (fenced.has(id)) throw new Error('Group is fenced');
       const group = await requiredGroup(id);
+      if (fenced.has(id)) throw new Error('Group is fenced');
       const result = await inviter.inviteByPubkey(group, account);
       // The roster can arrive before the invite reference is persisted.
       if ('outcome' in result) await syncOverlay(group, { force: true }).catch(report);
@@ -364,9 +478,15 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     },
     async rename(id: string, name: string) { await renameGroup(queue, await requiredGroup(id), name, scheduleOverlay); },
     async grantAdmin(id: string, account: string) { await grantAdmin(queue, await requiredGroup(id), account, scheduleOverlay); },
-    async cancelInvitation(id: string, invitation: { account: string; inviteeRef: string }) {
+    async cancelInvitation(id: string, invitation: PendingInviteSelection & { account: string }) {
       const group = await requiredGroup(id);
-      const removed = await cancelInvitation(queue, group, invitation, markers, scheduleOverlay);
+      const removed = await cancelInvitation(queue, group, invitation, markers, scheduleOverlay, async (marker) => {
+        if (!marker.operationId || !marker.operationRef || !marker.candidateId) return false;
+        const issuance = await client.invitations.currentIssuance({ groupId: id, operationId: marker.operationId, inviteeRef: marker.inviteeRef });
+        assertLease();
+        return issuance.status === 'current' && !issuance.lastKnown &&
+          issuance.occupancy === 'occupying' && issuance.candidateId === marker.candidateId;
+      });
       if (removed) await purgeRemovedMember(group, invitation.account);
       return removed;
     },
@@ -386,6 +506,8 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       pendingView.dispose();
       live.clear();
       liveAdmins.clear();
+      fenced.clear();
+      synced.clear();
       await Promise.allSettled(writes);
     },
   };

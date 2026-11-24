@@ -422,9 +422,8 @@ export function eligibleGroupsForContact(groups: Group[], contactPubkeyHex: stri
 
 /**
  * Returns the groups a contact can actually be added to: the {@link
- * eligibleGroupsForContact} subset further restricted to groups the current
- * user administers. `inviteByNpub` only succeeds for group admins (the MLS
- * `commit()` carries an admin check), so a non-admin group is never offered.
+ * eligibleGroupsForContact} subset restricted to available groups the current
+ * user administers.
  *
  * Admin status is not part of the `Group` overlay — it lives in MLS state — so
  * the caller resolves it asynchronously and passes the resulting set of group
@@ -443,7 +442,7 @@ export function addableGroupsForContact(
   adminGroupIds: ReadonlySet<string>,
 ): Group[] {
   return eligibleGroupsForContact(groups, contactPubkeyHex).filter((group) =>
-    adminGroupIds.has(group.id),
+    !group.fenced && !group.disbanded && adminGroupIds.has(group.id),
   );
 }
 

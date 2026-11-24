@@ -440,7 +440,7 @@
       "id": "S11",
       "name": "decline-durability",
       "title": "Decline durability (D7)",
-      "description": "pending-direct-invite marker extended with inviteeRef and declined flag (legacy ignored), welcomeDeclined marks declined durably, removal after await group.synced() outside the listener, startup retry of every declined marker, clear marker and send exactly one declined announcement only after removeMember resolves, unknown inviteeRef ignored.",
+      "description": "Record an invite operation before submission and recover exact Welcome lineage after lost replies or re-drives. Reconcile authenticated declines, remove exactly the original admission after sync and publish SDK-conditioned notices with durable carrier recovery.",
       "acceptance_criteria": [
         "AC-DECL-1",
         "AC-DECL-2",
@@ -451,7 +451,11 @@
           "app/src/lib/marmot/pendingDirectInviteStorage.ts",
           "app/src/lib/marmot/invitations/declineDurability.ts",
           "app/tests/unit/marmot/invitations/declineDurability*.test.ts",
-          "app/tests/unit/marmot/invitations/declineDurability.harness.test.ts"
+          "app/src/lib/marmot/invitations/admissionDecline.ts",
+          "app/tests/unit/marmot/invitations/admissionDecline.test.ts",
+          "app/tests/unit/marmot/pendingDirectInviteStorage.test.ts",
+          "app/src/lib/marmot/invitations/declinePublication.ts",
+          "app/src/lib/marmot/invitations/invite.ts"
         ],
         "excludes": [
           "Cancel-invitation UI path (S14)"
@@ -460,7 +464,7 @@
       "complexity": "medium",
       "mock_dependencies": [],
       "introduces_mocks": [],
-      "status": "in_progress",
+      "status": "done",
       "creates_seam": true,
       "lighter_path": false,
       "consumes_seams": [
@@ -805,11 +809,13 @@
       ],
       "scope": {
         "includes": [
-          "app/tests/unit/marmot/properties/inboundConvergence.property.test.ts",
-          "app/tests/unit/marmot/properties/ownSendLifecycle.property.test.ts",
+        "app/tests/unit/marmot/properties/history.property.test.ts",
+        "app/tests/unit/marmot/send/ownRowLifecycle.property.test.ts",
+        "app/tests/unit/marmot/send/ownRowLifecycle.store.property.test.ts",
           "app/tests/unit/marmot/properties/invitationFlow.property.test.ts",
-          "app/tests/unit/marmot/properties/declineDurability.property.test.ts",
+        "app/tests/unit/marmot/invitations/admissionDecline.test.ts",
           "app/tests/unit/marmot/properties/lifecycleLease.property.test.ts",
+        "app/tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts",
           "app/tests/unit/marmot/properties/privacy.harness.property.test.ts",
           "app/tests/unit/marmot/properties/senderBinding.harness.property.test.ts"
         ],

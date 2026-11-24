@@ -1,9 +1,15 @@
 // @vitest-environment node
+import 'fake-indexeddb/auto';
 import fc from 'fast-check';
 import { expect, it } from 'vitest';
 import { buildInvitationCardViewModels, CONTEXT_TTL_MS, createDenyLayer, createInviteContextHandler, createInviteContextStore, HELD_PER_SENDER_CAP, HELD_TOTAL_CAP, createInvitationActions, createPendingInvitationView, withInviteContextCleanup } from '@/src/lib/marmot/invitations';
 import { hex, inv, memoryPort, rumor } from '../invitations/inviteContext.fixtures';
 import { noPurge } from '../invitations/noPurge';
+import {
+  associateOutboundJoinRequestGroup, claimOutboundJoinRequest, clearAllOutboundJoinRequests,
+  consumeOutboundJoinRequestClaim, loadBoundOutboundJoinRequests, loadUnexpiredOutboundJoinRequestsForAdmin,
+  releaseOutboundJoinRequestClaim, saveOutboundJoinRequest,
+} from '@/src/lib/marmot/outboundJoinRequests';
 
 it('AC-OBS-3: invitation context follows an independent event history', async () => {
   await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom('pending', 'sponsor', 'replacement', 'other', 'redelivery', 'accept', 'decline', 'expiry', 'restart'), { minLength: 1, maxLength: 30 }), async (ops) => {
@@ -81,42 +87,73 @@ it('AC-OBS-3: held contexts respect both caps under pressure', async () => {
 });
 
 it('AC-OBS-3: repeated pending and context notifications accept a matching outbound request at most once', async () => {
-  const { createAutoAccept, createPendingInvitationView, createInvitationActions } = await import('@/src/lib/marmot/invitations');
-  const { noPurge } = await import('../invitations/noPurge');
-  await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom('pending', 'context', 'restart'), {minLength: 1, maxLength: 20}), async ops => {
-    let list = [inv('1', 1, 'ab')];
+  const { createAutoAccept } = await import('@/src/lib/marmot/invitations');
+  const interruption = fc.constantFrom('none', 'lost-reply', 'restart-before-cleanup');
+  await fc.assert(fc.asyncProperty(fc.array(fc.constantFrom('pending', 'context', 'restart'), {minLength: 1, maxLength: 20}), interruption, async (ops, cut) => {
+    await clearAllOutboundJoinRequests();
+    const now = Date.now();
+    const list = [{ ...inv('1', 1, 'ab'), receivedAt: now }];
     const accountPubkey = hex(9);
-    let record: { accountPubkey: string; nonce: string; adminPubkeyHex: string; groupName: string; sentAt: number; claimedInvitationId?: string } | undefined =
-      { accountPubkey, nonce: 'n', adminPubkeyHex: hex(1), groupName: 'Club', sentAt: 1 };
-    let known = false, accepts = 0;
+    await saveOutboundJoinRequest({ accountPubkey, nonce: 'n', adminPubkeyHex: hex(1), groupName: 'Club', sentAt: now });
+    let known = false, accepts = 0, adopted = false, interrupted = false;
     const jobs: Array<() => Promise<void>> = [];
     const enqueue = (job: () => Promise<void>) => { jobs.push(job); };
-    const invitations = { pending: async () => [...list], decline: async () => {}, accept: async () => { accepts++; list = []; return {} as never; } };
-    const view = createPendingInvitationView({ invitations, denyLayer: createDenyLayer({ loadBlockedPeers: () => new Set() }), enqueue, isTrustedSponsor: () => false, now: () => 1000 });
+    const invitations = {
+      pending: async () => [...list],
+      decline: async () => {},
+      accept: async () => {
+        accepts++;
+        adopted = true;
+        if (cut === 'restart-before-cleanup') {
+          interrupted = true;
+          auto.dispose();
+        }
+        if (cut === 'lost-reply') throw new Error('accept reply lost after adoption');
+        return {} as never;
+      },
+      outcome: async () => adopted
+        ? { status: 'joined' as const, groupId: 'ab', via: 'adoption' as const }
+        : { status: 'pending' as const },
+    };
+    const view = createPendingInvitationView({ invitations, denyLayer: createDenyLayer({ loadBlockedPeers: () => new Set() }), enqueue, isTrustedSponsor: () => false, now: () => now });
     const actions = createInvitationActions({ invitations, view, attachGroup: () => {}, purge: noPurge });
     const make = () => createAutoAccept({
-      accountPubkey, assertLease: () => {}, now: () => 1000, view, actions, enqueue, purge: noPurge,
+      accountPubkey, assertLease: () => {}, now: () => now, view, enqueue, purge: noPurge,
+      actions: { ...actions, resume: async () => undefined, attachJoined: async () => undefined },
+      invitations,
+      isBlockedSponsor: () => false,
       outbound: {
-        loadUnexpiredForAdmin: async (owner) => record?.accountPubkey === owner ? [record] : [],
-        claim: async (owner, candidate, id) => {
-          if (record !== candidate || record.accountPubkey !== owner || (record.claimedInvitationId && record.claimedInvitationId !== id)) return { kind: 'unavailable' };
-          if (record.claimedInvitationId === id) return { kind: 'existing' };
-          record = { ...record, claimedInvitationId: id };
-          return { kind: 'acquired', token: id };
-        },
-        releaseClaim: async () => false,
-        consume: async (owner, _candidate, id) => { if (record?.accountPubkey === owner && record.claimedInvitationId === id) record = undefined; },
+        loadBound: loadBoundOutboundJoinRequests,
+        loadUnexpiredForAdmin: loadUnexpiredOutboundJoinRequestsForAdmin,
+        claim: claimOutboundJoinRequest,
+        associateGroup: associateOutboundJoinRequestGroup,
+        releaseClaim: releaseOutboundJoinRequestClaim,
+        consume: consumeOutboundJoinRequestClaim,
       },
       groupNameOf: () => known ? 'Club' : undefined,
+      onError: (error) => { expect(error).toEqual(new Error('accept reply lost after adoption')); },
     });
     let auto = make();
-    for (const op of ops) {
-      if (op === 'restart') { auto.dispose(); auto = make(); }
-      else if (op === 'pending') auto.onInboxDisposition({ kind: 'pending' });
-      else { known = true; auto.evaluate(); }
-      while (jobs.length) await jobs.shift()!();
-      expect(accepts).toBeLessThanOrEqual(1);
+    try {
+      for (const op of ops) {
+        if (op === 'restart') {
+          auto.dispose();
+          auto = make();
+          await auto.reconcileJoinedAtStartup();
+          interrupted = false;
+        }
+        else if (op === 'pending') auto.onInboxDisposition({ kind: 'pending' });
+        else { known = true; auto.evaluate(); }
+        while (jobs.length) await jobs.shift()!();
+        expect(accepts).toBe(known ? 1 : 0);
+        expect(await loadUnexpiredOutboundJoinRequestsForAdmin(accountPubkey, hex(1))).toHaveLength(known && !interrupted ? 0 : 1);
+      }
+      auto.dispose();
+      auto = make();
+      await auto.reconcileJoinedAtStartup();
+      expect(await loadUnexpiredOutboundJoinRequestsForAdmin(accountPubkey, hex(1))).toHaveLength(known ? 0 : 1);
+    } finally {
+      auto.dispose();
     }
-    auto.dispose();
   }), { seed: 190608, numRuns: 200 });
 });

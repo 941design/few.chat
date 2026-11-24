@@ -22,6 +22,7 @@ import { useRouter } from 'next/router';
 import NextLink from 'next/link';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useMarmot } from '@/src/context/MarmotContext';
+import type { PendingInviteSelection } from '@/src/lib/marmot/membership/cancelInvitation';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { useProfile } from '@/src/context/ProfileContext';
 import { readContactCache } from '@/src/lib/contactCache';
@@ -53,6 +54,7 @@ import CreatePollModal from '@/src/components/groups/CreatePollModal';
 import { markAsRead, markInviteExpiriesRead } from '@/src/lib/unreadStore';
 import { setActiveView, clearActiveView } from '@/src/lib/activeViewStore';
 import type { Group, MemberProfile } from '@/src/types';
+import { hasUnresolvedOutboundJoinClaim, type OutboundJoinRequestRecord } from '@/src/lib/marmot/outboundJoinRequests';
 
 /* ---------- Detail view (shown when ?id=xxx is present) ---------- */
 
@@ -299,7 +301,7 @@ function GroupDetailView({ id }: { id: string }) {
   const [confirmedPubkeys, setConfirmedPubkeys] = useState<Set<string>>(new Set());
   // AC-LABEL-1: pending-direct-invite marker Set, loaded exactly once per
   // member-list load (alongside confirmedPubkeys below) — never per-row.
-  const [pendingInviteMarkers, setPendingInviteMarkers] = useState<Map<string, string>>(new Map());
+  const [pendingInviteMarkers, setPendingInviteMarkers] = useState<Map<string, PendingInviteSelection>>(new Map());
   const [liveGroup, setLiveGroup] = useState<{
     group: MarmotGroupType;
     adminPubkeys: string[];
@@ -327,9 +329,9 @@ function GroupDetailView({ id }: { id: string }) {
   }, [pubkeyHex, sendGroupNotice]);
 
   const onCancelInvite = useCallback(async (pubkey: string) => {
-    const ref = pendingInviteMarkers.get(pubkey.toLowerCase());
-    if (!group || !ref) return;
-    const result = await cancelPendingInvitation(group.id, pubkey, ref);
+    const selection = pendingInviteMarkers.get(pubkey.toLowerCase());
+    if (!group || !selection) return;
+    const result = await cancelPendingInvitation(group.id, pubkey, selection);
     const announced = result.ok && result.changed !== false ? await announceMemberRemoval(group.id, pubkey) : true;
     toast({
       title: !result.ok ? copy.groups.cancelInviteError : result.changed === false
@@ -472,7 +474,7 @@ function GroupDetailView({ id }: { id: string }) {
   }, [group, nameDraft, renameGroup, sendGroupNotice, toast, copy.groups]);
 
   useEffect(() => {
-    if (!ready || !group || group.disbanded) {
+    if (!ready || !group || group.disbanded || group.fenced) {
       setLiveGroup(null);
       return;
     }
@@ -488,7 +490,7 @@ function GroupDetailView({ id }: { id: string }) {
   }, [ready, group, id, getMarmotGroup, groupDataVersion]);
 
   useEffect(() => {
-    if (!ready || !group) return;
+    if (!ready || !group || group.disbanded || group.fenced) return;
     let cancelled = false;
     if (requestedOnEntryForRef.current !== id) {
       requestedOnEntryForRef.current = id;
@@ -651,6 +653,9 @@ function GroupDetailView({ id }: { id: string }) {
 
   if (group.disbanded) {
     return <Alert status="info" data-testid="group-disbanded"><AlertIcon />{copy.groups.groupDisbanded(group.name)}</Alert>;
+  }
+  if (group.fenced) {
+    return <Alert status="warning" data-testid="group-fenced"><AlertIcon />{copy.groups.groupFenced(group.name)}</Alert>;
   }
 
   const memberCount = group.memberPubkeys.length;
@@ -1006,6 +1011,12 @@ function InvitationPreviewView({ id }: { id: string }) {
 
 /* ---------- List view (default) ---------- */
 
+function awaitingGroupRequests(records: readonly OutboundJoinRequestRecord[], groups: readonly Pick<Group, 'id'>[]) {
+  const joined = new Set(groups.map(({ id }) => id));
+  return records.filter((record) => !hasUnresolvedOutboundJoinClaim(record) &&
+    (record.claimedGroupId === undefined || !joined.has(record.claimedGroupId)));
+}
+
 export default function GroupsPage() {
   const router = useRouter();
   const id = router.query.id as string | undefined;
@@ -1017,7 +1028,8 @@ export default function GroupsPage() {
   const copy = useCopy();
   const { groups, ready, unsupported, unavailableReason, waitingForLease, pendingInvitations: invitations } = useMarmot();
   const { backedUp, isFreshIdentity, hydrated } = useNostrIdentity();
-  const { records: outboundRecords, loaded: outboundLoaded } = useOutboundJoinRequests();
+  const { records: storedOutboundRecords, loaded: outboundLoaded } = useOutboundJoinRequests();
+  const outboundRecords = awaitingGroupRequests(storedOutboundRecords, groups);
   const createDisclosure = useDisclosure();
 
   // AC-DEEPLINK-3: `?id=<id>&manageLinks=1` targeting a groupId absent from

@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto';
+import type { DeclineCandidate, MarmotClient, MarmotGroup, PublicationOutcome } from '@941design/marmot';
 import { describe, it, expect, vi } from 'vitest';
 import { createJobQueue } from '@/src/lib/marmot/client/fifo';
 import { createGroupSessionMembership } from '@/src/lib/marmot/groupSessionMembership';
+import { createGroupRumorSender, createOwnRowTracker } from '@/src/lib/marmot/send';
 import { createSponsorDeclineMarkerStore, pendingDirectInviteMarkerStore, recordPendingDirectInvite } from '@/src/lib/marmot/pendingDirectInviteStorage';
 import { loadGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
 import * as groupStorage from '@/src/lib/marmot/groupStorage';
@@ -19,14 +21,36 @@ import type { GroupSessionMembershipDeps } from '@/src/lib/marmot/groupSessionMe
 function setup(own = 'ab'.repeat(32)) {
   const jobs = createJobQueue();
   let leased = true;
-  const group = { id: 'group-1', name: 'First', members: () => [own], activeAdmins: () => [own], relays: ['wss://relay.example'], synced: async () => {}, rename: vi.fn(async (name: string) => { group.name = name; }), abandon: vi.fn(async () => {}), leave: vi.fn(async () => {}), leaves: () => [], invite: vi.fn(), removeMember: vi.fn(), setAdmins: vi.fn() };
+  const group = {
+    id: 'group-1', name: 'First', members: () => [own], activeAdmins: () => [own], relays: ['wss://relay.example'], synced: async () => {},
+    rename: vi.fn(async (name: string) => { group.name = name; }), abandon: vi.fn(async () => {}), leave: vi.fn(async () => {}),
+    leaves: () => [], invite: vi.fn(), removeMember: vi.fn(), setAdmins: vi.fn(),
+    send: vi.fn<MarmotGroup['send']>().mockResolvedValue(undefined),
+    pendingIntents: vi.fn<MarmotGroup['pendingIntents']>().mockResolvedValue([]),
+    publicationOutcomes: vi.fn<MarmotGroup['publicationOutcomes']>().mockResolvedValue([]),
+    acknowledgePublicationOutcomes: vi.fn<MarmotGroup['acknowledgePublicationOutcomes']>().mockResolvedValue(undefined),
+    ownMessageStatus: vi.fn<MarmotGroup['ownMessageStatus']>(),
+  };
   const pending = vi.fn(async () => []);
+  const invitations = {
+    pending, accept: async () => group, decline: async () => {},
+    outcome: vi.fn<MarmotClient['invitations']['outcome']>().mockResolvedValue({ status: 'unknown' }),
+    declineCandidates: vi.fn<MarmotClient['invitations']['declineCandidates']>().mockResolvedValue({ candidates: [], complete: true }),
+    deliveries: vi.fn<MarmotClient['invitations']['deliveries']>().mockResolvedValue({ deliveries: [], complete: true }),
+    currentIssuance: vi.fn<MarmotClient['invitations']['currentIssuance']>(),
+    cleanupDisposition: vi.fn<MarmotClient['invitations']['cleanupDisposition']>(),
+  };
+  const sender = createGroupRumorSender({
+    ownPubkey: own,
+    tracker: createOwnRowTracker({ ports: { setStatus: () => undefined, forget: () => undefined } }),
+    guardApplicationPublications: true,
+  });
   const deps = {
-    handle: { pubkey: own, leaseHeld: () => leased, enqueue: jobs.enqueue, client: { groups: { get: async (id: string) => id === group.id ? group : undefined, create: async () => group }, invitations: { pending, accept: async () => group, decline: async () => {} }, extensions: { sendInboxRumor: async () => ({ status: 'delivered' }) } } },
-    transport: { requestWithDeadline: vi.fn() }, defaultRelays: ['wss://relay.example'], history: { purge: vi.fn(async () => {}) }, sender: { forgetGroup: vi.fn(), sendGroupRumor: vi.fn(async () => ({ id: 'x', result: undefined })) },
+    handle: { pubkey: own, leaseHeld: () => leased, enqueue: jobs.enqueue, client: { groups: { get: async (id: string) => id === group.id ? group : undefined, create: async () => group }, invitations, extensions: { sendInboxRumor: async () => ({ status: 'delivered' }) } } },
+    transport: { requestWithDeadline: vi.fn() }, defaultRelays: ['wss://relay.example'], history: { purge: vi.fn(async () => {}) }, sender: { ...sender, forgetGroup: vi.fn(sender.forgetGroup) },
     attachGroup: vi.fn(), onJoined: vi.fn(), onGroupsChanged: vi.fn(), onInvitationsChanged: vi.fn(), onJoinRequestsChanged: vi.fn(), onLeaveFailed: vi.fn(), onLastAdminBlocked: vi.fn(), onError: vi.fn(),
   } as unknown as GroupSessionMembershipDeps;
-  return { session: createGroupSessionMembership(deps), deps, group, pending, jobs, loseLease: () => { leased = false; } };
+  return { session: createGroupSessionMembership(deps), deps, group, invitations, pending, jobs, loseLease: () => { leased = false; } };
 }
 
 describe('group session membership composition', () => {
@@ -54,6 +78,7 @@ describe('group session membership composition', () => {
     await sponsor.markDeclined(group.id, 'owed-ref');
     await sponsor.setPhase(group.id, invitee, 'owed-ref', 'announce-pending');
     await sponsor.record(group.id, invitee, 'next-ref');
+    await sponsor.recordAnnouncementDigest(group.id, 'candidate', 'digest');
     await session.contexts.add({ rumorId: `own-${group.id}`, sender: other, groupId: group.id, name: 'Own' });
     const otherContext = { rumorId: `other-${group.id}`, sender: own, groupId: group.id, name: 'Other', receivedAt: Date.now() };
     const otherPort = createIdbInviteContextPort(other);
@@ -82,6 +107,7 @@ describe('group session membership composition', () => {
     expect(await inviteLinks.loadInviteLinks(group.id)).toHaveLength(otherOwner ? 1 : 0);
     expect(await loadPendingDirectInviteMarkers(group.id)).toHaveLength(otherOwner ? 1 : 0);
     expect(await sponsor.listDeclined()).toEqual([]);
+    expect(await sponsor.getAnnouncementDigest(group.id, 'candidate')).toBeUndefined();
     expect(session.contexts.snapshot().filter((c) => c.groupId === group.id)).toEqual([]);
     expect(await otherPort.load()).toEqual([otherContext]);
     await session.dispose(); jobs.dispose();
@@ -180,26 +206,148 @@ describe('group session membership composition', () => {
     }
   });
 
-  it('updates invitation cards for context changes and preserves cancellation result', async () => {
-    const { session, deps, group, jobs } = setup();
+  it('updates invitation cards for context changes and refuses cancellation of unproven legacy markers', async () => {
+    const { session, deps, group, invitations, jobs } = setup();
     await session.start();
+    await jobs.idle();
     const before = vi.mocked(deps.onInvitationsChanged).mock.calls.length;
     await session.contexts.add({ rumorId: 'context-1', sender: 'cd'.repeat(32), groupId: 'context-group', name: 'Name' });
+    await jobs.idle();
     expect(vi.mocked(deps.onInvitationsChanged).mock.calls.length).toBeGreaterThan(before);
     const peer = 'ef'.repeat(32);
     const foreign = createSponsorDeclineMarkerStore('23'.repeat(32));
     await foreign.record(group.id, peer, 'foreign-ref');
     expect(await session.cancelInvitation(group.id, { account: peer, inviteeRef: 'foreign-ref' })).toBe(false);
     expect(await foreign.get(group.id, peer)).toMatchObject({ inviteeRef: 'foreign-ref' });
-    await createSponsorDeclineMarkerStore(deps.handle.pubkey).record(group.id, peer, 'current-ref');
-    expect(await session.cancelInvitation(group.id, { account: peer, inviteeRef: 'old-ref' })).toBe(false);
+    const store = createSponsorDeclineMarkerStore(deps.handle.pubkey);
+    await store.record(group.id, peer, 'current-ref');
+    expect(await session.cancelInvitation(group.id, { account: peer, inviteeRef: 'current-ref' })).toBe(false);
+    await store.record(group.id, peer, 'current-ref', undefined, undefined, false, { candidateId: 'legacy-candidate' });
+    expect(await session.cancelInvitation(group.id, { account: peer, inviteeRef: 'current-ref', candidateId: 'legacy-candidate' })).toBe(false);
+    expect(await store.get(group.id, peer)).toMatchObject({ inviteeRef: 'current-ref', candidateId: 'legacy-candidate' });
+    expect(invitations.currentIssuance).not.toHaveBeenCalled();
     expect(group.removeMember).not.toHaveBeenCalled();
-    expect(await session.cancelInvitation(group.id, { account: peer, inviteeRef: 'current-ref' })).toBe(true);
-    expect(group.removeMember).toHaveBeenCalledOnce();
     session.dispose(); jobs.dispose();
   });
 
-  it('startup replays and acknowledges only the current sponsor’s notice in a shared group', async () => {
+  it('rechecks the selected issuance before cancelling an operation-backed invitation', async () => {
+    const { session, deps, group, invitations, jobs } = setup();
+    const recipient = '76'.repeat(32);
+    const pair = { groupId: group.id, operationId: 'root', inviteeRef: 'reused-key' };
+    const delivery = {
+      ...pair, recipient, candidateId: 'candidate', welcomeId: 'welcome', operationRef: 'invite', issuance: 'initial' as const, issuedAt: 1,
+    };
+    const selection = { ...pair, status: 'current' as const, occupancy: 'occupying' as const, candidateId: delivery.candidateId, lastKnown: false };
+    const store = createSponsorDeclineMarkerStore(deps.handle.pubkey);
+    await store.prepareInviteOperation(group.id, recipient, { operationRef: delivery.operationRef, invitedAt: 1 });
+    await store.bindRecordedDelivery(delivery, selection);
+    invitations.currentIssuance.mockResolvedValueOnce({ ...selection, candidateId: 'new-branch' }).mockResolvedValueOnce(selection);
+    const request = { account: recipient, inviteeRef: pair.inviteeRef, operationRef: delivery.operationRef, candidateId: delivery.candidateId };
+    expect(await session.cancelInvitation(group.id, { ...request, operationRef: 'older-invite', candidateId: 'older-candidate' })).toBe(false);
+    expect(invitations.currentIssuance).not.toHaveBeenCalled();
+    expect(await session.cancelInvitation(group.id, request)).toBe(false);
+    expect(group.removeMember).not.toHaveBeenCalled();
+    expect(await session.cancelInvitation(group.id, request)).toBe(true);
+    expect(group.removeMember).toHaveBeenCalledExactlyOnceWith(recipient);
+    await session.dispose();
+    jobs.dispose();
+  });
+
+  it('withholds an operation-backed roster marker after a remote membership commit', async () => {
+    const { session, deps, group, invitations, jobs } = setup();
+    const recipient = '77'.repeat(32);
+    const pair = { groupId: group.id, operationId: 'remote-root', inviteeRef: 'remote-key' };
+    const delivery = {
+      ...pair, recipient, candidateId: 'current', welcomeId: 'issued', operationRef: 'remote', issuance: 'initial' as const, issuedAt: 1,
+    };
+    const selection = { ...pair, status: 'current' as const, occupancy: 'occupying' as const, candidateId: delivery.candidateId, lastKnown: false };
+    const store = createSponsorDeclineMarkerStore(deps.handle.pubkey);
+    await store.prepareInviteOperation(group.id, recipient, { operationRef: delivery.operationRef, invitedAt: 1 });
+    await store.bindRecordedDelivery(delivery, selection);
+    invitations.deliveries.mockResolvedValue({ deliveries: [delivery], complete: true });
+    invitations.currentIssuance.mockResolvedValue(selection);
+    await session.start();
+    await jobs.idle();
+    expect((await store.get(group.id, recipient))?.issuanceUnavailable).toBeUndefined();
+
+    invitations.currentIssuance.mockResolvedValue({ ...selection, occupancy: 'ended' });
+    session.onGroupNotification(group as unknown as MarmotGroup, { type: 'applied', kind: 'memberRemoved' } as never);
+    await jobs.idle();
+    expect(await store.get(group.id, recipient)).toMatchObject({ candidateId: delivery.candidateId, issuanceUnavailable: true });
+    expect(deps.onGroupsChanged).toHaveBeenCalled();
+    await session.dispose();
+    jobs.dispose();
+  });
+
+  it('projects fence observations into the live group view without persisting them', async () => {
+    const { session, deps, group, jobs, loseLease } = setup();
+    group.id = 'availability-overlay';
+    const row = { id: group.id, accountPubkey: deps.handle.pubkey, name: group.name, memberPubkeys: [], relays: [], createdAt: 1 };
+    await saveGroup(row);
+    const fenced = { fence: { state: 'fenced', cause: 'lost-path-secrets' }, sync: 'synced', membership: 'member', writable: false } as const;
+    session.onGroupAvailability(group.id, fenced);
+    session.onGroupAvailability(group.id, fenced);
+    expect(session.isGroupFenced(group.id)).toBe(true);
+    expect(session.isGroupFenced('another-group')).toBe(false);
+    await expect(session.invite(group.id, 'b0'.repeat(32))).rejects.toThrow('Group is fenced');
+    expect(group.invite).not.toHaveBeenCalled();
+    expect(session.visibleGroups([row])).toEqual([{ ...row, fenced: true }]);
+    expect(deps.onGroupsChanged).toHaveBeenCalledOnce();
+    expect(await loadGroup(group.id, deps.handle.pubkey)).toEqual(row);
+    loseLease();
+    session.onGroupAvailability(group.id, { ...fenced, fence: { state: 'clear' } });
+    expect(session.visibleGroups([row])).toEqual([{ ...row, fenced: true }]);
+    await session.dispose();
+    jobs.dispose();
+  });
+
+  it('associates a legacy bound request and reattaches its durably joined group at startup', async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const consuming = new Promise<void>((resolve) => { entered = resolve; });
+    const consumeClaim = outbound.consumeOutboundJoinRequestClaim;
+    const consume = vi.spyOn(outbound, 'consumeOutboundJoinRequestClaim').mockImplementationOnce(async (...args) => {
+      entered();
+      await gate;
+      await consumeClaim(...args);
+    });
+    const { session, deps, group, invitations, jobs } = setup();
+    group.id = 'reattach-committed-join';
+    const account = deps.handle.pubkey;
+    const sponsor = 'b4'.repeat(32);
+    const pendingRequest = { accountPubkey: account, adminPubkeyHex: sponsor, nonce: 'committed-join', groupName: group.name, sentAt: Date.now() };
+    await outbound.saveOutboundJoinRequest(pendingRequest);
+    await outbound.claimOutboundJoinRequest(account, pendingRequest, 'committed-welcome');
+    const accept = vi.spyOn(invitations, 'accept').mockRejectedValue(new Error('accept reply lost'));
+    expect(await loadGroup(group.id, account)).toBeUndefined();
+    invitations.outcome.mockResolvedValue({ status: 'joined', groupId: group.id, via: 'adoption' });
+
+    const startup = session.start();
+    try {
+      await consuming;
+      const saved = await loadGroup(group.id, account);
+      expect(saved).toMatchObject({ id: group.id, accountPubkey: account });
+      expect(outbound.getSnapshot().find(({ nonce }) => nonce === pendingRequest.nonce)).toMatchObject({ claimedGroupId: group.id });
+      expect(session.visibleGroups([saved!])).toEqual([saved]);
+      release();
+      await startup;
+      await jobs.idle();
+
+      expect(accept).not.toHaveBeenCalled();
+      expect(session.visibleGroups([saved!])).toEqual([saved]);
+      expect(await outbound.loadBoundOutboundJoinRequests(account)).not.toContainEqual(expect.objectContaining({ nonce: pendingRequest.nonce }));
+      expect(deps.onJoined).toHaveBeenCalledExactlyOnceWith(group.id);
+    } finally {
+      release();
+      await startup.catch(() => undefined);
+      await session.dispose();
+      jobs.dispose();
+      consume.mockRestore();
+    }
+  });
+
+  it('recovers SDK-confirmed notices per sponsor without changing legacy roster records', async () => {
     const first = setup();
     const second = setup('23'.repeat(32));
     const id = 'decline-with-two-sponsors';
@@ -213,6 +361,7 @@ describe('group session membership composition', () => {
       await store.setPhase(id, peer, ref, 'announce-pending');
       await store.record(id, peer, `${ref}-replacement`);
     }
+    await secondStore.record(id, peer, 'second-ref-replacement');
     const ownerlessLive = '89'.repeat(32);
     await recordPendingDirectInvite(id, ownerlessLive, 'ownerless-live');
     await pendingDirectInviteMarkerStore.markDeclined(id, 'ownerless-live');
@@ -226,12 +375,50 @@ describe('group session membership composition', () => {
     expect(await secondStore.getDeclined(id, ownerlessLive, 'ownerless-live')).toBeUndefined();
 
     for (const [account, store, ref] of [[first, firstStore, 'first-ref'], [second, secondStore, 'second-ref']] as const) {
+      const candidateId = (account === first ? '1' : '2').repeat(64);
+      const candidate: DeclineCandidate = {
+        candidateId, groupId: id, recipient: peer, inviteeRef: ref, welcomeId: ref,
+        status: 'actionable', basis: 'qualified', rev: 1, cleanupRef: ref as DeclineCandidate['cleanupRef'],
+      };
+      account.invitations.declineCandidates.mockResolvedValue({ candidates: [candidate], complete: true });
+      account.invitations.cleanupDisposition.mockResolvedValue({
+        groupId: id, candidateId, disposition: 'removed-settled', commitDigest: ref, lastKnown: false,
+      });
       await account.session.start();
       await account.jobs.idle();
-      await expect.poll(() => store.listDeclined()).toEqual([]);
-      expect(account.deps.sender.sendGroupRumor).toHaveBeenCalledExactlyOnceWith(account.group, 9,
-        JSON.stringify({ type: 'invite_lifecycle', event: 'declined', pubkey: peer, id: `${id}:${ref}` }), []);
+      await expect.poll(() => account.group.send.mock.calls.length).toBe(1);
+      const operation = await store.getNoticePublication(id, candidateId);
+      expect(account.group.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        type: 'application', operationRef: operation?.operationRef, requiresCleanup: candidate.cleanupRef,
+        rumor: expect.objectContaining({
+          kind: 9, content: JSON.stringify({ type: 'invite_lifecycle', event: 'declined', pubkey: peer, id: `${id}:${candidateId}` }),
+        }),
+      }));
+      const outcome = {
+        intentId: ref, outcome: 'confirmed', eventId: `outer:${ref}`, operationRef: operation?.operationRef, handoffs: 1, at: 1,
+      } satisfies PublicationOutcome;
+      account.group.publicationOutcomes.mockResolvedValueOnce([outcome]);
+      account.group.ownMessageStatus.mockResolvedValue({
+        eventId: outcome.eventId, operationRef: outcome.operationRef, status: 'on-history', lastKnown: false,
+      });
+      account.session.onDeclinePublication({ ...outcome, groupId: id });
+      await expect.poll(async () => (await store.getNoticePublication(id, candidateId))?.eventId).toBe(outcome.eventId);
+      expect(await (account === first ? secondStore : firstStore).getNoticePublication(id, candidateId)).toBeUndefined();
+      if (account === first) {
+        account.group.ownMessageStatus.mockResolvedValue({
+          eventId: outcome.eventId, operationRef: outcome.operationRef, status: 'withdrawn', lastKnown: false,
+        });
+        account.session.onGroupNotification(account.group as unknown as MarmotGroup, {
+          type: 'message-withdrawn', eventId: outcome.eventId, acceptedDigest: 'withdrawn-branch',
+        });
+        await expect.poll(() => account.group.send.mock.calls.length).toBe(2);
+        const [[firstSend], [replacement]] = account.group.send.mock.calls;
+        if (firstSend.type !== 'application' || replacement.type !== 'application') throw new Error('Expected application notices');
+        expect(replacement.operationRef).not.toBe(firstSend.operationRef);
+        expect(replacement.rumor.content).toBe(firstSend.rumor.content);
+      }
       expect(account.group.removeMember).not.toHaveBeenCalled();
+      expect(await secondStore.get(id, peer)).toMatchObject({ inviteeRef: 'second-ref-replacement', declined: false });
       await account.session.dispose();
       account.jobs.dispose();
     }
@@ -324,7 +511,7 @@ describe('group session membership composition', () => {
     let started!: () => void;
     const begun = new Promise<void>((resolve) => { started = resolve; });
     const pending = new Promise<void>((resolve) => { release = resolve; });
-    const save = vi.spyOn(outbound, 'saveOutboundJoinRequest').mockImplementation(async () => { started(); await pending; });
+    const save = vi.spyOn(outbound, 'saveOutboundJoinRequest').mockImplementation(async () => { started(); await pending; return true; });
     const { session, jobs } = setup();
     const sending = session.sendJoinRequest({ adminPubkeyHex: 'cd'.repeat(32), nonce: 'drain', groupName: 'Group' });
     await begun;

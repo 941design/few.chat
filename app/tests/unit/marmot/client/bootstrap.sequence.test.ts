@@ -6,6 +6,8 @@
  */
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { MarmotError } from '@941design/marmot';
+import type { CleanupReference, PublicationGuard, PublicationGuardContext } from '@941design/marmot';
+import { newOrdinaryPublicationRef } from '@/src/lib/marmot/publicationRefs';
 import {
   bootstrapAccountClient,
   CLIENT_EVENT_NAMES,
@@ -19,22 +21,28 @@ import { APP_INBOX_KINDS } from '@/src/lib/marmot/kinds';
 
 const PUBKEY_SECRET = '55'.repeat(32);
 
-function makeRig(opts: { keyPackageCount?: number; groups?: Array<{ id: string }>; failStep?: string; sweep?: () => Promise<unknown> } = {}) {
+function makeRig(opts: { keyPackageCount?: number; groups?: Array<{ id: string; initialAvailability?: unknown }>; failStep?: string; sweep?: () => Promise<unknown> } = {}) {
   const log: string[] = [];
   const listeners = new Map<string, (p: unknown) => void>();
   const groupListeners = new Map<string, (n: unknown) => void>();
+  const availabilityListeners = new Map<string, (n: unknown) => void>();
   let capturedOptions: Record<string, unknown> | undefined;
   let capturedAll: Record<string, unknown> | undefined;
   let capturedSigner: unknown;
   let capturedBudget: unknown;
   let createCalls = 0;
 
-  const makeGroup = (g: { id: string }) => ({
+  const makeGroup = (g: { id: string; initialAvailability?: unknown }) => ({
     id: g.id,
     onNotification: (l: (n: unknown) => void) => {
       log.push(`group.onNotification:${g.id}`);
       groupListeners.set(g.id, l);
       return () => log.push(`group.unsub:${g.id}`);
+    },
+    observeAvailability: (listener: (n: unknown) => void) => {
+      availabilityListeners.set(g.id, listener);
+      if (g.initialAvailability) listener({ type: 'availability', seq: 1, availability: g.initialAvailability });
+      return () => { availabilityListeners.delete(g.id); };
     },
   });
   const groups = (opts.groups ?? []).map(makeGroup);
@@ -109,7 +117,7 @@ function makeRig(opts: { keyPackageCount?: number; groups?: Array<{ id: string }
       }) as never,
     },
   };
-  return { input, log, listeners, groupListeners, stores, lateGroups, makeGroup, fakeClient, get captured() { return { capturedOptions, capturedSigner, capturedBudget, capturedAll, createCalls }; } };
+  return { input, log, listeners, groupListeners, availabilityListeners, stores, lateGroups, makeGroup, fakeClient, get captured() { return { capturedOptions, capturedSigner, capturedBudget, capturedAll, createCalls }; } };
 }
 
 describe('startup order (AC-BOOT-1)', () => {
@@ -144,6 +152,48 @@ describe('startup order (AC-BOOT-1)', () => {
     const rig = makeRig();
     await bootstrapAccountClient(rig.input);
     expect(rig.log.indexOf('inbox.start')).toBeGreaterThan(rig.log.indexOf('groups.list.resolved'));
+  });
+
+  it('gates decline publication on current cleanup proof and the account lease', async () => {
+    const rig = makeRig();
+    rig.input.guardApplicationPublications = true;
+    const publication = vi.fn();
+    rig.input.clientEvents.publication = publication;
+    const result = await bootstrapAccountClient(rig.input);
+    if (result.status !== 'ready') throw new Error('Account did not open');
+    const guard = rig.captured.capturedAll?.publicationGuard as PublicationGuard;
+    const guardSignal = new AbortController();
+    const candidateId = 'aa'.repeat(32);
+    const context: PublicationGuardContext = {
+      account: result.account.handle.pubkey, groupId: 'group', intentId: 'intent',
+      eventId: 'event', operationRef: `few:decline:${candidateId}:e7157781-f03c-4e14-a2a4-be62915f2984`,
+      attempts: 0, handoffs: 0, resumed: false, signal: guardSignal.signal,
+    };
+    const cleanupProof: PublicationGuardContext['cleanupProof'] = {
+      cleanupRef: 'ref' as CleanupReference, candidateId, commitDigest: 'removal', disposition: 'removed-revisable',
+    };
+    const ended = { disposition: 'eligible', lastKnown: false, attempt: { intentId: 'cleanup', status: 'ended' } } as const;
+    expect(guard(context)).toBe('defer');
+    expect(guard({ ...context, cleanupState: { disposition: 'pending', lastKnown: false } })).toBe('defer');
+    expect(guard({ ...context, cleanupState: ended })).toBe('revoke');
+    expect(guard({ ...context, cleanupState: { ...ended, lastKnown: true } })).toBe('defer');
+    expect(guard({ ...context, cleanupProof })).toBe('allow');
+    expect(guard({ ...context, cleanupProof: { ...cleanupProof, candidateId: 'bb'.repeat(32) } })).toBe('revoke');
+    expect(guard({ ...context, cleanupProof, operationRef: 'few:decline:bad' })).toBe('revoke');
+    expect(guard({ ...context, cleanupProof, account: 'other' })).toBe('defer');
+    expect(guard({ ...context, operationRef: newOrdinaryPublicationRef() })).toBe('allow');
+    expect(guard({ ...context, operationRef: 'other' })).toBe('revoke');
+    guardSignal.abort();
+    expect(guard({ ...context, cleanupProof })).toBe('defer');
+
+    const event = { groupId: 'group', intentId: 'intent', operationRef: context.operationRef, outcome: 'held', handoffs: 0, at: 1 };
+    rig.listeners.get('publication')?.(event);
+    expect(publication).toHaveBeenCalledExactlyOnceWith(event);
+    rig.stores.lease.held = false;
+    expect(guard({ ...context, cleanupProof, signal: new AbortController().signal })).toBe('defer');
+    rig.listeners.get('publication')?.(event);
+    expect(publication).toHaveBeenCalledTimes(1);
+    await result.account.teardown();
   });
 
   it('the sweep runs after groups.list has resolved and inbox.start waits for it to settle', async () => {
@@ -313,16 +363,49 @@ describe('key-package ensure failure (InboxRelayListEnsure)', () => {
 });
 
 describe('listeners (AC-BOOT-4)', () => {
-  it('each of the six events invokes exactly its own app handler once', async () => {
+  it('forwards each production event to its app handler once', async () => {
     const rig = makeRig();
+    const extraEvents = ['welcomeRecorded', 'declineCandidate', 'cleanupDisposition', 'publication', 'groupJoined'] as const;
+    const handlers = extraEvents.map((name) => {
+      const handler = vi.fn();
+      rig.input.clientEvents[name] = handler;
+      return { name, handler };
+    });
     await bootstrapAccountClient(rig.input);
-    expect([...rig.listeners.keys()].sort()).toEqual([...CLIENT_EVENT_NAMES, 'groupCreated', 'groupJoined'].sort());
+    expect([...rig.listeners.keys()].sort()).toEqual([...CLIENT_EVENT_NAMES, ...extraEvents, 'groupCreated'].sort());
     for (const name of CLIENT_EVENT_NAMES) {
       rig.listeners.get(name)!({ marker: name });
       const hits = rig.log.filter((l) => l.startsWith('handler:'));
       expect(hits.filter((h) => h.startsWith(`handler:${name}:`))).toEqual([`handler:${name}:{"marker":"${name}"}`]);
     }
     expect(rig.log.filter((l) => l.startsWith('handler:'))).toHaveLength(CLIENT_EVENT_NAMES.length);
+    for (const { name } of handlers) rig.listeners.get(name)!({ groupId: 'g1', invitationId: name });
+    for (const { name, handler } of handlers) {
+      expect(handler).toHaveBeenCalledExactlyOnceWith({ groupId: 'g1', invitationId: name });
+    }
+  });
+
+  it('forwards initial and live fence availability from group handles and unsubscribes at teardown', async () => {
+    const fenced = { fence: { state: 'fenced', cause: 'invalid-stored-evidence' }, sync: 'syncing', membership: 'member', writable: false };
+    const rig = makeRig({ groups: [{ id: 'g1', initialAvailability: fenced }] });
+    const callback = vi.fn();
+    rig.input.onGroupAvailability = callback;
+    const group = rig.makeGroup({ id: 'reloaded' });
+    const subscribe = group.observeAvailability;
+    group.observeAvailability = (listener) => {
+      listener({ type: 'availability', seq: 1, availability: fenced });
+      return subscribe(listener);
+    };
+    rig.lateGroups.set(group.id, group);
+    const result = await bootstrapAccountClient(rig.input);
+    if (result.status !== 'ready') throw new Error('expected ready client');
+    expect(callback).toHaveBeenCalledExactlyOnceWith('g1', fenced);
+    result.account.attachGroup(group as never);
+    expect(callback).toHaveBeenLastCalledWith(group.id, fenced);
+    rig.availabilityListeners.get('g1')!({ type: 'availability', seq: 2, availability: fenced });
+    expect(callback).toHaveBeenLastCalledWith('g1', fenced);
+    await result.account.teardown();
+    expect(rig.availabilityListeners.size).toBe(0);
   });
 
   it('a throwing app handler is reported and does not escape into the library frame', async () => {

@@ -15,16 +15,19 @@
     "raw relay publish for an operation the app performs"
   ],
   "external_ports": [
-    "A seeded generator drives real app modules with the appropriate client or storage boundaries. Persisted rows, invitation views, marker state and lifecycle order are compared with independent expected results."
+    "A seeded generator drives real app modules with the appropriate client or storage boundaries. Persisted rows, invitation views, marker state and lifecycle order are compared with independent expected results.",
+    "Route a production defect to its owning module. Awaiting request views use exact group identity when available and withhold unresolved pre-upgrade bindings. Only the exact SDK outcome can retire a bound request."
   ],
   "events_emitted": [],
   "events_consumed": [],
   "test_targets": [
-    "app/tests/unit/marmot/properties/inboundConvergence.property.test.ts",
-    "app/tests/unit/marmot/properties/ownSendLifecycle.property.test.ts",
+    "app/tests/unit/marmot/properties/history.property.test.ts",
+    "app/tests/unit/marmot/send/ownRowLifecycle.property.test.ts",
+    "app/tests/unit/marmot/send/ownRowLifecycle.store.property.test.ts",
     "app/tests/unit/marmot/properties/invitationFlow.property.test.ts",
-    "app/tests/unit/marmot/properties/declineDurability.property.test.ts",
+    "app/tests/unit/marmot/invitations/admissionDecline.test.ts",
     "app/tests/unit/marmot/properties/lifecycleLease.property.test.ts",
+    "app/tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts",
     "app/tests/unit/marmot/properties/privacy.harness.property.test.ts",
     "app/tests/unit/marmot/properties/senderBinding.harness.property.test.ts"
   ]

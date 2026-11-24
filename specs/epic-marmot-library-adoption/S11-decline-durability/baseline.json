@@ -16,5 +16,30 @@
   "typecheck_commands": [
     "cd app && npx tsc --noEmit",
     "cd app && npx tsc -p tsconfig.tests-marmot.json --noEmit"
-  ]
+  ],
+  "alpha3_resume": {
+    "captured_at": "2026-11-21",
+    "library_version": "0.2.0-alpha.1",
+    "note": "Measured on the prior uncommitted alpha.1 integration, before the alpha.3 pin and marker changes.",
+    "command": "cd app && npx vitest run tests/unit/marmot/invitations/admissionDecline.test.ts tests/unit/marmot/invitations/declineDurability.test.ts tests/unit/marmot/pendingDirectInviteStorage.test.ts",
+    "status": "PASS",
+    "passed": 61,
+    "failed": 0,
+    "files": 3
+  },
+  "alpha4_resume": {
+    "captured_at": "2026-11-22",
+    "library_version": "0.2.0-alpha.3",
+    "command": "cd app && ./node_modules/.bin/vitest run --maxWorkers=1 tests/unit/marmot/invitations/admissionDecline.test.ts tests/unit/marmot/invitations/declineDurability.test.ts tests/unit/marmot/pendingDirectInviteStorage.test.ts tests/unit/depsResolve.test.ts",
+    "passed": 89,
+    "failed": 0,
+    "files": 4
+  },
+  "alpha6_resume": {
+    "library_version": "0.2.0-alpha.4",
+    "command": "cd app && ./node_modules/.bin/vitest run --maxWorkers=1 tests/unit/marmot/invitations/admissionDecline.test.ts tests/unit/marmot/invitations/declineDurability.store.test.ts",
+    "passed": 79,
+    "failed": 0,
+    "files": 2
+  }
 }

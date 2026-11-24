@@ -21,24 +21,21 @@
  *   pubkey (rumor.pubkey, never a kind-445 wrapper author) gates apply vs.
  *   discard, for BOTH an already-known target and a pending (deferred-auth)
  *   target, using two REAL, distinct nostr-tools keypairs.
- * - AC-DEL-4: the group delete/edit signal is sent via group.sendApplicationRumor
- *   (MLS application rumor) — ChatStoreContext.tsx has zero NDK/relay imports,
- *   so a relay-facing kind-5 is structurally impossible from the group path.
+ * - AC-DEL-4 and AC-SEND-3: the ChatStoreContext producers send delete and edit
+ *   rumors through the shared sender to group.send as application intents.
  * - reconcileMessagesWithStorage: a re-delivered original of a tombstoned
  *   message never re-renders; a re-delivered original of an edited message
  *   renders the edited content, not the stale original; tombstoned rows are
  *   filtered via filterVisibleMessages.
  * - The four pure optimistic view-transform functions.
- * - Group delete/edit orchestration re-derived inline (mirrors
- *   ContactChat.handleDeleteMessage/handleEditMessage's real call sequence,
- *   using the REAL exported builders/reconciliation functions, not a
- *   re-implemented copy of their logic) — priorReplacementIds always [].
+ * - Group delete/edit orchestration via performGroupDeleteMessage and
+ *   performGroupEditMessage, the functions the provider calls.
  *
  * Mocking convention: idb-keyval backed by a Map. No fast-check, no jsdom —
  * table-driven/hand-rolled loops per project + architecture.md convention.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createGroupRumorSender, createOwnRowTracker } from '@/src/lib/marmot/send';
+import { createGroupRumorSender, createOwnRowTracker, type SendableGroup } from '@/src/lib/marmot/send';
 import type { MarmotGroup } from '@941design/marmot';
 import { webcrypto } from 'node:crypto';
 import fs from 'node:fs';
@@ -102,7 +99,7 @@ const { applyDeleteEditSignal: applyDeleteEditSignalReal, resolvePendingSignalsF
 // `rumor.pubkey`): these fixtures deliver each rumor as sent by its own pubkey. A DM thread keeps the default.
 const applyDeleteEditSignal = ((thread: Parameters<typeof applyDeleteEditSignalReal>[0], rumor: Parameters<typeof applyDeleteEditSignalReal>[1], sender?: Parameters<typeof applyDeleteEditSignalReal>[2], options?: Parameters<typeof applyDeleteEditSignalReal>[3]) =>
   applyDeleteEditSignalReal(thread, rumor, sender ?? (thread.kind === 'group' ? { pubkey: rumor.pubkey, authenticity: 'mls' as const } : undefined), options)) as typeof applyDeleteEditSignalReal;
-const { buildDeleteRumor, buildEditReplacementRumor, buildEditMarkedCompanionKind5, DELETE_EDIT_RUMOR_KIND } =
+const { buildDeleteRumor, buildEditReplacementRumor, buildEditMarkedCompanionKind5 } =
   await import('@/src/lib/messageEdits/rumor');
 const { appendMessage, loadMessages, clearAllMessages, CHAT_MESSAGE_KIND } = await import(
   '@/src/lib/marmot/chatPersistence'
@@ -645,27 +642,7 @@ describe('AC-DEL-4 (group half): the delete/edit signal is an author-signed inne
   const CHAT_STORE_SOURCE = fs.readFileSync(path.join(APP_ROOT, 'src', 'context', 'ChatStoreContext.tsx'), 'utf8');
 
   it('ChatStoreContext.tsx never imports NDK / constructs a relay-facing event for the group send path', () => {
-    // Group delete/edit is sent exclusively via sendRumorSafe -> group.sendApplicationRumor
-    // (an MLS operation). Structurally proving "never relay-facing" is proving this
-    // file never imports the machinery that WOULD publish to a relay.
     expect(CHAT_STORE_SOURCE).not.toMatch(/NDKEvent|@nostr-dev-kit\/ndk|\.publish\(/);
-  });
-
-  it('sends the signed kind-5 delete through the application intent port', async () => {
-    const rumor = buildDeleteRumor('some-id', [], CHAT_MESSAGE_KIND, 1_000, alicePrivHex);
-    expect(rumor.kind).toBe(DELETE_EDIT_RUMOR_KIND);
-    expect(rumor.kind).toBe(5);
-
-    const send = vi.fn(async () => {});
-    const group = { id: GROUP_ID, send, pendingIntents: async () => [] };
-    const tracker = createOwnRowTracker({ ports: { setStatus: () => {} } });
-    try {
-      const sender = createGroupRumorSender({ ownPubkey: alicePubHex, tracker });
-      await sender.sendGroupRumor(group, rumor.kind, rumor.content, rumor.tags, { createdAt: rumor.created_at });
-      expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'application', rumor });
-    } finally {
-      tracker.dispose();
-    }
   });
 });
 
@@ -752,9 +729,9 @@ describe('optimistic view transforms (S5, mirrors ContactChat.tsx DM equivalents
   });
 });
 
-// ─── Group send orchestration (re-derived, mirrors ChatStoreContext.handleDeleteMessage/handleEditMessage) ──
+// ─── Group send orchestration ──────────────────────────────────────────────
 
-describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: calls the REAL exported performGroupDeleteMessage/performGroupEditMessage — no re-derived handler bodies)', () => {
+describe('ChatStoreContext group delete/edit producers', () => {
   // Small array-backed harness standing in for React state — mirrors the
   // shape ChatStoreContext.tsx's real messagesRef/setMessages closures
   // present to performGroupDeleteMessage/performGroupEditMessage via
@@ -777,7 +754,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
   function makeDeps(
     harness: ReturnType<typeof makeHarness>,
     targetId: string,
-    group: { sendApplicationRumor: (rumor: unknown) => Promise<void> },
+    group: Pick<SendableGroup, 'send'>,
     overrides: Partial<{ pubkey: string; privateKeyHex: string }> = {},
   ) {
     const tracker = createOwnRowTracker({ ports: { setStatus: () => {} } });
@@ -786,7 +763,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
     const libraryGroup = {
       id: GROUP_ID,
       pendingIntents: async () => [],
-      send: ({ rumor }: { rumor: unknown }) => group.sendApplicationRumor(rumor),
+      send: group.send,
     } as unknown as MarmotGroup;
     return {
       group: libraryGroup,
@@ -803,13 +780,12 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
     };
   }
 
-  it('delete happy path: view has the message removed, storage tombstoned, wire payload e-tags the original with no edit marker (AC-DEL-7)', async () => {
+  it('sends a kind-5 application intent for delete and tombstones the original (AC-SEND-3, AC-DEL-7)', async () => {
     const target = makeGroupTarget({ id: 'send-del-1' });
     await appendMessage(GROUP_ID, target);
 
     const harness = makeHarness([target]);
-    const sent: unknown[] = [];
-    const group = { sendApplicationRumor: vi.fn(async (rumor: unknown) => { sent.push(rumor); }) };
+    const group = { send: vi.fn<SendableGroup['send']>().mockResolvedValue(undefined) };
 
     await performGroupDeleteMessage('send-del-1', makeDeps(harness, 'send-del-1', group));
 
@@ -817,13 +793,10 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
     const { messages } = await loadMessages(GROUP_ID);
     expect(messages.find((m) => m.id === target.id)?.tombstoned).toBe(true);
 
-    expect(sent).toHaveLength(1);
-    const wireRumor = sent[0] as { kind: number; tags: string[][] };
-    expect(wireRumor.kind).toBe(5);
-    const eTag = wireRumor.tags.find((t) => t[0] === 'e');
-    expect(eTag).toEqual(['e', target.id]);
-    const editMarker = wireRumor.tags.find((t) => t[0] === 'e' && t[3] === 'edit');
-    expect(editMarker).toBeUndefined();
+    expect(group.send).toHaveBeenCalledExactlyOnceWith({
+      type: 'application',
+      rumor: expect.objectContaining({ kind: 5, tags: [['e', target.id], ['k', '9']] }),
+    });
   });
 
   it('delete publish failure: view is rolled back to visible, storage is NOT tombstoned', async () => {
@@ -831,7 +804,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
     await appendMessage(GROUP_ID, target);
 
     const harness = makeHarness([target]);
-    const group = { sendApplicationRumor: vi.fn(async () => { throw new Error('send failed'); }) };
+    const group = { send: vi.fn(async () => { throw new Error('send failed'); }) };
 
     await expect(
       performGroupDeleteMessage('send-del-2', makeDeps(harness, 'send-del-2', group)),
@@ -845,12 +818,12 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
   it('an image still uploading (temporary id) is neither deleted nor edited: no send, view unchanged (bug deleting-dm-image-while-still-uploading)', async () => {
     const target = { ...makeGroupTarget({ id: 'send-uploading' }), uploading: true as const };
     const harness = makeHarness([target]);
-    const group = { sendApplicationRumor: vi.fn(async () => {}) };
+    const group = { send: vi.fn(async () => {}) };
 
     await performGroupDeleteMessage('send-uploading', makeDeps(harness, 'send-uploading', group));
     await performGroupEditMessage('send-uploading', 'changed', makeDeps(harness, 'send-uploading', group));
 
-    expect(group.sendApplicationRumor).not.toHaveBeenCalled();
+    expect(group.send).not.toHaveBeenCalled();
     expect(harness.getView()).toEqual([target]);
   });
 
@@ -859,12 +832,12 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
     await appendMessage(GROUP_ID, target);
 
     const harness = makeHarness([target]);
-    const group = { sendApplicationRumor: vi.fn(async () => {}) };
+    const group = { send: vi.fn(async () => {}) };
 
     // deps.pubkey (alice) does not match the target's senderPubkey (mallory).
     await performGroupDeleteMessage('send-del-guard', makeDeps(harness, 'send-del-guard', group));
 
-    expect(group.sendApplicationRumor).not.toHaveBeenCalled();
+    expect(group.send).not.toHaveBeenCalled();
     expect(harness.getView()).toEqual([target]);
     const { messages } = await loadMessages(GROUP_ID);
     expect(messages.find((m) => m.id === target.id)?.tombstoned).toBeFalsy();
@@ -888,7 +861,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
 
       const harness = makeHarness([target]);
       const sent: unknown[] = [];
-      const group = { sendApplicationRumor: vi.fn(async (rumor: unknown) => { sent.push(rumor); }) };
+      const group = { send: vi.fn<SendableGroup['send']>(async ({ rumor }) => { sent.push(rumor); }) };
 
       await performGroupDeleteMessage('admin-mod-1', {
         ...makeDeps(harness, 'admin-mod-1', group), // pubkey/privateKeyHex default to alice
@@ -914,14 +887,14 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
       await appendMessage(GROUP_ID, target);
 
       const harness = makeHarness([target]);
-      const group = { sendApplicationRumor: vi.fn(async () => {}) };
+      const group = { send: vi.fn(async () => {}) };
 
       await performGroupDeleteMessage('admin-mod-2', {
         ...makeDeps(harness, 'admin-mod-2', group),
         isCurrentUserAdmin: false,
       });
 
-      expect(group.sendApplicationRumor).not.toHaveBeenCalled();
+      expect(group.send).not.toHaveBeenCalled();
       expect(harness.getView()).toEqual([target]);
       const { messages } = await loadMessages(GROUP_ID);
       expect(messages.find((m) => m.id === target.id)?.tombstoned).toBeFalsy();
@@ -932,14 +905,14 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
       await appendMessage(GROUP_ID, target);
 
       const harness = makeHarness([target]);
-      const group = { sendApplicationRumor: vi.fn(async () => {}) };
+      const group = { send: vi.fn(async () => {}) };
 
       await performGroupDeleteMessage('admin-mod-3', {
         ...makeDeps(harness, 'admin-mod-3', group),
         isCurrentUserAdmin: true,
       });
 
-      expect(group.sendApplicationRumor).not.toHaveBeenCalled();
+      expect(group.send).not.toHaveBeenCalled();
       expect(harness.getView()).toEqual([target]);
       const { messages } = await loadMessages(GROUP_ID);
       expect(messages.find((m) => m.id === target.id)?.tombstoned).toBeFalsy();
@@ -957,7 +930,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
       await appendMessage(GROUP_ID, target);
 
       const harness = makeHarness([target]);
-      const group = { sendApplicationRumor: vi.fn(async () => {}) };
+      const group = { send: vi.fn(async () => {}) };
 
       // isCurrentUserAdmin omitted entirely — mirrors every pre-S8 call site;
       // isOwnMessage alone is enough to pass performGroupDeleteMessage's send
@@ -976,7 +949,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
 
     const harness = makeHarness([target]);
     const group = {
-      sendApplicationRumor: vi.fn(async () => {
+      send: vi.fn(async () => {
         // Simulate a concurrent chatVersion-bump reconcile racing the publish:
         // some OTHER code path re-reads storage (still untombstoned — the
         // durable apply below hasn't run yet) and reconciles it into view,
@@ -993,20 +966,25 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
     expect(messages.find((m) => m.id === target.id)?.tombstoned).toBe(true);
   });
 
-  it('edit happy path: replacement published BEFORE companion (AC-EDIT-8), storage content updated, edited:true', async () => {
+  it('sends an edit replacement as kind 9 before its kind-5 companion (AC-SEND-3, AC-EDIT-8)', async () => {
     const target = makeGroupTarget({ id: 'send-edit-1', content: 'original' });
     await appendMessage(GROUP_ID, target);
 
     const harness = makeHarness([target]);
-    const sentKinds: number[] = [];
-    const group = {
-      sendApplicationRumor: vi.fn(async (rumor: { kind: number }) => { sentKinds.push(rumor.kind); }),
-    };
+    const group = { send: vi.fn<SendableGroup['send']>().mockResolvedValue(undefined) };
 
     await performGroupEditMessage('send-edit-1', 'updated content', makeDeps(harness, 'send-edit-1', group));
 
     expect(harness.getView()[0].content).toBe('updated content');
-    expect(sentKinds).toEqual([CHAT_MESSAGE_KIND, 5]); // replacement (kind 9) before companion (kind 5)
+    const marker = ['e', target.id, '', 'edit'];
+    expect(group.send.mock.calls).toEqual([
+      [{ type: 'application', rumor: expect.objectContaining({
+        kind: 9, content: 'updated content', tags: expect.arrayContaining([marker]),
+      }) }],
+      [{ type: 'application', rumor: expect.objectContaining({
+        kind: 5, content: '', tags: [['e', target.id], ['k', '9'], marker],
+      }) }],
+    ]);
 
     const { messages } = await loadMessages(GROUP_ID);
     const row = messages.find((m) => m.id === target.id);
@@ -1020,7 +998,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
 
     const harness = makeHarness([target]);
     const group = {
-      sendApplicationRumor: vi.fn(async (rumor: { kind: number }) => {
+      send: vi.fn<SendableGroup['send']>(async ({ rumor }) => {
         if (rumor.kind === 5) throw new Error('companion failed');
       }),
     };
@@ -1039,7 +1017,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
     const harness = makeHarness([target]);
     const sentKinds: number[] = [];
     const group = {
-      sendApplicationRumor: vi.fn(async (rumor: { kind: number }) => {
+      send: vi.fn<SendableGroup['send']>(async ({ rumor }) => {
         if (rumor.kind === CHAT_MESSAGE_KIND) throw new Error('replacement failed');
         sentKinds.push(rumor.kind);
       }),
@@ -1062,7 +1040,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
 
     const harness = makeHarness([target]);
     const group = {
-      sendApplicationRumor: vi.fn(async (rumor: { kind: number }) => {
+      send: vi.fn<SendableGroup['send']>(async ({ rumor }) => {
         if (rumor.kind === 5) {
           // Simulate another device's delete landing during the
           // companion-publish window — after the edit already durably
@@ -1090,7 +1068,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
       const harness = makeHarness([target]);
       const captured: { kind: number; created_at: number; tags: string[][] }[] = [];
       const group = {
-        sendApplicationRumor: vi.fn(async (rumor: { kind: number; created_at: number; tags: string[][] }) => {
+        send: vi.fn<SendableGroup['send']>(async ({ rumor }) => {
           captured.push(rumor);
         }),
       };
@@ -1127,7 +1105,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
     const group = {
       // A delete rumor has no separate "rev" tag — its own created_at IS its
       // rev (buildDeleteRumor's doc comment).
-      sendApplicationRumor: vi.fn(async (rumor: { created_at: number }) => {
+      send: vi.fn<SendableGroup['send']>(async ({ rumor }) => {
         sent.push({ rev: rumor.created_at });
       }),
     };
@@ -1145,7 +1123,7 @@ describe('group delete/edit send orchestration (S5 gate-remediation, finding 3: 
 describe('AC-DEL-4 cross-transport (group half; DM half already verified by S4)', () => {
   it('group: the wire rumor is a bare kind-5, never wrapped in a relay-facing NIP-01 publish call', async () => {
     const rumor = buildDeleteRumor('cross-transport-id', [], CHAT_MESSAGE_KIND, 1_000, alicePrivHex);
-    // The group transport's ENTIRE send path is `group.sendApplicationRumor(rumor)`
+    // The group transport sends the bare rumor through `group.send({ type: 'application', rumor })`
     // (an MLS operation on the raw, unwrapped rumor) — there is no seal/wrap/publish
     // step at all for group, unlike DM's sealAndWrap + NDKEvent.publish() (verified
     // by S4's dmMessageEdits.test.ts). This test documents that structural

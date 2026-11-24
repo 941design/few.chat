@@ -28,7 +28,11 @@ it('AC-OBS-5: lifecycle gates membership work across lease transitions', async (
         if (!available) return { status: 'lease-held' as const };
         held = true;
         const jobs = createJobQueue();
-        const handle = { pubkey: own, leaseHeld: () => held, enqueue: jobs.enqueue, client: { groups: { get: async () => group, create: async () => { expect(held).toBe(true); writes++; await createGate; return group; } }, invitations: { pending: async () => [], accept: async () => group, decline: async () => {} }, extensions: { sendInboxRumor: async () => ({ status: 'delivered' }) } } };
+        const handle = { pubkey: own, leaseHeld: () => held, enqueue: jobs.enqueue, client: { groups: { get: async () => group, create: async () => { expect(held).toBe(true); writes++; await createGate; return group; } }, invitations: {
+          pending: async () => [], accept: async () => group, decline: async () => {},
+          outcome: async () => ({ status: 'unknown' }), declineCandidates: async () => ({ candidates: [], complete: true }),
+          deliveries: async () => ({ deliveries: [], complete: true }),
+        }, extensions: { sendInboxRumor: async () => ({ status: 'delivered' }) } } };
         const membership = createGroupSessionMembership({ handle, transport: { requestWithDeadline: async () => {} }, defaultRelays: ['wss://relay.example'], history: { purge: async () => {} }, sender: { forgetGroup: () => {}, sendGroupRumor: async () => ({}) }, attachGroup: () => {}, onJoined: () => {}, onGroupsChanged: () => {}, onInvitationsChanged: () => {}, onJoinRequestsChanged: () => {}, onLeaveFailed: () => {}, onLastAdminBlocked: () => {}, onError: (e: unknown) => errors.push(e) } as never);
         session = membership;
         const teardown = createTeardown({ client: { dispose: () => { trace.push('dispose'); } }, stores: { close: async () => { await input.beforeStoresClose(stores); trace.push('close'); held = false; } }, closePool: () => {}, queue: { dispose: () => jobs.dispose() }, history: { dispose: () => {} }, unsubscribers: [() => { void membership.dispose(); }] });

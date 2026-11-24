@@ -96,6 +96,8 @@ export type Group = {
   /** Relay URLs this group uses */
   relays: string[];
   disbanded?: { actor?: string; at: number };
+  /** Live Marmot availability, added to the view by the leased session. */
+  fenced?: boolean;
   unloadable?: boolean;
 };
 

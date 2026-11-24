@@ -15,9 +15,9 @@ const pkg = JSON.parse(readFileSync(join(APP_ROOT, 'package.json'), 'utf8'));
 
 describe('AC-DEP-1: exact dependency pins', () => {
   it.each([
-    ['@941design/marmot', '0.2.0-alpha.0'],
+    ['@941design/marmot', '0.2.0-alpha.6'],
     ['@941design/marmot-engine', '0.2.0-alpha.0'],
-    ['@941design/nostr-events', '0.2.0-alpha.0'],
+    ['@941design/nostr-events', '0.2.0-alpha.1'],
     ['nostr-tools', '2.23.3'],
   ])('%s is pinned to exactly %s (no range operator)', (name, version) => {
     expect(pkg.dependencies[name]).toBe(version);

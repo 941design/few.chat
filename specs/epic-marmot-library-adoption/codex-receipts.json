@@ -1,7 +1,7 @@
 {
   "e2e": {
-    "tree": "0cbcb1c07363e3f2bfb2e760f629730a087f768dbf8ebc5c9bb5f7ca8c9ef3dd",
-    "outcome": "fired_pass",
-    "detail": "Final make build and canonical make test exited zero. Static Chromium round trip passed. Vitest 7363 passed and 1 skipped. Chromium 72 non-relay passed and 353 relay passed with 19 baseline skips. No INVALID browser run."
+    "tree": "3615a0727fde92a651f9b5159938a52e2e12c9924f7870938f9a2a202ed054d6",
+    "outcome": "escalated",
+    "detail": "Retained post-leave assertion again fails Playwright strict mode when a text locator matches both the group and the Next.js route announcer. Isolated retained suite passed 7 cases once. Combined clean-relay checkpoint reported 16 passes, 1 failure, and 5 serial cases unrun. Canonical retries were interrupted for code-review corrections or the reproduced browser failure."
   }
 }

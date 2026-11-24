@@ -175,15 +175,23 @@ describe('accept started DURING a purge waits for the purge', () => {
     const accept = vi.fn(async () => ({ id: G }));
     const actions = actionsFixture(purger, accept);
     const jobs: Array<() => Promise<void>> = [];
+    const request = { accountPubkey: OWN, nonce: 'n1', adminPubkeyHex: SPONSOR, groupName: 'Club', sentAt: invitation.receivedAt - 1 };
+    let binding: string | undefined;
     const auto = createAutoAccept({
       accountPubkey: OWN,
       assertLease: () => {},
       view: { refresh: async () => [invitation] as never, scheduleRefresh: () => undefined },
-      actions,
+      actions: { ...actions, resume: async () => undefined, attachJoined: async () => undefined },
+      invitations: { outcome: async () => ({ status: 'pending' }) },
+      isBlockedSponsor: () => false,
       enqueue: (job) => void jobs.push(job),
       outbound: {
-        loadUnexpiredForAdmin: async () => [{ accountPubkey: OWN, nonce: 'n1', adminPubkeyHex: SPONSOR, groupName: 'Club', sentAt: invitation.receivedAt - 1 }],
-        claim: async () => ({ kind: 'acquired', token: 'claim' }),
+        loadBound: async () => binding ? [{ ...request, claimedInvitationId: binding }] : [],
+        loadUnexpiredForAdmin: async () => [request],
+        claim: async (_account, _request, id) => {
+          binding = id;
+          return { kind: 'acquired', token: 'claim' };
+        },
         releaseClaim: async () => false,
         consume: async () => undefined,
       },
@@ -241,9 +249,11 @@ describe('the exclusion port is REQUIRED (it cannot be silently disabled)', () =
       accountPubkey: OWN,
       assertLease: () => {},
       view: { refresh: async () => [], scheduleRefresh: () => undefined },
-      actions: { accept: async () => ({}) as never },
+      actions: { accept: async () => ({}) as never, resume: async () => undefined, attachJoined: async () => undefined },
+      invitations: { outcome: async () => ({ status: 'unknown' as const }) },
+      isBlockedSponsor: () => false,
       enqueue: () => undefined,
-      outbound: { loadUnexpiredForAdmin: async () => [], claim: async () => ({ kind: 'unavailable' as const }), releaseClaim: async () => false, consume: async () => undefined },
+      outbound: { loadBound: async () => [], loadUnexpiredForAdmin: async () => [], claim: async () => ({ kind: 'unavailable' as const }), releaseClaim: async () => false, consume: async () => undefined },
       groupNameOf: () => undefined,
     };
     expect(() => createAutoAccept(deps as never)).toThrow(/purge/);

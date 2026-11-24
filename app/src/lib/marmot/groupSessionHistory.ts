@@ -1,7 +1,7 @@
-import type { MarmotGroup } from '@941design/marmot';
+import type { MarmotClientEvents, MarmotGroup, PendingIntent } from '@941design/marmot';
 import { writeContactEntry } from '@/src/lib/contactCache';
 import { rememberKnownPeer } from '@/src/lib/knownPeers';
-import { pendingOwnSendsStatusPort } from '@/src/lib/pendingOwnSends';
+import { pendingOwnSendsRecoveryPort, pendingOwnSendsStatusPort } from '@/src/lib/pendingOwnSends';
 import { incrementUnread, markAsRead, recomputeUnread } from '@/src/lib/unreadStore';
 import * as edits from '@/src/lib/messageEdits/api';
 import * as reactions from '@/src/lib/reactions/api';
@@ -22,10 +22,19 @@ import * as polls from './pollPersistence';
 import { handleIncomingProfileRequest, notifyProfileObserved } from './profileRequestRunner';
 import { recordRequestAnswered, recordRequestEmitted } from './profileRequestStorage';
 import { PROFILE_RUMOR_KIND } from './profileSync';
+import { isDeclinePublicationRef } from './publicationRefs';
 import { createGroupRumorSender, createOwnRowTracker, type GroupRumorSender, type OwnRowTracker } from './send';
 
 interface GroupSessionHistoryDeps {
   pubkey: string;
+  leaseHeld: () => boolean;
+  onLegacyPublications: (report: {
+    groupId: string;
+    awaitingConfirmation: number;
+    awaitingHandoff: number;
+    held: number;
+    intents: readonly Pick<PendingIntent, 'intentId' | 'rumorId' | 'state' | 'handoffs'>[];
+  }) => void;
   /** Cached library groups.get, safe inside a sink call as described by groupGates. */
   groupOf: (groupId: string) => Promise<MarmotGroup | undefined>;
   enqueue: (job: () => Promise<void>, groupId: string) => void;
@@ -42,6 +51,8 @@ export interface GroupSessionHistory {
   history: AppHistoryBackend;
   sender: GroupRumorSender;
   tracker: OwnRowTracker;
+  onPublication: (event: MarmotClientEvents['publication']) => void;
+  recoverPublications: (groupId: string) => void;
   dispose: () => Promise<void>;
 }
 
@@ -51,18 +62,117 @@ let sessionAdmins: edits.GroupAdminsProvider | undefined;
 /** Composes the production history handlers and sender for one lease-holding account session. */
 export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupSessionHistory {
   assertPorts('createGroupSessionHistory', deps, [
-    'groupOf', 'enqueue', 'getActiveGroupId', 'sendOwnProfile',
+    'groupOf', 'leaseHeld', 'onLegacyPublications', 'enqueue', 'getActiveGroupId', 'sendOwnProfile',
     'onChatChanged', 'onReactionsChanged', 'onPollsChanged', 'onProfilesChanged', 'heldGroupIds',
   ]);
   const { pubkey, groupOf } = deps;
   const gates = createGroupGates(groupOf);
-  const tracker = createOwnRowTracker({ ports: pendingOwnSendsStatusPort(pubkey) });
-  const sender = createGroupRumorSender({ ownPubkey: pubkey, tracker });
+  const tracker = createOwnRowTracker({
+    ports: pendingOwnSendsStatusPort(pubkey), recovery: pendingOwnSendsRecoveryPort(pubkey),
+  });
   let disposed = false;
+  const publicationActive = () => !disposed && deps.leaseHeld();
+  const sender = createGroupRumorSender({
+    ownPubkey: pubkey, tracker, guardApplicationPublications: true,
+    assertLease: () => {
+      if (!publicationActive()) throw Object.assign(new Error('Group session is not writable'), { code: 'disposed' as const });
+    },
+  });
   const enqueue = (job: () => Promise<void>, groupId: string) => {
     if (!disposed) deps.enqueue(async () => {
       if (!disposed) await job();
     }, groupId);
+  };
+
+  const reportedLegacyGroups = new Set<string>();
+  const inspectLegacyPublications = (groupId: string, heldIntentId?: string) => enqueue(async () => {
+    if (!publicationActive() || reportedLegacyGroups.has(groupId)) return;
+    const group = await groupOf(groupId);
+    if (!group || !publicationActive()) return;
+    const legacy = (await group.pendingIntents()).filter((intent) =>
+      intent.kind === 'application' && intent.operationRef === undefined);
+    if (!publicationActive()) return;
+    const held = legacy.filter((intent) =>
+      intent.state !== 'pending-confirm' &&
+      (intent.hold?.reason === 'missing-reference' || intent.intentId === heldIntentId));
+    if (!held.length) return;
+    const awaitingConfirmation = legacy.filter((intent) => intent.state === 'pending-confirm').length;
+    reportedLegacyGroups.add(groupId);
+    deps.onLegacyPublications({
+      groupId,
+      awaitingConfirmation,
+      awaitingHandoff: legacy.length - awaitingConfirmation,
+      held: held.length,
+      intents: held.slice(0, 20).map(({ intentId, rumorId, state, handoffs }) => ({ intentId, rumorId, state, handoffs })),
+    });
+  }, groupId);
+
+  const onPublication: GroupSessionHistory['onPublication'] = (event) => {
+    if (!publicationActive() || isDeclinePublicationRef(event.operationRef)) return;
+    if (event.outcome === 'held') {
+      if (event.reason === 'missing-reference' && !reportedLegacyGroups.has(event.groupId)) {
+        inspectLegacyPublications(event.groupId, event.intentId);
+      }
+      return;
+    }
+    if (event.outcome === 'relay-accepted') return;
+    if (event.outcome === 'confirmed') tracker.onPublicationConfirmed(event.groupId, event.operationRef);
+    else tracker.onIntentFailed(event);
+    // Confirmation of the optimistic row still comes from its persisted history echo.
+    enqueue(async () => {
+      const group = await groupOf(event.groupId);
+      if (group && publicationActive()) await group.acknowledgePublicationOutcomes([event.intentId]);
+    }, event.groupId);
+  };
+  const recoverGroupPublications = (groupId: string, retry: boolean) => enqueue(async () => {
+    if (!publicationActive()) return;
+    try {
+      const group = await groupOf(groupId);
+      if (!group || !publicationActive()) return;
+      if (typeof group.synced === 'function') tracker.resumeConfirmationSync(groupId, group.synced.bind(group));
+      if (!publicationActive()) return;
+      tracker.reconcileRestoredSends(groupId);
+      if (!publicationActive()) return;
+      let pendingByRef: Map<string, string> | undefined;
+      let pendingFailure: { error: unknown } | undefined;
+      if (tracker.hasRestoredUnsettledSends(groupId)) {
+        try {
+          // The SDK reads pending and queued stores separately. A queue promotion can slip between
+          // those reads, so collect a second view before reading terminal outcomes.
+          const first = await group.pendingIntents();
+          if (!publicationActive()) return;
+          const second = await group.pendingIntents();
+          pendingByRef = new Map();
+          for (const intent of [...first, ...second]) {
+            if (intent.kind === 'application' && intent.operationRef !== undefined) {
+              pendingByRef.set(intent.operationRef, intent.intentId);
+            }
+          }
+        } catch (error) {
+          pendingFailure = { error };
+        }
+      }
+      if (!publicationActive()) return;
+      const outcomes = await group.publicationOutcomes();
+      if (!publicationActive()) return;
+      const ordinary = outcomes.filter(({ operationRef }) => !isDeclinePublicationRef(operationRef));
+      for (const event of ordinary) {
+        if (!publicationActive()) return;
+        if (event.outcome === 'confirmed') tracker.onPublicationConfirmed(groupId, event.operationRef);
+        else tracker.onIntentFailed({ ...event, groupId });
+      }
+      if (pendingByRef && publicationActive()) tracker.reconcileRestoredSends(groupId, pendingByRef);
+      if (ordinary.length && publicationActive()) await group.acknowledgePublicationOutcomes(ordinary.map(({ intentId }) => intentId));
+      if (pendingFailure) throw pendingFailure.error;
+    } catch (error) {
+      if (!publicationActive()) return;
+      if (retry && tracker.hasRestoredUnsettledSends(groupId)) recoverGroupPublications(groupId, false);
+      throw error;
+    }
+  }, groupId);
+  const recoverPublications = (groupId: string) => {
+    recoverGroupPublications(groupId, true);
+    inspectLegacyPublications(groupId);
   };
 
   const send = async (groupId: string, kind: number, content: string): Promise<void> => {
@@ -244,5 +354,5 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
     },
     dispose,
   };
-  return { history, sender, tracker, dispose };
+  return { history, sender, tracker, onPublication, recoverPublications, dispose };
 }

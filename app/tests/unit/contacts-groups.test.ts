@@ -113,6 +113,15 @@ describe('addableGroupsForContact', () => {
     expect(result.map((g) => g.id)).toEqual(['2']);
   });
 
+  it('excludes fenced and disbanded groups from Add to group', () => {
+    const groups = [
+      { ...makeGroup('1', [OWN]), fenced: true },
+      { ...makeGroup('2', [OWN]), disbanded: { at: 1 } },
+      makeGroup('3', [OWN]),
+    ];
+    expect(addableGroupsForContact(groups, CONTACT, new Set(['1', '2', '3'])).map(({ id }) => id)).toEqual(['3']);
+  });
+
   it('excludes a group where the user is NOT an admin even when the contact is not a member (AC-STRUCT-3)', () => {
     // Contact is not in either group, so both are eligible — but the user only
     // administers group '1', so group '2' must be excluded.

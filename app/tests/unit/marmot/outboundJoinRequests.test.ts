@@ -1,23 +1,18 @@
+import 'fake-indexeddb/auto';
+import { del, get, keys, set, setMany } from 'idb-keyval';
 import { describe, it, expect, beforeEach, beforeAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { OutboundJoinRequestRecord } from '@/src/lib/marmot/outboundJoinRequests';
 
-// Mock idb-keyval — in-memory store (mirrors inviteLinkStorage.test.ts).
-const store = new Map<string, unknown>();
-vi.mock('idb-keyval', () => ({
-  createStore: vi.fn(() => 'mock-store'),
-  get: vi.fn(async (key: string) => store.get(key) ?? undefined),
-  set: vi.fn(async (key: string, value: unknown) => { store.set(key, value); }),
-  del: vi.fn(async (key: string) => { store.delete(key); }),
-  keys: vi.fn(async () => [...store.keys()]),
-  entries: vi.fn(async () => [...store.entries()]),
-  clear: vi.fn(async () => { store.clear(); }),
-}));
-
 const {
   createOutboundJoinRequestStore,
+  associateOutboundJoinRequestGroup,
+  claimOutboundJoinRequest,
+  consumeOutboundJoinRequestClaim,
+  releaseOutboundJoinRequestClaim,
   saveOutboundJoinRequest,
+  loadBoundOutboundJoinRequests,
   loadUnexpiredOutboundJoinRequestsForAdmin,
   deleteOutboundJoinRequest,
   clearAllOutboundJoinRequests,
@@ -30,6 +25,8 @@ const {
   OUTBOUND_JOIN_REQUEST_TTL_MS,
 } = await import('@/src/lib/marmot/outboundJoinRequests');
 
+const store = createOutboundJoinRequestStore();
+
 function makeRecord(overrides: Partial<OutboundJoinRequestRecord> = {}): OutboundJoinRequestRecord {
   return {
     nonce: 'nonce-1',
@@ -41,22 +38,46 @@ function makeRecord(overrides: Partial<OutboundJoinRequestRecord> = {}): Outboun
 }
 
 describe('outboundJoinRequests', () => {
-  beforeEach(() => {
-    store.clear();
+  beforeAll(async () => {
+    // Settle the one-shot load before assertions that count mutation notifications.
+    await new Promise<void>((resolve) => {
+      const unsubscribe = subscribe(() => {
+        unsubscribe();
+        resolve();
+      });
+    });
+  });
+
+  beforeEach(async () => {
+    await clearAllOutboundJoinRequests();
   });
 
   describe('createOutboundJoinRequestStore', () => {
     it('returns a store reference', () => {
-      expect(createOutboundJoinRequestStore()).toBe('mock-store');
+      expect(createOutboundJoinRequestStore()).toBe(store);
     });
   });
 
   describe('saveOutboundJoinRequest / loadUnexpiredOutboundJoinRequestsForAdmin', () => {
+    it('enumerates expired bound claims only when both the key and row identify the account', async () => {
+      const legacy = makeRecord({ nonce: 'expired', sentAt: Date.now() - OUTBOUND_JOIN_REQUEST_TTL_MS });
+      const claimed = { ...legacy, accountPubkey: 'owner', claimedInvitationId: 'welcome' };
+      const unbound = makeRecord({ nonce: 'unbound', accountPubkey: 'owner' });
+      await set(['owner', claimed.nonce], { ...claimed, claimToken: 'private-token' }, store);
+      await set(claimed.nonce, claimed, store);
+      await set(['owner', 'wrong-nonce'], claimed, store);
+      await set(['other', claimed.nonce], claimed, store);
+      await set(['owner', unbound.nonce], unbound, store);
+
+      expect(await loadBoundOutboundJoinRequests('owner')).toEqual([claimed]);
+      expect(await loadBoundOutboundJoinRequests('other')).toEqual([]);
+      expect(await loadUnexpiredOutboundJoinRequestsForAdmin('owner', claimed.adminPubkeyHex)).toEqual([unbound]);
+    });
+
     it('persists a record keyed by nonce', async () => {
       const record = makeRecord();
       await saveOutboundJoinRequest(record);
-      expect(store.has(record.nonce)).toBe(true);
-      expect(store.get(record.nonce)).toEqual(record);
+      expect(await get(record.nonce, store)).toEqual(record);
     });
 
     it('returns records for the matching admin only', async () => {
@@ -137,17 +158,17 @@ describe('outboundJoinRequests', () => {
           makeRecord({ nonce: `n${i}`, adminPubkeyHex: `admin-${i}`, sentAt: 1000 + i }),
         );
       }
-      expect(store.size).toBe(OUTBOUND_JOIN_REQUEST_CAP);
+      expect(await keys(store)).toHaveLength(OUTBOUND_JOIN_REQUEST_CAP);
 
       // One more record over the cap must evict exactly the oldest (n0, sentAt: 1000).
       await saveOutboundJoinRequest(
         makeRecord({ nonce: 'n-overflow', adminPubkeyHex: 'admin-overflow', sentAt: 999_999 }),
       );
 
-      expect(store.size).toBe(OUTBOUND_JOIN_REQUEST_CAP);
-      expect(store.has('n0')).toBe(false);
-      expect(store.has('n-overflow')).toBe(true);
-      expect(store.has('n1')).toBe(true);
+      expect(await keys(store)).toHaveLength(OUTBOUND_JOIN_REQUEST_CAP);
+      expect(await get('n0', store)).toBeUndefined();
+      expect(await get('n-overflow', store)).toBeDefined();
+      expect(await get('n1', store)).toBeDefined();
     });
 
     // AC-AUTO-6: eviction drops the record with the minimum `sentAt`, which is
@@ -167,19 +188,62 @@ describe('outboundJoinRequests', () => {
           }),
         );
       }
-      expect(store.size).toBe(OUTBOUND_JOIN_REQUEST_CAP);
+      expect(await keys(store)).toHaveLength(OUTBOUND_JOIN_REQUEST_CAP);
 
       await saveOutboundJoinRequest(
         makeRecord({ nonce: 'evict-overflow', adminPubkeyHex: 'admin-overflow', sentAt: 999_999 }),
       );
 
-      expect(store.size).toBe(OUTBOUND_JOIN_REQUEST_CAP);
+      expect(await keys(store)).toHaveLength(OUTBOUND_JOIN_REQUEST_CAP);
       // The true oldest (evict-n100, sentAt 1) is gone; the first-inserted
       // record (evict-n0, a recent sentAt) survives — a "drop the first entry"
       // eviction would get both of these backwards.
-      expect(store.has('evict-n100')).toBe(false);
-      expect(store.has('evict-n0')).toBe(true);
-      expect(store.has('evict-overflow')).toBe(true);
+      expect(await get('evict-n100', store)).toBeUndefined();
+      expect(await get('evict-n0', store)).toBeDefined();
+      expect(await get('evict-overflow', store)).toBeDefined();
+    });
+
+    it('preserves a racing claim and both ambiguous bindings when evicting at capacity', async () => {
+      const accountPubkey = 'owner';
+      const sentAt = Date.now();
+      const racing = { ...makeRecord({ nonce: 'racing', sentAt: sentAt - 1 }), accountPubkey };
+      const duplicates = ['duplicate-a', 'duplicate-b'].map((nonce, i) => ({
+        ...makeRecord({ nonce, sentAt: sentAt - 3 + i }),
+        accountPubkey,
+        claimedInvitationId: 'ambiguous',
+      }));
+      await setMany([
+        ...duplicates.map((row): [IDBValidKey, OutboundJoinRequestRecord] => [[accountPubkey, row.nonce], row]),
+        [[accountPubkey, racing.nonce], racing],
+        ...Array.from({ length: OUTBOUND_JOIN_REQUEST_CAP - 3 }, (_, i): [IDBValidKey, OutboundJoinRequestRecord] =>
+          [`ordinary-${i}`, makeRecord({ nonce: `ordinary-${i}`, sentAt: sentAt + i })]),
+      ], store);
+
+      const [claim] = await Promise.all([
+        claimOutboundJoinRequest(accountPubkey, racing, 'welcome'),
+        saveOutboundJoinRequest(makeRecord({ nonce: 'new' })),
+      ]);
+      expect(claim).toMatchObject({ kind: 'acquired' });
+      expect(await keys(store)).toHaveLength(OUTBOUND_JOIN_REQUEST_CAP);
+      expect(await get('ordinary-0', store)).toBeUndefined();
+      expect(await get('new', store)).toBeDefined();
+      expect(await loadBoundOutboundJoinRequests(accountPubkey)).toEqual([
+        ...duplicates,
+        { ...racing, claimedInvitationId: 'welcome' },
+      ]);
+    });
+
+    it('leaves a fully bound store at capacity', async () => {
+      const rows = Array.from({ length: OUTBOUND_JOIN_REQUEST_CAP }, (_, i) => ({
+        ...makeRecord({ nonce: `bound-${i}` }),
+        accountPubkey: 'owner',
+        claimedInvitationId: `welcome-${i}`,
+      }));
+      await setMany(rows.map((row) => [[row.accountPubkey, row.nonce], row]), store);
+      await saveOutboundJoinRequest(makeRecord({ nonce: 'new' }));
+      expect(await keys(store)).toHaveLength(OUTBOUND_JOIN_REQUEST_CAP);
+      expect(await get('new', store)).toBeUndefined();
+      expect(await loadBoundOutboundJoinRequests('owner')).toHaveLength(OUTBOUND_JOIN_REQUEST_CAP);
     });
   });
 
@@ -200,33 +264,148 @@ describe('outboundJoinRequests', () => {
     });
   });
 
+  describe('durable group association', () => {
+    const account = 'owner';
+    const id = 'welcome';
+    const group = 'joined-group';
+    const makeSend = () => ({ ...makeRecord(), accountPubkey: account });
+
+    it('publishes an exact group association before the claim resolves and removes it on release', async () => {
+      const send = makeSend();
+      await saveOutboundJoinRequest({ ...send, claimedGroupId: 'ignored-on-send' });
+      const beforeClaim = getSnapshot();
+      expect(beforeClaim).toEqual([send]);
+      const observed = vi.fn(() => getSnapshot()[0]?.claimedGroupId);
+      const unsubscribe = subscribe(observed);
+      try {
+        const result = await claimOutboundJoinRequest(account, send, id, undefined, group);
+        expect(result.kind).toBe('acquired');
+        if (result.kind !== 'acquired') throw new Error('claim failed');
+        const bound = { ...send, claimedInvitationId: id, claimedGroupId: group };
+        expect(await loadBoundOutboundJoinRequests(account)).toEqual([bound]);
+        expect(getSnapshot()).not.toBe(beforeClaim);
+        expect(getSnapshot()).toEqual([bound]);
+        expect(observed.mock.results.some(({ value }) => value === group)).toBe(true);
+        const associated = getSnapshot();
+        expect(await claimOutboundJoinRequest(account, bound, id, undefined, group)).toEqual({ kind: 'existing' });
+        expect(await claimOutboundJoinRequest(account, bound, id, undefined, 'different-group')).toEqual({ kind: 'unavailable' });
+        expect(getSnapshot()).toBe(associated);
+
+        expect(await releaseOutboundJoinRequestClaim(account, bound, id, result.token)).toBe(true);
+        expect(getSnapshot()).toEqual([send]);
+        expect(await loadBoundOutboundJoinRequests(account)).toEqual([]);
+      } finally {
+        unsubscribe();
+      }
+    });
+
+    it('returns the committed token and publishes only the exact cached send if the snapshot read fails', async () => {
+      const send = makeSend();
+      const unrelated = { ...send, accountPubkey: 'other-owner' };
+      await saveOutboundJoinRequest(send);
+      await saveOutboundJoinRequest(unrelated);
+      const read = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementationOnce(() => {
+        throw new Error('snapshot read failed');
+      });
+      try {
+        const result = await claimOutboundJoinRequest(account, send, id, undefined, group);
+        expect(result.kind).toBe('acquired');
+        if (result.kind !== 'acquired') throw new Error('claim failed');
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(getSnapshot()).toEqual([unrelated, { ...send, claimedInvitationId: id, claimedGroupId: group }]);
+        expect(await loadBoundOutboundJoinRequests(account)).toEqual([
+          { ...send, claimedInvitationId: id, claimedGroupId: group },
+        ]);
+        expect(await releaseOutboundJoinRequestClaim(account, send, id, result.token)).toBe(true);
+        expect(getSnapshot()).toEqual([unrelated, send]);
+      } finally {
+        read.mockRestore();
+      }
+    });
+
+    it.each(['consume', 'cancel'] as const)('removes the committed %s from a stale snapshot', async (action) => {
+      const send = makeSend();
+      const other = { ...send, accountPubkey: 'other-owner' };
+      await saveOutboundJoinRequest(send);
+      await saveOutboundJoinRequest(other);
+      await claimOutboundJoinRequest(account, send, id, undefined, group);
+      const read = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementationOnce(() => {
+        throw new Error('snapshot read failed');
+      });
+      try {
+        if (action === 'consume') await consumeOutboundJoinRequestClaim(account, send, id);
+        else await cancelOutboundJoinRequest(send.nonce, account);
+        expect(getSnapshot()).toEqual([other]);
+        expect(await loadBoundOutboundJoinRequests(account)).toEqual([]);
+      } finally {
+        read.mockRestore();
+      }
+    });
+
+    it('preserves a replacement send when a stale card cancels the prior send', async () => {
+      const original = makeSend();
+      const replacement = { ...original, sentAt: original.sentAt + 1 };
+      await saveOutboundJoinRequest(original);
+      await cancelOutboundJoinRequest(original.nonce, account, original);
+      await saveOutboundJoinRequest(replacement);
+
+      await cancelOutboundJoinRequest(original.nonce, account, original);
+
+      expect(getSnapshot()).toEqual([replacement]);
+      expect(await loadUnexpiredOutboundJoinRequestsForAdmin(account, replacement.adminPubkeyHex)).toEqual([replacement]);
+    });
+
+    it.each([false, true])('backfills a legacy claim after joined proof (expired: %s)', async (expired) => {
+      const send = makeSend();
+      const sentAt = expired ? send.sentAt - OUTBOUND_JOIN_REQUEST_TTL_MS : send.sentAt;
+      const legacy = { ...send, sentAt, claimedInvitationId: id };
+      await set([account, send.nonce], legacy, store);
+
+      await associateOutboundJoinRequestGroup(account, legacy, id, group);
+      const associated = { ...legacy, claimedGroupId: group };
+      expect(await loadBoundOutboundJoinRequests(account)).toEqual([associated]);
+      expect(getSnapshot()).toEqual(expired ? [] : [associated]);
+      await associateOutboundJoinRequestGroup(account, legacy, id, 'conflicting-group');
+      expect(await loadBoundOutboundJoinRequests(account)).toEqual([associated]);
+
+      await consumeOutboundJoinRequestClaim(account, legacy, id);
+      expect(await loadBoundOutboundJoinRequests(account)).toEqual([]);
+      expect(getSnapshot()).toEqual([]);
+    });
+
+    it('does not restore a canceled row or associate a replacement from a stale claim', async () => {
+      const send = makeSend();
+      await saveOutboundJoinRequest(send);
+      expect(await claimOutboundJoinRequest(account, send, id)).toMatchObject({ kind: 'acquired' });
+      const [legacy] = await loadBoundOutboundJoinRequests(account);
+      await Promise.all([
+        associateOutboundJoinRequestGroup(account, legacy, id, group),
+        cancelOutboundJoinRequest(send.nonce, account),
+      ]);
+      expect(getSnapshot()).toEqual([]);
+      await associateOutboundJoinRequestGroup(account, legacy, id, group);
+      expect(getSnapshot()).toEqual([]);
+
+      const replacement = { ...send, sentAt: send.sentAt + 1 };
+      await saveOutboundJoinRequest(replacement);
+      expect(await claimOutboundJoinRequest(account, replacement, id)).toMatchObject({ kind: 'acquired' });
+      await associateOutboundJoinRequestGroup(account, legacy, id, group);
+      expect(await loadBoundOutboundJoinRequests(account)).toEqual([{ ...replacement, claimedInvitationId: id }]);
+      expect(getSnapshot()[0]?.claimedGroupId).toBeUndefined();
+    });
+  });
+
   describe('clearAllOutboundJoinRequests', () => {
     it('drops every stored record', async () => {
       await saveOutboundJoinRequest(makeRecord({ nonce: 'a' }));
       await saveOutboundJoinRequest(makeRecord({ nonce: 'b' }));
       await clearAllOutboundJoinRequests();
-      expect(store.size).toBe(0);
+      expect(await keys(store)).toHaveLength(0);
     });
   });
 
   // ── Reactive read layer (S2, epic: invite-link-awaiting-landing) ──────────
-  //
-  // These tests are the first in the file to call `subscribe()`. `subscribe()`
-  // kicks off the module's async one-shot initial load exactly once (guarded
-  // by a private `_loadStarted` flag that never resets, since this is one
-  // module instance for the whole file). Without settling that load before
-  // asserting exact listener call counts below, the FIRST subscribe() call in
-  // this describe block would race the initial load's own async emit against
-  // a test's manual-mutation emit and inflate `toHaveBeenCalledTimes`. This
-  // `beforeAll` warms it up once, up front, for every test below.
   describe('reactive read layer', () => {
-    beforeAll(async () => {
-      const warmup = vi.fn();
-      const unsub = subscribe(warmup);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      unsub();
-    });
-
     describe('notify-on-mutation', () => {
       it('notifies a subscribed listener on save and on delete', async () => {
         const listener = vi.fn();
@@ -297,8 +476,8 @@ describe('outboundJoinRequests', () => {
         const ref1 = getSnapshot();
         expect(ref1.map((r) => r.nonce)).toEqual(['swap-A']);
 
-        store.delete('swap-A');
-        store.set('swap-B', makeRecord({ nonce: 'swap-B', adminPubkeyHex: 'admin-swap' }));
+        await del('swap-A', store);
+        await set('swap-B', makeRecord({ nonce: 'swap-B', adminPubkeyHex: 'admin-swap' }), store);
         await deleteOutboundJoinRequest('a-nonce-not-in-the-store');
 
         const ref2 = getSnapshot();
@@ -320,9 +499,8 @@ describe('outboundJoinRequests', () => {
 
         // Rebuild to [multi-A, multi-C] in the same iteration order: position 0
         // still matches, position 1 changed.
-        store.clear();
-        store.set('multi-A', makeRecord({ nonce: 'multi-A', adminPubkeyHex: 'admin-multi' }));
-        store.set('multi-C', makeRecord({ nonce: 'multi-C', adminPubkeyHex: 'admin-multi' }));
+        await del('multi-B', store);
+        await set('multi-C', makeRecord({ nonce: 'multi-C', adminPubkeyHex: 'admin-multi' }), store);
         await deleteOutboundJoinRequest('a-nonce-not-in-the-store');
 
         const ref2 = getSnapshot();
@@ -344,7 +522,7 @@ describe('outboundJoinRequests', () => {
         // (deliberately) still present in underlying storage.
         await saveOutboundJoinRequest(expired);
 
-        expect(store.has('expired-snapshot')).toBe(true); // still persisted
+        expect(await get('expired-snapshot', store)).toBeDefined(); // still persisted
         expect(getSnapshot().some((r) => r.nonce === 'expired-snapshot')).toBe(false);
       });
     });
@@ -398,7 +576,7 @@ describe('outboundJoinRequests', () => {
 
         await cancelOutboundJoinRequest('cancel-me');
 
-        expect(store.has('cancel-me')).toBe(false);
+        expect(await get('cancel-me', store)).toBeUndefined();
         const remaining = await loadUnexpiredOutboundJoinRequestsForAdmin('admin-cancel');
         expect(remaining).toEqual([]);
         expect(listener).toHaveBeenCalled();

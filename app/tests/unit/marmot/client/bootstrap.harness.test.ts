@@ -25,6 +25,7 @@ import {
 import { openAccountStores } from '@/src/lib/marmot/client/storage';
 import { FOREIGN_INBOX_RELAY_LIST_PREFIX } from '@/src/lib/marmot/client/inboxRelayOwnership';
 import { createClientTransport, type ClientPool } from '@/src/lib/marmot/client/transport';
+import { buildGroupRumor, createGroupRumorSender, createOwnRowTracker } from '@/src/lib/marmot/send';
 
 const SECRET_A = '11'.repeat(32);
 const SECRET_B = '22'.repeat(32);
@@ -106,6 +107,68 @@ describe('bootstrap against real library clients (AC-BOOT-2, AC-TRANS-1)', () =>
     expect(account.handle.leaseHeld()).toBe(false);
     expect(() => account.handle.client.groups.list()).toThrow(/dispos/i);
   });
+});
+
+it('holds legacy pending publications across upgrade and sends ordinary rumors after explicit revocation', async () => {
+  const persistence = createMemoryPersistence();
+  const oldInput = baseInput(SECRET_A, persistence);
+  let blockPublications = false;
+  oldInput.seams!.createTransport = (relays) => {
+    const network = createClientTransport({ relays });
+    const real = network.transport;
+    return { ...network, transport: { ...real, async publish(targets, event, opts) {
+      if (blockPublications && event.kind === 445) throw new Error('relay unreachable');
+      return real.publish(targets, event, opts);
+    } } };
+  };
+  const old = await boot(oldInput);
+  const before = await old.handle.client.groups.create('Upgrade');
+  await before.synced();
+  blockPublications = true;
+  const legacy = buildGroupRumor(old.handle.pubkey, 9, 'legacy offline send', [], Math.floor(Date.now() / 1000));
+  await expect(before.send({ type: 'application', rumor: legacy })).rejects.toMatchObject({ code: 'publish-failed' });
+  expect(await before.pendingIntents()).toEqual([expect.objectContaining({ kind: 'application' })]);
+  await old.teardown();
+
+  const input = baseInput(SECRET_A, persistence);
+  input.guardApplicationPublications = true;
+  const publication = vi.fn();
+  input.clientEvents.publication = publication;
+  const current = await boot(input);
+  const group = current.groups[0];
+  await group.synced();
+  const [held] = await group.pendingIntents();
+  expect(held).toMatchObject({ rumorId: legacy.id, hold: { reason: 'missing-reference' } });
+  expect(relay.storedEvents.some((event) => event.id === held.eventId)).toBe(false);
+  expect(publication).toHaveBeenCalledWith(expect.objectContaining({
+    intentId: held.intentId, outcome: 'held', reason: 'missing-reference',
+  }));
+  await group.revokeIntent(held.intentId, 'legacy send cancelled');
+  expect(await group.publicationOutcomes()).toEqual([expect.objectContaining({ intentId: held.intentId, outcome: 'revoked' })]);
+  await group.acknowledgePublicationOutcomes([held.intentId]);
+
+  const tracker = createOwnRowTracker({ ports: { setStatus: () => undefined } });
+  try {
+    const sender = createGroupRumorSender({ ownPubkey: current.handle.pubkey, guardApplicationPublications: true, tracker });
+    await expect(group.send({ type: 'application', rumor: legacy })).rejects.toMatchObject({
+      code: 'send-rejected', details: { reason: 'missing-operation-ref' },
+    });
+    await sender.sendGroupRumor(group, 9, 'ordinary guarded send', []);
+    const outcomes = await group.publicationOutcomes();
+    expect(outcomes).toEqual([expect.objectContaining({
+      operationRef: expect.stringMatching(/^few:send:/), outcome: 'confirmed', handoffs: 1,
+    })]);
+    expect(relay.storedEvents.some((event) => event.id === outcomes[0].eventId)).toBe(true);
+
+    const unconditioned = `few:decline:${'aa'.repeat(32)}:e7157781-f03c-4e14-a2a4-be62915f2984`;
+    await expect(group.send({ type: 'application', rumor: legacy, operationRef: unconditioned }))
+      .rejects.toMatchObject({ code: 'publish-failed', details: { reason: 'publication-held' } });
+    const [decline] = await group.pendingIntents();
+    expect(decline).toMatchObject({ operationRef: unconditioned, handoffs: 0 });
+    expect(relay.storedEvents.some((event) => event.id === decline.eventId)).toBe(false);
+  } finally {
+    tracker.dispose();
+  }
 });
 
 describe('the app-owned pool carries the library client (AC-TRANS-1)', () => {

@@ -35,7 +35,7 @@
     "final": 7519
   },
   "mocks": [],
-  "remediation_rounds": 0,
+  "remediation_rounds": 3,
   "architect_skipped": false,
   "modules_touched": [
     "send"
@@ -105,5 +105,6 @@
     "harness": "send.harness (5)",
     "follow_up": "ownSendFollowUp (12: forgotten rows incl. eviction/forgetGroup, confirmed-visible during own action, bounded/abortable/logged barrier, attempt generation, warn-once pendingIntents, signal default)"
   },
+  "s19_verification": "The production producer matrix observes the fake group's send for every AC-SEND-3 category. The guarded sender registers its operation reference before calling the SDK. Live and recovered outcome tests prove early terminal failures reach the current attempt's status before a pending intent ID is known. Focused cases exercise same-document tracker replacement, retry of the same rumor after a recovered terminal failure, and captured senders vetoed at the SDK boundary after lease loss. The follow-up passed 195 tests, including the post-sync deadline for restored unsettled sends and the exception for an explicit rejection with verified queued work.",
   "legacy_final_outcome": "completed"
 }

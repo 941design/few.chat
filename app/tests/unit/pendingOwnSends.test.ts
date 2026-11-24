@@ -9,7 +9,9 @@ import {
   _resetPendingOwnSends,
   beginPendingOwnSendAction,
   endPendingOwnSendAction,
+  ownRowStatusOf,
   pendingOwnSendsFor,
+  pendingOwnSendsRecoveryPort,
   registerPendingOwnSend,
   replacePendingOwnSend,
   setPendingOwnSendHidden,
@@ -97,6 +99,26 @@ describe('registry', () => {
     registerPendingOwnSend(ME, row('ghost'));
     expect(ids(pendingOwnSendsFor(ME, 'dm:bob'))).toEqual(['ghost']);
   });
+});
+
+it('bounds the retained attempts between group sessions and drops any evicted pending row', () => {
+  const recovery = pendingOwnSendsRecoveryPort(ME);
+  const groupId = 'group-one';
+  for (let index = 0; index < 501; index += 1) {
+    const id = `group-send-${index}`;
+    registerPendingOwnSend(ME, row(id, groupId));
+    recovery.retain({
+      groupId, rumor: { id, pubkey: ME, created_at: 1, kind: 9, content: id, tags: [] },
+      signal: false, status: 'sending', attempt: 0, intentIds: [],
+    });
+  }
+  expect(ownRowStatusOf(ME, 'group-send-0')).toBeUndefined();
+  expect(pendingOwnSendsFor(ME, groupId)).toHaveLength(500);
+  settlePendingOwnSend(ME, 'group-send-1', true);
+  expect(recovery.take().map(({ rumor }) => rumor.id)).toEqual(
+    Array.from({ length: 499 }, (_, index) => `group-send-${index + 2}`),
+  );
+  expect(recovery.take()).toEqual([]);
 });
 
 describe('settled notifications', () => {

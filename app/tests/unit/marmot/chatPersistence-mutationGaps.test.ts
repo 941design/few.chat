@@ -356,19 +356,37 @@ describe('purgeStrangerDmThreads — deleted count, in-flight drain, AC-PERF-1',
     await expect(purgeStrangerDmThreads(whitelist)).resolves.toEqual({ deleted: 0 });
   });
 
-  it('an in-flight append to a stranger thread cannot re-create the key after the purge', async () => {
+  it('keeps the stranger thread discoverable if clearing its edit state fails', async () => {
+    const thread = `dm:${STRANGER1}`;
+    seed(thread, [makeMsg('recoverable')]);
+    const edits = await import('@/src/lib/messageEdits/api');
+    const clearEdits = vi.spyOn(edits, 'clearMessageEditsStateForThread').mockRejectedValueOnce(new Error('write interrupted'));
+    try {
+      await expect(purgeStrangerDmThreads(whitelist)).rejects.toThrow('write interrupted');
+      expect(stored(thread)).toContainEqual(expect.objectContaining({ id: 'recoverable' }));
+      await expect(purgeStrangerDmThreads(whitelist)).resolves.toEqual({ deleted: 1 });
+      expect(stored(thread)).toBeUndefined();
+    } finally {
+      clearEdits.mockRestore();
+    }
+  });
+
+  it.each([false, true])('drains an in-flight append and only purges while leased (lease lost: %s)', async (loseLease) => {
     const thread = `dm:${STRANGER1}`;
     seed(thread, [makeMsg('old')]);
     const gate = armGate();
     const pAppend = appendMessage(thread, makeMsg('late'));
     await gate.reached;
 
-    const pPurge = purgeStrangerDmThreads(whitelist);
+    let lease = true;
+    const pPurge = purgeStrangerDmThreads(whitelist, () => lease);
     await tick();
+    lease = !loseLease;
     gate.release();
     await Promise.all([pAppend, pPurge]);
 
-    expect(stored(thread)).toBeUndefined();
+    if (loseLease) expect(stored(thread)).toContainEqual(expect.objectContaining({ id: 'late' }));
+    else expect(stored(thread)).toBeUndefined();
   });
 
   function fakeElapsed(ms: number) {

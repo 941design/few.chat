@@ -12,6 +12,8 @@ export {
 export {
   createOwnRowTracker,
   OWN_SEND_CONFIRM_TIMEOUT_MS,
+  type OwnRowAttempt,
+  type OwnRowRecoveryPort,
   type OwnRowStatus,
   type OwnRowStatusPort,
   type OwnRowTracker,

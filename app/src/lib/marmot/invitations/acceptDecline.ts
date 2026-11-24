@@ -46,7 +46,11 @@ interface InvitationActionsDeps {
   onError?: (error: unknown) => void;
 }
 
-export type VerifyInvitationAccept = () => boolean | Promise<boolean>;
+export type VerifyInvitationAccept = {
+  (): boolean | Promise<boolean>;
+  /** Optional final authorization at the SDK handoff. */
+  commit?: <T>(accept: () => Promise<T>) => Promise<T>;
+};
 
 export interface InvitationActions {
   accept: (id: string, verify?: VerifyInvitationAccept) => Promise<MarmotGroup>;
@@ -84,7 +88,8 @@ export function createInvitationActions(deps: InvitationActionsDeps): Invitation
       const join = async () => {
         if (!view.isVisible(id)) throw new InvitationActionError(id);
         if (verify && !(await verify())) throw new InvitationActionError(id);
-        const joined = await invitations.accept(id);
+        const accept = () => invitations.accept(id);
+        const joined = await (verify?.commit ? verify.commit(accept) : accept());
         if (process.env.NODE_ENV === 'development') {
           const { afterInvitationAccept } = await import('../../testHooks/marmotSession');
           await afterInvitationAccept(joined.id);

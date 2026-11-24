@@ -7,23 +7,29 @@
   "files_created": [
     "app/tests/unit/marmot/properties/history.property.test.ts",
     "app/tests/unit/marmot/properties/invitationFlow.property.test.ts",
-    "app/tests/unit/marmot/properties/declineDurability.property.test.ts",
     "app/tests/unit/marmot/properties/lifecycleLease.property.test.ts",
     "app/tests/unit/marmot/properties/privacy.harness.property.test.ts",
-    "app/tests/unit/marmot/properties/senderBinding.harness.property.test.ts"
+    "app/tests/unit/marmot/properties/senderBinding.harness.property.test.ts",
+    "app/tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts"
   ],
   "files_modified": [
     "app/package.json",
-    "app/package-lock.json"
+    "app/package-lock.json",
+    "app/tests/unit/marmot/invitations/admissionDecline.test.ts"
   ],
-  "remediation_rounds": 2,
+  "remediation_rounds": 5,
   "mocks": [],
   "retrospective": {
     "skipped": true,
     "reason": "routine"
   },
   "verification_evidence": {
-    "properties": "OBS-6 and OBS-7 passed at 200 seeded runs each. The two pure history and own-send properties and bounded invitation, decline and lifecycle properties passed after remediations.",
-    "open": "The literal exactly-once network-send interpretation of OBS-4 conflicts with replay after a crash once the relay accepts the announcement. The implementation retries with stable identity and the retained chat row is deduplicated. Lease and invitation properties exercise bounded interleavings."
+    "properties": "OBS-6 and OBS-7 passed at 200 seeded runs each. The OBS-2 generator exercises the real guarded sender's operation-reference correlation, retained chat store and production row status subscription. The OBS-3 generator uses the real durable consent store, including commit followed by a lost accept reply. The decline generator now runs 200 seeded cases through the production publisher and durable app store, including an interrupted app checkpoint after the SDK persisted confirmation.",
+    "open": "The authoritative amendments preserve AC-OBS-4's one physical publish requirement. SDK intent outcomes and the stable logical ID recover and deduplicate notices, but the publication contract permits another handoff after an inconclusive restart probe or an interrupted SDK acknowledgement write. AC-OBS-3 also counts SDK accept calls even though exact pending-invitation failure recovery can make another call. The generated durable-adoption cases prove one accept after a completed adoption.",
+    "consent": "S12 withholds awaiting presentation during an unresolved legacy claim and backfills the exact group from a genuinely pending or joined Welcome. Final authorization shares a lock with cancellation and checks durable consent again at the SDK handoff. Committed cancellation and consumption remove their exact stale snapshot row on a refresh failure. A terminal outcome frees capacity and an unpersisted delivered request is reported.",
+    "lifecycle": "A 200-run property drives actual Settings NIP-07 and relay-save actions and the provider's sign-out transition through the production lifecycle, using simulated SDK/storage and lease ports. The assertions cover no group writes or sweeps without the lease, one wipe per page load, and dispose before close. Focused cases exercise both kinds of bootstrap interruption, Settings reset, and two-provider lease takeover.",
+    "build_and_browser": "The final application build, encrypted static-export round trip, and 15 targeted Chromium cases passed. The targeted runner used the matching generated build stamp in the dev server to avoid a Fast Refresh invalidation from compiling the missing version route. The temporary stamp was removed. The canonical full browser gate remains open on the retained post-leave locator collision.",
+    "unit_gate": "make test-unit exited zero on the final source. TypeScript and the Marmot export check passed, followed by 7,543 Vitest passes and one skip across 350 files.",
+    "review_remediation": "Cancel and the SDK handoff share a per-request lock. Cancellation compares the displayed send inside the deletion transaction. Final veto releases only the new acquisition. Verified legacy group association and committed deletion update the exact snapshot on a failed read. DM sweeps recheck the lease after storage waits and keep the thread key until guarded auxiliary cleanup. Own-send terminal events use the operation reference registered before SDK dispatch and still fall back to the SDK intent ID when no reference is present. Pending correlation and the confirmation wait survive same-document session replacement. No matching SDK work makes an interrupted send immediately retryable. Pending confirmation or unsuccessful journal reads leave an interrupted send retryable 60 seconds after replacement sync unless a history echo confirms the row. An explicit rejection with verified queued work preserves the established queued behavior. Captured senders recheck their session lease immediately before SDK dispatch. The focused sender and history run passed 195 tests across 13 files."
   }
 }

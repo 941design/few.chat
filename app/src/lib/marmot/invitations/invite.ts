@@ -68,6 +68,10 @@ export interface InviteOptions {
   signal?: AbortSignal;
   /** Bound of the `synced()` wait of each attempt (queue default 30 s). */
   syncTimeoutMs?: number;
+  /** Durably prepares one SDK invite call after its KeyPackage and roster check are known. */
+  prepareInvite?: (leafKey: string | undefined) => Promise<string>;
+  /** Releases a reservation after the SDK refuses the attempt before recording it. */
+  discardInvite?: (operationRef: string) => Promise<void>;
 }
 
 export interface KeyPackageInviter {
@@ -140,16 +144,29 @@ export function createKeyPackageInviter(deps: KeyPackageInviterDeps): KeyPackage
       let attempts = 0;
       for (const candidate of found.candidates as readonly NostrEvent[]) {
         attempts++;
+        const leafKey = invitedLeafKey(candidate);
         try {
           const outcomes = await queue.runCommit(
             group,
-            async () => (group.leaves(pubkey).length > 0 ? ALREADY_MEMBER : group.invite([candidate])),
+            async () => {
+              if (group.leaves(pubkey).length > 0) return ALREADY_MEMBER;
+              if (!opts.prepareInvite) return group.invite([candidate]);
+              const operationRef = await opts.prepareInvite(leafKey);
+              if (group.leaves(pubkey).length > 0) return ALREADY_MEMBER;
+              try {
+                return await group.invite([candidate], { operationRef });
+              } catch (error) {
+                if (isCandidateRejection(error, candidate.id) || isMarmotError(error, 'commit-pending')) {
+                  await opts.discardInvite?.(operationRef);
+                }
+                throw error;
+              }
+            },
             queueOptions,
           );
           if (outcomes === ALREADY_MEMBER) return { error: 'already-member' };
           const outcome = outcomes[0];
           if (!outcome) throw new Error('inviteByPubkey: group.invite returned no outcome for the one invitee');
-          const leafKey = invitedLeafKey(candidate);
           return { outcome, keyPackageEventId: candidate.id, attempts, inviteeAbsentBeforeAdd: true, ...(leafKey ? { invitedLeafKey: leafKey } : {}) };
         } catch (error) {
           if (!isCandidateRejection(error, candidate.id)) throw error;

@@ -1259,10 +1259,12 @@ export async function clearDmReactionsForPeer(peerPubkeyHex: string): Promise<vo
 async function wipeHeldKeys(
   heldKeys: string[],
   delMany: (keys: string[]) => Promise<void>,
+  canWipe = () => true,
 ): Promise<void> {
   if (heldKeys.length === 0) return;
   const inflight = heldKeys.map((k) => heldQueues.get(k)).filter((p): p is Promise<unknown> => p !== undefined);
   if (inflight.length > 0) await Promise.allSettled(inflight);
+  if (!canWipe()) return;
   for (const k of heldKeys) heldQueues.delete(k);
   await delMany(heldKeys);
 }
@@ -1307,6 +1309,7 @@ async function wipeDmReactionKeys(
  */
 export async function purgeStrangerDmReactions(
   getWhitelist: () => walledGarden.WhitelistArgs,
+  canSweep = () => true,
 ): Promise<void> {
   const { isAllowedDmSender } = walledGarden;
   const { keys, delMany } = await import('idb-keyval');
@@ -1315,6 +1318,7 @@ export async function purgeStrangerDmReactions(
   const dmReactionPrefix = 'few:reactions:dm:';
 
   const allKeys = await keys();
+  if (!canSweep()) return;
   const dmReactionKeys = allKeys.filter(
     (k): k is string => typeof k === 'string' && k.startsWith(dmReactionPrefix),
   );
@@ -1335,10 +1339,10 @@ export async function purgeStrangerDmReactions(
       k.startsWith(heldDmPrefix) &&
       !isAllowedDmSender(k.slice(heldDmPrefix.length), groups, knownPeers, ownPubkeyHex),
   );
-  await wipeHeldKeys(strangerHeldKeys, delMany);
+  await wipeHeldKeys(strangerHeldKeys, delMany, canSweep);
 
   // Optimization guard: delMany([]) is a no-op; this guard avoids the call.
-  if (strangerKeys.length > 0) {
+  if (strangerKeys.length > 0 && canSweep()) {
     beginWipe(strangerKeys);
     try {
       // Drain in-flight write queue entries for the stranger keys BEFORE delMany.
@@ -1352,6 +1356,7 @@ export async function purgeStrangerDmReactions(
       if (inflightForKeys.length > 0) {
         await Promise.allSettled(inflightForKeys);
       }
+      if (!canSweep()) return;
       // Evict in-memory cache and write-queue handles for purged keys.
       for (const key of strangerKeys) {
         cache.delete(key);

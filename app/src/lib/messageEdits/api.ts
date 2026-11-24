@@ -653,10 +653,11 @@ async function resolvePinnedRev(threadKey: string, rumorId: string, rev: number,
 }
 
 /** Drops every pin of one thread, atomically against concurrent pin inserts (any tab). */
-async function removePinsForThread(threadKey: string): Promise<void> {
+async function removePinsForThread(threadKey: string, canMutate = () => true): Promise<void> {
   const all = await readArray<PinnedRev>(PINNED_REVS_KEY);
   if (!all.some((p) => p.threadKey === threadKey)) return; // nothing to drop: no transaction
   await modifyPinsAtomically((current) => {
+    if (!canMutate()) return { next: null, result: undefined };
     const next = current.filter((p) => p.threadKey !== threadKey);
     return { next: next.length !== current.length ? next : null, result: undefined };
   });
@@ -2006,9 +2007,10 @@ export async function clearGroupMessageEditsState(): Promise<void> {
  * is derived (`few:messages:${threadKey}`), since this module has no
  * `MessageEditsThreadKey` to reconstruct from inside chatPersistence.ts.
  */
-export async function clearMessageEditsStateForThread(threadKey: string): Promise<void> {
+export async function clearMessageEditsStateForThread(threadKey: string, canMutate = () => true): Promise<void> {
   await serialize(async () => {
     const [pending, markers, slotMeta] = await Promise.all([readPendingAll(), readMarkersAll(), readSlotMetaAll()]);
+    if (!canMutate()) return;
     const nextPending = pending.filter((e) => e.threadKey !== threadKey);
     const nextMarkers = markers.filter((m) => m.threadKey !== threadKey);
     const nextSlotMeta = slotMeta.filter((m) => m.threadKey !== threadKey);
@@ -2017,7 +2019,7 @@ export async function clearMessageEditsStateForThread(threadKey: string): Promis
     if (nextPending.length !== pending.length) writes.push(writePendingAll(nextPending));
     if (nextMarkers.length !== markers.length) writes.push(writeMarkersAll(nextMarkers));
     if (nextSlotMeta.length !== slotMeta.length) writes.push(set(SLOT_META_KEY, nextSlotMeta));
-    writes.push(removePinsForThread(threadKey));
+    writes.push(removePinsForThread(threadKey, canMutate));
     await Promise.all(writes);
   });
 }

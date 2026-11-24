@@ -9,20 +9,25 @@
  * stubbed.
  */
 import 'fake-indexeddb/auto';
-import { describe, expect, it, vi } from 'vitest';
-import type { PendingInvitation } from '@941design/marmot';
+import { set, setMany } from 'idb-keyval';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { InvitationOutcome, PendingInvitation } from '@941design/marmot';
 import {
   createAutoAccept,
   type OutboundRequestRef,
 } from '@/src/lib/marmot/invitations/autoAccept';
 import { createDenyLayer, createInvitationActions, createPendingInvitationView } from '@/src/lib/marmot/invitations';
 import {
+  associateOutboundJoinRequestGroup,
   cancelOutboundJoinRequest,
   claimOutboundJoinRequest,
   clearAllOutboundJoinRequests,
   consumeOutboundJoinRequestClaim,
+  createOutboundJoinRequestStore,
   getSnapshot,
+  loadBoundOutboundJoinRequests,
   loadUnexpiredOutboundJoinRequestsForAdmin,
+  OUTBOUND_JOIN_REQUEST_CAP,
   OUTBOUND_JOIN_REQUEST_TTL_MS,
   releaseOutboundJoinRequestClaim,
   saveOutboundJoinRequest,
@@ -43,6 +48,11 @@ const rec = (nonce: string, admin: string, groupName: string): OutboundRequestRe
 });
 
 type OutboundPort = Parameters<typeof createAutoAccept>[0]['outbound'];
+const disposeAfterTest: Array<() => void> = [];
+afterEach(() => {
+  for (const dispose of disposeAfterTest.splice(0)) dispose();
+  vi.useRealTimers();
+});
 
 function setup(opts: {
   list?: PendingInvitation[];
@@ -54,7 +64,9 @@ function setup(opts: {
   purge?: Partial<typeof noPurge>;
   outbound?: OutboundPort;
   assertLease?: () => void;
+  attachJoined?: (groupId: string) => Promise<void>;
   now?: () => number;
+  outcomes?: Map<string, InvitationOutcome>;
 } = {}) {
   let list = [...(opts.list ?? [])];
   let records = [...(opts.records ?? [])];
@@ -62,12 +74,18 @@ function setup(opts: {
   const accepts: string[] = [];
   const consumed: string[] = [];
   const errors: unknown[] = [];
+  const outcomes = opts.outcomes ?? new Map<string, InvitationOutcome>();
   const invitations = {
+    outcome: vi.fn(async (id: string): Promise<InvitationOutcome> =>
+      outcomes.get(id) ?? { status: list.some((i) => i.id === id) ? 'pending' : 'unknown' }),
     pending: async () => [...list],
     decline: async () => undefined,
     accept: vi.fn(async (id: string) => {
       accepts.push(id);
       if (opts.acceptFails) throw new Error('accept failed');
+      const before = outcomes.get(id);
+      const groupId = (before?.status === 'joining' ? before.groupId : list.find((i) => i.id === id)?.groupId) ?? `g-${id}`;
+      outcomes.set(id, { status: 'joined', groupId, via: 'adoption' });
       list = list.filter((i) => i.id !== id);
       return { id } as never;
     }),
@@ -84,6 +102,7 @@ function setup(opts: {
   });
   const purge = { ...noPurge, ...opts.purge };
   const actions = createInvitationActions({ invitations, view, attachGroup: () => undefined, purge, onError: (e) => void errors.push(e) });
+  const attachJoined = vi.fn(opts.attachJoined ?? (async (_groupId: string) => undefined));
   const loadUnexpiredForAdmin = vi.fn(async (account: string, admin: string) =>
     records.filter((r) => r.accountPubkey === account && r.adminPubkeyHex === admin));
   const auto = createAutoAccept({
@@ -91,35 +110,52 @@ function setup(opts: {
     assertLease: opts.assertLease ?? (() => undefined),
     now: opts.now,
     view,
-    actions,
+    actions: {
+      ...actions,
+      resume: (id, groupId, beforeJoin) => purge.withGroupLock(groupId, async () => {
+        if (await beforeJoin()) await invitations.accept(id);
+      }),
+      attachJoined,
+    },
+    invitations,
+    isBlockedSponsor: (sponsor) => blocked.has(sponsor),
     enqueue,
     outbound: opts.outbound ?? {
+      loadBound: async (account) => records.filter((r) => r.accountPubkey === account && r.claimedInvitationId !== undefined),
       loadUnexpiredForAdmin,
-      claim: async (_account, record, id) => {
+      claim: async (account, record, id, match) => {
         const index = records.indexOf(record);
-        if (index < 0) return { kind: 'unavailable' };
+        if (index < 0 || records.some((r) => r.accountPubkey === account &&
+          r.nonce !== record.nonce && r.claimedInvitationId === id)) return { kind: 'unavailable' };
         if (record.claimedInvitationId !== undefined) {
           return { kind: record.claimedInvitationId === id ? 'existing' : 'unavailable' };
+        }
+        const checkedAt = Date.now();
+        if (match && records.filter((r) => r.claimedInvitationId === undefined && match(r, checkedAt)).length !== 1) {
+          return { kind: 'unavailable' };
         }
         records[index] = { ...record, claimedInvitationId: id };
         return { kind: 'acquired', token: 'test-acquisition' };
       },
       releaseClaim: async () => false,
-      consume: async (_account, { nonce }, id) => {
+      consume: async (account, { nonce }, id) => {
         if (opts.consumeFails) throw new Error('idb down');
+        const matching = records.filter((r) => r.accountPubkey === account && r.claimedInvitationId === id);
+        if (matching.length !== 1 || matching[0].nonce !== nonce) return;
         consumed.push(nonce);
-        records = records.filter((r) => r.nonce !== nonce || r.claimedInvitationId !== id);
+        records = records.filter((r) => r !== matching[0]);
       },
     },
     groupNameOf: (i) => opts.names?.[i.groupId],
     purge,
     onError: (e) => void errors.push(e),
   });
+  disposeAfterTest.push(auto.dispose);
   const runJobs = async () => {
     while (jobs.length) await jobs.shift()!();
   };
   const addInvitation = (i: PendingInvitation) => { list = [...list, i]; };
-  return { auto, view, actions, jobs, runJobs, accepts, consumed, errors, invitations, loadUnexpiredForAdmin, addInvitation, getRecords: () => records };
+  return { auto, view, actions, attachJoined, jobs, runJobs, accepts, consumed, errors, invitations, outcomes, blocked, loadUnexpiredForAdmin, addInvitation, getRecords: () => records };
 }
 
 describe('AC-AUTO-1: correlation on inboxDisposition pending', () => {
@@ -136,10 +172,14 @@ describe('AC-AUTO-1: correlation on inboxDisposition pending', () => {
     expect(t.errors).toEqual([]);
   });
 
-  it('a second matching event does not call accept again (the invitation id is remembered even when the record and the list entry are still there)', async () => {
+  it('a stale pending list does not trigger a second accept after durable adoption', async () => {
     const t = setup({ list: [inv('i1', ADMIN, 'gx')], records: [rec('n1', ADMIN, 'Club')], names: { gx: 'Club' }, consumeFails: true });
     // the library list keeps showing the invitation after accept (a lagging read)
-    t.invitations.accept.mockImplementation(async (id: string) => { t.accepts.push(id); return { id } as never; });
+    t.invitations.accept.mockImplementation(async (id: string) => {
+      t.accepts.push(id);
+      t.outcomes.set(id, { status: 'joined', groupId: 'gx', via: 'adoption' });
+      return { id } as never;
+    });
     t.auto.onInboxDisposition({ kind: 'pending' });
     await t.runJobs();
     t.auto.onInboxDisposition({ kind: 'pending' });
@@ -334,9 +374,12 @@ describe('AC-AUTO-1: correlation on inboxDisposition pending', () => {
       accountPubkey: ACCOUNT,
       assertLease: () => undefined,
       view: { refresh: async () => [], scheduleRefresh: () => undefined },
-      actions: { accept: async () => ({}) as never },
+      actions: { accept: async () => ({}) as never, resume: async () => undefined, attachJoined: async () => undefined },
+      invitations: { outcome: async () => ({ status: 'unknown' }) },
+      isBlockedSponsor: () => false,
       enqueue: () => { calls.push(1); return accept; },
       outbound: {
+        loadBound: async () => [],
         loadUnexpiredForAdmin: async () => [],
         claim: async () => ({ kind: 'unavailable' }),
         releaseClaim: async () => false,
@@ -358,9 +401,12 @@ describe('AC-AUTO-1: correlation on inboxDisposition pending', () => {
       accountPubkey: ACCOUNT,
       assertLease: () => undefined,
       view: t.view,
-      actions: createInvitationActions({ invitations: t.invitations, view: t.view, attachGroup: () => undefined, purge: noPurge }),
+      actions: { ...t.actions, resume: async () => undefined, attachJoined: t.attachJoined },
+      invitations: t.invitations,
+      isBlockedSponsor: () => false,
       enqueue: (job) => void t.jobs.push(job),
       outbound: {
+        loadBound: async () => [],
         loadUnexpiredForAdmin: async () => { throw new Error('idb down'); },
         claim: async () => ({ kind: 'unavailable' }),
         releaseClaim: async () => false,
@@ -381,12 +427,425 @@ describe('durable outbound consent over IndexedDB', () => {
   const original = inv('i1', ADMIN, 'gx');
   const other = inv('i2', ADMIN, 'gy');
   const outbound = {
+    loadBound: loadBoundOutboundJoinRequests,
     loadUnexpiredForAdmin: loadUnexpiredOutboundJoinRequestsForAdmin,
     claim: claimOutboundJoinRequest,
     releaseClaim: releaseOutboundJoinRequestClaim,
     consume: consumeOutboundJoinRequestClaim,
   };
   const options = { names: { gx: 'Club', gy: 'Club' }, outbound };
+
+  it('reclaims capacity from a terminal binding while preserving uncertain claims', async () => {
+    await clearAllOutboundJoinRequests();
+    const rows = Array.from({ length: OUTBOUND_JOIN_REQUEST_CAP }, (_, index) => ({
+      ...rec(`prior-${index}`, ADMIN, 'Club'),
+      claimedInvitationId: `welcome-${index}`,
+    }));
+    await setMany(rows.map((row) => [[ACCOUNT, row.nonce], row]), createOutboundJoinRequestStore());
+    const fresh = rec('new-request', ADMIN, 'Club');
+    expect(await saveOutboundJoinRequest(fresh)).toBe(false);
+    expect(await outbound.loadBound(ACCOUNT)).toHaveLength(OUTBOUND_JOIN_REQUEST_CAP);
+
+    const t = setup({ ...options, outcomes: new Map<string, InvitationOutcome>([
+      ['welcome-0', { status: 'not-joined', reason: 'rejected' }],
+      ['welcome-1', { status: 'indeterminate' }],
+    ]) });
+    await t.auto.reconcileJoinedAtStartup();
+    expect(await saveOutboundJoinRequest(fresh)).toBe(true);
+
+    const bound = await outbound.loadBound(ACCOUNT);
+    expect(bound).toHaveLength(OUTBOUND_JOIN_REQUEST_CAP - 1);
+    expect(bound).toContainEqual(rows[1]);
+    expect(bound).not.toContainEqual(rows[0]);
+    expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toContainEqual(fresh);
+    expect(t.accepts).toEqual([]);
+    expect(t.attachJoined).not.toHaveBeenCalled();
+  });
+
+  it('repairs a genuinely pending legacy binding without a current sponsor context', async () => {
+    await clearAllOutboundJoinRequests();
+    const record = rec('pending-legacy', ADMIN, 'Club');
+    await saveOutboundJoinRequest(record);
+    await outbound.claim(ACCOUNT, record, original.id);
+    const t = setup({ list: [original], outbound: { ...outbound, associateGroup: associateOutboundJoinRequestGroup } });
+
+    const getAll = IDBObjectStore.prototype.getAll;
+    const read = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+    read.mockImplementationOnce(function (this: IDBObjectStore) { return getAll.call(this); });
+    read.mockImplementationOnce(() => { throw new Error('snapshot read failed'); });
+    try { await t.auto.reconcileJoinedAtStartup(); }
+    finally { read.mockRestore(); }
+    expect(await loadBoundOutboundJoinRequests(ACCOUNT)).toEqual([
+      { ...record, claimedInvitationId: original.id, claimedGroupId: original.groupId },
+    ]);
+    expect(getSnapshot()).toMatchObject([{ nonce: record.nonce, claimedGroupId: original.groupId }]);
+    expect(t.accepts).toEqual([]);
+  });
+
+  it('refuses automatic adoption if cancellation commits after the claim write', async () => {
+    await clearAllOutboundJoinRequests();
+    const record = rec('canceled-after-claim', ADMIN, 'Club');
+    await saveOutboundJoinRequest(record);
+    const t = setup({
+      ...options, list: [original],
+      outbound: {
+        ...outbound,
+        claim: async (...args) => {
+          const result = await outbound.claim(...args);
+          expect(result.kind).toBe('acquired');
+          await cancelOutboundJoinRequest(record.nonce, ACCOUNT);
+          return result;
+        },
+      },
+    });
+
+    t.auto.evaluate();
+    await t.runJobs();
+    expect(t.accepts).toEqual([]);
+    expect(await t.view.refresh()).toEqual([original]);
+    expect(await loadBoundOutboundJoinRequests(ACCOUNT)).toEqual([]);
+  });
+
+  it('refuses the SDK handoff if sponsor context expires during the final binding read', async () => {
+    await clearAllOutboundJoinRequests();
+    const record = rec('expired-context-at-handoff', ADMIN, 'Club');
+    await saveOutboundJoinRequest(record);
+    const names: Record<string, string> = { gx: 'Club' };
+    let reads = 0;
+    const t = setup({
+      names, list: [original],
+      outbound: { ...outbound, loadBound: async (owner) => {
+        const bound = await outbound.loadBound(owner);
+        if (++reads === 3) delete names.gx;
+        return bound;
+      } },
+    });
+    t.auto.evaluate();
+    await t.runJobs();
+    expect(reads).toBe(3);
+    expect(t.accepts).toEqual([]);
+    expect(await t.view.refresh()).toEqual([original]);
+    expect(await loadBoundOutboundJoinRequests(ACCOUNT)).toEqual([]);
+    expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([record]);
+  });
+
+  it('allows cancellation after the SDK handoff while adoption is still in flight', async () => {
+    await clearAllOutboundJoinRequests();
+    const record = rec('cancel-after-handoff', ADMIN, 'Club');
+    await saveOutboundJoinRequest(record);
+    const t = setup({ ...options, list: [original] });
+    const accept = t.invitations.accept.getMockImplementation()!;
+    let sdkStarted!: () => void;
+    let finishSdk!: () => void;
+    const started = new Promise<void>((resolve) => { sdkStarted = resolve; });
+    const release = new Promise<void>((resolve) => { finishSdk = resolve; });
+    t.invitations.accept.mockImplementation(async (id) => {
+      sdkStarted();
+      await release;
+      return accept(id);
+    });
+    t.auto.evaluate();
+    const running = t.runJobs();
+    try {
+      await started;
+      await cancelOutboundJoinRequest(record.nonce, ACCOUNT);
+      expect(await loadBoundOutboundJoinRequests(ACCOUNT)).toEqual([]);
+    } finally {
+      finishSdk();
+      await running;
+      t.auto.dispose();
+    }
+  });
+
+  it.each([false, true])('checks a late matching send inside the claim transaction (sent after Welcome: %s)', async (late) => {
+    await clearAllOutboundJoinRequests();
+    const record = rec('original-send', ADMIN, 'Club');
+    const concurrent = { ...rec('late-persisted', ADMIN, 'Club\n'), sentAt: SENT_AT + Number(late) };
+    await saveOutboundJoinRequest(record);
+    const t = setup({
+      ...options,
+      list: [original],
+      outbound: {
+        ...outbound,
+        claim: async (...args) => {
+          await saveOutboundJoinRequest(concurrent);
+          return outbound.claim(...args);
+        },
+      },
+    });
+    t.auto.evaluate();
+    await t.runJobs();
+    expect(t.accepts).toEqual(late ? [original.id] : []);
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([]);
+    expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual(late ? [concurrent] : [concurrent, record]);
+  });
+
+  it.each([false, true])('keeps the first binding after a failed accept and a context rename (expired: %s)', async (expired) => {
+    await clearAllOutboundJoinRequests();
+    const first = { ...rec('first', ADMIN, 'Club'), sentAt: SENT_AT - 1 };
+    const second = rec('second', ADMIN, 'Chess');
+    await saveOutboundJoinRequest(first);
+    await saveOutboundJoinRequest(second);
+    const names = { gx: 'Club' };
+    const t = setup({ ...options, names, list: [original] });
+    t.invitations.accept.mockImplementationOnce(async () => { throw new Error('accept interrupted'); });
+    t.auto.evaluate();
+    await t.runJobs();
+    const bound = { ...first, claimedInvitationId: original.id, claimedGroupId: original.groupId };
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([bound]);
+    expect(await t.invitations.outcome(original.id)).toEqual({ status: 'pending' });
+
+    const clock = vi.spyOn(Date, 'now');
+    if (expired) clock.mockReturnValue(first.sentAt + OUTBOUND_JOIN_REQUEST_TTL_MS);
+    try {
+      names.gx = 'Chess';
+      expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toContainEqual(second);
+      if (expired) expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([second]);
+      t.auto.evaluate();
+      await t.runJobs();
+      expect(t.invitations.accept).toHaveBeenCalledTimes(1);
+      expect(await outbound.claim(ACCOUNT, second, original.id)).toEqual({ kind: 'unavailable' });
+      expect(await outbound.loadBound(ACCOUNT)).toEqual([bound]);
+
+      if (!expired) {
+        names.gx = 'Club';
+        t.auto.evaluate();
+        await t.runJobs();
+        expect(t.invitations.accept).toHaveBeenCalledTimes(2);
+        expect(await outbound.loadBound(ACCOUNT)).toEqual([]);
+        expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([second]);
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('retains ambiguous legacy bindings across pending, joining, and joined outcomes', async () => {
+    await clearAllOutboundJoinRequests();
+    const first = { ...rec('legacy-a', ADMIN, 'Club'), claimedInvitationId: original.id };
+    const second = { ...rec('legacy-b', ADMIN, 'Chess'), claimedInvitationId: original.id };
+    const store = createOutboundJoinRequestStore();
+    await set([ACCOUNT, first.nonce], first, store);
+    await set([ACCOUNT, second.nonce], second, store);
+
+    const t = setup({ ...options, list: [original] });
+    const outcomes: InvitationOutcome[] = [
+      { status: 'pending' },
+      { status: 'joining', groupId: original.groupId },
+      { status: 'joined', groupId: original.groupId, via: 'adoption' },
+    ];
+    for (const outcome of outcomes) {
+      t.outcomes.set(original.id, outcome);
+      t.auto.evaluate();
+      await t.runJobs();
+    }
+    expect(t.invitations.accept).not.toHaveBeenCalled();
+    expect(t.attachJoined).not.toHaveBeenCalled();
+    expect(await outbound.claim(ACCOUNT, first, original.id)).toEqual({ kind: 'unavailable' });
+    await Promise.all([outbound.consume(ACCOUNT, first, original.id), outbound.consume(ACCOUNT, second, original.id)]);
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([first, second]);
+  });
+
+  it('consumes a committed claim at startup after disposal interrupted cleanup and pending lost the Welcome', async () => {
+    await clearAllOutboundJoinRequests();
+    const record = rec('interrupted', ADMIN, 'Club');
+    await saveOutboundJoinRequest(record);
+    const first = setup({ ...options, list: [original] });
+    const accept = first.invitations.accept.getMockImplementation()!;
+    first.invitations.accept.mockImplementation(async (id) => {
+      const handle = await accept(id);
+      first.auto.dispose();
+      return handle;
+    });
+    first.auto.evaluate();
+    await first.runJobs();
+    expect(await first.invitations.pending()).toEqual([]);
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([{ ...record, claimedInvitationId: original.id, claimedGroupId: original.groupId }]);
+
+    const restarted = setup({ ...options, list: [other], outcomes: first.outcomes });
+    restarted.auto.evaluate();
+    await restarted.runJobs();
+    expect(restarted.accepts).toEqual([]);
+    expect(restarted.attachJoined).toHaveBeenCalledExactlyOnceWith(original.groupId);
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([]);
+    expect(await restarted.view.refresh()).toEqual([other]);
+  });
+
+  it.each(['recover', 'dispose', 'lease lost'] as const)(
+    'retries durable recovery at the capped delay without starting pending work (%s)',
+    async (end) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await clearAllOutboundJoinRequests();
+      const record = rec('durable-retry', ADMIN, 'Club');
+      const unrelated = rec('unrelated', ADMIN, 'Chess');
+      await saveOutboundJoinRequest(record);
+      await outbound.claim(ACCOUNT, record, original.id);
+      await saveOutboundJoinRequest(unrelated);
+      let leaseHeld = true;
+      const t = setup({
+        ...options,
+        names: { gx: 'Club', gy: 'Chess' },
+        outcomes: new Map([[original.id, { status: 'joined', groupId: original.groupId, via: 'adoption' }]]),
+        assertLease: () => { if (!leaseHeld) throw new Error('lease lost'); },
+      });
+      t.invitations.outcome.mockRejectedValueOnce(new Error('outcome temporarily unavailable'));
+      t.attachJoined.mockRejectedValue(new Error('overlay temporarily unavailable'));
+
+      // Start with the bound outcome only. A matching pending Welcome arrives during the outage.
+      t.auto.evaluate();
+      await t.runJobs();
+      t.addInvitation(other);
+      expect(await outbound.loadBound(ACCOUNT)).toEqual([{ ...record, claimedInvitationId: original.id }]);
+
+      for (const delay of [1_000, 5_000, 30_000, 120_000, 120_000]) {
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(delay);
+        await t.runJobs();
+      }
+      expect(t.attachJoined).toHaveBeenCalledTimes(5);
+      expect(t.invitations.outcome).toHaveBeenCalledTimes(6);
+      t.attachJoined.mockResolvedValue(undefined);
+      if (end === 'dispose') t.auto.dispose();
+      if (end === 'lease lost') leaseHeld = false;
+      await vi.advanceTimersByTimeAsync(120_000);
+      await t.runJobs();
+
+      expect(vi.getTimerCount()).toBe(0);
+      expect(t.invitations.accept).not.toHaveBeenCalled();
+      expect(t.attachJoined).toHaveBeenCalledTimes(end === 'recover' ? 6 : 5);
+      expect(await outbound.loadBound(ACCOUNT)).toEqual(end === 'recover' ? [] : [{ ...record, claimedInvitationId: original.id }]);
+      expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toContainEqual(unrelated);
+    },
+  );
+
+  it.each(['accept reply', 'outcome read', 'overlay write', 'lease loss'] as const)(
+    'recovers a committed join after %s fails without accepting again',
+    async (failure) => {
+      await clearAllOutboundJoinRequests();
+      const record = rec('committed-before-error', ADMIN, 'Club');
+      const bound = { ...record, claimedInvitationId: original.id, claimedGroupId: original.groupId };
+      await saveOutboundJoinRequest(record);
+      const error = new Error(failure);
+      let attempt = 0;
+      let leaseHeld = true;
+      const t = setup({
+        ...options,
+        list: [original],
+        assertLease: () => { if (!leaseHeld) throw error; },
+        attachJoined: async () => {
+          expect(await outbound.loadBound(ACCOUNT)).toEqual([bound]);
+          if (++attempt !== 1) return;
+          if (failure === 'overlay write') throw error;
+          if (failure === 'lease loss') leaseHeld = false;
+        },
+      });
+      const accept = t.invitations.accept.getMockImplementation()!;
+      t.invitations.accept.mockImplementation(async (id) => {
+        const handle = await accept(id);
+        if (failure === 'accept reply') throw error;
+        if (failure === 'outcome read') t.invitations.outcome.mockRejectedValueOnce(error);
+        return handle;
+      });
+
+      t.auto.evaluate();
+      await t.runJobs();
+      expect(t.errors).toEqual([error]);
+      expect(await outbound.loadBound(ACCOUNT)).toEqual(failure === 'accept reply' ? [] : [bound]);
+      expect(t.attachJoined).toHaveBeenCalledTimes(failure === 'outcome read' ? 0 : 1);
+
+      leaseHeld = true;
+      t.auto.evaluate();
+      await t.runJobs();
+      expect(t.accepts).toEqual([original.id]);
+      const repairs = failure === 'overlay write' || failure === 'lease loss' ? 2 : 1;
+      expect(t.attachJoined.mock.calls).toEqual(Array.from({ length: repairs }, () => [original.groupId]));
+      expect(await outbound.loadBound(ACCOUNT)).toEqual([]);
+    },
+  );
+
+  it('leaves a kept-out claim bound even when both Welcomes return the same group handle', async () => {
+    await clearAllOutboundJoinRequests();
+    const firstRecord = rec('first-send', ADMIN, 'Club');
+    const secondRecord = rec('second-send', ADMIN, 'Club');
+    await saveOutboundJoinRequest(firstRecord);
+    const first = setup({ ...options, list: [original] });
+    const handle = { id: original.groupId } as never;
+    const accept = first.invitations.accept.getMockImplementation()!;
+    first.invitations.accept.mockImplementation(async (id) => {
+      await accept(id);
+      return handle;
+    });
+    first.auto.evaluate();
+    await first.runJobs();
+    expect(first.accepts).toEqual([original.id]);
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([]);
+
+    await saveOutboundJoinRequest(secondRecord);
+    const competing = { ...other, groupId: original.groupId };
+    const restarted = setup({ ...options, list: [competing], outcomes: first.outcomes });
+    const acceptCompeting = restarted.invitations.accept.getMockImplementation()!;
+    restarted.invitations.accept.mockImplementation(async (id) => {
+      await acceptCompeting(id);
+      restarted.outcomes.set(id, { status: 'not-joined', reason: 'kept-out', groupId: original.groupId });
+      return handle;
+    });
+    restarted.auto.evaluate();
+    await restarted.runJobs();
+    expect(restarted.accepts).toEqual([competing.id]);
+    expect(restarted.attachJoined).not.toHaveBeenCalled();
+    restarted.addInvitation(inv('third', ADMIN, original.groupId));
+    restarted.auto.evaluate();
+    await restarted.runJobs();
+    expect(restarted.accepts).toEqual([competing.id]);
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([{ ...secondRecord, claimedInvitationId: competing.id, claimedGroupId: competing.groupId }]);
+  });
+
+  it.each(['resume', 'blocked', 'canceled', 'expired', 'lease lost', 'indeterminate', 'joined'] as const)(
+    'rechecks a joining Welcome inside the group lock (%s)',
+    async (change) => {
+      await clearAllOutboundJoinRequests();
+      const record = rec('interrupted-join', ADMIN, 'Club');
+      await saveOutboundJoinRequest(record);
+      expect(await outbound.claim(ACCOUNT, record, original.id)).toMatchObject({ kind: 'acquired' });
+      const outcomes = new Map<string, InvitationOutcome>([
+        [original.id, { status: 'joining', groupId: original.groupId }],
+      ]);
+      let now = record.sentAt;
+      let leaseHeld = true;
+      const t = setup({
+        outbound,
+        outcomes,
+        now: () => now,
+        assertLease: () => { if (!leaseHeld) throw new Error('lease lost'); },
+        purge: {
+          withGroupLock: async (groupId, join) => {
+            expect(groupId).toBe(original.groupId);
+            if (change === 'blocked') t.blocked.add(ADMIN);
+            if (change === 'canceled') await cancelOutboundJoinRequest(record.nonce, ACCOUNT);
+            if (change === 'expired') now += OUTBOUND_JOIN_REQUEST_TTL_MS;
+            if (change === 'lease lost') leaseHeld = false;
+            if (change === 'indeterminate') outcomes.set(original.id, { status: 'indeterminate' });
+            if (change === 'joined') outcomes.set(original.id, { status: 'joined', groupId, via: 'adoption' });
+            return join();
+          },
+        },
+      });
+      expect(await t.invitations.pending()).toEqual([]);
+      t.auto.evaluate();
+      await t.runJobs();
+      expect(t.accepts).toEqual(change === 'resume' ? [original.id] : []);
+      if (change === 'joined') {
+        t.auto.evaluate();
+        await t.runJobs();
+        expect(t.accepts).toEqual([]);
+      }
+      expect(await outbound.loadBound(ACCOUNT)).toEqual(
+        ['resume', 'canceled', 'joined'].includes(change) ? [] : [{
+          ...record, claimedInvitationId: original.id, ...(change === 'blocked' ? { claimedGroupId: original.groupId } : {}),
+        }],
+      );
+    },
+  );
 
   it('isolates same-nonce consent, legacy cancellation, and targeted reset by account', async () => {
     await clearAllOutboundJoinRequests();
@@ -408,6 +867,7 @@ describe('durable outbound consent over IndexedDB', () => {
     expect(await outbound.claim(OTHER, first, original.id)).toEqual({ kind: 'unavailable' });
     expect(await outbound.claim(ACCOUNT, first, original.id)).toMatchObject({ kind: 'acquired' });
     expect(await outbound.claim(OTHER, second, other.id)).toMatchObject({ kind: 'acquired' });
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([{ ...first, claimedInvitationId: original.id }]);
     await outbound.consume(OTHER, first, original.id);
 
     await cancelOutboundJoinRequest(legacy.nonce);
@@ -532,7 +992,7 @@ describe('durable outbound consent over IndexedDB', () => {
       const preserved = change === 'lease lost' || change === 'existing claim';
       expect(releaseClaim).toHaveBeenCalledTimes(preserved ? 0 : 1);
       expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([
-        preserved ? { ...record, claimedInvitationId: original.id } : record,
+        preserved ? { ...record, claimedInvitationId: original.id, claimedGroupId: original.groupId } : record,
       ]);
       if (change === 'lease lost') {
         expect(t.errors).toContainEqual(expect.objectContaining({
@@ -552,7 +1012,6 @@ describe('durable outbound consent over IndexedDB', () => {
     await clearAllOutboundJoinRequests();
     const record = rec('durable', ADMIN, 'Club');
     await saveOutboundJoinRequest(record);
-    const snapshot = getSnapshot();
     let leaseHeld = true;
     const first = setup({
       ...options,
@@ -562,8 +1021,8 @@ describe('durable outbound consent over IndexedDB', () => {
     });
     const accept = first.invitations.accept.getMockImplementation()!;
     first.invitations.accept.mockImplementation(async (id) => {
-      expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([{ ...record, claimedInvitationId: id }]);
-      expect(getSnapshot()).toBe(snapshot);
+      expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([{ ...record, claimedInvitationId: id, claimedGroupId: original.groupId }]);
+      expect(getSnapshot()).toEqual([expect.objectContaining({ nonce: record.nonce, claimedGroupId: original.groupId })]);
       return accept(id);
     });
     const deleteRow = IDBObjectStore.prototype.delete;
@@ -595,13 +1054,13 @@ describe('durable outbound consent over IndexedDB', () => {
       expect(getSnapshot()).toEqual([]);
       return;
     }
-    expect(getSnapshot()).toBe(snapshot);
+    expect(getSnapshot()).toEqual([expect.objectContaining({ nonce: record.nonce, claimedGroupId: original.groupId })]);
     const restarted = setup({ ...options, list: [other] });
     restarted.auto.evaluate();
     await restarted.runJobs();
     expect(restarted.accepts).toEqual([]);
     expect(await restarted.view.refresh()).toEqual([other]);
-    expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([{ ...record, claimedInvitationId: 'i1' }]);
+    expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([{ ...record, claimedInvitationId: 'i1', claimedGroupId: original.groupId }]);
 
     if (failure === 'accept') {
       restarted.addInvitation(original);
@@ -656,10 +1115,31 @@ describe('durable outbound consent over IndexedDB', () => {
 
     const replacement = { ...record, sentAt: record.sentAt + 1 };
     await saveOutboundJoinRequest(replacement);
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([{ ...record, claimedInvitationId: 'i1' }]);
+    await cancelOutboundJoinRequest(record.nonce, ACCOUNT);
+    await saveOutboundJoinRequest(replacement);
     expect(await outbound.claim(ACCOUNT, record, 'i2')).toEqual({ kind: 'unavailable' });
     expect(await outbound.claim(ACCOUNT, replacement, 'i1')).toMatchObject({ kind: 'acquired' });
     await outbound.consume(ACCOUNT, record, 'i1');
     expect(await outbound.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([{ ...replacement, claimedInvitationId: 'i1' }]);
+  });
+
+  it('allows one claim per account and Welcome when different sends race', async () => {
+    await clearAllOutboundJoinRequests();
+    const first = rec('racing-a', ADMIN, 'Club');
+    const second = rec('racing-b', OTHER, 'Chess');
+    const otherAccount = { ...second, accountPubkey: OTHER };
+    await saveOutboundJoinRequest(first);
+    await saveOutboundJoinRequest(second);
+    await saveOutboundJoinRequest(otherAccount);
+    const results = await Promise.all([
+      outbound.claim(ACCOUNT, first, original.id),
+      outbound.claim(ACCOUNT, second, original.id),
+      outbound.claim(OTHER, otherAccount, original.id),
+    ]);
+    expect(results.map((result) => result.kind)).toEqual(['acquired', 'unavailable', 'acquired']);
+    expect(await outbound.loadBound(ACCOUNT)).toEqual([{ ...first, claimedInvitationId: original.id }]);
+    expect(await outbound.loadBound(OTHER)).toEqual([{ ...otherAccount, claimedInvitationId: original.id }]);
   });
 });
 
@@ -668,9 +1148,12 @@ describe('construction validates every required port (no silent degradation)', (
     accountPubkey: ACCOUNT,
     assertLease: () => undefined,
     view: { refresh: async () => [], scheduleRefresh: () => undefined },
-    actions: { accept: async () => ({}) as never },
+    actions: { accept: async () => ({}) as never, resume: async () => undefined, attachJoined: async () => undefined },
+    invitations: { outcome: async () => ({ status: 'unknown' as const }) },
+    isBlockedSponsor: () => false,
     enqueue: () => undefined,
     outbound: {
+      loadBound: async () => [],
       loadUnexpiredForAdmin: async () => [],
       claim: async () => ({ kind: 'unavailable' }),
       releaseClaim: async () => false,
@@ -684,6 +1167,8 @@ describe('construction validates every required port (no silent degradation)', (
     ['assertLease'],
     ['view'],
     ['actions'],
+    ['invitations'],
+    ['isBlockedSponsor'],
     ['enqueue'],
     ['outbound'],
     ['groupNameOf'],
@@ -696,7 +1181,12 @@ describe('construction validates every required port (no silent degradation)', (
   it('throws without dependencies', () => {
     expect(() => createAutoAccept(undefined as never)).toThrow(TypeError);
   });
-  it.each(['claim', 'releaseClaim'])('throws without the %s port', (port) => {
+  it('throws without the joined attachment port', () => {
+    const deps = full();
+    expect(() => createAutoAccept({ ...deps, actions: { ...deps.actions, attachJoined: undefined } } as never))
+      .toThrow('actions.attachJoined');
+  });
+  it.each(['loadBound', 'claim', 'releaseClaim'])('throws without the %s port', (port) => {
     const deps = full();
     expect(() => createAutoAccept({ ...deps, outbound: { ...deps.outbound, [port]: undefined } } as never))
       .toThrow(`outbound.${port}`);

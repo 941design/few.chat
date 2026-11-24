@@ -22,7 +22,7 @@
  * purely for identity/lookup purposes on the sender's own device.
  */
 
-import { createStore, set, del, entries, clear, promisifyRequest } from 'idb-keyval';
+import { createStore, entries, clear, promisifyRequest } from 'idb-keyval';
 
 export interface OutboundJoinRequestRecord {
   /** Hex nonce from the invite link, never read back from an inbound Welcome. */
@@ -36,12 +36,14 @@ export interface OutboundJoinRequestRecord {
   groupName: string;
   /** Date.now() at send time. */
   sentAt: number;
+  /** Exact group of the Welcome bound to this send, when known. */
+  claimedGroupId?: string;
+  /** Missing on fresh sends. A claim survives failed accepts and deletes. */
+  claimedInvitationId?: string;
 }
 
 export interface OutboundJoinRequestConsent extends OutboundJoinRequestRecord {
   accountPubkey: string;
-  /** Missing on fresh sends. A claim survives failed accepts and deletes. */
-  claimedInvitationId?: string;
 }
 
 type StoredOutboundJoinRequestConsent = OutboundJoinRequestConsent & { claimToken?: string };
@@ -51,12 +53,29 @@ export type OutboundJoinRequestClaimResult =
   | { kind: 'existing' }
   | { kind: 'acquired'; token: string };
 
+/** A synchronous consent check used inside the IndexedDB write transaction. */
+export type MatchOutboundJoinRequest = (record: Readonly<OutboundJoinRequestConsent>, checkedAt: number) => boolean;
+
 // ---------------------------------------------------------------------------
 // IDB store
 // ---------------------------------------------------------------------------
 
 const outboundJoinRequestStore = createStore('few-outbound-join-requests', 'requests');
 const ownedKey = (accountPubkey: string, nonce: string): [string, string] => [accountPubkey, nonce];
+const requestLocks = new Map<string, Promise<void>>();
+
+/** Orders cancellation against the final consent check and SDK handoff. */
+export async function withOutboundJoinRequestLock<T>(accountPubkey: string | undefined, nonce: string, run: () => Promise<T>): Promise<T> {
+  const key = `few-outbound-join:${JSON.stringify([accountPubkey, nonce])}`;
+  if (typeof navigator !== 'undefined' && navigator.locks) return navigator.locks.request(key, run);
+  const result = (requestLocks.get(key) ?? Promise.resolve()).then(run);
+  const tail = result.then(() => undefined, () => undefined);
+  requestLocks.set(key, tail);
+  void tail.then(() => {
+    if (requestLocks.get(key) === tail) requestLocks.delete(key);
+  });
+  return result;
+}
 
 export function createOutboundJoinRequestStore() {
   return outboundJoinRequestStore;
@@ -78,6 +97,11 @@ export function isOutboundJoinRequestExpired(record: Pick<OutboundJoinRequestRec
   return now - record.sentAt >= OUTBOUND_JOIN_REQUEST_TTL_MS;
 }
 
+/** A pre-upgrade binding can already have joined while its exact group is being recovered. */
+export function hasUnresolvedOutboundJoinClaim(record: OutboundJoinRequestRecord): boolean {
+  return record.claimedInvitationId !== undefined && record.claimedGroupId === undefined;
+}
+
 // ---------------------------------------------------------------------------
 // Reactive read layer (S2, epic: invite-link-awaiting-landing)
 //
@@ -95,6 +119,7 @@ let _snapshot: readonly OutboundJoinRequestRecord[] = EMPTY_SNAPSHOT;
 const _listeners = new Set<() => void>();
 let _loaded = false;
 let _loadStarted = false;
+let snapshotRefresh = Promise.resolve();
 
 /**
  * Recomputes the cached snapshot from a full record set, filtering to
@@ -110,7 +135,6 @@ function _recomputeSnapshot(all: OutboundJoinRequestRecord[]): void {
   const now = Date.now();
   const unexpired = all.filter((record) => !isOutboundJoinRequestExpired(record, now));
 
-  // A claim changes correlation eligibility, while the awaiting card stays visible.
   const unchanged =
     unexpired.length === _snapshot.length &&
     unexpired.every((record, i) => {
@@ -119,7 +143,9 @@ function _recomputeSnapshot(all: OutboundJoinRequestRecord[]): void {
         record.accountPubkey === previous.accountPubkey &&
         record.adminPubkeyHex === previous.adminPubkeyHex &&
         record.groupName === previous.groupName &&
-        record.sentAt === previous.sentAt;
+        record.sentAt === previous.sentAt &&
+        record.claimedGroupId === previous.claimedGroupId &&
+        record.claimedInvitationId === previous.claimedInvitationId;
     });
   if (unchanged) return;
 
@@ -130,28 +156,10 @@ function _emit(): void {
   _listeners.forEach((listener) => listener());
 }
 
-/**
- * Async one-shot initial load: reads every persisted record, recomputes the
- * cached snapshot, marks the store loaded, and notifies subscribers. Never
- * throws — on failure the store is still marked loaded (with a best-effort
- * snapshot) so a subscribed UI does not spin forever.
- */
-async function _initialLoad(): Promise<void> {
-  try {
-    const all = await entries<string, OutboundJoinRequestRecord>(outboundJoinRequestStore);
-    _recomputeSnapshot(all.map(([, record]) => record));
-  } catch {
-    // Never throw — best-effort snapshot, still mark loaded below.
-  } finally {
-    _loaded = true;
-    _emit();
-  }
-}
-
 function _ensureLoadStarted(): void {
   if (_loadStarted) return;
   _loadStarted = true;
-  void _initialLoad();
+  void refreshSnapshotAfterMutation();
 }
 
 /**
@@ -198,7 +206,7 @@ export function getLoadedServerSnapshot(): boolean {
 // Kick off the initial load at module-init time in a browser environment, not
 // only on first subscribe — mirrors pendingInvitations.ts's bottom-of-file
 // `if (typeof window !== 'undefined')` guard, but fires the async load
-// without awaiting (`void _initialLoad()`), so a component calling
+// without awaiting, so a component calling
 // `getSnapshot()` before ever subscribing still eventually sees loaded data.
 // The first-subscribe trigger in `subscribe()` above is a redundant guard for
 // SSR/module-eval environments where `window` may not exist yet at import
@@ -215,44 +223,119 @@ if (typeof window !== 'undefined') {
 /**
  * Persist a send under its account and nonce, or its nonce for legacy callers.
  *
- * Enforces the global 256-record bound by dropping the single oldest record
- * (by `sentAt`) on overflow — mirroring pendingInvitations.ts's global-cap
- * eviction policy. Never throws: a storage failure here must not surface as
+ * At capacity, evict the oldest unbound send. A bound row survives eviction
+ * and same-nonce saves until its claim is consumed or explicitly cleared.
+ * Returns whether consent was saved. Never throws: a storage failure here must not surface as
  * a user-visible error on a send that has ALREADY succeeded at the relay
  * layer (AC-AUTO-1 only governs whether a record is written, not whether
  * `sendJoinRequest` itself succeeds).
  */
-export async function saveOutboundJoinRequest(record: OutboundJoinRequestRecord): Promise<void> {
+export async function saveOutboundJoinRequest(record: OutboundJoinRequestRecord): Promise<boolean> {
+  let saved = false;
   try {
     const key = record.accountPubkey === undefined ? record.nonce : ownedKey(record.accountPubkey, record.nonce);
-    const all = await entries<IDBValidKey, OutboundJoinRequestRecord>(outboundJoinRequestStore);
-    const replacing = all.some(([existing]) => {
-      return Array.isArray(key) && Array.isArray(existing)
-        ? key[0] === existing[0] && key[1] === existing[1] && existing.length === 2
-        : key === existing;
+    const { claimedGroupId: _groupId, claimedInvitationId: _invitationId, ...send } = record;
+    await outboundJoinRequestStore('readwrite', (store) => {
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const existing = read.result as StoredOutboundJoinRequestConsent | undefined;
+        if (existing !== undefined) {
+          if (existing.claimedInvitationId === undefined) {
+            store.put(send, key);
+            saved = true;
+          } else {
+            saved = sameSend(existing, send);
+          }
+          return;
+        }
+        const count = store.count();
+        count.onsuccess = () => {
+          if (count.result < OUTBOUND_JOIN_REQUEST_CAP) {
+            store.put(send, key);
+            saved = true;
+            return;
+          }
+          const scan = store.openCursor();
+          let oldest: { key: IDBValidKey; sentAt: number } | undefined;
+          scan.onsuccess = () => {
+            const cursor = scan.result;
+            if (!cursor) {
+              if (oldest) {
+                store.delete(oldest.key);
+                store.put(send, key);
+                saved = true;
+              }
+              return;
+            }
+            const candidate = cursor.value as StoredOutboundJoinRequestConsent;
+            if (candidate.claimedInvitationId === undefined && (!oldest || candidate.sentAt <= oldest.sentAt)) {
+              oldest = { key: cursor.primaryKey, sentAt: candidate.sentAt };
+            }
+            cursor.continue();
+          };
+        };
+      };
+      return promisifyRequest(store.transaction);
     });
-    if (!replacing && all.length >= OUTBOUND_JOIN_REQUEST_CAP) {
-      const [oldestKey] = all.reduce((a, b) => (a[1].sentAt < b[1].sentAt ? a : b));
-      await del(oldestKey, outboundJoinRequestStore);
-    }
-    await set(key, record, outboundJoinRequestStore);
   } catch {
     // Never throw — see doc comment above.
+    saved = false;
   }
 
   await refreshSnapshotAfterMutation();
+  return saved;
 }
 
-async function refreshSnapshotAfterMutation(): Promise<void> {
-  try {
-    const persisted = await entries<string, OutboundJoinRequestRecord>(outboundJoinRequestStore);
-    _recomputeSnapshot(persisted.map(([, r]) => r));
-  } catch {
-    // Never throw
-  } finally {
-    _loaded = true;
-    _emit();
-  }
+function refreshSnapshotAfterMutation(options: {
+  onReadFailure?: () => void;
+} = {}): Promise<void> {
+  // Publish in read order, including the initial load, so an older snapshot cannot undo a later cancellation.
+  const refresh = snapshotRefresh.then(async () => {
+    try {
+      const persisted = await entries<IDBValidKey, StoredOutboundJoinRequestConsent>(outboundJoinRequestStore);
+      _recomputeSnapshot(persisted.map(([, { claimToken: _token, ...record }]) => record));
+    } catch {
+      options.onReadFailure?.();
+    } finally {
+      _loaded = true;
+      _emit();
+    }
+  });
+  snapshotRefresh = refresh.catch(() => undefined);
+  return snapshotRefresh;
+}
+
+function sameSend(record: OutboundJoinRequestRecord, expected: OutboundJoinRequestRecord): boolean {
+  return record.accountPubkey === expected.accountPubkey && record.nonce === expected.nonce &&
+    record.adminPubkeyHex === expected.adminPubkeyHex && record.groupName === expected.groupName &&
+    record.sentAt === expected.sentAt;
+}
+
+function removeDeletedFromSnapshot(deleted: OutboundJoinRequestRecord): void {
+  _recomputeSnapshot(_snapshot.filter((record) => !sameSend(record, deleted)));
+}
+
+function associateSnapshot(expected: OutboundJoinRequestRecord, invitationId: string, groupId: string): void {
+  _recomputeSnapshot(_snapshot.map((record) => sameSend(record, expected)
+    ? { ...record, claimedGroupId: groupId, claimedInvitationId: invitationId } : record));
+}
+
+function isAccountRecord(
+  key: IDBValidKey,
+  record: OutboundJoinRequestRecord,
+  accountPubkey: string,
+): record is OutboundJoinRequestConsent {
+  return accountPubkey.length > 0 && record.accountPubkey === accountPubkey &&
+    Array.isArray(key) && key.length === 2 && key[0] === accountPubkey && key[1] === record.nonce;
+}
+
+/** Enumerate existing claims for exact outcome reconciliation, including expired sends. */
+export async function loadBoundOutboundJoinRequests(accountPubkey: string): Promise<OutboundJoinRequestConsent[]> {
+  const all = await entries<IDBValidKey, OutboundJoinRequestConsent & { claimToken?: string }>(outboundJoinRequestStore);
+  return all.flatMap(([key, { claimToken: _token, ...record }]) =>
+    isAccountRecord(key, record, accountPubkey) &&
+      typeof record.claimedInvitationId === 'string' && record.claimedInvitationId.length > 0 ? [record] : [],
+  );
 }
 
 /**
@@ -276,8 +359,7 @@ export async function loadUnexpiredOutboundJoinRequestsForAdmin(
     if (record.adminPubkeyHex !== (adminPubkeyHex ?? accountPubkey) || isOutboundJoinRequestExpired(record, now)) return [];
     const matches = adminPubkeyHex === undefined
       ? key === record.nonce && record.accountPubkey === undefined
-      : accountPubkey.length > 0 && record.accountPubkey === accountPubkey &&
-        Array.isArray(key) && key.length === 2 && key[0] === accountPubkey && key[1] === record.nonce;
+      : isAccountRecord(key, record, accountPubkey);
     return matches ? [record] : [];
   });
 }
@@ -288,6 +370,7 @@ function changeOutboundJoinRequest<Result>(
   expected: Readonly<OutboundJoinRequestConsent>,
   unmatched: Result,
   change: (store: IDBObjectStore, current: StoredOutboundJoinRequestConsent, key: [string, string]) => Result,
+  claimCheck?: { invitationId: string; matchNewClaim?: MatchOutboundJoinRequest },
 ): Promise<Result> {
   if (!accountPubkey || expected.accountPubkey !== accountPubkey) return Promise.resolve(unmatched);
   const key = ownedKey(accountPubkey, expected.nonce);
@@ -296,53 +379,115 @@ function changeOutboundJoinRequest<Result>(
     let result = unmatched;
     read.onsuccess = () => {
       const current = read.result as StoredOutboundJoinRequestConsent | undefined;
-      if (
-        current?.accountPubkey !== accountPubkey ||
-        current.nonce !== expected.nonce ||
-        current.adminPubkeyHex !== expected.adminPubkeyHex ||
-        current.groupName !== expected.groupName ||
-        current.sentAt !== expected.sentAt
-      ) return;
-      result = change(store, current, key);
+      if (!current || !sameSend(current, expected)) return;
+      if (!claimCheck) {
+        result = change(store, current, key);
+        return;
+      }
+      // Check and mutate in the same readwrite transaction, including expired claims.
+      const { invitationId, matchNewClaim } = claimCheck;
+      const checkedAt = Date.now();
+      const newClaim = current.claimedInvitationId === undefined ? matchNewClaim : undefined;
+      if (newClaim && !newClaim(current, checkedAt)) return;
+      const scan = store.openCursor();
+      scan.onsuccess = () => {
+        const cursor = scan.result;
+        if (!cursor) {
+          result = change(store, current, key);
+          return;
+        }
+        const other = cursor.value as StoredOutboundJoinRequestConsent;
+        if (other && other.nonce !== current.nonce && isAccountRecord(cursor.primaryKey, other, accountPubkey)) {
+          if (other.claimedInvitationId === invitationId) return;
+          if (other.claimedInvitationId === undefined && newClaim?.(other, checkedAt)) return;
+        }
+        cursor.continue();
+      };
     };
     return promisifyRequest(store.transaction).then(() => result);
   });
 }
 
-/** Bind an unexpired send to one invitation, or confirm that invitation's existing claim. */
-export function claimOutboundJoinRequest(
+/**
+ * Bind an unexpired send to one invitation, or confirm its unique existing claim.
+ * Auto-accept supplies the Welcome's consent predicate to reject a competing unclaimed send atomically.
+ */
+export async function claimOutboundJoinRequest(
   accountPubkey: string,
   expected: Readonly<OutboundJoinRequestConsent>,
   invitationId: string,
+  match?: MatchOutboundJoinRequest,
+  groupId?: string,
 ): Promise<OutboundJoinRequestClaimResult> {
   const unavailable = { kind: 'unavailable' } as const;
   const token = crypto.randomUUID();
-  return changeOutboundJoinRequest<OutboundJoinRequestClaimResult>(accountPubkey, expected, unavailable, (store, current, key) => {
+  const result = await changeOutboundJoinRequest<OutboundJoinRequestClaimResult>(accountPubkey, expected, unavailable, (store, current, key) => {
     if (isOutboundJoinRequestExpired(current, Date.now())) return unavailable;
-    if (current.claimedInvitationId !== undefined) {
-      return current.claimedInvitationId === invitationId ? { kind: 'existing' } : unavailable;
+    if (expected.claimedInvitationId !== undefined && current.claimedInvitationId !== expected.claimedInvitationId) {
+      return unavailable;
     }
-    store.put({ ...current, claimedInvitationId: invitationId, claimToken: token }, key);
+    if (groupId !== undefined && current.claimedGroupId !== undefined && current.claimedGroupId !== groupId) {
+      return unavailable;
+    }
+    if (current.claimedInvitationId !== undefined) {
+      if (current.claimedInvitationId !== invitationId) return unavailable;
+      if (groupId !== undefined && current.claimedGroupId === undefined) {
+        store.put({ ...current, claimedGroupId: groupId }, key);
+      }
+      return { kind: 'existing' };
+    }
+    store.put({
+      ...current,
+      claimedInvitationId: invitationId,
+      claimToken: token,
+      ...(groupId === undefined ? {} : { claimedGroupId: groupId }),
+    }, key);
     return { kind: 'acquired', token };
-  });
+  }, { invitationId, matchNewClaim: match });
+  if (groupId !== undefined && result.kind !== 'unavailable') {
+    await refreshSnapshotAfterMutation({
+      // The claim committed. Preserve its token and update only the exact send currently visible in the cache.
+      onReadFailure: () => associateSnapshot(expected, invitationId, groupId),
+    });
+  }
+  return result;
+}
+
+/** Backfill the group from an exact Welcome, including for expired sends. */
+export async function associateOutboundJoinRequestGroup(
+  accountPubkey: string,
+  expected: Readonly<OutboundJoinRequestConsent>,
+  invitationId: string,
+  groupId: string,
+): Promise<void> {
+  const associated = await changeOutboundJoinRequest(accountPubkey, expected, false, (store, current, key) => {
+    if (expected.claimedInvitationId !== undefined && expected.claimedInvitationId !== invitationId) return false;
+    if (current.claimedInvitationId !== invitationId) return false;
+    if (current.claimedGroupId !== undefined) return current.claimedGroupId === groupId;
+    store.put({ ...current, claimedGroupId: groupId }, key);
+    return true;
+  }, { invitationId });
+  await refreshSnapshotAfterMutation({ onReadFailure: associated ? () => associateSnapshot(expected, invitationId, groupId) : undefined });
 }
 
 /** Release the exact acquisition. An earlier or replacement claim is left intact. */
-export function releaseOutboundJoinRequestClaim(
+export async function releaseOutboundJoinRequestClaim(
   accountPubkey: string,
   expected: Readonly<OutboundJoinRequestConsent>,
   invitationId: string,
   token: string,
 ): Promise<boolean> {
-  return changeOutboundJoinRequest<boolean>(accountPubkey, expected, false, (store, current, key) => {
+  const released = await changeOutboundJoinRequest<boolean>(accountPubkey, expected, false, (store, current, key) => {
     if (!current.claimToken || current.claimToken !== token || current.claimedInvitationId !== invitationId) return false;
-    const { claimedInvitationId: _invitationId, claimToken: _token, ...unclaimed } = current;
+    const { claimedInvitationId: _invitationId, claimedGroupId: _groupId, claimToken: _token, ...unclaimed } = current;
     store.put(unclaimed, key);
     return true;
   });
+  if (released) await refreshSnapshotAfterMutation();
+  return released;
 }
 
-/** Remove only the claimed send. A failed delete leaves the binding in place. */
+/** Remove only an unambiguous claimed send. A failed delete leaves the binding in place. */
 export async function consumeOutboundJoinRequestClaim(
   accountPubkey: string,
   expected: Readonly<OutboundJoinRequestConsent>,
@@ -352,21 +497,34 @@ export async function consumeOutboundJoinRequestClaim(
     if (current.claimedInvitationId !== invitationId) return false;
     store.delete(key);
     return true;
-  });
-  if (deleted) await refreshSnapshotAfterMutation();
+  }, { invitationId });
+  if (deleted) await refreshSnapshotAfterMutation({ onReadFailure: () => removeDeletedFromSnapshot(expected) });
 }
 
 /**
  * Removes a single outbound record by nonce on cancellation. Idempotent.
  */
-export async function deleteOutboundJoinRequest(nonce: string, accountPubkey?: string): Promise<void> {
+export async function deleteOutboundJoinRequest(nonce: string, accountPubkey?: string, expected?: OutboundJoinRequestRecord): Promise<void> {
+  let deleted: OutboundJoinRequestRecord | undefined;
   try {
-    await del(accountPubkey === undefined ? nonce : ownedKey(accountPubkey, nonce), outboundJoinRequestStore);
+    const key = accountPubkey === undefined ? nonce : ownedKey(accountPubkey, nonce);
+    await withOutboundJoinRequestLock(accountPubkey, nonce, () => outboundJoinRequestStore('readwrite', (store) => {
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const current = read.result as OutboundJoinRequestRecord | undefined;
+        if (!current || (expected && !sameSend(current, expected))) return;
+        deleted = current;
+        store.delete(key);
+      };
+      return promisifyRequest(store.transaction);
+    }));
   } catch {
     // Never throw
+    deleted = undefined;
   }
 
-  await refreshSnapshotAfterMutation();
+  const committed = deleted;
+  await refreshSnapshotAfterMutation({ onReadFailure: committed && (() => removeDeletedFromSnapshot(committed)) });
 }
 
 /**
@@ -375,8 +533,8 @@ export async function deleteOutboundJoinRequest(nonce: string, accountPubkey?: s
  * reactive-store funnel point above stays the single source of truth for
  * this mutation's recompute+emit.
  */
-export async function cancelOutboundJoinRequest(nonce: string, accountPubkey?: string): Promise<void> {
-  return deleteOutboundJoinRequest(nonce, accountPubkey);
+export async function cancelOutboundJoinRequest(nonce: string, accountPubkey?: string, expected?: OutboundJoinRequestRecord): Promise<void> {
+  return deleteOutboundJoinRequest(nonce, accountPubkey, expected);
 }
 
 /**

@@ -66,14 +66,5 @@ export {
   type InvitationCardViewModel,
 } from './invitationCardViewModel';
 export { createAutoAccept, type OutboundRequestRef } from './autoAccept';
-export {
-  buildDeclinedAnnouncementContent,
-  createDeclineDurability,
-  DECLINED_MARKER_MAX_AGE_MS,
-  DEFAULT_RETRY_DELAYS_MS,
-  declinedDedupId,
-  createMarkerRecordingInviter,
-  type DeclineDurability,
-  type DeclineDurabilityDeps,
-  type DeclineGroup,
-} from './declineDurability';
+export { createMarkerRecordingInviter } from './declineDurability';
+export { createAdmissionDecline } from './admissionDecline';

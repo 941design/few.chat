@@ -764,6 +764,26 @@ describe('refresh racing a peer wipe', () => {
     await wiping;
     expect(shared.idb.has(DM_KEY)).toBe(false);
   });
+
+  it('keeps DM reactions if the provider loses its lease while the sweep drains a write', async () => {
+    shared.idb.set(DM_KEY, [row({ id: 'x', reactorPubkey: PEER })]);
+    const gate = deferred();
+    shared.beforeSet = () => gate.promise;
+    const write = tabB.api.applyInboundRumor(DM, rumor({ id: 'late' }));
+    await settle();
+    let leased = true;
+    const purging = tabB.api.purgeStrangerDmReactions(
+      () => ({ groups: [], knownPeers: new Set(), ownPubkeyHex: SELF }) as never,
+      () => leased,
+    );
+    await settle();
+    leased = false;
+    shared.beforeSet = null;
+    gate.resolve();
+    await write;
+    await purging;
+    expect(shared.idb.has(DM_KEY)).toBe(true);
+  });
 });
 
 describe('Web Locks detection', () => {

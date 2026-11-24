@@ -1,7 +1,7 @@
 {
   "story_id": "S14",
   "status": "done",
-  "remediation_rounds": 1,
+  "remediation_rounds": 2,
   "files_created": [
     "app/src/lib/marmot/membership/removeMember.ts",
     "app/src/lib/marmot/membership/cancelInvitation.ts",
@@ -13,7 +13,10 @@
     "app/src/lib/marmot/membership/index.ts",
     "app/src/lib/marmot/handlers/groupRumorDispatch.ts",
     "app/tests/unit/marmot/handlers/groupRumorDispatch.test.ts",
-    "app/tests/unit/marmot/membership/leave.harness.test.ts"
+    "app/tests/unit/marmot/membership/leave.harness.test.ts",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/tests/unit/marmot/groupSessionMembership.test.ts"
   ],
   "modules_touched": [
     "membership",
@@ -32,7 +35,8 @@
     "typecheck": "tsc -p tsconfig.tests-marmot.json --noEmit passed",
     "unit": "82 focused unit tests passed",
     "harness": "group administration test in leave.harness.test.ts passed with FakeRelay bound to loopback",
-    "pending": "S18 wires the operations and row-captured inviteeRef. Named browser checks remain in the integrated gate."
+    "pending": "S18 wires the operations and row-captured inviteeRef. Named browser checks remain in the integrated gate.",
+    "alpha6_legacy_cancellation": "Roster selection and confirmation require an exact operation-backed candidate. A sponsor-owned legacy invite reference, including one with a candidate but no operation lineage, cannot authorize Cancel Invite. Ordinary account-wide Remove Member remains available under its own action. The group-session regression exercises rejection at confirmation and successful cancellation with current SDK occupancy proof. Independent review cleared the legacy path, and all eight retained cancellation browser cases passed."
   },
   "final_outcome": "accepted",
   "independent_review": {

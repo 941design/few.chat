@@ -21,9 +21,13 @@
  *   - callStore is the real implementation, reset between tests.
  */
 
+import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { callStore } from '@/src/lib/calls/callStore';
 import type { IncomingCallEvent } from '@/src/types';
+import { loadMessages } from '@/src/lib/marmot/chatPersistence';
+import { createGroupRumorSender, createOwnRowTracker, type SendableGroup } from '@/src/lib/marmot/send';
+import { sendGroupNotice } from '@/src/lib/marmot/sendGroupNotice';
 
 // ── Peer-session instance registry ───────────────────────────────────────────
 // The mock factory is hoisted by vitest so it cannot close over module-level
@@ -183,6 +187,45 @@ afterEach(() => {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('CallManager', () => {
+  it('publishes started and ended notices as kind-9 group application rumors', async () => {
+    vi.useRealTimers();
+    const tracker = createOwnRowTracker({ ports: { setStatus: () => {} } });
+    const sender = createGroupRumorSender({ ownPubkey: OWN_PUBKEY, tracker });
+    const send = vi.fn<SendableGroup['send']>().mockResolvedValue(undefined);
+    const group = { id: 'test-group', send, pendingIntents: async () => [] };
+    const session = {
+      handle: { pubkey: OWN_PUBKEY, client: { groups: { get: async (id: string) => id === group.id ? group : undefined } } },
+      inbound: { sender },
+    };
+    const notices: Promise<void>[] = [];
+    const manager = new CallManager({
+      ...makeDeps(),
+      publishGroupNotice: (id, content) => {
+        const notice = sendGroupNotice(() => session, OWN_PUBKEY, () => {}, id, content);
+        notices.push(notice);
+        return notice;
+      },
+    });
+    try {
+      await manager.startCall({ callType: 'voice', groupId: group.id, targetPubkeys: [PEER_A] });
+      await Promise.all(notices);
+      await manager.hangup();
+      await Promise.all(notices);
+
+      expect(send).toHaveBeenCalledTimes(2);
+      const [[started], [ended]] = send.mock.calls;
+      const callId = JSON.parse(started.rumor.content).callId;
+      expect(callId).toEqual(expect.any(String));
+      for (const [intent, event] of [[started, 'started'], [ended, 'ended']] as const) {
+        expect(intent).toMatchObject({ type: 'application', rumor: { kind: 9 } });
+        expect(JSON.parse(intent.rumor.content)).toEqual({ type: 'call_notice', event, callId, initiator: OWN_PUBKEY });
+      }
+      expect((await loadMessages(group.id)).messages.map(({ id }) => id)).toEqual([started.rumor.id, ended.rumor.id]);
+    } finally {
+      manager.destroy();
+      tracker.dispose();
+    }
+  });
 
   // ── T1 ────────────────────────────────────────────────────────────────────
 

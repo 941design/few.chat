@@ -17,12 +17,10 @@
  * rumor id, so a retry of a send that did reach the group (a lost ack, a `publish-failed` the library still
  * publishes later) is harmless, while a rebuilt rumor would carry a new id and show as a second message.
  *
- * Own-intent matching: `group.send` returns no intent id and `intentFailed` names only an intent id, so
- * when the group exposes `pendingIntents()` the helper reads it around the send, binds the one new
- * application intent (or queued rumor) to the row (`tracker.bindIntent`), and only that intent's failure fails
- * the row. Ambiguous (several new intents from concurrent sends) or unobservable (already confirmed and
- * deleted, no `pendingIntents`) binds nothing: that row is then failed by `send()` rejecting, the
- * unconfirmed timer or a branch switch, never by another send's intent.
+ * Guarded sends match their pending intent by operation reference, including when other
+ * producers send concurrently. Unguarded clients match by diffing the journal around the
+ * send and bind only an unambiguous new intent. If the intent is already gone, send
+ * rejection, the unconfirmed timer and branch switches still drive failure detection.
  *
  * Unconfirmed timer: started once the group is `synced()` (AC-PIPE-15: before the first post-load sync a
  * resolved `send()` only recorded an `awaiting-sync` intent, nothing is published), so an offline
@@ -33,22 +31,25 @@
  * rejected into it, so no send can silently escape the failure detection (D6).
  */
 import { getEventHash } from 'nostr-tools/pure';
+import type { CleanupReference } from '@941design/marmot';
 import type { Rumor } from '@941design/nostr-events/event';
 import { hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
+import { newOrdinaryPublicationRef } from '../publicationRefs';
 import type { OwnRowTracker } from './ownRowTracker';
 
 /** The slice of `MarmotGroup` the helper uses. */
 export interface SendableGroup {
   readonly id: string;
-  send: (intent: { readonly type: 'application'; readonly rumor: Rumor }) => Promise<unknown>;
+  send: (intent: { readonly type: 'application'; readonly rumor: Rumor; readonly operationRef?: string; readonly requiresCleanup?: CleanupReference }) => Promise<unknown>;
   /** When present, the unconfirmed timer starts only once this resolves, and a rejection fails the row. */
   synced?: () => Promise<void>;
-  /**
-   * The durable outbound intents: the row's own library intent is identified through a diff around the send (see
-   * the module doc). The library's `MarmotGroup` always provides it; a group object without it (a test double, a
-   * wrapper) degrades trigger (b) to inert, announced once with a warning.
-   */
-  pendingIntents: () => Promise<ReadonlyArray<{ readonly intentId: string; readonly state: string; readonly kind: string }>>;
+  /** The durable outbound intents used to associate a row with its publication. */
+  pendingIntents: () => Promise<ReadonlyArray<{
+    readonly intentId: string;
+    readonly state: string;
+    readonly kind: string;
+    readonly operationRef?: string;
+  }>>;
 }
 
 /** What `sendGroupRumor` resolves with: the canonical rumor id and whatever `group.send` resolved with. */
@@ -70,15 +71,25 @@ interface GroupRumorSenderOptions {
   /** Lowercase hex pubkey of the OWN account: the rumor's `pubkey`. */
   ownPubkey: string;
   tracker: OwnRowTracker;
+  /** Checks the captured session at the SDK write boundary. */
+  assertLease?: () => void;
+  /** Must match the application's client bootstrap opt-in. */
+  guardApplicationPublications?: boolean;
   /** Seconds since epoch; default `Math.floor(Date.now() / 1000)`. */
   nowSeconds?: () => number;
+}
+
+interface SendRumorOptions {
+  createdAt?: number;
+  /** Conditioned notices have their own durable publication record. */
+  publication?: { operationRef: string; requiresCleanup: CleanupReference };
 }
 
 export interface GroupRumorSender {
   /** Builds the canonical rumor and registers the optimistic row with the tracker. Does not send. */
   prepare: (group: SendableGroup, kind: number, content: string, tags: string[][], options?: { createdAt?: number }) => PreparedGroupRumor;
-  /** `prepare` + `send` (seam `SendGroupRumor`). */
-  sendGroupRumor: (group: SendableGroup, kind: number, content: string, tags: string[][], options?: { createdAt?: number }) => Promise<SendGroupRumorResult>;
+  /** Builds and sends a canonical rumor. The notice coordinator owns conditioned-send recovery. */
+  sendGroupRumor: (group: SendableGroup, kind: number, content: string, tags: string[][], options?: SendRumorOptions) => Promise<SendGroupRumorResult>;
   /**
    * Retry of a `failed` row: re-sends the IDENTICAL stored rumor (same id) through `group.send` and returns
    * the row to `sending`. Rejects (without sending) for a row that is not `failed`. Never rebuilds the rumor.
@@ -120,11 +131,15 @@ export function createGroupRumorSender(options: GroupRumorSenderOptions): GroupR
     throw new TypeError('createGroupRumorSender: ownPubkey (64 lowercase hex chars) is required');
   }
   const tracker = options.tracker;
-  for (const method of ['register', 'attemptOf', 'sendResolved', 'sendRejected', 'bindIntent', 'retry', 'forgetGroup'] as const) {
+  for (const method of ['register', 'attemptOf', 'sendResolved', 'waitForConfirmationSync', 'sendRejected', 'bindIntent', 'bindOperationRef', 'retry', 'forgetGroup'] as const) {
     if (!tracker || typeof tracker[method] !== 'function') throw new TypeError(`createGroupRumorSender: tracker.${method} is required`);
   }
-  const { ownPubkey } = options;
+  const { ownPubkey, assertLease } = options;
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+  const sendApplication = async (group: SendableGroup, intent: Parameters<SendableGroup['send']>[0]) => {
+    assertLease?.();
+    return group.send(intent);
+  };
 
   /** Intent ids already bound to a row, per group (bounded): a new intent is attributed only once. */
   const claimed = new Map<string, Set<string>>();
@@ -136,7 +151,7 @@ export function createGroupRumorSender(options: GroupRumorSenderOptions): GroupR
     if (set.size > MAX_CLAIMED) set.delete(set.values().next().value as string);
   };
 
-  type IntentView = { intentId: string; state: string };
+  type IntentView = { intentId: string; state: string; operationRef?: string };
   let warnedNoPendingIntents = false;
   const applicationIntents = async (group: SendableGroup): Promise<IntentView[] | undefined> => {
     if (typeof group.pendingIntents !== 'function') {
@@ -152,53 +167,51 @@ export function createGroupRumorSender(options: GroupRumorSenderOptions): GroupR
       return undefined;
     }
   };
-  /** The one application intent that appeared since `before` and is not bound to another row; undefined when none or ambiguous. */
-  const ownIntent = async (group: SendableGroup, before: Promise<IntentView[] | undefined>): Promise<IntentView | undefined> => {
-    const [b, after] = await Promise.all([before, applicationIntents(group)]);
-    if (!b || !after) return undefined;
-    const known = new Set(b.map((i) => i.intentId));
-    const taken = claimed.get(group.id);
-    const fresh = after.filter((i) => !known.has(i.intentId) && !taken?.has(i.intentId));
-    return fresh.length === 1 ? fresh[0] : undefined;
-  };
-
   /** Sends `rumor` once and reports into the tracker. Shared by `prepare().send()` and `retry`. */
   const dispatch = async (group: SendableGroup, rumor: Rumor): Promise<SendGroupRumorResult> => {
-    // Issued before `send` writes its record, so the diff afterwards isolates this send's intent.
-    const before = applicationIntents(group);
     // Results of THIS attempt only: a retry bumps the row's generation, and an older attempt that settles
     // late (a first send rejecting after a branch switch + retry) must not touch the retried row.
     const attempt = tracker.attemptOf(group.id, rumor.id);
+    const operationRef = options.guardApplicationPublications ? newOrdinaryPublicationRef() : undefined;
+    if (operationRef !== undefined) tracker.bindOperationRef(group.id, rumor.id, operationRef, attempt);
+    // Only the unguarded path needs a snapshot from before send.
+    const before = operationRef === undefined ? applicationIntents(group) : undefined;
+    const ownIntent = async () => {
+      const after = await applicationIntents(group);
+      if (operationRef !== undefined) return after?.find((intent) => intent.operationRef === operationRef);
+      const previous = await before;
+      if (!previous || !after) return undefined;
+      const known = new Set(previous.map((intent) => intent.intentId));
+      const taken = claimed.get(group.id);
+      const fresh = after.filter((intent) => !known.has(intent.intentId) && !taken?.has(intent.intentId));
+      if (fresh.length !== 1) return undefined;
+      claim(group.id, fresh[0].intentId);
+      return fresh[0];
+    };
     let result: unknown;
     try {
-      result = await group.send({ type: 'application', rumor });
+      result = await sendApplication(group, { type: 'application', rumor, ...(operationRef === undefined ? {} : { operationRef }) });
     } catch (err) {
       const code = typeof err === 'object' && err !== null ? (err as { code?: unknown }).code : undefined;
       // `send-rejected` of a rumor the library still holds queued (AC-INVITE-3: the commit it waited for went
       // terminal, "the rumor stays queued"): it goes out after the next confirmed commit, the row stays sending.
-      const intent = code === 'send-rejected' ? await ownIntent(group, before) : undefined;
+      const intent = code === 'send-rejected' ? await ownIntent() : undefined;
       if (intent?.state === 'queued') {
-        claim(group.id, intent.intentId);
-        tracker.bindIntent(group.id, rumor.id, intent.intentId, attempt);
+        tracker.bindIntent(group.id, rumor.id, intent.intentId, attempt, { queuedAfterRejection: true });
       } else {
         tracker.sendRejected(group.id, rumor.id, attempt);
       }
       throw err;
     }
-    const intent = await ownIntent(group, before);
-    if (intent) {
-      claim(group.id, intent.intentId);
-      tracker.bindIntent(group.id, rumor.id, intent.intentId, attempt);
-    }
     if (typeof group.synced === 'function') {
       // Detached: `send()` resolves now, the timer starts when the group has synced (may never, offline).
-      group.synced().then(
-        () => tracker.sendResolved(group.id, rumor.id, attempt),
-        () => tracker.sendRejected(group.id, rumor.id, attempt),
-      );
-    } else {
-      tracker.sendResolved(group.id, rumor.id, attempt);
+      tracker.waitForConfirmationSync(group.id, rumor.id, group.synced.bind(group), attempt);
     }
+    const intent = await ownIntent();
+    if (intent) {
+      tracker.bindIntent(group.id, rumor.id, intent.intentId, attempt);
+    }
+    if (typeof group.synced !== 'function') tracker.sendResolved(group.id, rumor.id, attempt);
     return { id: rumor.id, result };
   };
 
@@ -232,7 +245,12 @@ export function createGroupRumorSender(options: GroupRumorSenderOptions): GroupR
 
   return {
     prepare,
-    sendGroupRumor: (group, kind, content, tags, options) => prepare(group, kind, content, tags, options).send(),
+    sendGroupRumor: (group, kind, content, tags, options) => {
+      if (!options?.publication) return prepare(group, kind, content, tags, options).send();
+      assertGroup(group);
+      const rumor = buildGroupRumor(ownPubkey, kind, content, tags, options.createdAt ?? nowSeconds());
+      return sendApplication(group, { type: 'application', rumor, ...options.publication }).then((result) => ({ id: rumor.id, result }));
+    },
     retry: async (group, rumorId) => {
       assertGroup(group);
       const rumor = tracker.retry(group.id, rumorId);
