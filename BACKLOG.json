@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updated_at": "2026-11-17T08:07:18Z",
+  "updated_at": "2026-11-24T08:21:04Z",
   "epics": [
     {
       "path": "specs/epic-cancel-pending-invitations/",
@@ -422,6 +422,122 @@
       "behavior": "Seen once in two full gates: invite-cancelled-announcement not visible within 15 s after the cancel modal closed and the test before it navigated away and back. 8 of 8 isolated reruns passed; the second full gate passed.",
       "approach": "Check whether the page.goto in the :131 test unloads the page while the announcement send or its echo is in flight (same class as the groups-contacts :93 unload race, bug-reports/profile-propagation-flake-diagnosis.md).",
       "success_signal": "Cause identified; spec or product fixed; no recurrence in 3 gates."
+    },
+    {
+      "slug": "marmot-exact-invitation-accept-recovery",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "specs/epic-marmot-library-adoption/acceptance-criteria.md",
+        "line": 385
+      },
+      "text": "Choose the acceptance guarantee for interrupted Marmot invitations",
+      "created_at": "2026-11-24",
+      "motivation": "AC-OBS-3 counts every SDK accept call. Enforcing one call can strand an authorized join after an incomplete attempt on restart.",
+      "behavior": "Few binds consent to the exact Welcome. A durable joined outcome consumes it without another call, including after a lost reply. An exact Welcome that remains pending after an incomplete call can be retried under AC-AUTO-1.",
+      "approach": "Decide whether to count calls or durable adoptions. With the durable-adoption guarantee, explicitly permit recovery for the same exact bound Welcome. With the single-call guarantee, define how the user recovers a pending Welcome and assess whether a separate SDK recovery operation is needed.",
+      "success_signal": "Pending-accept and lost-reply restart tests verify the agreed limit, exact sponsor and invitation binding, and preservation of unrelated consent.",
+      "kind": "spec-gap"
+    },
+    {
+      "slug": "marmot-decline-notice-delivery-guarantee",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "specs/epic-marmot-library-adoption/acceptance-criteria.md",
+        "line": 388
+      },
+      "text": "Choose the delivery guarantee for Marmot decline notices",
+      "created_at": "2026-11-24",
+      "motivation": "AC-OBS-4 explicitly retains one physical publish. An uncertain relay acknowledgement makes that requirement compete with eventual notification delivery.",
+      "behavior": "Alpha.6 conditions publication on SDK-confirmed cleanup of the original admission. A received notice can lack a conclusive acknowledgement and be retried. Few's receivers deduplicate carriers by authenticated sponsor and logical decline ID.",
+      "approach": "Decide whether one logical notice satisfies the product requirement. If physical publication is required, define whether the unit is a handoff attempt, a per-relay acceptance, or a logical event and identify the SDK and relay evidence needed to avoid ambiguous retries.",
+      "success_signal": "Restart tests enforce the agreed delivery guarantee, zero handoffs before cleanup proof, exact roster marker association, and one visible notice when retries are allowed.",
+      "kind": "spec-gap"
+    },
+    {
+      "slug": "marmot-withdrawal-replay-shared-pending-limits",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/lib/reactions/api.ts",
+        "line": 1041
+      },
+      "text": "Marmot withdrawal replay loses surviving signals under shared pending limits",
+      "created_at": "2026-11-24",
+      "motivation": "AC-WDR-7 requires stored-state equality with ordered replay of surviving history. A group branch rewind can leave an edit or reaction missing when capacity contributed to eviction.",
+      "behavior": "A later pending signal for target B can evict a pending signal for target A. Removing B through target-local recompute does not restore A, although replaying the surviving stream into empty stores retains A. Edit limits also span group and DM data, and the edit oracle currently omits some prior replacement IDs.",
+      "approach": "Reproduce both production paths with different targets and base-message arrivals. Define the replay input for shared DM and group edit quotas, then update projection and the oracle to cover surviving carriers and prior replacement IDs.",
+      "success_signal": "Production matches the ordered survivor oracle across withdrawal orders, duplicate carriers, shared-cap eviction and late base arrival. Poll and chat carrier behavior is preserved."
+    },
+    {
+      "slug": "marmot-restart-withdrawal-replay-convergence",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "specs/epic-marmot-library-adoption/acceptance-criteria.md",
+        "line": 159
+      },
+      "text": "Marmot restart replay retains divergent withdrawal projections",
+      "created_at": "2026-11-24",
+      "motivation": "AC-WDR-9 requires the next startup to recover the same state after interruption at any withdrawal step. A crash or interrupted storage write can leave a different projection.",
+      "behavior": "Atomic IndexedDB markers recover the recorded withdrawal batch, but startup reruns the same target-local projection that misses previously evicted surviving signals under AC-WDR-7.",
+      "approach": "Build on the shared-limit projection fix. Use recorded receipt clocks and inject failures around marker persistence, row retraction, recomputation and completion. Cover repeat startup and prove projection recovery emits no user or relay effects.",
+      "success_signal": "After each injected interruption the next startup matches the AC-WDR-7 oracle. Repeated startup converges and emits zero bell, unread, known-peer or send effects."
+    },
+    {
+      "slug": "marmot-held-context-eviction-policy",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "specs/epic-marmot-library-adoption/acceptance-criteria.md",
+        "line": 203
+      },
+      "text": "Resolve held invite-context eviction under saturation",
+      "created_at": "2026-11-24",
+      "motivation": "AC-CTX-3 prescribes global oldest-first eviction. The S10 implementation protects trusted senders under saturation, so the choice affects whose invitation names survive a flood.",
+      "behavior": "The store enforces eight held contexts per sender and 64 total. Total eviction ranks trust first and then age within each class, so the oldest trusted record can outlive a newer untrusted one.",
+      "approach": "Choose globally oldest-first or trust-ranked eviction with age ordering and amend the spec or implementation accordingly. Preserve sender binding, expiry and disposition cleanup.",
+      "success_signal": "Mixed-trust fixtures verify exact retained sets at both caps, seven-day expiry and cleanup on accept, decline or pending-list departure.",
+      "kind": "spec-gap"
+    },
+    {
+      "slug": "marmot-incompatible-wipe-legacy-ownerless-data",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/lib/marmot/groupSessionStores.ts",
+        "line": 17
+      },
+      "text": "Define account wipe handling for ownerless legacy group data",
+      "created_at": "2026-11-24",
+      "motivation": "AC-WIPE-1 calls for empty local group stores after an incompatible-account wipe. Deleting ambiguous shared-group rows can also remove data another local account uses.",
+      "behavior": "The SDK wipe and app clear precede reinitialization. Owner-scoped join requests, outbound consent and invite links clear in tests. Some legacy rows in shared groups carry no ownership metadata and remain ambiguous during a single-account wipe.",
+      "approach": "Choose a policy for ownerless rows in multi-account stores, such as preserving ambiguous rows or deleting them when ownership can be established. Document the scope of the wipe and verify the chosen policy against real IndexedDB legacy fixtures.",
+      "success_signal": "Two-account IndexedDB tests assert exact cleared and retained records, ordered wipe and reinitialization, and no second wipe on repeat incompatibility.",
+      "kind": "spec-gap"
+    },
+    {
+      "slug": "marmot-context-api-consumer-audit-scope",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "specs/epic-marmot-library-adoption/acceptance-criteria.md",
+        "line": 315
+      },
+      "text": "Align Marmot context API audit with routes and lease readiness",
+      "created_at": "2026-11-24",
+      "motivation": "AC-CTXT-1 can flag used fields for removal because it counts only app/src. AC-MT-1 separately requires whenReady() for a waiting tab.",
+      "behavior": "Some production routes consuming useMarmot() live under app/pages. The audit sees no production caller for whenReady(), but its waiting-tab resolution is an explicit acceptance contract.",
+      "approach": "Amend the audit to cover production route and source entry points and explicitly account for required API contracts such as whenReady(). Keep the check for genuine unused fields and removed names.",
+      "success_signal": "The audit counts route consumers and finds no consumers of removed fields. The two-provider test verifies whenReady() resolves while waiting."
+    },
+    {
+      "slug": "marmot-retained-post-leave-browser-locator",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/tests/e2e/groups-poll-after-leave.spec.ts",
+        "line": 143
+      },
+      "text": "Retained post-leave browser locator blocks Marmot delivery gate",
+      "created_at": "2026-11-24",
+      "motivation": "AC-GATE-3 requires a valid green full suite. The retained locator can fail in strict mode before checking whether the group disappears, skipping later serial assertions.",
+      "behavior": "After confirming soft leave, getByText(GROUP_NAME) may match both the group heading and the Next.js route announcer. A clean-relay combined run reproduced the strict-mode error after 16 passes, although all seven post-leave cases passed in isolation.",
+      "approach": "Reconcile the locator change with AC-TEST-4's retained-test constraint. Target the actual group UI while preserving the title and disappearance assertion. Recheck the combined run and the full canonical command.",
+      "success_signal": "The retained assertion fails if the group stays visible and ignores the route announcement. The canonical make test exits zero without an invalid browser run."
     }
   ],
   "archive": [
