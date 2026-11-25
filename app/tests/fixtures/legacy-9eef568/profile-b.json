@@ -1,0 +1,1285 @@
+{
+ "build": "9eef568",
+ "label": "b",
+ "nickname": "bob",
+ "pubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+ "localStorage": {
+  "lp_contactCache_v1": "{\"9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475\":{\"nickname\":\"alice\",\"avatar\":{\"imageUrl\":\"//few.chat/assets/3191985b-c0f3-4373-8746-e3a1be126d13.png\"},\"updatedAt\":\"2026-11-24T10:14:12.882Z\"},\"35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada\":{\"nickname\":\"carol\",\"avatar\":{\"imageUrl\":\"//few.chat/assets/5eb0f4da-82c4-489b-97e2-d687b4236986.png\"},\"updatedAt\":\"2026-11-24T10:14:31.408Z\"}}",
+  "lp_unreadLastRead_v1": "{\"19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7\":1795515258997,\"46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010\":1795515272710}",
+  "lp_processedGiftWraps": "[\"2aa5afc4d5c19ffeeeacf6a0724700c21766ee6d3147e39706604de98ead820e\"]",
+  "lp_pendingInvitations_v1": "[]",
+  "lp_knownPeers_v1": "[\"ae24e4dc314853d48a4f08ec2d4a5f732db1fc07ee8d2c611c411328bbe05430\",\"9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475\",\"35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada\"]",
+  "lp_userProfile_v1": "{\"nickname\":\"bob\",\"avatar\":{\"imageUrl\":\"//few.chat/assets/3ddd8383-c6ba-472c-86d9-d86a07dbeaaf.png\"}}",
+  "lp_keyPackageSlot_v1": "\"28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b\"",
+  "lp_nostrIdentity_v1": "{\"privateKeyHex\":\"d82c8a0099e82d798dce07a236f4f8540e18dd7d63695a90c7d2584856806c8a\",\"pubkeyHex\":\"c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8\",\"seedHex\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+  "lp_knownPeersMigrated_v2": "1",
+  "lp_settings_v1": "{\"theme\":\"spring\",\"language\":\"en\"}",
+  "lp_dmHealed_v1": "[\"dm:9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475\"]",
+  "lp_contacts_v1": "{\"9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475\":{\"pubkeyHex\":\"9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475\",\"firstSeenAt\":\"2026-11-24T10:11:57.127Z\",\"lastSeenAt\":\"2026-11-24T10:14:24.772Z\",\"archivedAt\":null,\"pendingConfirmationSince\":null},\"35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada\":{\"pubkeyHex\":\"35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada\",\"firstSeenAt\":\"2026-11-24T10:12:19.956Z\",\"lastSeenAt\":\"2026-11-24T10:14:31.408Z\",\"archivedAt\":null,\"pendingConfirmationSince\":null}}",
+  "lp_unreadLastReadDM_v1": "{\"9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475\":1795515188144}"
+ },
+ "indexedDB": {
+  "few-dm-profile-schedule": {
+   "version": 1,
+   "stores": {
+    "schedules": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": []
+    }
+   }
+  },
+  "few-groups-meta": {
+   "version": 1,
+   "stores": {
+    "groups": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": [
+      [
+       "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+       {
+        "id": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+        "name": "Legacy Alpha",
+        "createdAt": 1795515117096,
+        "memberPubkeys": [
+         "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+         "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+         "35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada"
+        ],
+        "relays": [
+         "ws://localhost:7777"
+        ]
+       }
+      ],
+      [
+       "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+       {
+        "id": "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+        "name": "Legacy Beta",
+        "createdAt": 1795515180648,
+        "memberPubkeys": [
+         "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+         "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475"
+        ],
+        "relays": [
+         "ws://localhost:7777"
+        ]
+       }
+      ]
+     ]
+    }
+   }
+  },
+  "few-groups-state": {
+   "version": 1,
+   "stores": {
+    "state": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": [
+      [
+       "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+       {
+        "$t": "u8",
+        "ctor": "Uint8Array",
+        "hex": "000100012019cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7000000000000000320cea0b7cd66bc9e45ed5a40ec68aeecff61d612d0a995a7a2c819902b6f5e7dc620120913e4b5bd582966fa86ff470edfae5dd2b5e807ba1fb52e127520fdba4d7f408ff2ee408b0002a7b4d4f3ff7791d0cbb3b257ccbe135b6ac6d036075be040d2e00c9fe3c2c2560c4c656761637920416c7068610040409d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8141377733a2f2f6c6f63616c686f73743a373737370000000042ed010120ab59ed0ed24d76702e506c5214cc06fba24dcd1365620bd1efa8a42ab8f8a013202e5442c11f6ebffd27e90f676d8f8d9d994a83548722ea54d594d0cac15c6cc10001209d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475020001020001066a6af2ee000a0002000103202f3faf3a3634eb62ce8ce651965bd00ea78b43cce18f5e1c8e881cc39eff0aab004040c6ba909eff6d4b2d323420348c1fcac028fc4c3f7f9bc64b2abd3fa2641a7060018229258f8957f476d51b5a17a98906a42a08ea5c270d4c984fcdedf7075c0c010220adfb43d04eb264387ea1aa21a483b39663d641afd225ff48aceeda5a4772160f20a499e148042a52080c673fe4199676f4af98a961954b582ca5fbafd618bad02000010120af66d4fcbd655858c9a5aa40ef957dc56aead881f4549b66a8b67695be2ab638200aa7d4c8a8e71eed33777e4459203095673f871d6b6418f997c3532f8e4ab9de000120c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a802000102000104f2ee000a063a3a9a9aeaea02000101000000006b0562d9000000006b7c09d900404058e742bcf9787d9887200b7e60918fcd47005195450e24400268d19ad2e353e16ab27058e4e056a27c1ee292e4b3af23e3648b02ec83d3b34f3c43c0324733070102203dcaec88d2b225b63a4e2218cbda27e50ea9551bebb87f4d88f276062cd3df4900000101209c8dc2e65620d0892d0d35c8ce1fe1f7b74871153c8702d51080bfc3ab27731a20cc0b6ebf68526a181fec98715a5d0997524ba3b7ad51853835169baff4fccc9b00012035cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada0200010200010a4a4ababaeaeaf2ee000a064a4a5a5ababa02000101000000006b0562dc000000006b7c09dc0040405c16d2c096086fc14e3bcbf26d593058f97e024733c47da82c9417d50cb90795257c53cd788a258101d1e46affed43b4215b14e69c9a07484856abc1239cd70c20f798d8ba9f63620e9e11fceaaa23fcc1c72472552ba927e2257900ac4e731de420edb5893848ac0c6f6ecdfe897492a0c878bfe43c2aaa3d01a5f7d8ee4584ed0b2098348e5defbfe27af73727ef468a5c4a27fcae516f73f16fda9725b8fcfbffd420cb4bbd19d333684fb2c8b90fbf6455c5451b6b17a98df6cb2f945c28e766b4f3205c4418ddb6c72971b1d03e1902df2127e3b36a6d942bcf651be4ba46c68bfbb120a6c90252697a43ed3f4bcab99fcda16ecdb2c98b46ae55f3060ccc3845c51e46200f9c33ac7581d06e607bdb4a4b66486fce80187daa1f7fa39e421d683d9f5b9020a70e983b40fee91e0db77c615312582c9e4263fae64254b06f6e158891787bda0000000425000000062081a86a62ea674e0688d257266a2f311fd31e1ef4be6dd20a67f17e5d5198545140f0000000002059f4a75f7077c791562b38ed1ac3781daf20afd6dbd78a629a0e98573900120f0000000000208725ff8cd75641d448fe645628bdb2ada2133ad54b5d17451caa41d1874b0bdd0000000a00000000022062f2b74e145873988d50fc1c02463abe12cf03eca365dc7762cdcec63ca4a697000000000020e888ac160452a54a1bf8bbe26aa7bb0a2d8dd143f6e507f53e45c5d82ffb9b0f0000000b00000000042049217f1ac1f3033866eadf20551201d4a0c5d5d662f1fd1db2a8d68f68446a75000000000020ff37a224c472ed1616f66d05d7c2e5a7c1e12eb881c79c929ad40abcc2b9d270000000030000000001406f0000000120badd6d3fe6552c2f03b31bcd01a676d20222c5df82fc46131c6205522d542f2a0000000220bf1fafc9a3569cff522c5b4d2abab2e38abe6301fa509a8a7041949934eb18b2000000032083ea26fc4f8227bca1b90320dacba810d19ac47d4967c9ecaca87aca9fe90d3230302e020100300506032b6570042204208b7f59deb051778868cf5ad3e489b186b45dfbbb4517e908a8888b602ed1474a0020d32f46b591df1aaf9a665dc572fac262f060a21634f221e7f195aee018c1d4c3482a000000000000000120e8217eca4330226268342c5067b95d7f0e649098874f4778ab6bddb2d14cb905000000020040a00000000020a24f4518c1be886ddb05c999f73610d3f427c3bdca4a43c99d5c978dbb84aaab0000000100209a5af12df7fd192ee5193dd259e51deaf9ea5dfe25237b8bb72ef8857b1f0f96000000060000000002202831ad350852b6aa286d43e39b510077f11c9b757f67baa5f54e1cc8222ef33d000000000020d804f884caa3aefb111a0aea88d85fb8f3c19e819a21393079a77f890e3aac890000000300419d0101204062106ab8fef92ad1eca6bc22e4cc69d6575e22c7d0f87aa91c8085771ddc7a202e5442c11f6ebffd27e90f676d8f8d9d994a83548722ea54d594d0cac15c6cc10001209d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475020001020001066a6af2ee000a0002000101000000006b0562de000000006b7c09de004040adf7f1a34ceeaa449a883212db6301b7828009826678ed97dbca12a0084962c6cfd9d889070de4858920c0e6f24a66c1481b50720d2d2316a022a005bc383a0600010120af66d4fcbd655858c9a5aa40ef957dc56aead881f4549b66a8b67695be2ab638200aa7d4c8a8e71eed33777e4459203095673f871d6b6418f997c3532f8e4ab9de000120c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a802000102000104f2ee000a063a3a9a9aeaea02000101000000006b0562d9000000006b7c09d900404058e742bcf9787d9887200b7e60918fcd47005195450e24400268d19ad2e353e16ab27058e4e056a27c1ee292e4b3af23e3648b02ec83d3b34f3c43c03247330720a52ba73c83e40991a12615cb0893e7254fc54352d07a84978b876c7d88a5b1b9000100012019cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d70000000000000001209ee757b6cad522110b5e7565e7e531b2a92423bf3caf48b1ef9c0a5a3a1bb73d200fc4c3905a291822025f89623c67dec48a9a0f44219cf3967de918b9c23cea70406ef2ee406a0002a7b4d4f3ff7791d0cbb3b257ccbe135b6ac6d036075be040d2e00c9fe3c2c2560c4c656761637920416c70686100209d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475141377733a2f2f6c6f63616c686f73743a3737373700000000000000000000000220c164277cabe6e0d2983da17b7bf3ae327eb8ae26d36e5ee8a654b3feeea7514300000004250000000620d79c21c8ae90389b5e603565798f4f7aa2fef6cd4c95ddbef89a8790685c681040f0000000002047e4f7af0579de87db609980cc1f9393cf2ceeb9ec3a56b89f9af0131bae6e0b0000000100205fde7e5dcb69a04d62c67d9751ec0e92c1939ff7cc84258ab74dbfcf2f171aa0000000050000000002201bcb864821e44d03b725994d8cb0fc69dcbd838ac4e7f47a5f6867f66bf6f26600000000002019a0eb611926f2011426c4e15af2a39b5900dce585cb8721a8a674bf287958a20000000100000000042001feb3fe5cf1ced1bfbba9774b164ba71f03991c3ccdd025153e6e843eaa36d6000000000020abdf3e7cb5707ef40d8ea606ff97bbd10c2128bc9a73164c75c81d458f36d01a000000040042740101204062106ab8fef92ad1eca6bc22e4cc69d6575e22c7d0f87aa91c8085771ddc7a202e5442c11f6ebffd27e90f676d8f8d9d994a83548722ea54d594d0cac15c6cc10001209d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475020001020001066a6af2ee000a0002000101000000006b0562de000000006b7c09de004040adf7f1a34ceeaa449a883212db6301b7828009826678ed97dbca12a0084962c6cfd9d889070de4858920c0e6f24a66c1481b50720d2d2316a022a005bc383a0600010120af66d4fcbd655858c9a5aa40ef957dc56aead881f4549b66a8b67695be2ab638200aa7d4c8a8e71eed33777e4459203095673f871d6b6418f997c3532f8e4ab9de000120c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a802000102000104f2ee000a063a3a9a9aeaea02000101000000006b0562d9000000006b7c09d900404058e742bcf9787d9887200b7e60918fcd47005195450e24400268d19ad2e353e16ab27058e4e056a27c1ee292e4b3af23e3648b02ec83d3b34f3c43c032473307000101209c8dc2e65620d0892d0d35c8ce1fe1f7b74871153c8702d51080bfc3ab27731a20cc0b6ebf68526a181fec98715a5d0997524ba3b7ad51853835169baff4fccc9b00012035cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada0200010200010a4a4ababaeaeaf2ee000a064a4a5a5ababa02000101000000006b0562dc000000006b7c09dc0040405c16d2c096086fc14e3bcbf26d593058f97e024733c47da82c9417d50cb90795257c53cd788a258101d1e46affed43b4215b14e69c9a07484856abc1239cd70c20d54e7d14bbaeb5f782583c93427c5a9b5f4c59d93f580b4ae4a5897242da4d25000100012019cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d700000000000000022018140d13b8f027552eac20967aa28eac14a76672d7dfdc326fbbd18e9414e50b20e1cb0c4a07445eebc79c5588e397d21f8b212985e8faf6428353e8130f4c9d71406ef2ee406a0002a7b4d4f3ff7791d0cbb3b257ccbe135b6ac6d036075be040d2e00c9fe3c2c2560c4c656761637920416c70686100209d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475141377733a2f2f6c6f63616c686f73743a37373737000000000661637469766540ee01206a0612956e05859ad4d4d8a82c8d2e9639bca0109e368f08b1dfb7b70f5f1c890120590dfb925cbb0f1487ae872a8bc37288d40eae02ecbd01bfc740481f0a7c0b7101203d2ca241847e50ba2f2d8298036707561563471db3ddd0f51ebf6f4c25dd06260120cea0b7cd66bc9e45ed5a40ec68aeecff61d612d0a995a7a2c819902b6f5e7dc60120cb642e193f2d703adc0c2933d60c31656481aef00e078311997d1ea17c8a87470120aebec0a2066c30c0584a25e729251adc2cb9993bd881c09f573fc1e4829b95760120caf009ad02a57a48feb8d64d055509e9a81edba8d325e442cfe75e006a520006"
+       }
+      ],
+      [
+       "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+       {
+        "$t": "u8",
+        "ctor": "Uint8Array",
+        "hex": "000100012046b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be50100000000000000001201f54f36d7d9ef7ca576774762738aa906ce2bb1ea590f242c39e33be775dced82080d3d361ff3c0d9af825f68ae1f2e397539f0a8b29da7d0cf0ec9e25a8a1dc0b406df2ee406900022c80e281e2fd6bef987985b2b35b4a11079afb7cc376c50a5d6fcd6abf9cb2f60b4c656761637920426574610020c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8141377733a2f2f6c6f63616c686f73743a3737373700000000419d010120524bd7ecc87429f77df81e4303c675620608138d5039611d7b68f1398a57f622205254e03d99d586214a441ae8af0d6b2203a1897c9cd9549d22ea584a83ac6b69000120c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a802000102000104f2ee000a043a3a4a4a02000101000000006b05632c000000006b7c0a2c004040c6e8ba4d588d518acf30828fc814f829c9f472358c257aec61ab1f9cc1afef6f63f567b8108ba654d9691e297eb9f7df808b294b07c9425eede98e3c2e65370e0001012062e15c89f3eed65b9c4e000ba0cba8ac8c9970ac942ff64c3c0ecc6003da7a6d2035006924fcc6e0adc23fdca4f9b78f8568b24a71c5932d4fa2f40870811f34160001209d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475020001020001084a4aaaaaf2ee000a0002000101000000006b0562d2000000006b7c09d2004040fb531be5ff137af5d7917260f2d1e92f9a834e49a3f514a441cce70d1f962506be69a51c6a2bd9018df2f9dc02030b225d7339289863dcc71c73c831dcab960520f2be14530666fd8a5fec4a3f409abf6627fd2d985453a5c37e8bd9e4c159150e20eda883cb5e4075a4ae71e3a10c2b56623ce5e547c05641542cc974a29e7d1b3820a52d69c9a4cfd194972c78d4d6011c512f952d562bc0031cfb76c3599c0bc052205059e1bf0eae8ba7b4b695d8f20c1adb8eab83953f02209b7e40d0300ec9060e20be1ad7fde6a9a944ff81604e2c76804b6f1c6080bce2572d2677a7f4ae1ae3a2200da5812a8106b734d93a797295f1e9f467197165bcb8c5022995c4195ac544e120d12d9e274daab90013e4cb5a5a9a1cd3c82908fa8be2180d80e7cb5d34e9a58220b4761a6c77e652d5bcb730ace96f54b183e5a815e948c4a374d307197fa81cf0000000020040a00000000020db3e0fcaf20c6b8f58b98a662e6afb3aca3fd239703831f9d8742fbfeedf9c4400000000002034f1a355e9aba0ec3c93cd3d52710e9839bd3118ebb35e1c267367fcf40351a3000000090000000002201c2526a0f58d92e1c85900ca42e8393ffef0da4eb79073d5763211e64b2d84ca0000000000209e3e4fe5d5b5a473177366b7f85236ca20fab31cf9f7dddb3d45fb421531441b0000000a00000000002500000000208711df327e3ec825541f608ee5fe4f7c4484d34fa177fb0ea685a4b68a78faa330302e020100300506032b657004220420992689497500ed0166d75d80c628634cdadb367d9e876b6d6b6e4619ee1350f50020751911341b0f5795bb09c18694b68927eaed9c4726b2effed020901543b0661f422f000000000000000020073aa2c62907861d76fcf1a044db504c4e1ec5e5889a4ff1344d6b7e5a778af600000001004050000000002081486fdea9cc8538c934a839231b1eefdb60c8c9797788f2a61ca0a05dae59a8000000000020f44ebc05738a169c30c75af31191ea4cdac167ee2964a83c50d3852340bbb1df000000050040ce010120524bd7ecc87429f77df81e4303c675620608138d5039611d7b68f1398a57f622205254e03d99d586214a441ae8af0d6b2203a1897c9cd9549d22ea584a83ac6b69000120c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a802000102000104f2ee000a043a3a4a4a02000101000000006b05632c000000006b7c0a2c004040c6e8ba4d588d518acf30828fc814f829c9f472358c257aec61ab1f9cc1afef6f63f567b8108ba654d9691e297eb9f7df808b294b07c9425eede98e3c2e65370e204e28e90092dec3803c3f8d25a55db439e3a78018d9a3cf7eafb195c5c01baaef000100012046b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010000000000000000020ad47ed9cdf848ba819bb6739dab9e4cb4aecffde73d37e9ce84fc511bea880b700406df2ee406900022c80e281e2fd6bef987985b2b35b4a11079afb7cc376c50a5d6fcd6abf9cb2f60b4c656761637920426574610020c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8141377733a2f2f6c6f63616c686f73743a37373737000000000661637469766540660120ad47ed9cdf848ba819bb6739dab9e4cb4aecffde73d37e9ce84fc511bea880b701201f54f36d7d9ef7ca576774762738aa906ce2bb1ea590f242c39e33be775dced8012031d9075cba81d77f1955070a6d2623d49e1f9e15efa7c714adfc3f9ba4451e0b"
+       }
+      ]
+     ]
+    }
+   }
+  },
+  "few-invite-links": {
+   "version": 1,
+   "stores": {
+    "links": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": []
+    }
+   }
+  },
+  "few-join-requests": {
+   "version": 1,
+   "stores": {
+    "requests": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": []
+    }
+   }
+  },
+  "few-keypackages": {
+   "version": 1,
+   "stores": {
+    "keypackages": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": [
+      [
+       "2599c6fc862ceaa4081b16ecafb99dba1bac279facfcca8e6ac9cda7e2ac0cb1",
+       {
+        "keyPackageRef": {
+         "$t": "u8",
+         "ctor": "Uint8Array",
+         "hex": "2599c6fc862ceaa4081b16ecafb99dba1bac279facfcca8e6ac9cda7e2ac0cb1"
+        },
+        "publicPackage": {
+         "version": 1,
+         "cipherSuite": 1,
+         "initKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "e097ee7846a9a98976b33d65bd50ddd8eb2f67f1ae1ef64b1b05ace70133925d"
+         },
+         "leafNode": {
+          "leafNodeSource": 1,
+          "hpkePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "94e2f7bd88ca8934d40949e02f4c8872af0a9d6b0c02c356f5eacd6ebc93e637"
+          },
+          "signaturePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "c42f370bb1dd3efc02e43bace3ab5b10eb35b30c11fae1924e40ccbb6b99167c"
+          },
+          "extensions": [],
+          "credential": {
+           "credentialType": 1,
+           "identity": {
+            "$t": "u8",
+            "ctor": "Uint8Array",
+            "hex": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+           }
+          },
+          "capabilities": {
+           "ciphersuites": [
+            1
+           ],
+           "credentials": [
+            1
+           ],
+           "extensions": [
+            56026,
+            62190,
+            10
+           ],
+           "proposals": [
+            6682,
+            39578
+           ],
+           "versions": [
+            1
+           ]
+          },
+          "lifetime": {
+           "notBefore": {
+            "$t": "bigint",
+            "v": "1795515097"
+           },
+           "notAfter": {
+            "$t": "bigint",
+            "v": "1803291097"
+           }
+          },
+          "signature": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "2bbb13beecc80d9e8363c9d9ec9e28141e5728f59e36d17e945cb1ac4b33d75a7afbdff6dc6ea6292a48507b92a56a72194ea94f11d8c09bc68a29b8fc66d504"
+          }
+         },
+         "extensions": [],
+         "signature": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "6d475ee79e26d2a2a4c8236ec36caef9c3289ea855ff7098db8196f404f922ecd86e1c8cdd6e6b5950efe2cc61d264f417bc25099603981e3a806fd20dcd6d0d"
+         }
+        },
+        "privatePackage": {
+         "initPrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "57df4effd79984dcc8978caf92e631152c975ce50a6d779d83f761b8983378a0"
+         },
+         "hpkePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "37c816023b581cfea73130c31e9cb83f98e58853e3f33660a70b1f8351be2597"
+         },
+         "signaturePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "302e020100300506032b657004220420b1f9b06ef3ce25b12fd0d588399677aabc693e0ffec0b6287c6c0a710b69c788"
+         }
+        },
+        "identifier": "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b",
+        "published": [
+         {
+          "kind": 30443,
+          "created_at": 1795515097,
+          "tags": [
+           [
+            "d",
+            "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b"
+           ],
+           [
+            "mls_protocol_version",
+            "1.0"
+           ],
+           [
+            "mls_ciphersuite",
+            "0x0001"
+           ],
+           [
+            "mls_extensions",
+            "0xf2ee",
+            "0x000a"
+           ],
+           [
+            "encoding",
+            "base64"
+           ],
+           [
+            "mls_proposals",
+            "0x000a"
+           ],
+           [
+            "i",
+            "2599c6fc862ceaa4081b16ecafb99dba1bac279facfcca8e6ac9cda7e2ac0cb1"
+           ],
+           [
+            "client",
+            "few"
+           ],
+           [
+            "relays",
+            "ws://localhost:7777/"
+           ]
+          ],
+          "content": "AAEAASDgl+54RqmpiXazPWW9UN3Y6y9n8a4e9ksbBaznATOSXSCU4ve9iMqJNNQJSeAvTIhyrwqdawwCw1b16s1uvJPmNyDELzcLsd0+/ALkO6zjq1sQ6zWzDBH64ZJOQMy7a5kWfAABIMAWiiC9QnUsUMxd56cdTS6acgbnYaIXsYUqgXA+JzOoAgABAgABBtra8u4ACgQaGpqaAgABAQAAAABrBWLZAAAAAGt8CdkAQEAruxO+7MgNnoNjydnsnigUHlco9Z420X6UXLGsSzPXWnr73/bcbqYpKkhQe5KlanIZTqlPEdjAm8aKKbj8ZtUEAEBAbUde554m0qKkyCNuw2yu+cMonqhV/3CY24GW9AT5IuzYbhyM3W5rWVDv4sxh0mT0F7wlCZYDmB46gG/SDc1tDQ==",
+          "pubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+          "id": "b1944140718f6b9db7ba5fad66159685830bf86dd45c1fe64974b76d8a969902",
+          "sig": "752f58e28838ff6b8ddf2ba051ca533f514467a911db9ccd362958d3edb13273d6d59478ce5da3ae7ae74b2c2f24124a2df31c5c30730056a7d0a202ea75acc1"
+         }
+        ]
+       }
+      ],
+      [
+       "988953f1cc47813b9ee5041fdd8404be6130980d33503c19d1a87ccdddd9202c",
+       {
+        "keyPackageRef": {
+         "$t": "u8",
+         "ctor": "Uint8Array",
+         "hex": "988953f1cc47813b9ee5041fdd8404be6130980d33503c19d1a87ccdddd9202c"
+        },
+        "publicPackage": {
+         "version": 1,
+         "cipherSuite": 1,
+         "initKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "89578afd759b726414bb370dbbcb9b9cbac404b9fd000d4674340270f06a8d2b"
+         },
+         "leafNode": {
+          "leafNodeSource": 1,
+          "hpkePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "3fb520b5d877917de2533a0e1f4f520207135bf8fc5f09ef81c9162b7304fd62"
+          },
+          "signaturePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "bbbc17e409ec0e8123992a795059e0fb4224dd7c76d4d300f4cdee470a0aca6d"
+          },
+          "extensions": [],
+          "credential": {
+           "credentialType": 1,
+           "identity": {
+            "$t": "u8",
+            "ctor": "Uint8Array",
+            "hex": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+           }
+          },
+          "capabilities": {
+           "ciphersuites": [
+            1
+           ],
+           "credentials": [
+            1
+           ],
+           "extensions": [
+            10794,
+            43690,
+            56026,
+            62190,
+            10
+           ],
+           "proposals": [
+            6682,
+            31354,
+            60138
+           ],
+           "versions": [
+            1
+           ]
+          },
+          "lifetime": {
+           "notBefore": {
+            "$t": "bigint",
+            "v": "1795515097"
+           },
+           "notAfter": {
+            "$t": "bigint",
+            "v": "1803291097"
+           }
+          },
+          "signature": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "ca06137d17f99b6f7bf8f5aaf9c0cc8bfcc54389737e5233cef515a58027b3a862fc30500b4e7bcb8d92b69761621f1a18f56181dcef71f1afa0ffe94a52e00d"
+          }
+         },
+         "extensions": [],
+         "signature": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "53cad3748b8ac55f0787a6cfefaff4e785b510903c9d7b9b2bac42ab9cfa6001176d448e5e93d2eec2b1192a72ef80d4603f8be73de1c81ca30ab3001e9d8f04"
+         }
+        },
+        "privatePackage": {
+         "initPrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "af73a426ab16fe1d4243a69c0107f90d9227a4f9b67b21c22f6e6bcffbf2b3a5"
+         },
+         "hpkePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "4755499138ae1814c5944bf66dc30dce8830a6acbdd3214e0ae1ad94be21f7ba"
+         },
+         "signaturePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "302e020100300506032b657004220420b3757457aab28f0d8b7b09e7ab83844ce38411aa99a995fd0df2a14b0e3e6e0a"
+         }
+        },
+        "identifier": "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b",
+        "published": [
+         {
+          "kind": 30443,
+          "created_at": 1795515097,
+          "tags": [
+           [
+            "d",
+            "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b"
+           ],
+           [
+            "mls_protocol_version",
+            "1.0"
+           ],
+           [
+            "mls_ciphersuite",
+            "0x0001"
+           ],
+           [
+            "mls_extensions",
+            "0xf2ee",
+            "0x000a"
+           ],
+           [
+            "encoding",
+            "base64"
+           ],
+           [
+            "mls_proposals",
+            "0x000a"
+           ],
+           [
+            "i",
+            "988953f1cc47813b9ee5041fdd8404be6130980d33503c19d1a87ccdddd9202c"
+           ],
+           [
+            "client",
+            "few"
+           ],
+           [
+            "relays",
+            "ws://localhost:7777/"
+           ]
+          ],
+          "content": "AAEAASCJV4r9dZtyZBS7Nw27y5ucusQEuf0ADUZ0NAJw8GqNKyA/tSC12HeRfeJTOg4fT1ICBxNb+PxfCe+ByRYrcwT9YiC7vBfkCewOgSOZKnlQWeD7QiTdfHbU0wD0ze5HCgrKbQABIMAWiiC9QnUsUMxd56cdTS6acgbnYaIXsYUqgXA+JzOoAgABAgABCioqqqra2vLuAAoGGhp6eurqAgABAQAAAABrBWLZAAAAAGt8CdkAQEDKBhN9F/mbb3v49ar5wMyL/MVDiXN+UjPO9RWlgCezqGL8MFALTnvLjZK2l2FiHxoY9WGB3O9x8a+g/+lKUuANAEBAU8rTdIuKxV8Hh6bP76/054W1EJA8nXubK6xCq5z6YAEXbUSOXpPS7sKxGSpy74DUYD+L5z3hyByjCrMAHp2PBA==",
+          "pubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+          "id": "8af55099e94267ed8d0cd90fb11ff958f0b01054089fbb74663142eb26f21f0a",
+          "sig": "57eac7cce98915688aee835b0e8626df4f98a3b817c1b48e6e3bb520c03a297fa053dd85c93666c707715847294673ed878a47e6d29b912b427a055a5fbed97a"
+         }
+        ]
+       }
+      ],
+      [
+       "c10281e4703fc33f6438a621cd817417b8a9726958903a6b5d8424903804797b",
+       {
+        "keyPackageRef": {
+         "$t": "u8",
+         "ctor": "Uint8Array",
+         "hex": "c10281e4703fc33f6438a621cd817417b8a9726958903a6b5d8424903804797b"
+        },
+        "publicPackage": {
+         "version": 1,
+         "cipherSuite": 1,
+         "initKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "36dbc2ba8d120bb95fafbb4652bef1ec2efa66d0937e28843310e1c6c9405960"
+         },
+         "leafNode": {
+          "leafNodeSource": 1,
+          "hpkePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "8942c53be73b7c808a19fa9b26f634e7ce21dba4598a3d1191e752d89818e57b"
+          },
+          "signaturePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "c0476fae90e6c91a17c6bdd53cf4b67f43af5888907116e67cd5568047246243"
+          },
+          "extensions": [],
+          "credential": {
+           "credentialType": 1,
+           "identity": {
+            "$t": "u8",
+            "ctor": "Uint8Array",
+            "hex": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+           }
+          },
+          "capabilities": {
+           "ciphersuites": [
+            1
+           ],
+           "credentials": [
+            1
+           ],
+           "extensions": [
+            23130,
+            31354,
+            51914,
+            62190,
+            10
+           ],
+           "proposals": [
+            2570
+           ],
+           "versions": [
+            1
+           ]
+          },
+          "lifetime": {
+           "notBefore": {
+            "$t": "bigint",
+            "v": "1795515117"
+           },
+           "notAfter": {
+            "$t": "bigint",
+            "v": "1803291117"
+           }
+          },
+          "signature": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "d334f66f75d4c7b5d12c40d98e98147d653d74e7f153095e5f60be580ed38d6cf1f96bdf0081c1956152ce4631c705261cb13c0ccc96d5eced348f51adb17601"
+          }
+         },
+         "extensions": [
+          {
+           "extensionType": 10,
+           "extensionData": {
+            "$t": "u8",
+            "ctor": "Uint8Array",
+            "hex": ""
+           }
+          }
+         ],
+         "signature": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "594e5cda9e95edbb43e132781a5825d53565079f30822574ed7bfa57d34769230b6d9d21f25485732e57064ff0ec897bc0368a961e53fd3f6e8f0b521f69ac0c"
+         }
+        },
+        "privatePackage": {
+         "initPrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "0f9a8cc0e9fe91ea2d617cd222d9e92d718aac1b46ccb221582b94280a6e40b3"
+         },
+         "hpkePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "d7826c96fe13ddcd2e108c009ef3d342fb586e0d801ff2892178410e61066f93"
+         },
+         "signaturePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "302e020100300506032b6570042204206e4929402d0637be1d25104ea20821e59f73d402a4f51dba64bf1358187c5829"
+         }
+        },
+        "identifier": "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b",
+        "published": [
+         {
+          "kind": 30443,
+          "created_at": 1795515117,
+          "tags": [
+           [
+            "d",
+            "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b"
+           ],
+           [
+            "mls_protocol_version",
+            "1.0"
+           ],
+           [
+            "mls_ciphersuite",
+            "0x0001"
+           ],
+           [
+            "mls_extensions",
+            "0x000a",
+            "0xf2ee"
+           ],
+           [
+            "encoding",
+            "base64"
+           ],
+           [
+            "mls_proposals",
+            "0x000a"
+           ],
+           [
+            "i",
+            "c10281e4703fc33f6438a621cd817417b8a9726958903a6b5d8424903804797b"
+           ],
+           [
+            "relays",
+            "ws://localhost:7777/"
+           ]
+          ],
+          "content": "AAEAASA228K6jRILuV+vu0ZSvvHsLvpm0JN+KIQzEOHGyUBZYCCJQsU75zt8gIoZ+psm9jTnziHbpFmKPRGR51LYmBjleyDAR2+ukObJGhfGvdU89LZ/Q69YiJBxFuZ81VaARyRiQwABIMAWiiC9QnUsUMxd56cdTS6acgbnYaIXsYUqgXA+JzOoAgABAgABClpaenrKyvLuAAoCCgoCAAEBAAAAAGsFYu0AAAAAa3wJ7QBAQNM09m911Me10SxA2Y6YFH1lPXTn8VMJXl9gvlgO041s8flr3wCBwZVhUs5GMccFJhyxPAzMltXs7TSPUa2xdgEDAAoAQEBZTlzanpXtu0PhMngaWCXVNWUHnzCCJXTte/pX00dpIwttnSHyVIVzLlcGT/DsiXvANoqWHlP9P26PC1IfaawM",
+          "pubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+          "id": "bb899087df876c8aca4faa6de0f2b45dc735268756c9d0f47ef7c3cb4a315f96",
+          "sig": "f8953a953f4dc7e376eccf095b1ca3f121c9def9215c03923d6ea2e6abff9b15677a6810c4f67703d7bce1ddd09aace5ba76172cf98be585509f062e2a97f15f"
+         }
+        ]
+       }
+      ],
+      [
+       "f596a25812604d6594e8f81281ab3c141c808f4b8b147d355d1801d53877345a",
+       {
+        "keyPackageRef": {
+         "$t": "u8",
+         "ctor": "Uint8Array",
+         "hex": "f596a25812604d6594e8f81281ab3c141c808f4b8b147d355d1801d53877345a"
+        },
+        "publicPackage": {
+         "version": 1,
+         "cipherSuite": 1,
+         "initKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "23cf6343685a64367f67ac9bc96c135ce89c36788eaf23e14b87ac8fb4714c1f"
+         },
+         "leafNode": {
+          "leafNodeSource": 1,
+          "hpkePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "a742344d41755bdaa1180ece5fc8f738f4799c905b8abefffaf2d806d3411a6c"
+          },
+          "signaturePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "9fc6cdb80a48c2aafe4f2a105610da07d331ef65ea3f799116dc50fec1837873"
+          },
+          "extensions": [],
+          "credential": {
+           "credentialType": 1,
+           "identity": {
+            "$t": "u8",
+            "ctor": "Uint8Array",
+            "hex": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+           }
+          },
+          "capabilities": {
+           "ciphersuites": [
+            1
+           ],
+           "credentials": [
+            1
+           ],
+           "extensions": [
+            14906,
+            62190,
+            10
+           ],
+           "proposals": [],
+           "versions": [
+            1
+           ]
+          },
+          "lifetime": {
+           "notBefore": {
+            "$t": "bigint",
+            "v": "1795515097"
+           },
+           "notAfter": {
+            "$t": "bigint",
+            "v": "1803291097"
+           }
+          },
+          "signature": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "c2fd5405bcad17b1f9b3b806e9f8cd5ea5e60ad1bc8d1291742f616d6a1ff79d627992c0502aa0f6c1d4bdf7a08bd9e2218035380f4b5061d11ef068c8e88a05"
+          }
+         },
+         "extensions": [
+          {
+           "extensionType": 10,
+           "extensionData": {
+            "$t": "u8",
+            "ctor": "Uint8Array",
+            "hex": ""
+           }
+          }
+         ],
+         "signature": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "61d6cc50134ea6ec0c1ff522ae32c24aefe3a582ad4a6089b15f55f08379851b35464d9fbe93e354199822df7d797bba7e0246cc9eff249abbe1f92b8906a304"
+         }
+        },
+        "privatePackage": {
+         "initPrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "ff2253c89073c9055469db8fea3c45f5817b12b713789d035fd54e82efb2d9ba"
+         },
+         "hpkePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "bfbfb40f286277a4dd03100487528ea3ede368036f00c0a958ff1da70c13048f"
+         },
+         "signaturePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "302e020100300506032b6570042204200b24f01aa9d1e87267cc07200f6d61802e650ddc9f30da81ca1fefca488a07e0"
+         }
+        },
+        "identifier": "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b",
+        "published": [
+         {
+          "kind": 30443,
+          "created_at": 1795515097,
+          "tags": [
+           [
+            "d",
+            "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b"
+           ],
+           [
+            "mls_protocol_version",
+            "1.0"
+           ],
+           [
+            "mls_ciphersuite",
+            "0x0001"
+           ],
+           [
+            "mls_extensions",
+            "0x000a",
+            "0xf2ee"
+           ],
+           [
+            "encoding",
+            "base64"
+           ],
+           [
+            "mls_proposals",
+            "0x000a"
+           ],
+           [
+            "i",
+            "f596a25812604d6594e8f81281ab3c141c808f4b8b147d355d1801d53877345a"
+           ],
+           [
+            "client",
+            "few"
+           ],
+           [
+            "relays",
+            "ws://localhost:7777/"
+           ]
+          ],
+          "content": "AAEAASAjz2NDaFpkNn9nrJvJbBNc6Jw2eI6vI+FLh6yPtHFMHyCnQjRNQXVb2qEYDs5fyPc49HmckFuKvv/68tgG00EabCCfxs24CkjCqv5PKhBWENoH0zHvZeo/eZEW3FD+wYN4cwABIMAWiiC9QnUsUMxd56cdTS6acgbnYaIXsYUqgXA+JzOoAgABAgABBjo68u4ACgACAAEBAAAAAGsFYtkAAAAAa3wJ2QBAQML9VAW8rRex+bO4Bun4zV6l5grRvI0SkXQvYW1qH/edYnmSwFAqoPbB1L33oIvZ4iGANTgPS1Bh0R7waMjoigUDAAoAQEBh1sxQE06m7Awf9SKuMsJK7+Olgq1KYImxX1Xwg3mFGzVGTZ++k+NUGZgi3315e7p+AkbMnv8kmrvh+SuJBqME",
+          "pubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+          "id": "f843a0aef1f5e59f1c00caf4b0ae826523a26e4f193e3c4b18adc150b26a5ade",
+          "sig": "6e625aa72a866838ba1d8573ba2990d8fad97dd6656946db2e3c739a9b29d3d913dcccff3061e7bed993ae2fce996b6bbf0244f778ce591b61f3fc0ed3edd1c6"
+         }
+        ]
+       }
+      ],
+      [
+       "fc2b6895ebc4907ce5a5b8ba9db8c6c88ece3d2c85e5a6fa7c74d84f042004e9",
+       {
+        "keyPackageRef": {
+         "$t": "u8",
+         "ctor": "Uint8Array",
+         "hex": "fc2b6895ebc4907ce5a5b8ba9db8c6c88ece3d2c85e5a6fa7c74d84f042004e9"
+        },
+        "publicPackage": {
+         "version": 1,
+         "cipherSuite": 1,
+         "initKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "7ec8122cb5765211f20c873e3dd74ab1b517159f6e4b955f4ecf71a3a7992d0f"
+         },
+         "leafNode": {
+          "leafNodeSource": 1,
+          "hpkePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "c3ce469cb771aa9019265d8593ea1b73737749c7cf3bf36d53320d6abdef2864"
+          },
+          "signaturePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "3906f2fa413711271c50ff1453dc75b7b18186b121e2ceee70322bfd753acc7e"
+          },
+          "extensions": [],
+          "credential": {
+           "credentialType": 1,
+           "identity": {
+            "$t": "u8",
+            "ctor": "Uint8Array",
+            "hex": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+           }
+          },
+          "capabilities": {
+           "ciphersuites": [
+            1
+           ],
+           "credentials": [
+            1
+           ],
+           "extensions": [
+            31354,
+            39578,
+            62190,
+            10
+           ],
+           "proposals": [
+            39578,
+            60138
+           ],
+           "versions": [
+            1
+           ]
+          },
+          "lifetime": {
+           "notBefore": {
+            "$t": "bigint",
+            "v": "1795515097"
+           },
+           "notAfter": {
+            "$t": "bigint",
+            "v": "1803291097"
+           }
+          },
+          "signature": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "16813fcd620e7e795c68ef87e781141446bc25e90b25f1ac862dd4663ebfc292db38056b537e98de276099adf0ffa89976e6cfd9182c127dde3068fcb3d5c30d"
+          }
+         },
+         "extensions": [],
+         "signature": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "519e3daf6d524991f5b7180d81f5a24e9cb0f6e70d364d61cd7e5c7691c76070776f1580beeb08396899ae8f6d6ddac6bbe81a73d845c1a67087b599b2b8be0d"
+         }
+        },
+        "privatePackage": {
+         "initPrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "d7dcad4aa6b3c9673bdd24ff254a05c1d76d224b67f2108fb9f8196059fedbbd"
+         },
+         "hpkePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "074c8ed2dd9839cba41a4f85ef953c1e0c8019020c01aee30e36fe041ad35ea3"
+         },
+         "signaturePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "302e020100300506032b6570042204206d83282a6d889aa2d298992d0df9d485cee5b52e39ce56881d307143b672790a"
+         }
+        },
+        "identifier": "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b",
+        "published": [
+         {
+          "kind": 30443,
+          "created_at": 1795515097,
+          "tags": [
+           [
+            "d",
+            "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b"
+           ],
+           [
+            "mls_protocol_version",
+            "1.0"
+           ],
+           [
+            "mls_ciphersuite",
+            "0x0001"
+           ],
+           [
+            "mls_extensions",
+            "0xf2ee",
+            "0x000a"
+           ],
+           [
+            "encoding",
+            "base64"
+           ],
+           [
+            "mls_proposals",
+            "0x000a"
+           ],
+           [
+            "i",
+            "fc2b6895ebc4907ce5a5b8ba9db8c6c88ece3d2c85e5a6fa7c74d84f042004e9"
+           ],
+           [
+            "client",
+            "few"
+           ],
+           [
+            "relays",
+            "ws://localhost:7777/"
+           ]
+          ],
+          "content": "AAEAASB+yBIstXZSEfIMhz4910qxtRcVn25LlV9Oz3Gjp5ktDyDDzkact3GqkBkmXYWT6htzc3dJx887821TMg1qve8oZCA5BvL6QTcRJxxQ/xRT3HW3sYGGsSHizu5wMiv9dTrMfgABIMAWiiC9QnUsUMxd56cdTS6acgbnYaIXsYUqgXA+JzOoAgABAgABCHp6mpry7gAKBJqa6uoCAAEBAAAAAGsFYtkAAAAAa3wJ2QBAQBaBP81iDn55XGjvh+eBFBRGvCXpCyXxrIYt1GY+v8KS2zgFa1N+mN4nYJmt8P+omXbmz9kYLBJ93jBo/LPVww0AQEBRnj2vbVJJkfW3GA2B9aJOnLD25w02TWHNflx2kcdgcHdvFYC+6wg5aJmuj21t2sa76Bpz2EXBpnCHtZmyuL4N",
+          "pubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+          "id": "09a112dca21a2e2c1ed5c752c10415d45fe742b9c194dd5ffd973ab322f41a40",
+          "sig": "626311177f8bc85e18d529d20668e65e01093f81563542ab0f90f7f77ff32c5b8508131b46b0044b97ee3d320baf352ecf19510c8a241e1e4cd9ea92d745f1f5"
+         }
+        ]
+       }
+      ],
+      [
+       "ff3e4ebb2327bd6a58165339cdfad769e97b510a5c37599266f5d870f227db17",
+       {
+        "keyPackageRef": {
+         "$t": "u8",
+         "ctor": "Uint8Array",
+         "hex": "ff3e4ebb2327bd6a58165339cdfad769e97b510a5c37599266f5d870f227db17"
+        },
+        "publicPackage": {
+         "version": 1,
+         "cipherSuite": 1,
+         "initKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "6bb1e62f9204f771182a0a631a6359830c513d92e5d86ca3018c195b842b5f4d"
+         },
+         "leafNode": {
+          "leafNodeSource": 1,
+          "hpkePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "af66d4fcbd655858c9a5aa40ef957dc56aead881f4549b66a8b67695be2ab638"
+          },
+          "signaturePublicKey": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "0aa7d4c8a8e71eed33777e4459203095673f871d6b6418f997c3532f8e4ab9de"
+          },
+          "extensions": [],
+          "credential": {
+           "credentialType": 1,
+           "identity": {
+            "$t": "u8",
+            "ctor": "Uint8Array",
+            "hex": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+           }
+          },
+          "capabilities": {
+           "ciphersuites": [
+            1
+           ],
+           "credentials": [
+            1
+           ],
+           "extensions": [
+            62190,
+            10
+           ],
+           "proposals": [
+            14906,
+            39578,
+            60138
+           ],
+           "versions": [
+            1
+           ]
+          },
+          "lifetime": {
+           "notBefore": {
+            "$t": "bigint",
+            "v": "1795515097"
+           },
+           "notAfter": {
+            "$t": "bigint",
+            "v": "1803291097"
+           }
+          },
+          "signature": {
+           "$t": "u8",
+           "ctor": "Uint8Array",
+           "hex": "58e742bcf9787d9887200b7e60918fcd47005195450e24400268d19ad2e353e16ab27058e4e056a27c1ee292e4b3af23e3648b02ec83d3b34f3c43c032473307"
+          }
+         },
+         "extensions": [],
+         "signature": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "f1e90377227aed54b032a98c1b289a2281251010c265c19d0677e06091b0bdab6260bc6838977f51445fd682904dfd1e370920339f5f25b3087ef57704215a04"
+         }
+        },
+        "privatePackage": {
+         "initPrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "27730cf80ca549a47ca4c887f75aa7bb039e8e3d829b12b095c99c0585318883"
+         },
+         "hpkePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "bf1fafc9a3569cff522c5b4d2abab2e38abe6301fa509a8a7041949934eb18b2"
+         },
+         "signaturePrivateKey": {
+          "$t": "u8",
+          "ctor": "Uint8Array",
+          "hex": "302e020100300506032b6570042204208b7f59deb051778868cf5ad3e489b186b45dfbbb4517e908a8888b602ed1474a"
+         }
+        },
+        "identifier": "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b",
+        "published": [
+         {
+          "kind": 30443,
+          "created_at": 1795515097,
+          "tags": [
+           [
+            "d",
+            "28d4301ea9cbe2f25e7accb7ce21566b642ee8b023456aefd59cb072755f344b"
+           ],
+           [
+            "mls_protocol_version",
+            "1.0"
+           ],
+           [
+            "mls_ciphersuite",
+            "0x0001"
+           ],
+           [
+            "mls_extensions",
+            "0xf2ee",
+            "0x000a"
+           ],
+           [
+            "encoding",
+            "base64"
+           ],
+           [
+            "mls_proposals",
+            "0x000a"
+           ],
+           [
+            "i",
+            "ff3e4ebb2327bd6a58165339cdfad769e97b510a5c37599266f5d870f227db17"
+           ],
+           [
+            "client",
+            "few"
+           ],
+           [
+            "relays",
+            "ws://localhost:7777/"
+           ]
+          ],
+          "content": "AAEAASBrseYvkgT3cRgqCmMaY1mDDFE9kuXYbKMBjBlbhCtfTSCvZtT8vWVYWMmlqkDvlX3FaurYgfRUm2aotnaVviq2OCAKp9TIqOce7TN3fkRZIDCVZz+HHWtkGPmXw1Mvjkq53gABIMAWiiC9QnUsUMxd56cdTS6acgbnYaIXsYUqgXA+JzOoAgABAgABBPLuAAoGOjqamurqAgABAQAAAABrBWLZAAAAAGt8CdkAQEBY50K8+Xh9mIcgC35gkY/NRwBRlUUOJEACaNGa0uNT4WqycFjk4FaifB7ikuSzryPjZIsC7IPTs088Q8AyRzMHAEBA8ekDdyJ67VSwMqmMGyiaIoElEBDCZcGdBnfgYJGwvatiYLxoOJd/UURf1oKQTf0eNwkgM59fJbMIfvV3BCFaBA==",
+          "pubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+          "id": "02cf669ad8b4751a42ccd0c39ce8d634f6d7d569f05213166db86e41b28ee44a",
+          "sig": "f6c7de91335f4a2ebb5b1c977c7f9f3b97cb786b45a49b90cfd47f2d8cba2b6ba2b4cd1bff64e6fc603769c7a099add0bacbe6761019f14491bf0b3fe8fea482"
+         }
+        ],
+        "used": true,
+        "deprecatedAt": 1795515117
+       }
+      ]
+     ]
+    }
+   }
+  },
+  "few-member-profiles": {
+   "version": 1,
+   "stores": {
+    "profiles": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": [
+      [
+       "group:19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+       [
+        {
+         "pubkeyHex": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+         "nickname": "alice",
+         "avatar": {
+          "imageUrl": "//few.chat/assets/3191985b-c0f3-4373-8746-e3a1be126d13.png"
+         },
+         "updatedAt": "2026-11-24T10:14:12.722Z",
+         "signedEvent": {
+          "id": "a0c06925130cf6c426701e68f0ce55f054ef6b23d16ca6b75f313258ae443a27",
+          "pubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+          "created_at": 1795515252,
+          "kind": 0,
+          "tags": [],
+          "content": "{\"nickname\":\"alice\",\"avatar\":{\"imageUrl\":\"//few.chat/assets/3191985b-c0f3-4373-8746-e3a1be126d13.png\"},\"updatedAt\":\"2026-11-24T10:14:12.722Z\"}",
+          "sig": "307f5db487882a3e49ad2dca2bebd3b370793a98bbd4790b7177eac35898265729cd8cdef57eb25bd2a21abed29ef9675c5ea01add93fa0e5dcdab08487ad766"
+         }
+        },
+        {
+         "pubkeyHex": "35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada",
+         "nickname": "carol",
+         "avatar": {
+          "imageUrl": "//few.chat/assets/5eb0f4da-82c4-489b-97e2-d687b4236986.png"
+         },
+         "updatedAt": "2026-11-24T10:14:31.408Z",
+         "signedEvent": {
+          "id": "bd80062efed8fc3e235fc455ee56f405426c69b9dcb46cbfc8e0cb2ea85bb954",
+          "pubkey": "35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada",
+          "created_at": 1795515271,
+          "kind": 0,
+          "tags": [],
+          "content": "{\"nickname\":\"carol\",\"avatar\":{\"imageUrl\":\"//few.chat/assets/5eb0f4da-82c4-489b-97e2-d687b4236986.png\"},\"updatedAt\":\"2026-11-24T10:14:31.408Z\"}",
+          "sig": "0eeb736f96b2039bee1236a0dadbe4924e5dd11fa7a23e9d2a30baf4d66e91b3edb945138314ee83c6dbbfca1f16ff7994f4d6211bce0bcc8ba936457691449e"
+         }
+        }
+       ]
+      ],
+      [
+       "group:46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+       [
+        {
+         "pubkeyHex": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+         "nickname": "alice",
+         "avatar": {
+          "imageUrl": "//few.chat/assets/3191985b-c0f3-4373-8746-e3a1be126d13.png"
+         },
+         "updatedAt": "2026-11-24T10:14:12.882Z",
+         "signedEvent": {
+          "id": "5c71fcb5fc2716aa21a98bbc594f6dca1194cea5cc067f61478c6f052fd58a6a",
+          "pubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+          "created_at": 1795515252,
+          "kind": 0,
+          "tags": [],
+          "content": "{\"nickname\":\"alice\",\"avatar\":{\"imageUrl\":\"//few.chat/assets/3191985b-c0f3-4373-8746-e3a1be126d13.png\"},\"updatedAt\":\"2026-11-24T10:14:12.882Z\"}",
+          "sig": "a9e710b4caac3e016eadaaa340a851835c729649fd56a607b7d19d34daaeb779c739b6adb88579760af61ae4397e2d915db608812db0acd624fd080b097e34a6"
+         }
+        }
+       ]
+      ]
+     ]
+    }
+   }
+  },
+  "few-outbound-join-requests": {
+   "version": 1,
+   "stores": {
+    "requests": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": []
+    }
+   }
+  },
+  "few-pairing-intents": {
+   "version": 1,
+   "stores": {
+    "intents": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": []
+    }
+   }
+  },
+  "few-pending-invite-markers": {
+   "version": 1,
+   "stores": {
+    "markers": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": []
+    }
+   }
+  },
+  "few-profile-request-memos": {
+   "version": 1,
+   "stores": {
+    "memos": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": [
+      [
+       "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7:35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada",
+       {
+        "groupId": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+        "targetPubkey": "35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada",
+        "lastRequestAt": 1795515144839,
+        "lastAnsweredAt": 1795515272711,
+        "attempts": 0
+       }
+      ],
+      [
+       "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7:9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+       {
+        "groupId": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+        "targetPubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+        "lastRequestAt": 1795515144111,
+        "lastAnsweredAt": 1795515254362,
+        "attempts": 0
+       }
+      ],
+      [
+       "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7:c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+       {
+        "groupId": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+        "targetPubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+        "lastRequestAt": 1795515144443,
+        "lastAnsweredAt": null,
+        "attempts": 1
+       }
+      ],
+      [
+       "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010:9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+       {
+        "groupId": "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+        "targetPubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+        "lastRequestAt": 1795515199350,
+        "lastAnsweredAt": 1795515254413,
+        "attempts": 0
+       }
+      ],
+      [
+       "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010:c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+       {
+        "groupId": "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+        "targetPubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+        "lastRequestAt": 1795515210425,
+        "lastAnsweredAt": null,
+        "attempts": 1
+       }
+      ]
+     ]
+    }
+   }
+  },
+  "keyval-store": {
+   "version": 1,
+   "stores": {
+    "keyval": {
+     "keyPath": null,
+     "autoIncrement": false,
+     "rows": [
+      [
+       "few:messages:19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+       [
+        {
+         "id": "38c41709ff8406e8a150822de8df890019c5cf53987d5344003161355a706b92",
+         "content": "{\"type\":\"invite_lifecycle\",\"event\":\"accepted\",\"pubkey\":\"c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8\"}",
+         "senderPubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+         "groupId": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+         "createdAt": 1795515117000
+        },
+        {
+         "id": "acadc33f31e81b4b6a3ca77bbd9a257ab04c3662e0316abb0ab46ec3ff414200",
+         "content": "{\"type\":\"invite_lifecycle\",\"event\":\"invited\",\"pubkey\":\"35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada\"}",
+         "senderPubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+         "groupId": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+         "createdAt": 1795515139000
+        },
+        {
+         "id": "8900938e895d3dc3090b85d36d7c52f853ea1319b8d89819bda52c7d192c1bdb",
+         "content": "{\"type\":\"invite_lifecycle\",\"event\":\"accepted\",\"pubkey\":\"35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada\"}",
+         "senderPubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+         "groupId": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+         "createdAt": 1795515144000
+        },
+        {
+         "id": "46d38052d83296b19b5c260150ef13430b08c908913a7b50a32beb79f99abf91",
+         "content": "alpha from alice",
+         "senderPubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+         "groupId": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+         "createdAt": 1795515172000
+        },
+        {
+         "id": "81cfe84895638dc395b0ca3d74ad1b1cca2ffdf1d0871aa3f901a57e952fcb19",
+         "content": "alpha from bob",
+         "senderPubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+         "groupId": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+         "createdAt": 1795515172000
+        }
+       ]
+      ],
+      [
+       "few:messages:46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+       [
+        {
+         "id": "99b6f182b5cf38df80f6c13180969b0bd707e8e29c35004c1b79b95c1220cba7",
+         "content": "{\"type\":\"invite_lifecycle\",\"event\":\"invited\",\"pubkey\":\"9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475\"}",
+         "senderPubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+         "groupId": "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+         "createdAt": 1795515192000
+        },
+        {
+         "id": "700e7d03a802ddd532a9c56b392bc84ae157d8f82e825e2548d59f3f1da39db1",
+         "content": "{\"type\":\"invite_lifecycle\",\"event\":\"accepted\",\"pubkey\":\"9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475\"}",
+         "senderPubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+         "groupId": "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+         "createdAt": 1795515199000
+        },
+        {
+         "id": "5a9e45308b686e1949d7006cfae385d684c57e18965d67c8ef33459130e61e79",
+         "content": "beta from bob",
+         "senderPubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+         "groupId": "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+         "createdAt": 1795515219000
+        }
+       ]
+      ]
+     ]
+    }
+   }
+  }
+ }
+}

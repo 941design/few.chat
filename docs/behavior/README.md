@@ -17,11 +17,13 @@ behaviour. UI presentation rules live separately in
   admin; bringing people in (invite by identity, invite links, join requests,
   cancelling an invitation, removing a member); joining (pull-only Welcomes, auto-accept,
   sponsor context, onboarding); renaming; leaving and membership removal; one active
-  tab per account; group history withdrawal and send retry.
+  tab per account; group history withdrawal and send retry; deprecated groups (kept
+  read-only after the engine change or an incompatible storage upgrade), local delete,
+  re-creation by admins, successor links, revival, and the stale-tab upgrade guard.
 - **[Contacts & direct messages](contacts-and-direct-messages.md)** — adding a contact
   (by identity, by scanning a card), pending & issuer confirmation, blocking, keeping
   profiles in sync, group inbox versus DMs, and the walled-garden reachability model
-  (ever-known peers).
+  (ever-known peers; deprecated groups grant no co-member reachability).
 - **[Profiles & identity](profiles-and-identity.md)** — the auto-generated identity and
   key packages and inbox relay settings; setting a name and avatar; the never-public privacy invariant; and how
   profiles propagate (signed in-group, unsigned to contacts) and heal.
@@ -36,10 +38,12 @@ behaviour. UI presentation rules live separately in
   attribution.
 - **[Notifications & unread](notifications-and-unread.md)** — what raises the in-app
   notification indicator (messages, join requests, expiring links), the "never notify"
-  invariants (own/open/stranger/blocked/pending), and unread counts after history withdrawal.
+  invariants (own/open/stranger/blocked/pending), unread counts after history withdrawal,
+  and deprecated groups never counting.
 - **[Backup & recovery](backup-and-recovery.md)** — the seed phrase that recovers your
   identity, encrypted settings and own-profile recovery, and re-fetching direct-message
-  history from relays. Group membership and history stay outside recovery.
+  history from relays. Group membership and history, including deprecated groups, stay
+  outside recovery.
 
 ## Not covered
 

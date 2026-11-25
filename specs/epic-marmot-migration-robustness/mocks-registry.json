@@ -1,0 +1,14 @@
+{
+ "created_at": "2026-11-24T09:22:06Z",
+ "updated_at": "2026-11-24T12:00:00Z",
+ "mocks": [
+  {
+   "id": "MOCK-08-001",
+   "introduced_by": "S8",
+   "resolved_by": "S6",
+   "description": "Permissive BuildGuard default (always pass) injected into the incompatible-wipe plan until S6 wires the published-build comparison",
+   "status": "resolved"
+  }
+ ],
+ "all_resolved": true
+}

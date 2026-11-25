@@ -1,6 +1,6 @@
 import { bootstrapAccountClient, type AccountClient, type BootstrapInput, type BootstrapResult } from './createClient';
 import { ensureKeyPackage } from './keyPackageEnsure';
-import { pageStoreWipeGuard, resumeWipeCleanup, type StoreWipeGuard, type WipeCheckpoint } from './wipe';
+import { resumeWipeCleanup, type BuildRefusal, type IncompatibleWipePlan, type StoreWipeGuard, type WipeCheckpoint } from './wipe';
 
 type UnsupportedReason = Extract<BootstrapResult, { status: 'unsupported' }>['reason'];
 type StartupFailure = 'signer-timeout' | 'startup';
@@ -9,7 +9,7 @@ export type LeaseState =
   | { state: 'waiting' }
   | { state: 'held'; account: AccountClient }
   | { state: 'retrying'; reason: StartupFailure }
-  | { state: 'unsupported'; reason: UnsupportedReason | 'store-incompatible' | 'startup' };
+  | { state: 'unsupported'; reason: UnsupportedReason | 'store-incompatible' | 'startup' | BuildRefusal };
 
 export interface AccountLifecycle {
   whenReady(): Promise<void>;
@@ -19,15 +19,24 @@ export interface AccountLifecycle {
 export interface AccountLifecycleOptions {
   makeInput(signal: AbortSignal): BootstrapInput;
   onState(state: LeaseState): void;
-  clearAllGroupData(pubkey: string): Promise<void>;
+  /** App-side step of an incompatible wipe (deprecate, never delete); the incompatible path never clears group data. */
+  incompatibleWipe: IncompatibleWipePlan;
   wipeCheckpoint: WipeCheckpoint;
   onError(error: unknown): void;
   isCurrent?(): boolean;
   start?: (input: BootstrapInput) => Promise<BootstrapResult>;
-  wipeGuard?: StoreWipeGuard;
+  /** One guard per page load (it enforces at most one incompatible wipe) with its build guard injected. Required: no implicit default. */
+  wipeGuard: StoreWipeGuard;
   pollMs?: number;
   keyPackageRetryMs?: number;
   startupRetryMs?: number;
+  /**
+   * Initial delay before the bootstrap is retried after the build guard could not verify the published build
+   * (`unverifiable`; default 60 s, doubling per consecutive refusal up to 10 min). A refusal does not use up the
+   * page's single wipe attempt, so a retry whose check passes wipes once. `stale-build` is terminal for the page
+   * load (only a reload resolves it) and is never retried.
+   */
+  refusalRetryMs?: number;
 }
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
@@ -47,10 +56,13 @@ function wait(ms: number, signal: AbortSignal): Promise<void> {
 export function startAccountLifecycle(options: AccountLifecycleOptions): AccountLifecycle {
   const stopped = new AbortController();
   const start = options.start ?? bootstrapAccountClient;
-  const wipeGuard = options.wipeGuard ?? pageStoreWipeGuard;
+  const wipeGuard = options.wipeGuard;
   const pollMs = options.pollMs ?? 500;
   const keyPackageRetryMs = options.keyPackageRetryMs ?? 5_000;
   const startupRetryMs = options.startupRetryMs ?? 2_000;
+  const refusalRetryMs = options.refusalRetryMs ?? 60_000;
+  const refusalRetryCapMs = Math.max(refusalRetryMs, 600_000);
+  let nextRefusalMs = refusalRetryMs;
   const isCurrent = options.isCurrent ?? (() => true);
   let lastState: LeaseState | undefined;
   let resolveReady!: () => void;
@@ -126,6 +138,7 @@ export function startAccountLifecycle(options: AccountLifecycleOptions): Account
       let incompatible = false;
       let incompatibleError: unknown;
       let wiped = false;
+      let refusal: BuildRefusal | undefined;
       let monitoring = false;
       let retryReason: StartupFailure | undefined;
       try {
@@ -145,22 +158,30 @@ export function startAccountLifecycle(options: AccountLifecycleOptions): Account
           },
           async beforeClientConstruction(stores) {
             if (!isCurrent()) throw new Error('The device was reset while waiting for the account lease');
-            await resumeWipeCleanup(stores, options.wipeCheckpoint, options.clearAllGroupData);
+            await resumeWipeCleanup(stores, options.wipeCheckpoint, options.incompatibleWipe);
             await input.beforeClientConstruction?.(stores);
           },
           async beforeStoresClose(stores) {
-            if (incompatible && !stopped.signal.aborted) {
-              wiped = await wipeGuard.wipe(stores, options.clearAllGroupData, options.wipeCheckpoint) === 'wiped';
+            if (incompatible && !stopped.signal.aborted && isCurrent()) {
+              const outcome = await wipeGuard.wipe(
+                stores, options.incompatibleWipe, options.wipeCheckpoint,
+                () => !stopped.signal.aborted && isCurrent(),
+                stopped.signal,
+              );
+              wiped = outcome === 'wiped';
+              if (outcome === 'stale-build' || outcome === 'unverifiable') refusal = outcome;
             }
             await input.beforeStoresClose?.(stores);
           },
         });
         if (result.status === 'ready') {
           nextRetryMs = startupRetryMs;
+          nextRefusalMs = refusalRetryMs;
           monitoring = true;
           await monitor(result.account, attempt.signal);
         } else if (result.status === 'lease-held') {
           nextRetryMs = startupRetryMs;
+          nextRefusalMs = refusalRetryMs;
           emit({ state: 'waiting' });
         } else if (result.status === 'unsupported') {
           emit({ state: 'unsupported', reason: result.reason });
@@ -171,8 +192,9 @@ export function startAccountLifecycle(options: AccountLifecycleOptions): Account
       } catch (error) {
         // A rejected read may have emitted storeIncompatible before bootstrap
         // closed the account. Retry only that read's error after a committed
-        // wipe. Teardown errors must remain fatal even after the wipe.
-        if (!wiped || error !== incompatibleError) {
+        // wipe or a build-guard refusal (which handles the retry below).
+        // Teardown errors must remain fatal even after the wipe.
+        if (!(wiped || refusal) || error !== incompatibleError) {
           if (stopped.signal.aborted) return;
           if (!isCurrent()) {
             emit({ state: 'unsupported', reason: 'startup' });
@@ -180,7 +202,7 @@ export function startAccountLifecycle(options: AccountLifecycleOptions): Account
           }
           options.onError(error);
           if (incompatible || monitoring || error instanceof AggregateError) {
-            emit({ state: 'unsupported', reason: incompatible ? 'store-incompatible' : 'startup' });
+            emit({ state: 'unsupported', reason: incompatible ? (refusal ?? 'store-incompatible') : 'startup' });
             return;
           }
           retryReason = 'startup';
@@ -189,6 +211,16 @@ export function startAccountLifecycle(options: AccountLifecycleOptions): Account
         stopped.signal.removeEventListener('abort', stopAttempt);
       }
       if (incompatible && !wiped) {
+        if (refusal) {
+          // Nothing was touched and the attempt is kept: report why. A stale bundle can only be fixed by a
+          // reload, so that is terminal; an unverifiable build is bootstrapped again later with backoff, and the
+          // state recovers (held) if a retry passes the guard and the wipe goes through.
+          emit({ state: 'unsupported', reason: refusal });
+          if (refusal === 'stale-build') return;
+          await wait(nextRefusalMs, stopped.signal);
+          nextRefusalMs = Math.min(nextRefusalMs * 2, refusalRetryCapMs);
+          continue;
+        }
         emit({ state: 'unsupported', reason: 'store-incompatible' });
         return;
       }

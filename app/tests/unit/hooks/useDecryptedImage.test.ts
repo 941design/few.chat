@@ -7,6 +7,7 @@ vi.mock('@/src/lib/marmot/mediaPersistence', () => ({
   getBlob: vi.fn(),
   setBlob: vi.fn(),
   attachmentFingerprint: (a: DirectMediaAttachment) => `${a.sha256}:${a.nonce}:${a.version}`,
+  groupMediaCachePort: { getBlob: vi.fn(async () => null) },
 }));
 vi.mock('@/src/context/MarmotContext', () => ({ useMarmot: vi.fn() }));
 vi.mock('react', () => ({ useEffect: vi.fn(), useRef: vi.fn(), useState: vi.fn() }));
@@ -42,7 +43,7 @@ describe('useDecryptedImage effect lifetime', () => {
     getGroup.mockResolvedValue({ id: 'group' });
     loadImage.mockResolvedValue(contents);
     decrypt.mockResolvedValue(contents);
-    vi.mocked(useMarmot).mockReturnValue({ getGroup, groupImages: { loadImage } } as unknown as ReturnType<typeof useMarmot>);
+    vi.mocked(useMarmot).mockReturnValue({ getGroup, groupImages: { loadImage }, isGroupDeprecated: () => false } as unknown as ReturnType<typeof useMarmot>);
   });
 
   afterEach(() => {
@@ -55,6 +56,20 @@ describe('useDecryptedImage effect lifetime', () => {
     attachment: { nonce: 'first' },
     imeta: ['imeta', 'nonce first'],
   } as GroupImageAttachment;
+
+  it('a deprecated group with a cache miss is not-found without asking for the group', async () => {
+    vi.mocked(useMarmot).mockReturnValue({ getGroup, groupImages: { loadImage }, isGroupDeprecated: () => true } as unknown as ReturnType<typeof useMarmot>);
+    useDecryptedImage('thread', groupAttachment);
+    await vi.waitFor(() => expect(setState).toHaveBeenLastCalledWith({ status: 'not-found' }));
+    expect(getGroup).not.toHaveBeenCalled();
+    expect(loadImage).not.toHaveBeenCalled();
+  });
+
+  it('a legacy-shaped group attachment (no decryptor) on a deprecated group is not-found, not a decrypt error', async () => {
+    vi.mocked(useMarmot).mockReturnValue({ getGroup, groupImages: null, isGroupDeprecated: () => true } as unknown as ReturnType<typeof useMarmot>);
+    useDecryptedImage('thread', attachment);
+    await vi.waitFor(() => expect(setState).toHaveBeenLastCalledWith({ status: 'not-found' }));
+  });
 
   it.each([
     { kind: 'group', initial: groupAttachment, changed: { ...groupAttachment, imeta: ['imeta', 'nonce second'] }, loader: loadImage },

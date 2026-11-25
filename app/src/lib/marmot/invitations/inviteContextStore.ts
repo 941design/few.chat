@@ -29,7 +29,7 @@
  * The store never calls the library client: it is safe to use from an inbox handler (AC-CTX-4). Subscribers fire
  * synchronously after a change, which is how the card shows a context live in either arrival order.
  */
-import { sanitizeContextName } from './inviteContext';
+import { isGroupIdShape, sanitizeContextName } from './inviteContext';
 
 export const HELD_PER_SENDER_CAP = 8;
 export const HELD_TOTAL_CAP = 64;
@@ -52,6 +52,8 @@ export interface InviteContextRecord {
   seq: number;
   /** An invitation of this group with this sender as sponsor was seen. */
   matched: boolean;
+  /** The deprecated group the sender says this group recreates (untrusted: linked only for an eligible recreator, AC-REC-7/8). */
+  legacyGroupId?: string;
 }
 
 /** The invitation fields the store reads (a `PendingInvitation` slice). */
@@ -102,7 +104,7 @@ export interface InviteContextStore {
   /** Loads the persisted snapshot (idempotent once it succeeded; a failed load is retried by the next call). */
   load: () => Promise<void>;
   /** Inbox delivery requires persistence before acknowledgment, including on retries of dirty duplicates. */
-  add: (input: { rumorId: string; sender: string; groupId: string; name: string }, options?: { requirePersistence: boolean }) => Promise<AddResult>;
+  add: (input: { rumorId: string; sender: string; groupId: string; name: string; legacyGroupId?: string }, options?: { requirePersistence: boolean }) => Promise<AddResult>;
   /** Full rule set against a CURRENT pending list (expiry, sponsor mismatch, invitation left). */
   reconcile: (pending: readonly InvitationRef[]) => Promise<void>;
   /** Deletes every context of the invitation's group (accept / decline). */
@@ -229,7 +231,7 @@ export function createInviteContextStore(deps: InviteContextStoreDeps): InviteCo
     const valid = disk.records.filter(
       (r) => r && typeof r.rumorId === 'string' && typeof r.groupId === 'string' && typeof r.sender === 'string' && typeof r.name === 'string' && Number.isFinite(r.receivedAt) && Number.isFinite(r.seq),
     );
-    const fromStorage = valid.map((r) => ({ ...r, name: sanitizeContextName(r.name), matched: r.matched === true })).sort((a, b) => a.seq - b.seq);
+    const fromStorage = valid.map(({ legacyGroupId, ...r }) => ({ ...r, name: sanitizeContextName(r.name), matched: r.matched === true, ...(isGroupIdShape(legacyGroupId) ? { legacyGroupId: legacyGroupId.toLowerCase() } : {}) })).sort((a, b) => a.seq - b.seq);
     // Keep changes made during a load failure, while honoring IDs already retired on disk.
     const inMemory = records.filter((m) => !tombstones.has(m.rumorId) && !fromStorage.some((r) => r.rumorId === m.rumorId));
     nextSeq = fromStorage.reduce((m, r) => Math.max(m, r.seq), 0) + 1;
@@ -356,7 +358,7 @@ export function createInviteContextStore(deps: InviteContextStoreDeps): InviteCo
         const name = sanitizeContextName(input.name);
         if (name.length === 0) return 'dropped';
         const existing = records.find((r) => r.groupId === input.groupId && r.sender === input.sender);
-        const record: InviteContextRecord = { rumorId: input.rumorId, groupId: input.groupId, sender: input.sender, name, receivedAt: now(), seq: nextSeq++, matched: existing?.matched ?? false };
+        const record: InviteContextRecord = { rumorId: input.rumorId, groupId: input.groupId, sender: input.sender, name, receivedAt: now(), seq: nextSeq++, matched: existing?.matched ?? false, ...(input.legacyGroupId ? { legacyGroupId: input.legacyGroupId } : {}) };
         records = [...records.filter((r) => r !== existing), record];
         enforce(getPending(), false);
         if (existing) tombstone([existing.rumorId]);

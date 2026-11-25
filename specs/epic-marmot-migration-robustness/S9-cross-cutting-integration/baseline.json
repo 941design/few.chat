@@ -1,0 +1,13 @@
+{
+  "story_id": "S9",
+  "captured_at": "2026-11-25",
+  "tests": {
+    "status": "PASS",
+    "command": "make test-unit",
+    "note": "The tree carried the uncommitted S1-S8 work, so there is no clean pre-change run of S9; the last recorded run is S8's (364 files, 7749 passed, 1 skipped). S9 adds only new test files plus two groupStorage.ts fixes; the final run is in result.json."
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "typecheck_command": "cd app && npx tsc -p tsconfig.tests-marmot.json --noEmit (first step of make test-unit)",
+  "e2e": "npx playwright test --list: 444 tests in 96 files before (non-relay 72/17, relay 372/79)"
+}

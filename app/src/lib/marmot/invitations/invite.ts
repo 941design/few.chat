@@ -53,8 +53,12 @@ export interface InviteOutcome {
 
 export interface NoUsableKeyPackage {
   error: 'no usable key package';
-  /** Why: nothing was found, the lookup hit its deadline with nothing, or every candidate was rejected. */
-  reason: 'none-found' | 'timed-out' | 'all-rejected';
+  /**
+   * Why: nothing was found, the lookup hit its deadline with nothing, every candidate was rejected, or every candidate
+   * found was of a format the app does not offer to the library (`unsupported-format`, e.g. a kind-30443 key package
+   * published by the pre-adoption build): none was passed to `group.invite`.
+   */
+  reason: 'none-found' | 'timed-out' | 'all-rejected' | 'unsupported-format';
   attempts: number;
 }
 
@@ -81,6 +85,11 @@ export interface KeyPackageInviter {
 interface KeyPackageInviterDeps {
   lookup: KeyPackageLookup;
   queue: Pick<GroupOpQueue, 'runCommit'>;
+  /**
+   * Pre-filter of the looked-up candidates (AC-REC-5): a candidate it rejects is never offered to `group.invite`. A
+   * throwing predicate rejects the candidate (fail closed). Default: every candidate is offered.
+   */
+  isUsableCandidate?: (event: NostrEvent) => boolean;
 }
 
 /** `invalid-options` reasons that are the verdict on ONE key package event (library `validateInvitees`). */
@@ -121,6 +130,14 @@ export function createKeyPackageInviter(deps: KeyPackageInviterDeps): KeyPackage
   if (!deps.lookup || typeof deps.lookup.lookup !== 'function') throw new TypeError('createKeyPackageInviter: required dependency "lookup.lookup" is missing');
   if (!deps.queue || typeof deps.queue.runCommit !== 'function') throw new TypeError('createKeyPackageInviter: required dependency "queue.runCommit" is missing');
   const { lookup, queue } = deps;
+  const usable = (event: NostrEvent): boolean => {
+    if (!deps.isUsableCandidate) return true;
+    try {
+      return deps.isUsableCandidate(event) === true;
+    } catch {
+      return false;
+    }
+  };
 
   return {
     async inviteByPubkey(group, pubkey, opts = {}) {
@@ -141,8 +158,10 @@ export function createKeyPackageInviter(deps: KeyPackageInviterDeps): KeyPackage
       if (!found.ok) return { error: 'no usable key package', reason: found.reason, attempts: 0 };
 
       const queueOptions: GroupOpOptions = { signal: opts.signal, syncTimeoutMs: opts.syncTimeoutMs };
+      const candidates = (found.candidates as readonly NostrEvent[]).filter(usable);
+      if (candidates.length === 0) return { error: 'no usable key package', reason: 'unsupported-format', attempts: 0 };
       let attempts = 0;
-      for (const candidate of found.candidates as readonly NostrEvent[]) {
+      for (const candidate of candidates) {
         attempts++;
         const leafKey = invitedLeafKey(candidate);
         try {

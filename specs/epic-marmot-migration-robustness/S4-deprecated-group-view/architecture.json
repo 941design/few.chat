@@ -1,0 +1,102 @@
+{
+  "module_name": "groups-ui",
+  "purpose": "Read-only deprecated-group list and detail with one translated notice, action-layer deprecated guards next to the fenced checks, lease-gated local delete over the session purger, and exclusion from DM membership, unread counters and notifications. Secondary modules touched: group-session (guards, deleteDeprecated), deprecation (isEligibleRecreator, deleteDeprecatedGroup), composition (sync deprecation view, delete action), overlay-state (isDeprecated moved to a dependency-free file, re-exported).",
+  "public_api": [
+    {
+      "name": "deprecatedGroupView",
+      "signature": "(group, account, leaseHeld) => { sentences: ('unavailable'|'recreatable')[]; deleteOffered: boolean } | undefined",
+      "description": "View model of a deprecated group; undefined for a live group."
+    },
+    {
+      "name": "GroupDeprecatedError / assertGroupNotDeprecated",
+      "signature": "(groupId, isGroupDeprecated?) => void (throws code 'group-deprecated')",
+      "description": "Typed action-layer refusal; dependency-free (marmot/deprecatedGroupGuard.ts)."
+    },
+    {
+      "name": "isEligibleRecreator",
+      "signature": "(group: Pick<Group,'adminPubkeys'|'memberPubkeys'>, account) => boolean",
+      "description": "Admins when known, else any listed member (deprecation module; reused by S5)."
+    },
+    {
+      "name": "deleteDeprecatedGroup",
+      "signature": "(deps: { groupId; assertLease; loadRow; purge }) => Promise<void>",
+      "description": "Local-only delete; refuses a non-deprecated or unknown row and a missing lease."
+    }
+  ],
+  "private_files": [
+    "app/src/components/groups/DeprecatedGroupDetail.tsx",
+    "app/src/components/groups/DeleteDeprecatedGroupButton.tsx",
+    "app/src/components/groups/deprecatedGroupView.ts (view model and deleteStepAfter)"
+  ],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "deprecation (index only)",
+    "group-session via MarmotContext",
+    "i18n",
+    "overlay-state (deprecatedRow.ts)",
+    "overlay-state (isDeprecated)",
+    "unreadStore (via the deprecation module's retireCounters port: dropUnreadCount, clearJoinRequestGroup)"
+  ],
+  "dependencies_forbidden": [
+    "legacy",
+    "client-wipe internals",
+    "relay publish of any kind from the delete path"
+  ],
+  "external_ports": [],
+  "events_emitted": [],
+  "events_consumed": [],
+  "test_targets": [
+    "app/tests/unit/marmot/deprecation/viewGuards.compose.test.ts",
+    "app/tests/unit/marmot/deprecation/viewGuards.membership.test.ts",
+    "app/tests/unit/marmot/deprecation/deleteDeprecated.test.ts",
+    "app/tests/unit/marmot/deprecation/viewExclusions.test.ts",
+    "app/tests/unit/marmot/deprecation/viewComposition.scan.test.ts",
+    "app/tests/unit/marmot/deprecation/viewRender.providers.test.ts",
+    "app/tests/unit/marmot/deprecation/viewRender.ui.test.ts",
+    "app/tests/unit/marmot/deprecation/viewHistory.test.ts",
+    "app/tests/unit/marmot/deprecation/viewReadPaths.test.ts"
+  ],
+  "secondary_module_files": {
+    "overlay-state": [
+      "app/src/lib/marmot/deprecatedRow.ts (isDeprecated, activeGroups; re-exported by groupStorage.ts)"
+    ],
+    "chat-ui (secondary)": [
+      "app/src/components/chat/ChatBox.tsx (readOnly: no composer)",
+      "app/src/components/groups/GroupChat.tsx, PollPanel.tsx, PollCard.tsx, PollResultsCard.tsx, GroupCard.tsx"
+    ],
+    "media (secondary)": [
+      "app/src/hooks/useDecryptedImage.ts (handle-free cache-first read, legacy-shaped attachments)",
+      "app/src/lib/media/imageMessage.ts (readCachedGroupImage)"
+    ],
+    "unread (secondary)": [
+      "app/src/lib/unreadStore.ts (dropUnreadCount keeps the read mark)"
+    ],
+    "contacts (secondary)": [
+      "app/src/lib/contacts.ts (addableGroupsForContact)",
+      "app/src/lib/walledGarden.ts (selectDmMembership)"
+    ],
+    "group-session (secondary)": [
+      "app/src/lib/marmot/membership/purgeLocalGroup.ts (locked precondition, unshared guarded runs)",
+      "app/src/lib/marmot/groupSessionMembership.ts",
+      "app/src/lib/marmot/groupSessionHistory.ts",
+      "app/src/lib/marmot/send/sendGroupRumor.ts"
+    ],
+    "watchers and banners (secondary)": [
+      "app/src/components/ProfileHealWatcher.tsx",
+      "app/src/components/calls/IncomingCallWatcher.tsx",
+      "app/src/components/groups/InviteAwaitingBanner.tsx",
+      "app/src/components/groups/JoinRequestCard.tsx",
+      "app/src/components/Layout.tsx",
+      "app/pages/contacts.tsx",
+      "app/pages/profile.tsx"
+    ]
+  },
+  "declared_dependencies": [
+    {
+      "from": "deprecation (retireCounters.ts)",
+      "to": "app/src/lib/unreadStore.ts",
+      "port": "retireDeprecatedCounters({clearUnread: dropUnreadCount, clearJoinRequests: clearJoinRequestGroup})",
+      "note": "deprecation already imported unreadStore for clearJoinRequestGroup/clearInviteExpiries (clearDeprecatedState.ts); declared here, not new"
+    }
+  ]
+}

@@ -45,6 +45,8 @@ interface GroupSessionHistoryDeps {
   onPollsChanged: () => void;
   onProfilesChanged: () => void;
   heldGroupIds: () => readonly string[];
+  /** Whether a group is deprecated (read-only): the sender refuses it and it raises no unread counter (AC-VIEW-2/6). */
+  isGroupDeprecated?: (groupId: string) => boolean;
 }
 
 export interface GroupSessionHistory {
@@ -74,6 +76,7 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
   const publicationActive = () => !disposed && deps.leaseHeld();
   const sender = createGroupRumorSender({
     ownPubkey: pubkey, tracker, guardApplicationPublications: true,
+    isGroupDeprecated: deps.isGroupDeprecated,
     assertLease: () => {
       if (!publicationActive()) throw Object.assign(new Error('Group session is not writable'), { code: 'disposed' as const });
     },
@@ -225,7 +228,7 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
     retractMessageCarrier: chat.retractMessageCarrier,
     removeMessages: chat.removeMessages,
     hasMessage: chat.hasMessage,
-    incrementUnread,
+    incrementUnread: (groupId) => { if (!deps.isGroupDeprecated?.(groupId)) incrementUnread(groupId); },
     markAsRead,
     recomputeUnread: (groupId) => recomputeUnread(groupId, pubkey),
     setChatVersion: deps.onChatChanged,

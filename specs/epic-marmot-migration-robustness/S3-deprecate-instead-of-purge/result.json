@@ -1,0 +1,125 @@
+{
+  "story_id": "S3",
+  "status": "done",
+  "remediation_rounds": 1,
+  "files_created": [
+    "app/src/lib/marmot/deprecation/index.ts",
+    "app/src/lib/marmot/deprecation/claimLegacyGroups.ts",
+    "app/src/lib/marmot/deprecation/deprecateAccountRows.ts",
+    "app/src/lib/marmot/deprecation/clearDeprecatedState.ts",
+    "app/src/lib/marmot/deprecation/serial.ts",
+    "app/tests/unit/marmot/deprecation/claimLegacyGroups.test.ts",
+    "app/tests/unit/marmot/deprecation/deprecateAccountRows.test.ts",
+    "app/tests/unit/marmot/deprecation/serial.test.ts",
+    "app/tests/unit/marmot/deprecation/composition.scan.test.ts",
+    "app/tests/unit/marmot/deprecation/legacySeed.ts",
+    "specs/epic-marmot-migration-robustness/S3-deprecate-instead-of-purge/architecture.json",
+    "specs/epic-marmot-migration-robustness/S3-deprecate-instead-of-purge/baseline.json",
+    "app/tests/unit/marmot/deprecation/clearAllGroupDataLegacy.test.ts",
+    "app/src/lib/marmot/deprecation/startup.ts",
+    "app/tests/unit/marmot/deprecation/startup.test.ts",
+    "app/tests/unit/marmot/deprecation/bareRowOwnership.test.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/groupStorage.ts (additive: claimBareGroup + dropBare plan flag)",
+    "app/src/lib/marmot/client/reconcile.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/src/context/MarmotContext.tsx",
+    "app/tests/unit/marmot/client/groupWipeReconcile.test.ts",
+    "app/tests/unit/marmot/groupSessionMembership.test.ts",
+    "app/tests/unit/inviteExpiries-groupScope.test.ts",
+    "app/tsconfig.tests-marmot.json",
+    "app/src/lib/marmot/groupSessionStores.ts",
+    "app/src/lib/marmot/deprecation/index.ts",
+    "app/src/lib/marmot/deprecation/clearDeprecatedState.ts (export defaultStatePorts)",
+    "app/tests/unit/marmot/deprecation/composition.scan.test.ts",
+    "app/src/lib/marmot/deprecation/claimLegacyGroups.ts (per-row session lookup; admins decoded only after the owner re-check and state clearing)",
+    "app/src/lib/marmot/deprecation/serial.ts (Web Lock wait bounded by an AbortSignal timeout)",
+    "app/src/lib/marmot/groupStorage.ts (bareRowBelongsTo: one bare-row ownership rule for mutateOverlay, loadGroup, deleteGroup, hasOtherGroupOwner)",
+    "app/tests/unit/marmot/deprecation/serial.test.ts",
+    "app/tests/unit/marmot/deprecation/deprecateAccountRows.test.ts (AC-DEP-7 test renamed to seam idempotence only)",
+    "app/tests/unit/marmot/overlay/deprecationState.test.ts",
+    "app/src/lib/marmot/deprecation/startup.ts (no legacy import; readLegacyAdmins required in claimLegacyOnce/claimThenReconcile)",
+    "app/src/context/MarmotContext.tsx (imports readLegacyAdmins from legacy index, injects it)",
+    "app/src/lib/marmot/deprecation/claimLegacyGroups.ts (comment naming the cross-tab rejoin window)",
+    "app/tests/unit/marmot/deprecation/startup.test.ts (no fixed ticks; claim-before-reconcile; client-less listing by signer kind)",
+    "app/tests/unit/marmot/deprecation/composition.scan.test.ts (pins injection from the composition root)",
+    "specs/epic-marmot-migration-robustness/architecture.md",
+    "specs/epic-marmot-migration-robustness/S3-deprecate-instead-of-purge/architecture.json"
+  ],
+  "implementation_summary": "claimLegacyGroups (Web Lock per account + in-process queue; atomic per-row claimBareGroup: move to owner key as deprecated legacy with decoded admins, or drop a stale bare duplicate without writing the owner row; clears AC-DEP-8 state first). deprecateAccountRows(account, reason) = the S8 seam, sharing the same clearing. reconcile takes full rows: skips unowned/other-account/deprecated, revives listed deprecated, purges only owned non-deprecated stale rows. group-session: reviveDeprecated under withGroupLock, called before syncOverlay in syncListed and by reconcile; syncOverlayNow also revives any deprecated row it syncs (accept path). MarmotContext: separate claim effect, claim before first overlay read and before reconcile, listing without a client (no NIP-44 / no signer), deprecated rows excluded from dmOverlay and the invite-expiry scope. Explicit wipes untouched (tests pin AC-DEP-9).",
+  "tests_added": {
+    "unit_claim": 11,
+    "unit_deprecate_clear_wipe": 12,
+    "unit_serial": 5,
+    "scan_composition": 6,
+    "reconcile_amended_and_added": 6,
+    "membership_revival": 4
+  },
+  "test_counts": {
+    "unit_passed": 7730,
+    "skipped": 1,
+    "exit": 0,
+    "at": "2026-11-24T16:34:07Z"
+  },
+  "mocks": [],
+  "modules_touched": [
+    "deprecation",
+    "client-reconcile",
+    "group-session",
+    "composition",
+    "overlay-state (additive claimBareGroup)"
+  ],
+  "adoption_tests_updated": [
+    "groupWipeReconcile.test.ts reconciliation describe rewritten for full rows plus an AC-WIPE-2 amendment test (pre-adoption row no longer purged; owned stale row still is)",
+    "inviteExpiries-groupScope.test.ts source regex now pins scope over non-deprecated rows",
+    "overlay/deprecationState.test.ts: the stale pre-adoption bare row now names the owner (a bare row naming nobody is no longer the owner's)",
+    "claimLegacyGroups.test.ts: the post-snapshot rejoin is injected at the group lock (the decoder now runs after the owner re-check, so it no longer sees the race)"
+  ],
+  "decisions_for_lead_override": [
+    "groupStorage.ts gained claimBareGroup (+ internal dropBare): the existing OverlayDeprecationApi cannot claim atomically (deprecateStoredGroup would deprecate a LIVE owner row when a stale bare duplicate exists; no API drops only the bare key atomically). Existing exports unchanged.",
+    "Multi-account: a bare legacy row naming two local accounts is moved by whichever claims first (spec model: one owning account). History is untouched so nothing is lost, but the second account gets no row.",
+    "Clear-then-mark ordering for AC-DEP-8 (crash-safe); readLegacyAdmins is injected from the composition root, a throwing reader counts as 'unknown'.",
+    "Web Lock is an optimisation: absent/refused locks fall back to running the claim (atomic tx guarantees convergence).",
+    "Remediation 1: claimThenReconcile now takes readLegacyAdmins (required) and runs claimLegacyOnce itself instead of an injected claim closure; optional `claim` option is a test seam. Option for item 6: accepted residual (not closed).",
+    "Tests: absence-of-effect assertions use one macrotask flush over in-memory stubs (not tick counts); positive conditions use awaiting the claim promise or vi.waitFor."
+  ],
+  "verification_appended": "5 post-impl questions VQ-S3-020..024 (round 0) + VQ-S3-033..036 (remediation 1)",
+  "retrospective": {
+    "skipped": false,
+    "harder_than_needed": "The story text said OverlayDeprecationApi is consumed unchanged, but a correct claim needs one atomic 'claim bare row or drop duplicate' step that the S1 API cannot express (loadAllGroups returns no keys, deprecateStoredGroup prefers the owner row and would deprecate a live one); this surfaced only while designing AC-STATE-5/AC-INV-4 interleavings, forcing an out-of-scope additive change to groupStorage.ts. Hook wiring (AC-DEP-11) is untestable without jsdom, so it is pinned by a source scan, and an unrelated older source-regex test (inviteExpiries-groupScope) broke and needed amending.",
+    "surprised_by": "The legacy fixture dumps hold one object store per database, so seeding through plain idb-keyval stores reproduces the deployed data faithfully without a raw-IDB seeder.",
+    "scope": "project_specific",
+    "outcome": "merged",
+    "commits_made": [],
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "gate_remediation": {
+    "round": "Fable review + Opus point",
+    "findings_applied": {
+      "1": "MarmotContext no-client paths return a cleanup (live=false, refresh slot released only if still this run's closure); listing extracted to startup.listStoredGroupsWithoutClient and tested incl. claim-resolves-after-cleanup.",
+      "2": "groupStorage.bareRowBelongsTo is the single rule (ownerless AND names the owner, or accountPubkey === owner), used by mutateOverlay, loadGroup, deleteGroup; hasOtherGroupOwner counts an unclaimed bare row not belonging to the owner as another owner. Tests in bareRowOwnership.test.ts.",
+      "3": "Web Lock wait bounded (3 s AbortSignal, then the idempotent unlocked run); the lifecycle's first overlay read is immediate and refreshes after the claim; afterGroupsListed still awaits the claim before reconcile; admins are decoded only after the owner-key re-check and successful state clearing.",
+      "4": "claimLegacyOnce, claimPortOf, claimOwnerOf, listStoredGroupsWithoutClient and claimThenReconcile live in deprecation/startup.ts and are tested as behaviour on fake-indexeddb (startup.test.ts); composition.scan.test.ts keeps only the decoder-injection scan and the deprecated-row exclusion of the overlay read (still inline in the provider).",
+      "5": "deprecateAccountRows AC-DEP-7 test renamed to seam idempotence only, with a comment that the incompatible-wipe clause is completed by S8.",
+      "6": "claimLegacyOnce collects every caller's session getter and resolves it per row inside the run; claimThenReconcile discards held invite contexts of every deprecated row of the owner through the session's own contexts store after the claim settles. Test: port-less claim, then post-listing step, leaves no context for the id.",
+      "7": "signerAccountPubkey audit: local = pubkey derived from the stored key (verified); NIP-46 = loadVerifiedNip46Account (only a binding with source get_public_key; set at activation from the verified account); NIP-07 = parseSignerAccountPubkey of localStorage nip07Account at startup, which is the value saved at the last activation and may be STALE if the extension account changed while the app was closed, only refreshed from signer.pubkey on activation. Therefore claimOwnerOf defers the NIP-07 claim until signerAvailable (signer active, account read from the signer); a deferred account is claimed by onAccountResolved once its client resolves it. Per AC-DEP-11 (amended), with an unavailable NIP-07 extension nothing is claimed AND nothing is listed (listOwnerOf returns null; the waiting state is shown); once the extension reports its account, claim and listing proceed. Local and NIP-46 verified accounts claim and list without a client.",
+      "8": "Effect-local `current` renamed to `active`."
+    },
+    "known_residuals": [
+      "Two local accounts sharing one unclaimed legacy group: if one account explicitly wipes before either claims, the shared id-keyed history (messages, polls, reactions, member profiles) is deleted as well, because the wipe cannot know the other account still needs it (Opus sev 2; accepted, AC-DEP-9 explicit wipes delete).",
+      "VQ-S3-027: its earlier residual (deleteGroup(id, account) deleting a bare row with the same id that does not name the account) is closed by bareRowBelongsTo; clearAllGroupData's wholesale branch still clears everything by design, completed by S8."
+    ]
+  },
+  "accepted_residuals": [
+    "VQ-S3-022/025 cross-tab rejoin window: the owner-key re-check and the AC-DEP-8 clearing are not one transaction (stores span several IndexedDB databases; making it one is not cheap). A rejoin of the same group in another tab between them can have only the library-dependent state of the just-rejoined group cleared (join requests, invite links, pending invites, held contexts); no overlay row is lost and claimBareGroup drops the bare duplicate. Commented at the clear site in claimLegacyGroups.ts."
+  ],
+  "final_outcome": "accepted",
+  "review_notes": [
+    "Reviews: Opus converged clean (5 passes); Fable cold review x2 (2 sev-5 bugs found and fixed in pass 1; pass 2 clean).",
+    "Examiners: 32 questions, 3 batches; Decider RETRY round 1 (inject decoder, declare seams/scope, de-flake startup.test, pin claim-before-reconcile, runtime listing tests, accept cross-tab rejoin residual).",
+    "Re-examination: 5/8 YES; lead closed the rest: S3 scope.includes amended for groupSessionStores.ts (Decider-authorised), MarmotContext now imports startup helpers via deprecation/index.ts, composition wiring (claim effect + both client-less listings) pinned by scan (mutation-verified; no jsdom available \u2014 runtime covered by S9 e2e).",
+    "Waived (Decider): baseline-overlap cap from pre-existing user files; startup latency (no AC). Accepted residuals: cross-tab rejoin window; two-local-accounts explicit-wipe history loss."
+  ]
+}

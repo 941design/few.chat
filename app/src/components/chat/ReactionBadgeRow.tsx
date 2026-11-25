@@ -29,7 +29,8 @@ type Props = {
   messageId: string;
   message: ChatMessage;
   aggregates: ReactionAggregate[];
-  onReact: (emoji: string, message: ChatMessage, op: 'add' | 'remove') => Promise<void>;
+  /** Absent in a read-only view (deprecated group): the badges are shown but cannot be toggled. */
+  onReact?: (emoji: string, message: ChatMessage, op: 'add' | 'remove') => Promise<void>;
   /**
    * Profile map for display name resolution in the reactor tooltip.
    * Keys are hex pubkeys; nickname is used when present.
@@ -100,15 +101,15 @@ export default function ReactionBadgeRow({
             data-testid={`reaction-tooltip-${messageId}-${agg.emoji}`}
           >
             <Box
-              as="button"
+              as={onReact ? 'button' : 'span'}
               data-testid={`reaction-badge-${messageId}-${agg.emoji}`}
               aria-label={countLabel}
-              onClick={() => {
+              onClick={onReact ? () => {
                 void onReact(agg.emoji, message, op).catch(() => {
                   // Failure is handled by the onReact owner, which silently rolls
                   // back the optimistic reaction (no user-facing notice).
                 });
-              }}
+              } : undefined}
               px={1.5}
               py={0.5}
               borderRadius="full"
@@ -116,8 +117,8 @@ export default function ReactionBadgeRow({
               bg={style.bg}
               borderWidth={style.borderWidth}
               borderColor={style.borderColor}
-              _hover={{ opacity: 0.8 }}
-              cursor="pointer"
+              _hover={onReact ? { opacity: 0.8 } : undefined}
+              cursor={onReact ? 'pointer' : 'default'}
               display="flex"
               alignItems="center"
               gap={0.5}

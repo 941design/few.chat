@@ -1,0 +1,113 @@
+{
+  "story_id": "S5",
+  "authored_by": "story-planner",
+  "authored_at": "2026-11-24T11:00:00Z",
+  "questions": [
+    {
+      "question_id": "VQ-S5-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Does recreateGroup contain a vacuous or unsafe path: a key-package classification that defaults to 'valid' on error, a legacy kind-30443 package that reaches the library invite call, link persistence that is awaited-but-not-flushed before the first invite, or waiting members auto-invited by a retry loop?"
+    },
+    {
+      "question_id": "VQ-S5-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the story stay inside its module boundaries and declared seams in architecture.md (no direct cross-module imports, secondary-module touches limited to those named in the story notes), and is dependency direction consistent with the module map?"
+    },
+    {
+      "question_id": "VQ-S5-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `recreation` be deleted and rewritten without modifying any file outside its `dependencies_allowed` list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S5-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do tests cover ordering (link persisted before any invite publish), stop-point resume (no second 'Recreate group'), key-package classification for valid/none-found/timed-out/kind-30443 (using the S2 fixture file for AC-REC-5), pre-selection excluding recreator and blocked peers, legacyGroupId validation and eligibility-gated linking, and 'Recreate anyway'? Were the adoption AC-CTX-1 tests updated rather than weakened? Each assertion must fail pre-change."
+    },
+    {
+      "question_id": "VQ-S5-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the implementation follow architecture.md's recreation module: reuse of create-group, key-package lookup and invite paths (no parallel reimplementation), successor linking on the pending-invitation path only, eligible-recreator predicate shared with S4's notice, and en/de copy for Recreate / Recreate anyway / waiting-members?"
+    },
+    {
+      "question_id": "VQ-S5-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "PRIVACY: does `legacyGroupId` ever leave the device other than inside the invitee's gift wrap (kind 1059), and only to invitees in the deprecated group's memberPubkeys? Is parseInviteContextContent strict (lowercase hex, length bound) and does a hostile legacyGroupId or non-eligible inviter get ignored for linking? Confirm no profile data is broadcast."
+    },
+    {
+      "question_id": "VQ-S5-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Seam contract InviteContextPayload: assert fields groupId (lowercase hex), name, optional legacyGroupId (lowercase hex, same length bound as groupId); invariants: legacyGroupId only to invitees in the deprecated group's memberPubkeys; appears in no published event other than the invitee's gift wrap; malformed legacyGroupId ignored for linking and the invitation stays normal.",
+      "ac_id": "AC-REC-6"
+    },
+    {
+      "question_id": "VQ-S5-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-REC-1: Is 'Recreate group' offered to eligible recreators of a deprecated group (adminPubkeys member, or memberPubkeys member when admins unknown) and to nobody else? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-REC-1"
+    },
+    {
+      "question_id": "VQ-S5-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-REC-2: Does recreating create a new group with the deprecated group's name and the recreator as admin, pre-selecting every `memberPubkeys` entry except the recreator and blocked peers? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-REC-2"
+    },
+    {
+      "question_id": "VQ-S5-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-REC-3: Before the first invitation is sent, are `recreatedTo` (deprecated row) and `recreatedFrom` + `waitingMemberPubkeys` (new row) persisted; does a stop at any point after link persistence never re-offer 'Recreate group'; and does a stop between group creation and link persistence leave at most one new group with no invitation sent? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-REC-3"
+    },
+    {
+      "question_id": "VQ-S5-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-REC-4: Does a pre-selected member whose key package passes the library invite check receive a normal pending invitation (no auto-accept), while every other pre-selected member is listed as 'waiting for update' in `waitingMemberPubkeys`, never invited automatically later, and re-checked at the moment of an explicit admin invite? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-REC-4"
+    },
+    {
+      "question_id": "VQ-S5-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-REC-5: Does a kind-30443 key package from the legacy fixture classify its member 'waiting for update' and is it never passed to the library's invite call? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-REC-5"
+    },
+    {
+      "question_id": "VQ-S5-013",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-REC-6: Does the invite context (kind 21064) of an invitation from a group with `recreatedFrom` carry `legacyGroupId` only when the invitee is in the deprecated group's `memberPubkeys`, validated like `groupId` (lowercase hex, same length bound), gift-wrapped to the invitee only? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-REC-6"
+    },
+    {
+      "question_id": "VQ-S5-014",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-REC-7: On an invitee device holding the deprecated group named by `legacyGroupId`, does a pending invitation store `successor` only when the inviter is an eligible recreator of it, and does a link NOT remove 'Recreate group' (shown as 'Recreate anyway' for eligible recreators)? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-REC-7"
+    },
+    {
+      "question_id": "VQ-S5-015",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-REC-8: Is a `legacyGroupId` that is malformed, names no deprecated group on the device, or comes from a non-eligible inviter ignored for linking, with the invitation behaving as a normal invitation? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-REC-8"
+    },
+    {
+      "question_id": "VQ-S5-016",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-REC-9: On the recreator's device, does the deprecated group link to the new group after re-creation and stay deprecated (not deleted)? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-REC-9"
+    }
+  ]
+}

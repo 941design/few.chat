@@ -18,9 +18,16 @@ function getOrCreateStore(name: string): Record<string, unknown> {
   return stores[name];
 }
 
+const { recordStore } = await vi.hoisted(async () => {
+  const { callableRecordStore } = await import('./helpers/callableMapStore');
+  return { recordStore: callableRecordStore };
+});
+
 vi.mock('idb-keyval', () => {
   return {
-    createStore: (dbName: string, storeName: string) => `${dbName}:${storeName}`,
+    // A transaction-capable store that still coerces to its name for the Record-backed mocks below.
+    createStore: (dbName: string, storeName: string) =>
+      recordStore(`${dbName}:${storeName}`, () => getOrCreateStore(`${dbName}:${storeName}`)),
     get: vi.fn(async (key: string, store: string) => {
       return getOrCreateStore(store)[key] ?? undefined;
     }),

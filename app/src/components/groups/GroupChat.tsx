@@ -15,9 +15,11 @@ type GroupChatProps = {
    * defaults to `false` via ChatBox when omitted.
    */
   isCurrentUserAdmin?: boolean;
+  /** Deprecated group: history only, no composer, reactions, retry or edit/delete menu (AC-VIEW-2). */
+  readOnly?: boolean;
 };
 
-export default function GroupChat({ threadId, pubkey, profileMap, isCurrentUserAdmin }: GroupChatProps) {
+export default function GroupChat({ threadId, pubkey, profileMap, isCurrentUserAdmin, readOnly }: GroupChatProps) {
   const { messages, rowStatuses, retryMessage, sendMessage, sendImageMessage, sendReaction, loading, handleDeleteMessage, handleEditMessage } = useChatStore();
 
   // Stable ref so the bridge callback always calls the latest sendReaction
@@ -70,11 +72,12 @@ export default function GroupChat({ threadId, pubkey, profileMap, isCurrentUserA
       profileMap={profileMap}
       messages={messages}
       rowStatuses={rowStatuses}
-      retryMessage={retryMessage}
+      retryMessage={readOnly ? undefined : retryMessage}
       loading={loading}
       sendMessage={sendMessage}
       sendImageMessage={sendImageMessage}
-      onReact={handleReact}
+      onReact={readOnly ? undefined : handleReact}
+      allowMessageActions={!readOnly}
       allowPollMessages
       // S6: group half of the MessageActionHandlers seam (built by S5 in ChatStoreContext).
       handleDeleteMessage={handleDeleteMessage}
@@ -86,6 +89,7 @@ export default function GroupChat({ threadId, pubkey, profileMap, isCurrentUserA
       // isCurrentUserAdmin. Gates the announcement-family suppression in
       // canShowMessageActions to group threads only.
       isGroupContext
+      readOnly={readOnly}
     />
   );
 }

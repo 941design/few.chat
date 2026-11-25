@@ -26,6 +26,7 @@ import type { PendingInviteSelection } from '@/src/lib/marmot/membership/cancelI
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { useProfile } from '@/src/context/ProfileContext';
 import { readContactCache } from '@/src/lib/contactCache';
+import { buildMemberProfileMap } from '@/src/lib/marmot/memberProfileMap';
 import GroupCard from '@/src/components/groups/GroupCard';
 import CreateGroupModal from '@/src/components/groups/CreateGroupModal';
 import BackupReminderBanner from '@/src/components/groups/BackupReminderBanner';
@@ -37,12 +38,16 @@ import ManageInviteLinksModal from '@/src/components/groups/ManageInviteLinksMod
 import JoinRequestCard from '@/src/components/groups/JoinRequestCard';
 import InviteAwaitingBanner from '@/src/components/groups/InviteAwaitingBanner';
 import OutboundJoinRequestCard from '@/src/components/groups/OutboundJoinRequestCard';
+import { pubkeyToNpub } from '@/src/lib/nostrKeys';
 import { useOutboundJoinRequests } from '@/src/hooks/useOutboundJoinRequests';
 import InvitationCard from '@/src/components/groups/InvitationCard';
 import { resolveInviterLabel } from '@/src/lib/pubkeyDisplay';
 import { BADGE_ACCENT } from '@/src/lib/badgeAccent';
 import LeaveGroupButton from '@/src/components/groups/LeaveGroupButton';
 import GroupChat from '@/src/components/groups/GroupChat';
+import DeprecatedGroupDetail from '@/src/components/groups/DeprecatedGroupDetail';
+import WaitingMembersList from '@/src/components/groups/WaitingMembersList';
+import { deprecatedGroupView, inviteWaitingMember, loadWaitingNames, waitingListProfiles, waitingMembersOf, type WaitingInviteOutcome } from '@/src/components/groups/deprecatedGroupView';
 // Voice/video calls are gated behind the CALLS_ENABLED feature toggle.
 import { GroupCallToolbar } from '@/src/components/calls/CallToolbar';
 import { CALLS_ENABLED } from '@/src/config/features';
@@ -54,6 +59,7 @@ import CreatePollModal from '@/src/components/groups/CreatePollModal';
 import { markAsRead, markInviteExpiriesRead } from '@/src/lib/unreadStore';
 import { setActiveView, clearActiveView } from '@/src/lib/activeViewStore';
 import type { Group, MemberProfile } from '@/src/types';
+import { isDeprecated } from '@/src/lib/marmot/deprecatedRow';
 import { hasUnresolvedOutboundJoinClaim, type OutboundJoinRequestRecord } from '@/src/lib/marmot/outboundJoinRequests';
 
 /* ---------- Detail view (shown when ?id=xxx is present) ---------- */
@@ -75,6 +81,8 @@ function GroupsUnavailableAlert({
   const description = !unsupported ? copy.groups.startupRetrying
     : insecure ? copy.groups.httpsRequiredBody
     : reason === 'nip44' ? copy.groups.unsupportedNip44
+    : reason === 'stale-build' ? copy.groups.staleBuild
+    : reason === 'unverifiable' ? copy.groups.unverifiableBuild
     : storage ? copy.groups.storageUnavailable
     : copy.groups.startupUnavailable;
 
@@ -92,6 +100,11 @@ function GroupsUnavailableAlert({
         <Text fontWeight="semibold">{insecure ? copy.groups.httpsRequired : copy.groups.unavailableHeading}</Text>
         <AlertDescription>{description}</AlertDescription>
       </Box>
+      {unsupported && reason === 'stale-build' && (
+        <Button size="sm" colorScheme="brand" onClick={() => window.location.reload()} data-testid="groups-stale-build-reload">
+          {copy.updateBanner.reload}
+        </Button>
+      )}
     </Alert>
   );
 }
@@ -284,7 +297,7 @@ export function classifyRemovalResult(result: CancelPendingInvitationResult): Re
 function GroupDetailView({ id }: { id: string }) {
   const copy = useCopy();
   const router = useRouter();
-  const { groups, ready, waitingForLease, unavailableReason, unsupported, sendGroupNotice, removeMember, getMemberProfiles, getGroup: getMarmotGroup, profileVersion, chatVersion, groupDataVersion, pollVersion, reactionsVersion, cancelPendingInvitation, requestProfilesIfStale, grantAdmin, renameGroup, getPendingDirectInvites, pendingRequests, loadPendingRequestsForGroup, approveJoinRequest, denyJoinRequest } = useMarmot();
+  const { accountPubkey, groups, ready, waitingForLease, unavailableReason, unsupported, sendGroupNotice, removeMember, getMemberProfiles, getGroup: getMarmotGroup, profileVersion, chatVersion, groupDataVersion, pollVersion, reactionsVersion, cancelPendingInvitation, requestProfilesIfStale, grantAdmin, inviteByNpub, pendingInvitations, renameGroup, getPendingDirectInvites, pendingRequests, loadPendingRequestsForGroup, approveJoinRequest, denyJoinRequest } = useMarmot();
   const { pubkeyHex, privateKeyHex } = useNostrIdentity();
   const signer = useMemo(
     () => (privateKeyHex ? createPrivateKeySigner(privateKeyHex) : null),
@@ -298,6 +311,8 @@ function GroupDetailView({ id }: { id: string }) {
   const pollDisclosure = useDisclosure();
   const group = groups.find((g) => g.id === id);
   const [profileMap, setProfileMap] = useState<Record<string, MemberProfile>>({});
+  // Names of members still waiting for an update: they are not in this group, so their profiles come from the deprecated group this one recreates (local read).
+  const [waitingNames, setWaitingNames] = useState<Record<string, MemberProfile>>({});
   const [confirmedPubkeys, setConfirmedPubkeys] = useState<Set<string>>(new Set());
   // AC-LABEL-1: pending-direct-invite marker Set, loaded exactly once per
   // member-list load (alongside confirmedPubkeys below) — never per-row.
@@ -381,6 +396,12 @@ function GroupDetailView({ id }: { id: string }) {
   const handleDenyRequest = useCallback(async (request: import('@/src/lib/marmot/joinRequestStorage').PendingJoinRequest) => {
     await denyJoinRequest(request);
   }, [denyJoinRequest]);
+
+  // Explicit invite of a member waiting for an update (AC-REC-4): the key package is looked up again right now.
+  const handleInviteWaiting = useCallback(async (pubkey: string): Promise<WaitingInviteOutcome> => {
+    if (!group) return 'failed';
+    return inviteWaitingMember(inviteByNpub, pubkeyToNpub, group.id, pubkey);
+  }, [group, inviteByNpub]);
 
   const handleMakeAdmin = useCallback(async (pubkey: string) => {
     if (!group) return;
@@ -474,7 +495,7 @@ function GroupDetailView({ id }: { id: string }) {
   }, [group, nameDraft, renameGroup, sendGroupNotice, toast, copy.groups]);
 
   useEffect(() => {
-    if (!ready || !group || group.disbanded || group.fenced) {
+    if (!ready || !group || group.disbanded || group.fenced || isDeprecated(group)) {
       setLiveGroup(null);
       return;
     }
@@ -490,7 +511,8 @@ function GroupDetailView({ id }: { id: string }) {
   }, [ready, group, id, getMarmotGroup, groupDataVersion]);
 
   useEffect(() => {
-    if (!ready || !group || group.disbanded || group.fenced) return;
+    // A deprecated group is read-only history: no profile request, read marker or join-request load.
+    if (!ready || !group || group.disbanded || group.fenced || isDeprecated(group)) return;
     let cancelled = false;
     if (requestedOnEntryForRef.current !== id) {
       requestedOnEntryForRef.current = id;
@@ -509,51 +531,25 @@ function GroupDetailView({ id }: { id: string }) {
     });
     void getMemberProfiles(id).then((profiles) => {
       if (cancelled) return;
-      const map: Record<string, MemberProfile> = {};
-      // Track members who have sent a profile in this group (confirmed membership).
-      // Members added to the MLS tree but not yet joined (no profile) show as pending.
-      const confirmed = new Set<string>();
-      for (const p of profiles) {
-        map[p.pubkeyHex] = p;
-        // Provisional entries (e.g. a name seeded from an approved join
-        // request) fill the display name but do NOT confirm membership — the
-        // member keeps the "Pending" badge until their real signed profile
-        // arrives and supersedes the provisional entry.
-        if (!p.provisional) confirmed.add(p.pubkeyHex);
-      }
-
-      // Fill gaps from the global contact cache (known from other groups)
-      // Note: contact cache entries do NOT confirm membership in this group
-      const contactCache = readContactCache();
-      for (const pk of group.memberPubkeys) {
-        if (!map[pk] && contactCache[pk]?.nickname) {
-          map[pk] = {
-            pubkeyHex: pk,
-            nickname: contactCache[pk].nickname,
-            avatar: contactCache[pk].avatar,
-            updatedAt: contactCache[pk].updatedAt,
-          };
-        }
-      }
-
-      // Always overlay own profile from ProfileContext (never depends on MLS)
-      if (pubkeyHex) {
-        confirmed.add(pubkeyHex);
-        if (ownProfile.nickname) {
-          map[pubkeyHex] = {
-            pubkeyHex,
-            nickname: ownProfile.nickname,
-            avatar: ownProfile.avatar,
-            updatedAt: new Date().toISOString(),
-          };
-        }
-      }
-
+      const { map, confirmed } = buildMemberProfileMap({
+        profiles, memberPubkeys: group.memberPubkeys, contactCache: readContactCache(), ownPubkey: pubkeyHex, ownProfile,
+      });
       setProfileMap(map);
       setConfirmedPubkeys(confirmed);
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [ready, group, id, getMemberProfiles, getPendingDirectInvites, loadPendingRequestsForGroup, pubkeyHex, ownProfile, profileVersion, groupDataVersion, requestProfilesIfStale]);
+
+  const recreatedFromId = group?.recreatedFrom;
+  const waitingKey = group ? waitingMembersOf(group).join(',') : '';
+  useEffect(() => {
+    if (!ready || !recreatedFromId || !waitingKey) { setWaitingNames({}); return; }
+    let cancelled = false;
+    void loadWaitingNames(getMemberProfiles, recreatedFromId, waitingKey.split(','), readContactCache()).then((names) => {
+      if (!cancelled) setWaitingNames(names);
+    });
+    return () => { cancelled = true; };
+  }, [ready, recreatedFromId, waitingKey, getMemberProfiles, profileVersion]);
 
   // Register this group as the active view (epic: notification-domain-
   // invariants, INV-2): while its detail is open, a chat message, join request
@@ -564,7 +560,7 @@ function GroupDetailView({ id }: { id: string }) {
   // nav. Cleared on unmount / navigation to the list so events for this group
   // ring the bell again once it is no longer on screen (INV-1).
   useEffect(() => {
-    if (!ready || group?.id !== id) return;
+    if (!ready || group?.id !== id || isDeprecated(group)) return;
     setActiveView({ domain: 'group', id });
     return () => clearActiveView();
   }, [ready, group, id]);
@@ -583,7 +579,7 @@ function GroupDetailView({ id }: { id: string }) {
   useEffect(() => {
     const { open, handledForId } = nextManageLinksGuard({
       manageLinksParam,
-      groupResolved: ready && !!group,
+      groupResolved: ready && !!group && !isDeprecated(group),
       handledForId: manageLinksDeepLinkHandledRef.current,
       id,
     });
@@ -608,9 +604,17 @@ function GroupDetailView({ id }: { id: string }) {
   // expiryAcknowledged so the badge stays cleared across sweep re-derives.
   const manageLinksOpen = manageLinksDisclosure.isOpen;
   useEffect(() => {
-    if (!ready || !manageLinksOpen || !id || group?.id !== id) return;
+    if (!ready || !manageLinksOpen || !id || group?.id !== id || isDeprecated(group)) return;
     void markInviteExpiriesRead(id);
   }, [ready, manageLinksOpen, id, group]);
+
+  // A deprecated group is read-only history: it needs neither the library nor the lease to be shown, so it is
+  // rendered in every availability state; only the delete action depends on holding the lease (AC-VIEW-7).
+  const deprecatedView = group ? deprecatedGroupView(group, accountPubkey, ready, {
+    groupIds: groups.map((candidate) => candidate.id),
+    pendingInvitations: pendingInvitations.map((invitation) => ({ id: invitation.id, groupId: invitation.groupId })),
+  }) : undefined;
+  if (group && deprecatedView) return <DeprecatedGroupDetail group={group} view={deprecatedView} />;
 
   if (waitingForLease) {
     return (
@@ -810,6 +814,7 @@ function GroupDetailView({ id }: { id: string }) {
               approvingRequestId={approvingRequestId}
               requestErrors={requestErrors}
             />
+            <WaitingMembersList group={group} isAdmin={isAdmin} profiles={waitingListProfiles(waitingNames, profileMap)} onInvite={handleInviteWaiting} />
           </Box>
 
           {/* Chat + Polls Section */}
@@ -1026,10 +1031,12 @@ export default function GroupsPage() {
   const joinName = router.query.name as string | undefined;
   const manageLinksParam = router.query.manageLinks as string | undefined;
   const copy = useCopy();
-  const { groups, ready, unsupported, unavailableReason, waitingForLease, pendingInvitations: invitations } = useMarmot();
+  const { groups, activeGroups, ready, unsupported, unavailableReason, waitingForLease, pendingInvitations: invitations } = useMarmot();
   const { backedUp, isFreshIdentity, hydrated } = useNostrIdentity();
   const { records: storedOutboundRecords, loaded: outboundLoaded } = useOutboundJoinRequests();
-  const outboundRecords = awaitingGroupRequests(storedOutboundRecords, groups);
+  const outboundRecords = awaitingGroupRequests(storedOutboundRecords, activeGroups);
+  // Deprecated groups are history on this device: with no client (unsupported, still loading) they are listed on their own.
+  const listedWithoutClient = ready || waitingForLease ? [] : groups.filter((group) => isDeprecated(group));
   const createDisclosure = useDisclosure();
 
   // AC-DEEPLINK-3: `?id=<id>&manageLinks=1` targeting a groupId absent from
@@ -1212,6 +1219,13 @@ export default function GroupsPage() {
             ))}
             {outboundRecords.map((record) => (
               <OutboundJoinRequestCard key={`${record.accountPubkey ?? 'legacy'}:${record.nonce}`} record={record} />
+            ))}
+          </VStack>
+        )}
+        {listedWithoutClient.length > 0 && (
+          <VStack spacing={3} align="stretch" data-testid="groups-list-deprecated">
+            {listedWithoutClient.map((group) => (
+              <GroupCard key={group.id} group={group} />
             ))}
           </VStack>
         )}

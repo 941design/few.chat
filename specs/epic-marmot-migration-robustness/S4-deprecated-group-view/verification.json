@@ -1,0 +1,92 @@
+{
+  "story_id": "S4",
+  "authored_by": "story-planner",
+  "authored_at": "2026-11-24T11:00:00Z",
+  "questions": [
+    {
+      "question_id": "VQ-S4-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Do the action-layer guards genuinely refuse deprecated groups at the function boundary (not only by hiding buttons), and does any guard return success or silently no-op without a visible/typed refusal? Are image paste/drop paths guarded as well as the button (see feedback: reused-chat gating bypasses)?"
+    },
+    {
+      "question_id": "VQ-S4-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the story stay inside its module boundaries and declared seams in architecture.md (no direct cross-module imports, secondary-module touches limited to those named in the story notes), and is dependency direction consistent with the module map?"
+    },
+    {
+      "question_id": "VQ-S4-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `groups-ui` be deleted and rewritten without modifying any file outside its `dependencies_allowed` list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S4-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Is there one unit test per listed action (send, react, edit, delete message, vote, create poll, invite, remove member, rename, change admins, leave, image button/paste/drop) calling the action function directly for a deprecated group and asserting no storage write and no publish on the recording transport, plus selectDmMembership, unread and bell exclusion tests? Each must fail when the guard is removed. Tests must not shadow-re-implement the SUT body."
+    },
+    {
+      "question_id": "VQ-S4-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the implementation follow architecture.md's groups-ui module and docs/design-rationales.md (danger-outline delete, minimal info text, no concrete example names), with en and de entries added to the Copy type and both language objects in i18n.ts and all strings consumed via useCopy()?"
+    },
+    {
+      "question_id": "VQ-S4-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Is deprecated-group delete strictly local (no publish, enforced by recording transport), lease-holder-only at the action layer (not just UI), and does hasOtherOwner protect history another local account still uses? Do the guards live next to the existing fenced checks so no new send path bypasses them?"
+    },
+    {
+      "question_id": "VQ-S4-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VIEW-1: Does a deprecated group appear in the owning account's list visually marked unavailable, and does opening it show chat and poll history? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VIEW-1"
+    },
+    {
+      "question_id": "VQ-S4-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VIEW-2: For a deprecated group, is each action (send text, send image via button/paste/drop, react, edit, delete message, vote, create poll, invite, remove member, rename, change admins, leave) absent from the UI AND refused by the action layer when called directly, with a unit test per action observing no storage write and no relay publish on the recording transport? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VIEW-2"
+    },
+    {
+      "question_id": "VQ-S4-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VIEW-3: Does a deprecated group show one short translated (en, de) notice that it is no longer available on this version, with an added 'can be recreated' sentence only for eligible recreators? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VIEW-3"
+    },
+    {
+      "question_id": "VQ-S4-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VIEW-4: Does deleting a deprecated group (danger-outline action with confirmation) remove its overlay row and history from the device, keep history still used by another local account's row with the same group id, and publish nothing to any relay? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VIEW-4"
+    },
+    {
+      "question_id": "VQ-S4-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VIEW-5: Do deprecated groups contribute no members to `selectDmMembership`, while a former member reachable only through a deprecated group stays reachable via `knownPeers` and not otherwise? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VIEW-5"
+    },
+    {
+      "question_id": "VQ-S4-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VIEW-6: Does a deprecated group raise no unread counters, notifications or notification bell? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VIEW-6"
+    },
+    {
+      "question_id": "VQ-S4-013",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VIEW-7: Can only the tab holding the account lease delete a deprecated group, with a waiting tab not offering the delete action? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VIEW-7"
+    }
+  ]
+}

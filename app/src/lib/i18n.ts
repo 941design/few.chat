@@ -111,6 +111,30 @@ export type Copy = {
     activeInAnotherTab: string;
     groupDisbanded: (name: string) => string;
     groupFenced: (name: string) => string;
+    /** Deprecated (read-only) group: list marker, notice sentences, local delete (AC-VIEW-1/3/4). */
+    deprecatedBadge: string;
+    deprecatedNotice: string;
+    /** Added sentence for eligible recreators only (AC-VIEW-3). */
+    deprecatedNoticeRecreatable: string;
+    deprecatedDelete: string;
+    deprecatedDeleteBody: string;
+    deprecatedDeleteConfirm: string;
+    deprecatedDeleteFailed: string;
+    /** Recreating a deprecated group (AC-REC-1..5, 9): entry points, outcome, link to the new group, waiting members. */
+    recreate: string;
+    recreateAnyway: string;
+    recreateAnywayBody: string;
+    recreateAnywayBodyNeutral: string;
+    invitedToNewGroup: string;
+    recreateAnywayConfirm: string;
+    recreateFailed: string;
+    recreated: (invited: number, waiting: number, undelivered: number) => string;
+    recreatedLink: string;
+    waitingHeading: string;
+    waitingInvite: string;
+    waitingInviteNeedsUpdate: string;
+    waitingInviteFailed: string;
+    waitingInviteUndelivered: string;
     noGroups: string;
     noGroupsBody: string;
     createGroup: string;
@@ -165,6 +189,8 @@ export type Copy = {
     startupRetrying: string;
     startupUnavailable: string;
     storageUnavailable: string;
+    staleBuild: string;
+    unverifiableBuild: string;
     inviteLinkButton: string;
     inviteLinkTitle: string;
     inviteLinkCopy: string;
@@ -489,6 +515,7 @@ export type Copy = {
     voted: string;
     voteCount: (count: number) => string;
     voterCount: (count: number) => string;
+    byCreator: (name: string) => string;
     closePoll: string;
     closeConfirm: string;
     confirm: string;
@@ -822,6 +849,29 @@ const copy: Record<LanguageCode, Copy> = {
       activeInAnotherTab: 'Groups are active in another tab.',
       groupDisbanded: (name) => `${name} has been disbanded.`,
       groupFenced: (name) => `${name} is unavailable on this device. The encrypted group state can no longer be verified.`,
+      deprecatedBadge: 'Unavailable',
+      deprecatedNotice: 'This group is no longer available on this version.',
+      deprecatedNoticeRecreatable: 'It can be recreated.',
+      deprecatedDelete: 'Delete group',
+      deprecatedDeleteBody: 'The group and its history are removed from this device only. Other members are not affected.',
+      deprecatedDeleteConfirm: 'Delete',
+      deprecatedDeleteFailed: 'The group could not be deleted.',
+      recreate: 'Recreate group',
+      recreateAnyway: 'Recreate anyway',
+      recreateAnywayBody: 'This creates another group and invites the former members again. The group created earlier stays in your list.',
+      recreateAnywayBodyNeutral: 'This creates a new group and invites the former members again.',
+      invitedToNewGroup: 'You have been invited to the new group',
+      recreateAnywayConfirm: 'Recreate',
+      recreateFailed: 'The group could not be recreated.',
+      recreated: (invited, waiting, undelivered) => `Group recreated. ${invited} invited`
+        + (undelivered > 0 ? ` (${undelivered} not delivered)` : '')
+        + (waiting > 0 ? `, ${waiting} waiting for an update` : '') + '.',
+      recreatedLink: 'Go to the new group',
+      waitingHeading: 'Waiting for an update',
+      waitingInvite: 'Invite',
+      waitingInviteNeedsUpdate: 'This member cannot be invited yet. Their app needs an update.',
+      waitingInviteFailed: 'Could not invite right now.',
+      waitingInviteUndelivered: 'Added to the group, but the invitation could not be delivered yet.',
       unsupportedNip44: 'Groups are unavailable: your signer does not support NIP-44 encryption, which group chats require.',
       noGroups: 'You are not in any groups yet.',
       noGroupsBody: 'Create a group or wait for an invitation from a friend.',
@@ -877,6 +927,8 @@ const copy: Record<LanguageCode, Copy> = {
       startupRetrying: 'Groups could not start. Few will retry automatically.',
       startupUnavailable: 'Groups could not start. Reload this page to try again.',
       storageUnavailable: 'Group storage is unavailable in this browser.',
+      staleBuild: 'This page is running an outdated version of Few, and your groups were saved by a newer one. Reload to update; your groups are untouched.',
+      unverifiableBuild: 'Few could not check the version of this page. It will retry automatically; your groups are untouched.',
       inviteLinkButton: 'Invite Link',
       inviteLinkTitle: 'Generate Invite Link',
       inviteLinkCopy: 'Copy Link',
@@ -1101,6 +1153,7 @@ const copy: Record<LanguageCode, Copy> = {
       voted: 'Voted',
       voteCount: (count: number) => count === 1 ? '1 vote' : `${count} votes`,
       voterCount: (count: number) => count === 1 ? '1 voter' : `${count} voters`,
+      byCreator: (name: string) => `by ${name}`,
       closePoll: 'Close Poll',
       closeConfirm: 'Close this poll? Results will be shared in the chat.',
       confirm: 'Confirm',
@@ -1420,6 +1473,29 @@ const copy: Record<LanguageCode, Copy> = {
       activeInAnotherTab: 'Gruppen sind in einem anderen Tab aktiv.',
       groupDisbanded: (name) => `${name} wurde aufgelöst.`,
       groupFenced: (name) => `${name} ist auf diesem Gerät nicht verfügbar. Der verschlüsselte Gruppenzustand kann nicht mehr überprüft werden.`,
+      deprecatedBadge: 'Nicht verfügbar',
+      deprecatedNotice: 'Diese Gruppe ist in dieser Version nicht mehr verfügbar.',
+      deprecatedNoticeRecreatable: 'Sie kann neu erstellt werden.',
+      deprecatedDelete: 'Gruppe löschen',
+      deprecatedDeleteBody: 'Die Gruppe und ihr Verlauf werden nur von diesem Gerät entfernt. Andere Mitglieder sind nicht betroffen.',
+      deprecatedDeleteConfirm: 'Löschen',
+      deprecatedDeleteFailed: 'Die Gruppe konnte nicht gelöscht werden.',
+      recreate: 'Gruppe neu erstellen',
+      recreateAnyway: 'Trotzdem neu erstellen',
+      recreateAnywayBody: 'Dadurch wird eine weitere Gruppe erstellt und die früheren Mitglieder werden erneut eingeladen. Die zuvor erstellte Gruppe bleibt in deiner Liste.',
+      recreateAnywayBodyNeutral: 'Dadurch wird eine neue Gruppe erstellt und die früheren Mitglieder werden erneut eingeladen.',
+      invitedToNewGroup: 'Du wurdest in die neue Gruppe eingeladen',
+      recreateAnywayConfirm: 'Neu erstellen',
+      recreateFailed: 'Die Gruppe konnte nicht neu erstellt werden.',
+      recreated: (invited, waiting, undelivered) => `Gruppe neu erstellt. ${invited} eingeladen`
+        + (undelivered > 0 ? ` (${undelivered} nicht zugestellt)` : '')
+        + (waiting > 0 ? `, ${waiting} warten auf ein Update` : '') + '.',
+      recreatedLink: 'Zur neuen Gruppe',
+      waitingHeading: 'Warten auf ein Update',
+      waitingInvite: 'Einladen',
+      waitingInviteNeedsUpdate: 'Dieses Mitglied kann noch nicht eingeladen werden. Die App muss aktualisiert werden.',
+      waitingInviteFailed: 'Einladung gerade nicht möglich.',
+      waitingInviteUndelivered: 'Zur Gruppe hinzugefügt, aber die Einladung konnte noch nicht zugestellt werden.',
       unsupportedNip44: 'Gruppen sind nicht verfügbar: Dein Signer unterstützt keine NIP-44-Verschlüsselung, die Gruppenchats benötigen.',
       noGroups: 'Du bist noch in keiner Gruppe.',
       noGroupsBody: 'Erstelle eine Gruppe oder warte auf eine Einladung von einem Freund.',
@@ -1475,6 +1551,8 @@ const copy: Record<LanguageCode, Copy> = {
       startupRetrying: 'Gruppen konnten nicht gestartet werden. Few versucht es automatisch erneut.',
       startupUnavailable: 'Gruppen konnten nicht gestartet werden. Lade diese Seite neu, um es erneut zu versuchen.',
       storageUnavailable: 'Der Gruppenspeicher ist in diesem Browser nicht verfügbar.',
+      staleBuild: 'Diese Seite läuft mit einer veralteten Version von Few, deine Gruppen wurden von einer neueren gespeichert. Lade neu, um zu aktualisieren; deine Gruppen bleiben unverändert.',
+      unverifiableBuild: 'Few konnte die Version dieser Seite nicht prüfen. Es versucht es automatisch erneut; deine Gruppen bleiben unverändert.',
       inviteLinkButton: 'Einladungslink',
       inviteLinkTitle: 'Einladungslink erstellen',
       inviteLinkCopy: 'Link kopieren',
@@ -1698,6 +1776,7 @@ const copy: Record<LanguageCode, Copy> = {
       voted: 'Abgestimmt',
       voteCount: (count: number) => count === 1 ? '1 Stimme' : `${count} Stimmen`,
       voterCount: (count: number) => count === 1 ? '1 Teilnehmer' : `${count} Teilnehmer`,
+      byCreator: (name: string) => `von ${name}`,
       closePoll: 'Umfrage schließen',
       closeConfirm: 'Umfrage schließen? Ergebnisse werden im Chat geteilt.',
       confirm: 'Bestätigen',

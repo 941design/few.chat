@@ -35,7 +35,7 @@ export default function PollResultsCard({ poll, profileMap }: PollResultsCardPro
         {poll.title}
       </Heading>
       <Text fontSize="xs" color="textMuted" mb={2}>
-        by {creatorName} &middot; {copy.polls.closed}
+        {copy.polls.byCreator(creatorName)} &middot; {copy.polls.closed}
       </Text>
 
       <VStack spacing={2} align="stretch">

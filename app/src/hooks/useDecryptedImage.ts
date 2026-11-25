@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { useMarmot } from '@/src/context/MarmotContext';
-import { getBlob, setBlob, attachmentFingerprint } from '@/src/lib/marmot/mediaPersistence';
+import { getBlob, setBlob, attachmentFingerprint, groupMediaCachePort } from '@/src/lib/marmot/mediaPersistence';
 import { BlossomNotFoundError } from '@/src/lib/media/blossomClient';
-import type { ChatMediaAttachment, DirectMediaAttachment } from '@/src/lib/media/imageMessage';
+import { readCachedGroupImage, type ChatMediaAttachment, type DirectMediaAttachment, type GroupImageService } from '@/src/lib/media/imageMessage';
 
 type State =
   | { status: 'loading' }
@@ -53,6 +53,48 @@ export async function fetchDecryptedMedia(
   return inFlightDecrypts.get(key)!;
 }
 
+/**
+ * Group image bytes. The cache is read FIRST and needs no handle (a deprecated group has none). Only a miss needs
+ * the live group and the image service to fetch and decrypt; a deprecated group with no cached copy is not an
+ * error: it is `BlossomNotFoundError`, which the bubble renders as the translated "image unavailable" placeholder.
+ */
+export async function loadGroupImageBytes(deps: {
+  groupId: string;
+  imeta: readonly string[];
+  deprecated: boolean;
+  getGroup: (groupId: string) => Promise<unknown>;
+  groupImages: Pick<GroupImageService, 'loadImage'> | null;
+  cache?: Parameters<typeof readCachedGroupImage>[2];
+}): Promise<DecryptedMedia> {
+  const cached = await readCachedGroupImage(deps.groupId, deps.imeta, deps.cache ?? groupMediaCachePort).catch(() => undefined);
+  if (cached) return cached;
+  // No handle to fetch with (a deprecated group, or none yet: the sync view / client may not be up) is the
+  // "unavailable" placeholder, never the generic decrypt error.
+  if (deps.deprecated || !deps.groupImages) throw new BlossomNotFoundError('group-image-uncached');
+  const group = await deps.getGroup(deps.groupId);
+  if (!group) throw new BlossomNotFoundError('group-image-uncached');
+  return deps.groupImages.loadImage(group as Parameters<GroupImageService['loadImage']>[0], { imeta: [...deps.imeta] });
+}
+
+/**
+ * A legacy-shaped group attachment (the pre-adoption build persisted marmot-ts `MediaAttachment` objects: sha256,
+ * nonce, version 'mip04-v2', url; no `imeta`), cached under `${groupId}:${sha256}:${nonce}:${version}` which is
+ * `attachmentFingerprint`. Reads that cache without a handle. A miss has nothing to fetch with: a deprecated or
+ * unknown group is the "unavailable" placeholder; a live group has no direct decryptor in a group thread.
+ */
+export async function loadLegacyGroupImageBytes(deps: {
+  groupId: string;
+  attachment: DirectMediaAttachment;
+  deprecated: boolean;
+  groupImages: unknown;
+  cache?: { getBlob(groupId: string, fingerprint: string): Promise<{ bytes: Uint8Array; type: string } | null | undefined> };
+}): Promise<DecryptedMedia> {
+  const cached = await (deps.cache ?? groupMediaCachePort).getBlob(deps.groupId, attachmentFingerprint(deps.attachment)).catch(() => undefined);
+  if (cached) return { bytes: cached.bytes, type: cached.type };
+  if (deps.deprecated || !deps.groupImages) throw new BlossomNotFoundError('legacy-group-image-uncached');
+  throw new Error('Direct image decryptor unavailable');
+}
+
 export class ObjectUrlSlot {
   private url: string | null = null;
 
@@ -80,7 +122,7 @@ export function useDecryptedImage(
   decryptMedia?: DecryptMediaFn,
 ): State {
   const [state, setState] = useState<State>({ status: 'loading' });
-  const { getGroup, groupImages } = useMarmot();
+  const { getGroup, groupImages, isGroupDeprecated } = useMarmot();
   const slotRef = useRef<ObjectUrlSlot | null>(null);
   if (slotRef.current === null) slotRef.current = new ObjectUrlSlot();
 
@@ -103,15 +145,10 @@ export function useDecryptedImage(
     setState({ status: 'loading' });
 
     const load = 'imeta' in attachment
-      ? (async () => {
-          if (!groupImages) throw new Error('Group image service unavailable');
-          const group = await getGroup(groupId);
-          if (!group) throw new Error('Group not found');
-          return groupImages.loadImage(group, { imeta: attachment.imeta });
-        })()
+      ? loadGroupImageBytes({ groupId, imeta: attachment.imeta, deprecated: isGroupDeprecated(groupId), getGroup, groupImages })
       : decryptMedia
         ? fetchDecryptedMedia(groupId, attachment, decryptMedia)
-        : Promise.reject(new Error('Direct image decryptor unavailable'));
+        : loadLegacyGroupImageBytes({ groupId, attachment, deprecated: isGroupDeprecated(groupId), groupImages });
     load
       .then(({ bytes, type }) => {
         if (cancelled) return;
@@ -133,7 +170,7 @@ export function useDecryptedImage(
     };
     // The key contains the inputs to loading, independent of row object identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groupId, attachmentKey, decryptMedia, getGroup, groupImages]);
+  }, [groupId, attachmentKey, decryptMedia, getGroup, groupImages, isGroupDeprecated]);
 
   return state;
 }

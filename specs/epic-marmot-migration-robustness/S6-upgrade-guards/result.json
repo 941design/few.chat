@@ -1,0 +1,98 @@
+{
+  "story_id": "S6",
+  "status": "done",
+  "remediation_rounds": 3,
+  "implementation_status": "implemented",
+  "files_created": [
+    "app/src/lib/publishedBuild.ts",
+    "app/src/lib/marmot/client/buildGuard.ts",
+    "app/tests/unit/publishedBuild.test.ts",
+    "app/tests/unit/marmot/client/codecVersionPin.test.ts",
+    "app/tests/unit/marmot/client/staleTabGuard.test.ts",
+    "app/tests/unit/helpers/proceedBuildGuard.ts",
+    "specs/epic-marmot-migration-robustness/S6-upgrade-guards/architecture.json",
+    "specs/epic-marmot-migration-robustness/S6-upgrade-guards/baseline.json"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/client/wipe.ts",
+    "app/src/lib/marmot/client/lease.ts",
+    "app/src/lib/marmot/client/index.ts",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/hooks/useUpdateChecker.ts",
+    "app/src/lib/i18n.ts",
+    "app/pages/groups.tsx",
+    "app/tsconfig.tests-marmot.json",
+    "app/tests/unit/marmot/client/incompatibleWipe.test.ts",
+    "app/tests/unit/marmot/client/lease.test.ts",
+    "app/tests/unit/marmot/client/wipeCheckpoint.test.ts",
+    "app/tests/unit/marmot/properties/lifecycleLease.property.test.ts",
+    "app/tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts",
+    "app/tests/unit/pages/groups-availability.test.ts",
+    "specs/epic-marmot-migration-robustness/mocks-registry.json",
+    "specs/epic-marmot-migration-robustness/ownership-ledger.json",
+    "specs/epic-marmot-migration-robustness/S6-upgrade-guards/verification.json",
+    "Makefile",
+    "app/tests/unit/publishedBuild.test.ts"
+  ],
+  "tests_added": {
+    "integration": 9,
+    "unit": 22
+  },
+  "test_counts": {
+    "files": 367,
+    "passed": 7797,
+    "skipped": 1,
+    "exit": 0,
+    "at": "2026-11-25"
+  },
+  "mocks": [],
+  "modules_touched": [
+    "published-build",
+    "client-wipe",
+    "composition",
+    "groups-ui"
+  ],
+  "adjacent_fixes": [],
+  "summary": "Real BuildGuard (createPublishedBuildGuard) replaces permissiveBuildGuard (removed; MOCK-08-001 resolved, all_resolved true). fetchPublishedBuildId shared by useUpdateChecker and the guard. Refusal reason flows wipe() -> lifecycle -> unsupported stale-build/unverifiable -> en/de groups alert (stale-build adds Reload). make test-unit: 367 files passed, exit 0.",
+  "decisions": [
+    "BuildGuard verdict keeps the existing 'proceed' literal (not 'pass').",
+    "StoreWipeGuard.wipe returns 'wiped'|'unsupported'|'stale-build'|'unverifiable'; 'unsupported' still means attempt used / lease lost.",
+    "Guard factory lives in client-wipe (client/buildGuard.ts) with fetch injected so published-build stays free of marmot imports; composition wires it.",
+    "Dev exemption: production = process.env.NODE_ENV==='production'; non-production proceeds without fetching. Production bundle with empty NEXT_PUBLIC_BUILD_VERSION fails closed as unverifiable.",
+    "fetchPublishedBuildId: 5 s AbortController plus Promise.race (covers fetches ignoring abort), cache no-store, credentials omit, non-OK body drained, only non-empty string version accepted, timer cleared in finally. Hook now treats empty-string version as malformed (tiny change).",
+    "permissiveBuildGuard replaced in 5 existing test files by tests/unit/helpers/proceedBuildGuard.ts; incompatibleWipe tests updated to expect refusal reasons.",
+    "Stale-build UI: Reload button in the groups availability alert reusing copy.updateBanner.reload; UpdateBanner still appears independently via the update poll.",
+    "Retry semantics (AC-VER-4 interpretation, lead decision): stale-build is TERMINAL for the page load (alert with Reload, no retry; only a reload resolves it). unverifiable retries by re-bootstrapping with exponential backoff from refusalRetryMs (default 60 s), doubling, capped at 10 min, cut by stop(). A refusal never consumes the page's single wipe attempt; the first passing check wipes once and the state recovers to held.",
+    "Lifecycle treats the incompatible read's own rejection as expected when a wipe committed OR the guard refused, so a rejecting bootstrap with a refusing guard reaches the refusal handling (no generic store-incompatible, no onError).",
+    "StoreWipeGuard.wipe takes an optional isLive() (lifecycle passes !stopped && isCurrent()); after the build verdict a non-live caller returns 'unsupported' without setting the attempt flag, so no checkpoint/deprecation/wipe runs for a stopped or reset lifecycle.",
+    "useUpdateChecker behaviour changes: an empty-string version is ignored (malformed), the version.json fetch is bounded to 5 s, and requests use credentials omit (shared fetchPublishedBuildId).",
+    "Fail-closed pinned by tests: a build guard that throws/rejects touches nothing, the lifecycle ends unsupported (store-incompatible) with the error reported, and the attempt is not consumed.",
+    "Makefile BUILD_VERSION (computed once per make invocation, shared by NEXT_PUBLIC_BUILD_VERSION and version.json) is always unique per invocation: '<sha>-<epoch>' clean, '<sha>-dirty-<epoch>' dirty, '<epoch>' without git, so a same-sha redeploy with different node_modules/env never shares an id. Deploy not run.",
+    "BuildGuard.check(signal?) and wipe(..., isLive, signal) forward the lifecycle's stopped signal; fetchPublishedBuildId({signal}) combines it with its timeout controller (abort -> null -> unverifiable; a non-live caller then gets 'unsupported'), so stop() never waits out a hanging /version.json fetch.",
+    "Refusal followed by a different teardown error stays terminal but reports the refusal reason instead of store-incompatible. Refusal backoff resets on ready/lease-held like the startup backoff.",
+    "Empty bundled build id makes unverifiable retries futile; unreachable in practice because next.config always bakes an id (commented in buildGuard.ts).",
+    "examiner gap closure: lease.test.ts adds an it.each(['ready','lease-held']) test that grows the unverifiable backoff to 240 s, recovers via the named status, then asserts a fresh unverifiable refusal retries at 60 s (not 240 s); deleting either nextRefusalMs reset in lease.ts makes exactly its own case fail. staleTabGuard.test.ts adds 'a stale tab whose incompatibility surfaces after ready/held (monitoring path) ends stale-build, touching nothing' (openTab gained a midSession option; states held, waiting, stale-build; no checkpoint, deprecation, wipe or overlay deprecation). i18n unverifiableBuild (en, de) reworded: version could not be checked, automatic retry, groups untouched; groups-availability.test.ts reads the copy by key so needed no change."
+  ],
+  "residuals": [
+    "No clean pre-change baseline (tree carried uncommitted S1-S8 work); see baseline.json.",
+    "docs/behavior not updated (S7 owns behaviour docs).",
+    "Mutation check: forcing the guard to always proceed turns 4 tests red; codec pin not mutated (constants live in library).",
+    "Two-tab test simulates incompatibility via the bootstrap stub raising storeIncompatible, not a real stamp mismatch.",
+    "Accepted: CDN/alias propagation lag can briefly show a current tab as stale or let an old tab read an old version.json; inherent to check-then-act over a CDN and self-limiting (a reload resolves a false stale-build; unverifiable/old reads are retried or re-checked)."
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "clean_run"
+  },
+  "final_outcome": "accepted",
+  "review_notes": [
+    "Opus: 2 findings (sev 6 refusal lost on rejected start; sev 2 retry policy) resolved; delta quick-check clean.",
+    "Fable (substituted for Codex per user): sev 6 non-unique build id, sev 5 liveness after guard, sev 5 provenance comment, then 8 follow-ups (stop-wait test, backoff tests, refusal on teardown error, backoff reset, abortable guard fetch, always-epoch build id, comment, test title) all applied.",
+    "Examiners (general-purpose substituted for base:verification-examiner): 18 questions, 16 YES, 2 PARTIAL (backoff reset untested; mid-session refusal untested) closed by examiner gap closure."
+  ],
+  "accepted_residuals": [
+    "Two-tab test simulates tab B with a bootstrap stub (no real N+1 codec stamp).",
+    "Composition-root guard wiring (NODE_ENV flag) covered only at factory level.",
+    "A direct `next build` outside make produces no version.json; deploy must go through make."
+  ]
+}

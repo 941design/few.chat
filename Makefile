@@ -1,6 +1,10 @@
 APP_DIR := app
 PLATFORM_STAMP := $(APP_DIR)/node_modules/.platform_$(shell uname -s)-$(shell uname -m)
-BUILD_VERSION := $(shell git rev-parse --short HEAD 2>/dev/null || date +%s)
+# Build id: always unique per make invocation (`<sha>-<epoch>`, `<sha>-dirty-<epoch>` when a shipped path (app, functions, wrangler.toml; tracked or untracked) differs from HEAD, plain epoch
+# without git), so a redeploy of the same SHA with different node_modules or env never shares an id with an earlier
+# build (deploy also uploads with --commit-dirty=true). `:=` evaluates it ONCE per make invocation, so
+# NEXT_PUBLIC_BUILD_VERSION and version.json always carry the same value.
+BUILD_VERSION := $(shell sha=$$(git rev-parse --short HEAD 2>/dev/null); now=$$(date +%s); if [ -z "$$sha" ]; then echo "$$now"; elif [ -z "$$(git status --porcelain -- app functions wrangler.toml 2>/dev/null)" ]; then echo "$$sha-$$now"; else echo "$$sha-dirty-$$now"; fi)
 
 # Pin Playwright browsers to a project-isolated cache so a different project's
 # `npx playwright install` cannot overwrite the chromium revision this project
@@ -98,7 +102,7 @@ test: test-unit test-e2e-all ## Run all tests (unit + FULL e2e suite) — the de
 # ── E2E GATE ────────────────────────────────────────────────────────────────
 # Filtered E2E targets are for development. The full gate runs both buckets.
 ## Run the full e2e suite (both modes) — the definitive e2e gate
-test-e2e-all: test-e2e-fast test-e2e ## Run the FULL e2e suite (444 tests across both buckets) — the e2e gate
+test-e2e-all: test-e2e-fast test-e2e ## Run the FULL e2e suite (451 tests across both buckets) — the e2e gate
 
 test-install-stamps: ## Verify setup failure/retry behavior in isolated temporary directories
 	python3 scripts/test-install-stamps.py
@@ -123,7 +127,7 @@ test-e2e: ensure-playwright ## Run all Playwright E2E tests (with relay)
 ## Run fast Playwright E2E tests (without relay)
 test-e2e-fast: ensure-playwright ## PARTIAL dev aid: 72 non-relay tests — NOT the e2e gate (use test-e2e-all)
 	@case " $(MAKECMDGOALS) " in *" test "*|*test-e2e-all*) : ;; *) \
-	  printf '\033[33m⚠ Partial e2e run: 72 of 444 tests (non-relay only). This is NOT an e2e pass.\n  Definitive gate: make test-e2e-all (or make test)\033[0m\n' ;; esac
+	  printf '\033[33m⚠ Partial e2e run: 72 of 451 tests (non-relay only). This is NOT an e2e pass.\n  Definitive gate: make test-e2e-all (or make test)\033[0m\n' ;; esac
 	cd $(APP_DIR) && node scripts/run-e2e.mjs
 
 ## E2E groups infrastructure

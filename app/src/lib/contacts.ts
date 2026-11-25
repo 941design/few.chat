@@ -2,6 +2,7 @@ import type { Group, MemberProfile, ProfileAvatar, UserProfile } from '@/src/typ
 import { STORAGE_KEYS } from '@/src/types';
 import { isStorageAvailable } from '@/src/lib/storage';
 import { isAllowedDmSender } from '@/src/lib/walledGarden';
+import { isDeprecated } from '@/src/lib/marmot/deprecatedRow';
 import type { WhitelistArgs } from '@/src/lib/walledGarden';
 import { npubToPubkeyHex, pubkeyToNpub, truncateNpub } from '@/src/lib/nostrKeys';
 import { rememberKnownPeers } from '@/src/lib/knownPeers';
@@ -442,7 +443,7 @@ export function addableGroupsForContact(
   adminGroupIds: ReadonlySet<string>,
 ): Group[] {
   return eligibleGroupsForContact(groups, contactPubkeyHex).filter((group) =>
-    !group.fenced && !group.disbanded && adminGroupIds.has(group.id),
+    !group.fenced && !group.disbanded && !isDeprecated(group) && adminGroupIds.has(group.id),
   );
 }
 

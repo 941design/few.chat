@@ -1,0 +1,9 @@
+{
+  "story_id": "S2",
+  "captured_at": "2026-11-24",
+  "tests": { "status": "PASS", "command": "make test-unit", "test_files": 350, "tests_passed": 7543, "tests_skipped": 1, "failed": 0 },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "typecheck_command": "cd app && npx tsc -p tsconfig.tests-marmot.json --noEmit (first step of make test-unit)",
+  "notes": "No ESLint config in app/ (package.json 'lint' is `next lint`, which would prompt to scaffold a config), so lint is NO_LINT."
+}

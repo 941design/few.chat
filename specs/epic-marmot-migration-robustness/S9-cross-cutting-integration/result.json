@@ -1,0 +1,262 @@
+{
+  "story_id": "S9",
+  "status": "done",
+  "remediation_rounds": 2,
+  "final_outcome": "accepted",
+  "completed_at": "2026-11-25T08:00:00Z",
+  "implementation_status": "implemented",
+  "modules_touched": [
+    "overlay-state",
+    "legacy",
+    "deprecation",
+    "client-reconcile",
+    "client-wipe",
+    "published-build",
+    "group-session",
+    "recreation",
+    "invitations",
+    "groups-ui",
+    "composition"
+  ],
+  "files_created": [
+    "app/tests/unit/marmot/integration/world.ts",
+    "app/tests/unit/marmot/integration/inv1.noRowLoss.property.test.ts",
+    "app/tests/unit/marmot/integration/inv3.privacy.test.ts",
+    "app/tests/unit/marmot/integration/inv4.overlayInterleaving.property.test.ts",
+    "app/tests/unit/marmot/integration/inv5.incompatibleWipe.property.test.ts",
+    "app/tests/unit/marmot/integration/inv6.recreation.property.test.ts",
+    "app/tests/e2e/groups-migration-recreation.spec.ts",
+    "app/tests/e2e/helpers/legacy-profile.ts",
+    "specs/epic-marmot-migration-robustness/S9-cross-cutting-integration/architecture.json",
+    "specs/epic-marmot-migration-robustness/S9-cross-cutting-integration/baseline.json",
+    "specs/epic-marmot-migration-robustness/S9-cross-cutting-integration/result.json"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/groupStorage.ts (cross-story fix: reviveStoredGroup, loadGroup)",
+    "app/tsconfig.tests-marmot.json (tests/unit/marmot/integration/**/*.ts)",
+    "CLAUDE.md (e2e counts 444/96 -> 451/97; relay 379/80; groups 329/59)",
+    "Makefile (the two literal '444 tests' help strings -> 451)",
+    "app/src/lib/marmot/groupSessionMembership.ts (syncOverlayNow: revival decided in the write transaction)",
+    "app/tests/unit/helpers/callableMapStore.ts (getAll on the transactional mock store)"
+  ],
+  "tests_added": {
+    "property": 6,
+    "integration": 13,
+    "e2e": 7
+  },
+  "test_counts": {
+    "baseline_unit_passed": 7749,
+    "final_unit_passed": 8030,
+    "skipped": 1,
+    "test_files": 390,
+    "command": "make test-unit (tsc tests-marmot, check-marmot-exports, vitest): exit 0",
+    "e2e_listed_before": "444 tests / 96 files (non-relay 72/17, relay 372/79)",
+    "e2e_listed_after": "451 tests / 97 files (non-relay 72/17, relay 379/80, groups 329/59, dm 50/21)",
+    "e2e_new_spec": "groups-migration-recreation.spec.ts: 7 passed on a clean relay after remediation (no INVALID); earlier 4 green runs before it. The full make test-e2e-all gate is the lead's.",
+    "note_round2": "make test-unit after gap closure: 390 files, 8030 passed, 1 skipped, exit 0; no production change in this round"
+  },
+  "mocks": [],
+  "adjacent_fixes": [
+    {
+      "what": "Makefile help strings said 444 e2e tests",
+      "why": "the same count CLAUDE.md carries; left stale it would contradict the updated gate description",
+      "files": [
+        "Makefile"
+      ]
+    }
+  ],
+  "cross_story_fixes": [
+    {
+      "owning_module": "overlay-state (S1/S3)",
+      "file": "app/src/lib/marmot/groupStorage.ts",
+      "fix": "loadGroup reads the owner key and the account's bare-row fallback in ONE readonly IndexedDB transaction",
+      "found_by": "AC-INV-4 settling property (claim in another tab racing a lease-holder sync, fast-check counterexample: two syncs + a stale write)",
+      "defect": "The two separate reads could straddle another tab's atomic claim/migration (put owner row + delete bare row in one transaction) and see neither, so a group that exists read as absent: syncOverlayNow then stamped a new createdAt, skipped the revival of a deprecated row and treated the group as first-written. Self-healing at the next sync, but two interleavings of the same operations stored different rows."
+    },
+    {
+      "owning_module": "overlay-state (S1/S3)",
+      "file": "app/src/lib/marmot/groupStorage.ts",
+      "fix": "reviveStoredGroup revives only the account's OWN row; it no longer migrates an unclaimed bare (pre-adoption) row",
+      "found_by": "AC-INV-4 settling property (revive racing a claim)",
+      "defect": "A revival of a still-unclaimed legacy id wrote the bare row to the owner key as a live row without the legacy admins and without the legacy deprecation, so 'revive then claim' stored a different row than 'claim then revive'. Unreachable through the session (it revives isDeprecated rows only) but it makes the operation total and commutative. The deterministic test 'a revival of a still-unclaimed legacy id changes nothing' pins it."
+    },
+    {
+      "owning_module": "group-session / overlay-state (S1/S3)",
+      "file": "app/src/lib/marmot/groupStorage.ts + groupSessionMembership.ts",
+      "fix": "syncOverlayNow writes through saveGroup(..., {live:true}), which strips deprecated+successor INSIDE the write transaction, and when the content did not change calls reviveStoredGroupIfDeprecated (one transaction, writes only if the stored row is deprecated)",
+      "found_by": "remediation review (Fable sev 6)",
+      "defect": "revival was decided from a read outside the transaction; a claim or deprecation landing between the read and the write left a library-listed group stored deprecated"
+    },
+    {
+      "owning_module": "overlay-state",
+      "file": "app/src/lib/marmot/groupStorage.ts",
+      "fix": "loadAllGroups is one readonly transaction (getAll); loadGroup rejects on tx.onabort and its comment says it never misses a row that is being moved",
+      "found_by": "remediation review (Opus sev 3, Fable sev 2)",
+      "defect": "torn two-step listing could miss a row being claimed (matters to clearAllGroupData's per-row explicit-wipe branch, AC-DEP-9)"
+    }
+  ],
+  "summary": "Verification-only integration story. Five new unit test files under app/tests/unit/marmot/integration (real producers of S1-S6 and S8 over fake-indexeddb seeded from the S2 legacy fixture; added to tsconfig.tests-marmot.json): AC-INV-1 (no row or history loss over startups, stops inside claim/wipe, monotonic library lists, stale legacy writes, renames and waiting-list writes, with the real reconcile, session sync/purge and incompatible-wipe plan), AC-INV-4 (settling of orders and a fully concurrent run, plus per-step preservation of the six preserved fields outside a revival), AC-INV-5 (real lifecycle + StoreWipeGuard + checkpoint + plan + library memory store over 1-3 accounts, 9 stop points, guard verdicts, every-build stub; the five clauses), AC-INV-6 (real group session recreate with real key packages from real library clients, the S2 legacy kind-30443 event, timeouts and none-found; stop at the n-th library call or overlay write, then a restart), AC-INV-3 (recording transport over real clients: recreate, explicit invite, local delete; findLeaks with controls). Relay e2e groups-migration-recreation.spec.ts: two legacy profiles boot on the new build, show the shared group deprecated with chat, poll and cached image also after a reload, the eligible recreator recreates, the former member gets the linked invitation, accepts, both exchange messages, a deprecated group is deleted locally with nothing published, the relay holds no kind 0 and no cleartext legacy id.",
+  "decisions": [
+    "Property tests drive the real producers; the only stand-ins are the library group handle and the transport lookup (session-level properties), the client bootstrap stub of the lifecycle test (as in S8) and call-through fault-injection wrappers. No mocks-registry entries.",
+    "AC-INV-4 'identical for every interleaving' is verified under three stated preconditions: revivals target deprecated rows (the session only revives isDeprecated rows), a stale pre-adoption write rewrites the legacy row unchanged (a content-changing stale write is last-writer-wins and is generated by AC-INV-1 instead), and the settle is one more claim (the next startup). Without the first, 'revive before the row exists' cannot commute with 'revive after the claim' by construction.",
+    "AC-INV-1 models the library group list as monotonic per account: once the library lists an id the group is live and stays listed (dropping it is an explicit leave, excluded by the AC).",
+    "AC-INV-3 is scoped per transport: the acting account's (Alice's) recording transport observes only kinds 1059 and 445 over recreate, invite and delete; the only other event any transport sees is an invitee's own client republishing its own key package (kind 30443, public by design, never a profile) after a Welcome reached it. Controls prove the checker fails for the id in a kind-445 event, in an unwrapped kind-21064, in a wrap to a non-invitee, and in a non-context rumor.",
+    "The e2e boots both profiles from the real legacy fixture through helpers/legacy-profile.ts (the declared fixture-loader exception, on a blank route-served same-origin document so no app code sees a half state). Two legacy-shaped history rows are added on top of the capture (a poll and an image message with its cached bytes under the legacy key) because the capture has chat only; this closes S4's 'mounted deprecated detail after a reload shows chat, poll history and a cached image' obligation. Every publish is through the app; the relay is only read.",
+    "Remediation 2: marmotAdapter.test.ts's idb-keyval mock uses callableMapStore, so the mock store gained getAll (test helper only); production has no fallback.",
+    "AC-INV-4 schedule test: the interfering operation (claim, deprecate or none) runs right after the n-th overlay read of the sync (explicit schedule via a call-through loadGroup spy), over start states unclaimed-bare / claimed-deprecated / live-same.",
+    "AC-INV-3 now also checks the group-encrypted channels from the receiving side: Bob and Carol accept; their joined rows, every application rumor their clients' history sinks ingest (including a real rumor Alice sends so the check is not vacuous) and every call the session made to the sender recorder carry neither the legacy id nor 'legacyGroupId'.",
+    "inv6 restart really starts the session (start, syncListed over every library group, runLinker, queue idle) and asserts no invite/inbox step follows; the unstopped step trace is asserted exactly (create, save, update new, update source, invite/inbox/save/update per member); a new row always has waitingMemberPubkeys.",
+    "inv5 clause 5 covers ownerless rows that do not name the wiped account and the whole id-keyed history snapshot; the coverage test requires all 9 fault points.",
+    "e2e legacy rows now mirror 9eef568's code: image messages carry full AND thumb attachments (9eef568 imageProcessing builds both) with real sha256 of the cached bytes under the legacy key, few-media-meta refs, a closed poll with stored results ('1 (100%)' asserted) and the legacy few:poll-votes:<pollId> row (asserted still present, kept or migrated). The bubble is asserted to show the thumb (naturalWidth 24). The delete check compares the ids of ALL kind 445/1059 events (ephemeral authors) over four rounds with Bob idle, author count secondary.",
+    "loadAllGroups IS one readonly getAll transaction since remediation round 1 (the callableMapStore test mock gained getAll); the earlier decision to leave it two-step is superseded."
+  ],
+  "mutations_verified": [
+    {
+      "ac": "AC-INV-1",
+      "mutation": "reconcileOverlayGroups also purges deprecated unlisted rows (src/lib/marmot/client/reconcile.ts)",
+      "result": "red: inv1 generative property (first sequence reconcile after claim) and the targeted claim-then-reconcile test"
+    },
+    {
+      "ac": "AC-INV-4",
+      "mutation": "reviveStoredGroup migrates a bare row again",
+      "result": "red: deterministic 'revival of a still-unclaimed legacy id' test (the generative settle no longer reaches it by design)"
+    },
+    {
+      "ac": "AC-INV-4",
+      "mutation": "loadGroup back to two separate reads",
+      "result": "red: settle property, concurrent run (counterexample: two syncs plus a stale write)"
+    },
+    {
+      "ac": "AC-INV-4",
+      "mutation": "carryOver stops preserving `successor`",
+      "result": "red: per-step preservation property (rewrite op)"
+    },
+    {
+      "ac": "AC-INV-5 clause 1",
+      "mutation": "StoreWipeGuard no longer consults the build guard",
+      "result": "red: property and the refusing-first-page test"
+    },
+    {
+      "ac": "AC-INV-5 clause 2",
+      "mutation": "plan.deprecateAccount removed before the library wipe (only the tail runs)",
+      "result": "red: property and the targeted test (library wiped while rows not deprecated)"
+    },
+    {
+      "ac": "AC-INV-5 clause 4",
+      "mutation": "the page attempt flag is never set",
+      "result": "red: pages do not settle (repeated wipes), reported by the 120 s settle ceiling"
+    },
+    {
+      "ac": "AC-INV-5 clause 3",
+      "mutation": "markDeprecated overwrites reason/at AND deprecateAccountRows re-marks deprecated rows",
+      "result": "red: 'earlier mark' legacy/7 replaced by incompatible. Either change alone stays green: the two layers are redundant by design (equivalent single mutations)"
+    },
+    {
+      "ac": "AC-INV-5 clause 5",
+      "mutation": "deprecateAccountRows marks every account's rows",
+      "result": "red: property"
+    },
+    {
+      "ac": "AC-INV-6",
+      "mutation": "linkSource moved after the invites",
+      "result": "red: property and the unstopped run (library invite before the link)"
+    },
+    {
+      "ac": "AC-INV-6",
+      "mutation": "isCurrentKeyPackageEvent always true",
+      "result": "red: legacy event reaches group.invite"
+    },
+    {
+      "ac": "AC-INV-3",
+      "mutation": "legacyGroupFor returns the source id for every invitee",
+      "result": "red: the new member's context carries legacyGroupId"
+    },
+    {
+      "ac": "AC-INV-4",
+      "mutation": "syncOverlayNow writes through the plain saveGroup again (no in-transaction revival)",
+      "result": "red: schedule test, counterexample unclaimed-bare / claim after read 1 (listed group stored deprecated)"
+    },
+    {
+      "ac": "AC-INV-4",
+      "mutation": "the no-content-change branch no longer calls reviveStoredGroupIfDeprecated",
+      "result": "red: schedule test (live-same / deprecate)"
+    },
+    {
+      "ac": "AC-INV-3",
+      "note": "the group-channel check's control proves leaksIn flags the id and the field; a real rumor is ingested so it is not vacuous"
+    },
+    {
+      "ac": "AC-INV-6",
+      "mutation": "linkSource fire-and-forget (void, errors swallowed)",
+      "result": "red: generated source revived/deleted mid-run, library invite with no link"
+    },
+    {
+      "ac": "AC-INV-6",
+      "mutation": "linkSource rejection swallowed (await ... .catch)",
+      "result": "red"
+    },
+    {
+      "ac": "AC-INV-6",
+      "mutation": "blocked-peer exclusion dropped from preselectMembers",
+      "result": "red: generated blocked former member invited/waiting"
+    },
+    {
+      "ac": "AC-INV-4",
+      "mutation": "carryOver stops preserving waitingMemberPubkeys",
+      "result": "red: seeded claimed rows in the settle property and preservation property"
+    },
+    {
+      "ac": "AC-INV-4",
+      "mutation": "reviveGroup also drops recreatedTo",
+      "result": "red"
+    },
+    {
+      "ac": "AC-INV-1",
+      "mutation": "claim moves a row in two transactions (delete bare, then write owner)",
+      "result": "red only through the new stop-between-transactions generator"
+    },
+    {
+      "ac": "AC-INV-1",
+      "mutation": "reconcile also purges deprecated unlisted rows (re-run with the extended history)",
+      "result": "red"
+    },
+    {
+      "ac": "AC-INV-1",
+      "mutation": "second purge loop over deprecated unlisted rows",
+      "result": "red"
+    }
+  ],
+  "reproducibility_record": {
+    "generators": "fast-check fixed seeds: AC-INV-1 seed 90901 x40 runs (<=12 ops: claim with stop/decoder variants, list, reconcile, sync, wipe with stop, stale write, rename, waiting write); AC-INV-4 seed 40404 x60 (<=7 ops, two orders + concurrent) and seed 40405 x50 (<=10 ops); AC-INV-5 seed 50505 x25 (<=5 page loads, 3 accounts, 9 fault points, 3 verdicts, every-build flag); AC-INV-6 seed 60606 x40 (stop 0..22, 5 members x outcome mixes). Generator-coverage tests guard against a degenerate generator. Added in remediation: AC-INV-4 seed 40406 x80 (explicit schedule: claim/deprecate landing after the n-th read of a sync, 3 start states); AC-INV-6 now 80 runs of seed 60606 with a blocked former member and a source revived/deleted after create/save/link-new; AC-INV-1 (seed 90901) generates races (two operations started at once) and stops between overlay transactions (the n-th transaction of a step never happens), and its history baseline covers id-keyed stores, every account's few-group-history rows and the media cache (blob + refs); AC-INV-4 settle seeds claimed rows with successor/recreatedFrom/recreatedTo/waitingMemberPubkeys and uses two session instances (tabs) for syncs.",
+    "e2e": "docker compose -f docker-compose.e2e.yml down -v && up -d --wait, then cd app && E2E_GROUPS=1 PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/playwright-few node scripts/run-e2e.mjs groups-migration-recreation"
+  },
+  "residuals": [
+    "make test-e2e-all (the full gate) was not run here; the lead runs it. The groupStorage.ts fixes touch a shared read path (loadGroup), so the full gate is the real check on them.",
+    "The AC-INV-4 settling property needs the stated preconditions (see decisions); the literal 'every other interleaving of the same operations' also covers revive-before-claim, which cannot commute with revive-after-claim (the first has nothing to revive).",
+    "The two history rows added to the e2e fixture (poll, image) are hand-built in the legacy shape from the S4 unit fixtures, not captured from build 9eef568; the shapes follow S4's legacy-attachment tests.",
+    "AC-INV-3 e2e checks the relay for kind 0 by the two profiles and for cleartext ids; the decisive wrap-level check is the unit test (the e2e cannot decrypt wraps without hand-handling keys).",
+    "Reaction badges of a deprecated group (S4 residual) and the S5 residuals are unchanged and not exercised here.",
+    "Unit-suite wall time is about 9 minutes (555 s): the Bash tool backgrounds a foreground command after 180 s.",
+    "Recapturing the image/poll rows with scripts/legacy-fixture (instead of hand-building them from 9eef568's code) was skipped.",
+    "S5 residual surfaced by the stricter inv6 restart: a stop between the library's create and the first overlay write leaves an unlinked library group; the restart's sync adopts it as a plain live group. The property allows exactly that case (trace 'create>save:new-group-1') and requires exactly one LINKED recreated group.",
+    "Closed polls show their stored `results`; the legacy vote row itself is not rendered in the read-only view, so the e2e asserts it is still on the device, not that it renders.",
+    "make test-unit wall time ~8.5 min (504 s).",
+    "inv3.privacy.test.ts keeps its own peer harness instead of properties/privacyHarness.ts: that harness wires real invitation views and context stores around a bare client, while AC-INV-3 must drive the group SESSION (recreate, invite, deleteDeprecated, accept) and record what its sender is asked to send; reusing it would mean rebuilding that session wiring inside the shared harness. Only the recording-transport idea is shared.",
+    "inv1's racing operations run through the real code paths but IndexedDB serialises transactions, so a race is a different interleaving of transaction order, not true parallelism."
+  ],
+  "retrospective": {
+    "skipped": false,
+    "harder_than_needed": "AC-INV-4 asserts identical rows for every interleaving, which is false as written (revival of a row that does not exist yet cannot commute with a claim; a content-changing stale write is last-writer-wins), so the property had to be modelled with stated preconditions, and two real overlay defects (a torn two-key read in loadGroup, revival migrating a bare row) were only found because the first draft of the generator was too naive; the AC should name those preconditions. A shared idb-keyval mock (marmotAdapter.test.ts, callableMapStore) has no getAll, which blocked making loadAllGroups atomic. The review's in-transaction revival finding needed an explicit read/write schedule: random interleavings of whole operations never land a claim between a sync's read and write.",
+    "surprised_by": "A bare-row revival and the torn fallback read both looked harmless until a concurrent run compared rows; the legacy build's captured rows also have a createdAt, so the first 'Date.now()' difference was the symptom of the torn read, not clock noise.",
+    "scope": "project_specific",
+    "outcome": "merged",
+    "commits_made": [],
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "architecture_note": "app/src/lib/marmot/groupSessionMembership.ts was also changed by this story (syncOverlayNow: revival decided in the write transaction), besides groupStorage.ts.",
+  "review_notes": [
+    "Opus clean (sev<=4; AC-INV-3/4 wording amended by lead, loadAllGroups atomic); Fable 12 test-strength findings + sev 6 in-tx revival race (fixed in syncOverlayNow/saveGroup live).",
+    "Examiners (general-purpose): 13 questions; PARTIALs on property strength closed in a gap round; Q7 (full e2e gate) is the lead's epic gate."
+  ]
+}

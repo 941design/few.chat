@@ -9,7 +9,7 @@ import { loadGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
 import * as groupStorage from '@/src/lib/marmot/groupStorage';
 import * as outbound from '@/src/lib/marmot/outboundJoinRequests';
 import * as inviteLinks from '@/src/lib/marmot/inviteLinkStorage';
-import { get, set } from 'idb-keyval';
+import { createStore, get, set } from 'idb-keyval';
 import { joinRequestStorePorts, JOIN_REQUEST_KIND } from '@/src/lib/marmot/joinRequestHandler';
 import { loadMessages } from '@/src/lib/marmot/chatPersistence';
 import { loadPolls, savePoll, releasePollPurgeMark } from '@/src/lib/marmot/pollPersistence';
@@ -158,7 +158,7 @@ describe('group session membership composition', () => {
     const { session, deps, group, jobs } = setup();
     group.id = 'overlay-refresh';
     const own = deps.handle.pubkey;
-    const row = { id: group.id, accountPubkey: own, name: group.name, memberPubkeys: [own], relays: group.relays, createdAt: 1 };
+    const row = { id: group.id, accountPubkey: own, name: group.name, memberPubkeys: [own], relays: group.relays, createdAt: 1, adminPubkeys: [own] };
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const componentChanged = { type: 'applied', kind: 'componentChanged' } as Parameters<typeof session.onGroupNotification>[1];
 
@@ -176,7 +176,10 @@ describe('group session membership composition', () => {
       session.onGroupNotification(group as never, componentChanged);
       await jobs.idle();
       expect(deps.onGroupsChanged).toHaveBeenCalledTimes(1);
-      expect(write).not.toHaveBeenCalled();
+      // The admin change is also persisted as the overlay's adminPubkeys snapshot.
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(await loadGroup(group.id, own)).toMatchObject({ adminPubkeys: [own, 'cd'.repeat(32)].sort() });
+      write.mockClear();
 
       group.name = 'Renamed';
       session.onGroupNotification(group as never, componentChanged);
@@ -203,6 +206,84 @@ describe('group session membership composition', () => {
       warn.mockRestore();
       await session.dispose();
       jobs.dispose();
+    }
+  });
+
+  it('snapshots the library admin list on sync, keeps the last non-empty list when the current one is empty, and leaves pre-epic rows live (AC-STATE-2/3)', async () => {
+    const { session, deps, group, jobs } = setup();
+    group.id = 'admin-snapshot';
+    const own = deps.handle.pubkey;
+    const other = 'CD'.repeat(32);
+    try {
+      // Pre-epic row: no adminPubkeys, no deprecated.
+      await saveGroup({ id: group.id, accountPubkey: own, name: group.name, memberPubkeys: [own], relays: group.relays, createdAt: 1 });
+      await session.syncListed([group as never]);
+      const first = await loadGroup(group.id, own);
+      expect(first).toMatchObject({ adminPubkeys: [own], name: 'First' });
+      expect(first?.deprecated).toBeUndefined();
+
+      group.activeAdmins = () => [other, own];
+      await session.syncListed([group as never]);
+      expect((await loadGroup(group.id, own))?.adminPubkeys).toEqual([own, other.toLowerCase()].sort());
+
+      group.activeAdmins = () => [own];
+      await session.syncListed([group as never]);
+      expect((await loadGroup(group.id, own))?.adminPubkeys).toEqual([own]);
+
+      // AC-STATE-2: an empty current admin list never overwrites the last known non-empty snapshot.
+      group.activeAdmins = () => [];
+      await session.syncListed([group as never]);
+      expect((await loadGroup(group.id, own))?.adminPubkeys).toEqual([own]);
+    } finally {
+      session.dispose(); jobs.dispose();
+    }
+  });
+
+  it('sync never reverts preserved fields that storage gained between its load and its save', async () => {
+    const { session, deps, group, jobs } = setup();
+    group.id = 'preserved-race';
+    const own = deps.handle.pubkey;
+    const other = 'cd'.repeat(32);
+    try {
+      await saveGroup({ id: group.id, accountPubkey: own, name: 'Old', memberPubkeys: [own], relays: group.relays, createdAt: 1, waitingMemberPubkeys: [other, own], recreatedTo: 'old-target' });
+      // A concurrent writer (e.g. another tab shrinking the waiting list) lands after sync loaded the row.
+      let racing: Promise<unknown> | undefined;
+      group.activeAdmins = () => {
+        racing ??= saveGroup({ id: group.id, accountPubkey: own, name: 'Old', memberPubkeys: [own], relays: group.relays, createdAt: 1, waitingMemberPubkeys: [other], recreatedTo: 'new-target' });
+        return [own];
+      };
+      const stored = await session.syncOverlay(group as never);
+      await racing;
+      const after = await loadGroup(group.id, own);
+      expect(after).toMatchObject({ name: 'First', waitingMemberPubkeys: [other], recreatedTo: 'new-target', adminPubkeys: [own] });
+      expect(stored).toEqual(after);
+    } finally {
+      session.dispose(); jobs.dispose();
+    }
+  });
+
+  it('presents a pre-epic raw overlay row as a live group when the library lists it (AC-STATE-3)', async () => {
+    const { session, deps, group, jobs } = setup();
+    group.id = 'pre-epic-row';
+    const own = deps.handle.pubkey;
+    try {
+      // Exactly what the deployed post-adoption build wrote: owner-keyed, no admin/deprecation fields.
+      const raw = { id: group.id, accountPubkey: own, name: 'Old name', createdAt: 7, memberPubkeys: [own], relays: group.relays };
+      await set(`${own}:${group.id}`, raw, createStore('few-groups-meta', 'groups'));
+      expect(groupStorage.isDeprecated(await loadGroup(group.id, own))).toBe(false);
+      // Before any sync, the raw pre-epic row (as MarmotContext feeds loadAllGroups rows) is presented as-is.
+      expect(session.visibleGroups([raw as never])).toEqual([raw]);
+
+      await session.syncListed([group as never]);
+
+      const stored = await loadGroup(group.id, own);
+      expect(stored).toMatchObject({ ...raw, name: 'First', adminPubkeys: [own] });
+      expect(groupStorage.isDeprecated(stored)).toBe(false);
+      expect(stored).not.toHaveProperty('deprecated');
+      expect(session.visibleGroups([stored!])).toEqual([stored]);
+      expect(session.listLiveGroupIds()).toContain(group.id);
+    } finally {
+      session.dispose(); jobs.dispose();
     }
   });
 
@@ -622,4 +703,101 @@ describe('group session membership composition', () => {
     usage.mockRestore(); merge.mockRestore(); jobs.dispose();
   });
 
+});
+
+describe('revival of deprecated groups the library lists again (AC-STATE-4)', () => {
+  const successor = { groupId: 'next-group', inviter: 'ee'.repeat(32) };
+
+  async function deprecatedRow(id: string, own: string) {
+    const row = groupStorage.markDeprecated({
+      id, accountPubkey: own, name: 'Old', createdAt: 3, memberPubkeys: [own], relays: [], adminPubkeys: [own], successor, recreatedTo: 'recreated',
+    }, 'incompatible', 4242);
+    await saveGroup(row);
+    await set(`few:messages:${id}`, [{ id: 'kept' }]);
+    return row;
+  }
+
+  it('syncing a deprecated listed id brings it back live: deprecated and successor removed, history and other fields kept, no re-deprecation', async () => {
+    const { session, deps, group, jobs } = setup();
+    group.id = 'revive-listed';
+    const own = deps.handle.pubkey;
+    try {
+      await deprecatedRow(group.id, own);
+      expect(groupStorage.isDeprecated(await loadGroup(group.id, own))).toBe(true);
+
+      await session.syncListed([group as never]);
+
+      const live = (await loadGroup(group.id, own))!;
+      expect(groupStorage.isDeprecated(live)).toBe(false);
+      expect(live).not.toHaveProperty('deprecated');
+      expect(live).not.toHaveProperty('successor');
+      expect(live).toMatchObject({ name: 'First', recreatedTo: 'recreated', adminPubkeys: [own], createdAt: 3 });
+      expect((await loadMessages(group.id)).messages).toHaveLength(1);
+      expect(deps.onGroupsChanged).toHaveBeenCalled();
+
+      group.name = 'Renamed';
+      await session.syncListed([group as never]);
+      expect(await loadGroup(group.id, own)).toMatchObject({ name: 'Renamed' });
+      expect(groupStorage.isDeprecated(await loadGroup(group.id, own))).toBe(false);
+    } finally {
+      await session.dispose(); jobs.dispose();
+    }
+  });
+
+  it('every live sync revives, not only the startup list (accepting an invitation to the same group id)', async () => {
+    const { session, deps, group, jobs } = setup();
+    group.id = 'revive-accepted';
+    const own = deps.handle.pubkey;
+    try {
+      await deprecatedRow(group.id, own);
+      const stored = await session.syncOverlay(group as never);
+      expect(groupStorage.isDeprecated(stored)).toBe(false);
+      expect(groupStorage.isDeprecated(await loadGroup(group.id, own))).toBe(false);
+      expect(deps.onGroupsChanged).toHaveBeenCalled();
+    } finally {
+      await session.dispose(); jobs.dispose();
+    }
+  });
+
+  it('reviveDeprecated leaves a live row untouched and does not revive other accounts rows', async () => {
+    const { session, deps, group, jobs } = setup();
+    group.id = 'revive-noop';
+    const own = deps.handle.pubkey;
+    const other = 'cd'.repeat(32);
+    try {
+      await saveGroup({ id: group.id, accountPubkey: own, name: 'Live', createdAt: 1, memberPubkeys: [own], relays: [] });
+      const theirs = groupStorage.markDeprecated({ id: group.id, accountPubkey: other, name: 'Theirs', createdAt: 1, memberPubkeys: [other], relays: [] }, 'legacy', 9);
+      await saveGroup(theirs);
+      const before = await loadGroup(group.id, own);
+      deps.onGroupsChanged = vi.fn();
+      await session.reviveDeprecated(group.id);
+      expect(await loadGroup(group.id, own)).toEqual(before);
+      expect(await loadGroup(group.id, other)).toEqual(theirs);
+    } finally {
+      await session.dispose(); jobs.dispose();
+    }
+  });
+
+  it('revival and purge of one id are mutually exclusive: a revival queued behind a running purge does not resurrect the purged row', async () => {
+    const { session, deps, group, jobs } = setup();
+    group.id = 'revive-vs-purge';
+    const own = deps.handle.pubkey;
+    try {
+      await deprecatedRow(group.id, own);
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => { open = resolve; });
+      deps.handle.client.groups.get = vi.fn(async () => { await gate; return undefined; });
+      const purge = session.purger.purgeLocalGroup(group.id);
+      await Promise.resolve();
+      const revive = session.reviveDeprecated(group.id);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(groupStorage.isDeprecated(await loadGroup(group.id, own))).toBe(true); // the revival waits for the purge's lock
+      open();
+      await purge;
+      await revive;
+      expect(await loadGroup(group.id, own)).toBeUndefined();
+    } finally {
+      await session.dispose(); jobs.dispose();
+    }
+  });
 });

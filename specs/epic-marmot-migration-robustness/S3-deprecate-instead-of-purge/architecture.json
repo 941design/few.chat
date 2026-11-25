@@ -1,0 +1,105 @@
+{
+  "module_name": "deprecation",
+  "purpose": "Deprecate instead of purge: claim a legacy (ownerless) overlay row naming the signed-in account as that account's deprecated group, deprecate every row of an account on an incompatible wipe, and clear the library-dependent state (pending direct invites, join requests, invite links, held invite contexts) of a newly deprecated group. Secondary modules edited by this story: client-reconcile (full rows, skip/revive/purge), group-session (revival under the group lock), composition (claim effect, exclusions), overlay-state (additive atomic claim primitive). Also edited: groupSessionStores.ts (clearAllGroupData's bare-row filter, AC-DEP-2).",
+  "public_api": [
+    {
+      "name": "claimLegacyGroups",
+      "signature": "(account: string, deps: { readLegacyAdmins(groupId): Promise<string[] | 'unknown'>; statePorts?: DeprecatedStatePorts; withLock?: <T>(account, task) => Promise<T>; now?: () => number }) => Promise<{ claimed: string[]; dropped: string[] }>",
+      "description": "Per-account (Web Lock + in-process queue), idempotent, monotonic claim of bare rows whose memberPubkeys contain the account; drops stale bare duplicates of rows the account holds; rejects after attempting all rows when any failed. Needs no client, signer or lease."
+    },
+    {
+      "name": "deprecateAccountRows",
+      "signature": "(account: string, reason: 'legacy' | 'incompatible', deps?: { statePorts?; now? }) => Promise<void>",
+      "description": "Seam IncompatibleWipePlan consumed by S8. Marks every owned, not yet deprecated row deprecated (first reason/at kept), clearing library-dependent state first; touches no other account, no ownerless row, no history; never calls clearAllGroupData."
+    },
+    {
+      "name": "claimLegacyOnce",
+      "signature": "(owner: string, session: (() => ClaimSessionPort | undefined) | undefined, deps: { readLegacyAdmins: LegacyAdminReader; claim?: typeof claimLegacyGroups }) => Promise<unknown>",
+      "description": "startup.ts. Shared per-account claim run in this tab; every caller's session getter joins. readLegacyAdmins is REQUIRED and injected by the composition root; startup.ts never imports the legacy module."
+    },
+    {
+      "name": "claimPortOf",
+      "signature": "(session | null | undefined) => ClaimSessionPort | undefined",
+      "description": "startup.ts. The claim's view of a running session (group lock + contexts discard)."
+    },
+    {
+      "name": "claimOwnerOf",
+      "signature": "(input: { signerMode; pubkeyHex; signerAccountPubkey; signerAvailable }) => string | null",
+      "description": "startup.ts. The verified account whose legacy rows may be claimed now, or null to defer."
+    },
+    {
+      "name": "listOwnerOf",
+      "signature": "(input: same) => string | null",
+      "description": "startup.ts. The account whose stored groups may be listed while no client runs (AC-DEP-11); null for NIP-07 while the extension is unavailable."
+    },
+    {
+      "name": "listStoredGroupsWithoutClient",
+      "signature": "(options: { owner; claimOwner; claim; refreshSlot; publish; loadRows?; warn? }) => () => void",
+      "description": "startup.ts. Client-less listing (deprecated rows included) before and after the claim; returns the cleanup."
+    },
+    {
+      "name": "claimThenReconcile",
+      "signature": "(options: { owner; readLegacyAdmins: LegacyAdminReader; claim?; session: ClaimSessionPort; loadRows; reconcile; syncListed; warn? }) => Promise<void>",
+      "description": "startup.ts. claim -> discard session contexts of deprecated rows -> reconcile -> sync; the claim is awaited first. readLegacyAdmins is REQUIRED (injected)."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/deprecation/claimLegacyGroups.ts",
+    "app/src/lib/marmot/deprecation/deprecateAccountRows.ts",
+    "app/src/lib/marmot/deprecation/clearDeprecatedState.ts",
+    "app/src/lib/marmot/deprecation/serial.ts",
+    "app/src/lib/marmot/deprecation/startup.ts (public helpers listed in public_api, consumed by composition only)"
+  ],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "app/src/lib/marmot/groupStorage.ts (overlay-state: loadAllGroups, claimBareGroup, deprecateStoredGroup, isDeprecated, hasOtherGroupOwner)",
+    "app/src/lib/marmot/pendingDirectInviteStorage.ts, joinRequestStorage.ts, inviteLinkStorage.ts (clear ports, pre-existing stores)",
+    "app/src/lib/marmot/invitations (createInviteContextStore) + inviteContextIdbPort",
+    "app/src/lib/unreadStore.ts (in-memory counter clears)"
+  ],
+  "dependencies_forbidden": [
+    "app/src/lib/marmot/legacy (readLegacyAdmins is injected by the composition root, never imported; pinned by composition.scan.test.ts)",
+    "app/src/lib/marmot/groupSessionStores (the deprecation module never imports it; clearAllGroupData stays for explicit wipes)",
+    "@941design/marmot*, @internet-privacy/marmot-ts, ts-mls"
+  ],
+  "external_ports": [
+    "navigator.locks (optional; in-process queue + atomic IDB transactions when absent)"
+  ],
+  "events_emitted": [],
+  "events_consumed": [],
+  "test_targets": [
+    "app/tests/unit/marmot/deprecation/claimLegacyGroups.test.ts",
+    "app/tests/unit/marmot/deprecation/deprecateAccountRows.test.ts",
+    "app/tests/unit/marmot/deprecation/serial.test.ts",
+    "app/tests/unit/marmot/deprecation/composition.scan.test.ts",
+    "app/tests/unit/marmot/client/groupWipeReconcile.test.ts",
+    "app/tests/unit/marmot/groupSessionMembership.test.ts",
+    "app/tests/unit/marmot/deprecation/startup.test.ts",
+    "app/tests/unit/marmot/deprecation/clearAllGroupDataLegacy.test.ts",
+    "app/tests/unit/marmot/deprecation/bareRowOwnership.test.ts"
+  ],
+  "seam": {
+    "cross_story": true,
+    "consumed_by": [
+      "S8",
+      "S4",
+      "S5",
+      "S9"
+    ],
+    "contracts": [
+      "IncompatibleWipePlan: deprecateAccountRows(account, reason) => Promise<void> (S8)",
+      "OverlayDeprecationApi and LegacyAdminReader consumed unchanged; groupStorage gains one additive export claimBareGroup"
+    ]
+  },
+  "touched_secondary_modules": [
+    {
+      "path": "app/src/lib/marmot/groupSessionStores.ts",
+      "module": "explicit-wipe (clearAllGroupData)",
+      "change": "bare-row filter: an explicit wipe clears only rows that are the account's or bare rows naming it (bareRowBelongsTo); another local account's unclaimed legacy rows survive",
+      "linked_ac": "AC-DEP-2",
+      "tests": [
+        "app/tests/unit/marmot/deprecation/clearAllGroupDataLegacy.test.ts"
+      ]
+    }
+  ]
+}

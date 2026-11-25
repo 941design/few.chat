@@ -121,6 +121,14 @@ export function callableMapStore(
         }
         return [...live];
       }),
+      getAll: () => request(() => {
+        const live = new Map<string, unknown>([...map.keys()].map((k) => [k, map.get(k)] as [string, unknown]));
+        for (const [k, v] of writes) {
+          if (v === DELETED) live.delete(k);
+          else live.set(k, v);
+        }
+        return [...live.values()].map((value) => (opts.clone ? structuredClone(value) : value));
+      }),
       put: (value: unknown, key: string) => {
         const req = request(() => key);
         writes.push([key, opts.clone ? structuredClone(value) : value]);
@@ -138,4 +146,23 @@ export function callableMapStore(
     },
     getPrototypeOf: () => Map.prototype,
   }) as unknown as Map<string, unknown> & UseStore;
+}
+
+/**
+ * A callable store over a plain-object record that suites with string-named,
+ * Record-backed idb-keyval mocks (`createStore: (db, store) => 'db:store'`) can
+ * return instead of the string: it still coerces to `name` (so the mocked
+ * get/set/del keep indexing by it) and also works as a custom-store callback
+ * (`store(mode, callback)`). `record()` is resolved lazily per access so a suite
+ * may reset its records between tests.
+ */
+export function callableRecordStore(name: string, record: () => Record<string, unknown>): Map<string, unknown> & UseStore {
+  const facade = {
+    get: (key: string) => record()[key],
+    set(key: string, value: unknown) { record()[key] = value; return this; },
+    delete: (key: string) => { const had = key in record(); delete record()[key]; return had; },
+    keys: () => Object.keys(record())[Symbol.iterator](),
+    toString: () => name,
+  };
+  return callableMapStore(facade as unknown as Map<string, unknown>);
 }

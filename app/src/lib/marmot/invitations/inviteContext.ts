@@ -3,7 +3,7 @@
  *
  * After an invite outcome of `delivered` or `retryable` the sponsor sends ONE addressed rumor of kind 21064
  * (`APP_INBOX_KINDS.inviteContext`) through `extensions.sendInboxRumor`, content exactly
- * `{"groupId":<id>,"name":<name>}`: no description, no admins, no profile data. The library gift-wraps it to
+ * `{"groupId":<id>,"name":<name>}` (plus `"legacyGroupId":<id>` for a recreated group, see below): no description, no admins, no profile data. The library gift-wraps it to
  * the invitee's inbox relays (NIP-59): it is an addressed private message, never a public event (AC-PRIV-2). A
  * `failed` / `declined` outcome sends nothing, and there is no retry or resend machinery: a context that does
  * not arrive leaves the invitation card on its generic label.
@@ -149,17 +149,30 @@ export function sanitizeContextName(raw: unknown): string {
 interface InviteContextPayload {
   groupId: string;
   name: string;
+  /** The deprecated group this group recreates; only ever present for a former member of it (AC-REC-6). */
+  legacyGroupId?: string;
 }
 
-/** The exact wire content: two keys, this order, nothing else. */
-export function buildInviteContextContent(groupId: string, name: string): string {
-  return JSON.stringify({ groupId, name });
+/** A well-formed group id: hex, bounded. Shared by `groupId` and `legacyGroupId` ("validated like groupId"). */
+export function isGroupIdShape(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= MAX_GROUP_ID_LENGTH && GROUP_ID_PATTERN.test(value);
+}
+
+/**
+ * The exact wire content: `groupId`, `name`, and `legacyGroupId` only when given and well-formed, in this order,
+ * nothing else. `legacyGroupId` names the deprecated group a recreated group continues; the caller passes it only
+ * for an invitee who was a member of that deprecated group, and it travels only inside the invitee's gift wrap.
+ */
+export function buildInviteContextContent(groupId: string, name: string, legacyGroupId?: string): string {
+  return JSON.stringify(isGroupIdShape(legacyGroupId) ? { groupId, name, legacyGroupId: legacyGroupId.toLowerCase() } : { groupId, name });
 }
 
 /**
  * Parses an untrusted rumor content. Returns `null` for anything that is not a JSON object with a string
  * `groupId` (hex, bounded) and a string `name` that is non-empty after sanitising. Unknown extra keys are
- * ignored and never carried further (the result has exactly the two fields).
+ * ignored and never carried further (the result has `groupId`, `name` and, when present and valid, `legacyGroupId`).
+ * A `legacyGroupId` that is not a well-formed group id (wrong type, non-hex, empty, over the bound) or equals `groupId`
+ * is dropped alone: the rest of the context is kept and the invitation behaves as a normal one (AC-REC-8).
  */
 export function parseInviteContextContent(content: unknown): InviteContextPayload | null {
   if (typeof content !== 'string') return null;
@@ -171,10 +184,12 @@ export function parseInviteContextContent(content: unknown): InviteContextPayloa
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const { groupId, name } = parsed as { groupId?: unknown; name?: unknown };
-  if (typeof groupId !== 'string' || groupId.length === 0 || groupId.length > MAX_GROUP_ID_LENGTH || !GROUP_ID_PATTERN.test(groupId)) return null;
+  if (!isGroupIdShape(groupId)) return null;
   const clean = sanitizeContextName(name);
   if (clean.length === 0) return null;
-  return { groupId: groupId.toLowerCase(), name: clean };
+  const legacy = (parsed as { legacyGroupId?: unknown }).legacyGroupId;
+  const legacyGroupId = isGroupIdShape(legacy) && legacy.toLowerCase() !== groupId.toLowerCase() ? legacy.toLowerCase() : undefined;
+  return { groupId: groupId.toLowerCase(), name: clean, ...(legacyGroupId ? { legacyGroupId } : {}) };
 }
 
 /** The slice of `MarmotClient['extensions']` the sender uses. */
@@ -201,7 +216,7 @@ interface InviteContextSender {
    */
   sendAfterInvite: (
     result: InviteOutcome | NoUsableKeyPackage | AlreadyMember,
-    target: { to: string; groupId: string; name: string },
+    target: { to: string; groupId: string; name: string; legacyGroupId?: string },
   ) => Promise<InviteContextSendResult>;
 }
 
@@ -231,7 +246,7 @@ export function createInviteContextSender(deps: InviteContextSenderDeps): Invite
           created_at: Math.floor(now() / 1000),
           kind: INVITE_CONTEXT_KIND,
           tags: [] as string[][],
-          content: buildInviteContextContent(target.groupId, name),
+          content: buildInviteContextContent(target.groupId, name, target.legacyGroupId),
         };
         const rumor: Rumor = { ...unsigned, id: getEventHash(unsigned) };
         // Lowercase hex: the library addresses the inbox by the canonical pubkey form.
@@ -263,6 +278,12 @@ interface ContextSendingInviterDeps {
    * threw). A hook for callers and tests that need to observe the send; `inviteByPubkey` itself never awaits it.
    */
   onContextSend?: (send: Promise<InviteContextSendResult>) => void;
+  /**
+   * The deprecated group the inviting group recreates, for THIS invitee (AC-REC-6): the id only when the inviting group
+   * has `recreatedFrom` and the invitee is in that deprecated group's `memberPubkeys`; otherwise `undefined`. A
+   * rejection (or a missing answer) sends the context WITHOUT the field: nothing is ever sent on doubt.
+   */
+  legacyGroupFor?: (groupId: string, invitee: string) => Promise<string | undefined> | string | undefined;
 }
 
 /**
@@ -291,7 +312,19 @@ export function createContextSendingInviter(deps: ContextSendingInviterDeps): {
     async inviteByPubkey(group, pubkey, opts) {
       const result = await inviter.inviteByPubkey(group, pubkey, opts);
       try {
-        const send = Promise.resolve(sender.sendAfterInvite(result, { to: pubkey, groupId: group.id, name: group.name })).catch((e: unknown): InviteContextSendResult => {
+        const target = { to: pubkey, groupId: group.id, name: group.name };
+        const attempt = !deps.legacyGroupFor || 'error' in result
+          ? sender.sendAfterInvite(result, target)
+          : (async () => {
+            let legacyGroupId: string | undefined;
+            try {
+              legacyGroupId = await deps.legacyGroupFor!(group.id, pubkey);
+            } catch (e) {
+              report(e);
+            }
+            return sender.sendAfterInvite(result, legacyGroupId ? { ...target, legacyGroupId } : target);
+          })();
+        const send = Promise.resolve(attempt).catch((e: unknown): InviteContextSendResult => {
           report(e);
           return 'failed';
         });

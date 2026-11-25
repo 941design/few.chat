@@ -17,6 +17,7 @@ import { useUnreadCounts } from '@/src/lib/unreadStore';
 import UnreadCountBadge from '@/src/components/UnreadCountBadge';
 import { groupCardTotal } from '@/src/lib/notificationCounts';
 import { BADGE_ACCENT } from '@/src/lib/badgeAccent';
+import { isDeprecated } from '@/src/lib/marmot/deprecatedRow';
 
 type GroupCardProps = {
   group: Group;
@@ -32,7 +33,9 @@ export default function GroupCard({ group }: GroupCardProps) {
   // manage-links clears those), so opening a group with unread messages AND
   // pending requests drops the pill by only the message count (AC-CLEAR-7).
   const slices = useUnreadCounts();
-  const unreadCount = groupCardTotal(slices, group.id);
+  // A deprecated group is read-only history and never raises a counter (AC-VIEW-6).
+  const deprecated = isDeprecated(group);
+  const unreadCount = deprecated ? 0 : groupCardTotal(slices, group.id);
   const memberCount = group.memberPubkeys.length;
   const nearLimit = memberCount >= 45;
 
@@ -74,6 +77,7 @@ export default function GroupCard({ group }: GroupCardProps) {
       _hover={{ borderColor: 'brand.400', bg: 'surfaceMutedBg' }}
       transition="all 0.15s"
       data-testid={`group-card-${group.id}`}
+      opacity={deprecated ? 0.7 : undefined}
     >
       <HStack justify="space-between" align="flex-start" flexWrap="wrap" gap={2}>
         <VStack align="flex-start" spacing={1} flex={1} minW={0}>
@@ -91,6 +95,11 @@ export default function GroupCard({ group }: GroupCardProps) {
             </LinkOverlay>
           </NextLink>
           <HStack spacing={2}>
+            {deprecated && (
+              <Badge colorScheme="gray" variant="subtle" data-testid={`group-deprecated-badge-${group.id}`}>
+                {copy.groups.deprecatedBadge}
+              </Badge>
+            )}
             <Badge
               colorScheme={BADGE_ACCENT.memberCount}
               variant="subtle"

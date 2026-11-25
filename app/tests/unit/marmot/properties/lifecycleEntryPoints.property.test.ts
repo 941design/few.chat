@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { proceedBuildGuard } from '../../helpers/proceedBuildGuard';
 import 'fake-indexeddb/auto';
 import React, { type Context, type DependencyList, type EffectCallback, type ReactNode } from 'react';
 import { MarmotError, type MarmotClient, type MarmotClientEvents } from '@941design/marmot';
@@ -13,8 +14,8 @@ import { NostrIdentityProvider, useNostrIdentity } from '@/src/context/NostrIden
 import { getCopy } from '@/src/lib/i18n';
 import { getEffectiveRelays } from '@/src/lib/relay';
 import { saveStoredIdentity } from '@/src/lib/nostrKeys';
+import { loadGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
 import { activeEventSignerOverride } from '@/src/lib/marmot/signerAdapter';
-import { createStoreWipeGuard } from '@/src/lib/marmot/client/wipe';
 import { sweepStaleProfiles } from '@/src/lib/marmot/profileRequestRunner';
 import { startInviteExpirySweep } from '@/src/lib/marmot/inviteExpirySweep';
 import { rememberKnownPeers, markKnownPeersMigrationComplete } from '@/src/lib/knownPeers';
@@ -51,10 +52,14 @@ vi.mock('@/src/lib/marmot/client/transport', () => ({
     closePool: () => {},
   }),
 }));
+// The provider builds its single page guard at module load; route it through `ports.wipe` so each run can swap in a fresh guard.
 vi.mock('@/src/lib/marmot/client/wipe', async (original) => ({
   ...await original<typeof import('@/src/lib/marmot/client/wipe')>(),
-  pageStoreWipeGuard: { wipe: ports.wipe },
+  createStoreWipeGuard: () => ({ wipe: (...args: unknown[]) => (ports.wipe as (...a: unknown[]) => unknown)(...args) }),
 }));
+const { createStoreWipeGuard: realCreateStoreWipeGuard } = await vi.importActual<typeof import('@/src/lib/marmot/client/wipe')>(
+  '@/src/lib/marmot/client/wipe',
+);
 vi.mock('@/src/lib/ndkClient', () => ({
   getNdk: () => null,
   applyNdkSigner: () => {},
@@ -339,7 +344,7 @@ function mountPage(options: { listGate?: Promise<void>; storage?: StorageBackend
     record('relay publish');
     return Object.fromEntries(relays.map((relay) => [relay, { ok: true }]));
   });
-  ports.wipe.mockImplementation(createStoreWipeGuard().wipe);
+  ports.wipe.mockImplementation(realCreateStoreWipeGuard({ buildGuard: proceedBuildGuard }).wipe);
 
   function render() {
     const element = identityHost.render(() => NostrIdentityProvider({ children: null }));
@@ -461,15 +466,25 @@ async function run(ops: readonly Operation[]) {
           // The public action must already be fenced, even before the poll runs.
           expect(await page.render().marmot.createGroup('While fenced')).toBeNull();
           break;
-        case 'incompatible':
+        case 'incompatible': {
           if (!ready || incompatible === 3) break;
           incompatible++;
+          // Composition wiring (AC-DEP-4): the provider's own plan deprecates the wiped account's rows before the library wipe.
+          const owner = before!.lease.pubkey;
+          const rowId = `incompatible-${owner.slice(0, 8)}-${incompatible}`;
+          if (incompatible === 1) {
+            await saveGroup({ id: rowId, name: 'Kept', createdAt: 1, memberPubkeys: [owner], relays: [], accountPubkey: owner });
+          }
           before!.incompatible();
           expectedWipes = 1;
           unsupported = incompatible > 1;
           rebuilt = !unsupported;
           if (rebuilt) await settle(page.render, () => before!.lease.closed);
+          if (incompatible === 1) {
+            await vi.waitFor(async () => expect((await loadGroup(rowId, owner))?.deprecated?.reason).toBe('incompatible'));
+          }
           break;
+        }
         case 'sign-out':
           signedIn = false;
           page.setSignedIn(false);

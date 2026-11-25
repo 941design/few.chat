@@ -1,0 +1,79 @@
+{
+  "module_name": "overlay-state",
+  "purpose": "Group overlay deprecation/recreation fields, deprecation helpers and the merge-preserving overlay write.",
+  "public_api": [
+    {
+      "name": "markDeprecated",
+      "signature": "(row: Group, reason: 'legacy'|'incompatible', at?: number) => Group",
+      "description": "Pure, idempotent, keeps first reason/at."
+    },
+    {
+      "name": "reviveGroup",
+      "signature": "(row: Group) => Group",
+      "description": "Removes only deprecated and successor."
+    },
+    {
+      "name": "isDeprecated",
+      "signature": "(row?: Pick<Group,'deprecated'>|null) => boolean",
+      "description": "Seam consumed by S3-S5."
+    },
+    {
+      "name": "deprecateStoredGroup",
+      "signature": "(id, owner, reason, at?) => Promise<Group|undefined>",
+      "description": "Load, mark and persist via the merge-preserving write."
+    },
+    {
+      "name": "reviveStoredGroup",
+      "signature": "(id, owner) => Promise<Group|undefined>",
+      "description": "Only path that persists removal of deprecated/successor."
+    },
+    {
+      "name": "saveGroup",
+      "signature": "(group: Group) => Promise<void>",
+      "description": "Merge-preserving: carries deprecated, adminPubkeys, successor, recreatedFrom, recreatedTo, waitingMemberPubkeys from stored owner/bare rows when absent."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/groupStorage.ts"
+  ],
+  "owned_data": [
+    "IndexedDB few-groups-meta overlay rows"
+  ],
+  "dependencies_allowed": [
+    "idb-keyval",
+    "@/src/types",
+    "@/src/lib/marmot/profileRequestStorage (clearProfileRequestMemos; pre-existing)",
+    "@/src/lib/marmot/pendingDirectInviteStorage (clearAllPendingDirectInvites; pre-existing)",
+    "@/src/lib/dmProfile/kinds (sanitizeStoredAvatar; pre-existing)"
+  ],
+  "dependencies_forbidden": [
+    "app/src/lib/marmot/legacy"
+  ],
+  "external_ports": [],
+  "events_emitted": [],
+  "events_consumed": [],
+  "test_targets": [
+    "app/tests/unit/marmot/overlay/deprecationState.test.ts",
+    "app/tests/unit/marmot/groupSessionMembership.test.ts"
+  ],
+  "seam": {
+    "cross_story": true,
+    "consumed_by": [
+      "S3",
+      "S4",
+      "S5",
+      "S8"
+    ]
+  },
+  "existing_coupling": {
+    "note": "Imports above predate this epic and are accepted, not introduced by it (VQ-S1-003).",
+    "direct_consumers": [
+      "app/src/context/MarmotContext.tsx",
+      "app/src/lib/storage.ts",
+      "app/src/lib/marmot/groupSessionHistory.ts",
+      "app/src/lib/marmot/groupSessionMembership.ts",
+      "app/src/lib/marmot/groupSessionProfile.ts",
+      "app/src/lib/marmot/groupSessionStores.ts"
+    ]
+  }
+}

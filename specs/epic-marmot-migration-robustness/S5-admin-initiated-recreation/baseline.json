@@ -1,0 +1,10 @@
+{
+  "story_id": "S5",
+  "increment": "A",
+  "captured_at": "2026-11-25",
+  "tests": { "status": "PASS", "command": "make test-unit", "test_files": 376, "tests_passed": 7893, "tests_skipped": 1, "failed": 0, "source": "S4 final run on the same tree (S1-S4, S6, S8 uncommitted); S5 changed nothing before capture" },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "typecheck_command": "cd app && npx tsc -p tsconfig.tests-marmot.json --noEmit (first step of make test-unit)",
+  "notes": "Baseline taken from the preceding story's recorded green run (lead-provided state); no separate pre-change run was made."
+}

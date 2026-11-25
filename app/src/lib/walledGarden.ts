@@ -17,21 +17,27 @@
  */
 
 import type { Group } from '@/src/types';
+import { isDeprecated } from '@/src/lib/marmot/deprecatedRow';
 
 /**
  * Parameter bag for the purge helpers' `getWhitelist` accessor.
  * Carries the current group snapshot, ever-known peers, and own pubkey at the
  * time of the sweep.
  */
-type GroupRoster = Pick<Group, 'memberPubkeys'>;
+type GroupRoster = Pick<Group, 'memberPubkeys'> & Partial<Pick<Group, 'deprecated'>>;
 
-/** Use the live roster while this tab owns the lease, and the persisted roster while it waits. */
+/**
+ * Use the live roster while this tab owns the lease, and the persisted roster while it waits.
+ * A deprecated group (read-only history, AC-VIEW-5) contributes no members: the persisted roster drops its row,
+ * and the live roster has no handle for it. A former member reachable only through it is reachable through
+ * `knownPeers` and not otherwise.
+ */
 export function selectDmMembership(
   overlay: readonly GroupRoster[],
   live: ReadonlyArray<{ members: () => readonly string[] }>,
   leaseHeld: boolean,
 ): readonly GroupRoster[] {
-  if (!leaseHeld) return overlay;
+  if (!leaseHeld) return overlay.filter((row) => !isDeprecated(row));
   return live.flatMap((group) => {
     try {
       return [{ memberPubkeys: [...group.members()] }];
@@ -39,6 +45,28 @@ export function selectDmMembership(
       return [];
     }
   });
+}
+
+/**
+ * Members of the deprecated groups in `overlay`, other than the account itself (lower-case, de-duplicated). They
+ * contribute no live roster, so the caller records them as known peers before the stranger sweeps run: a former
+ * co-member's DMs must survive the first start after the group was deprecated.
+ */
+export function deprecatedGroupPeers(overlay: readonly GroupRoster[], ownPubkeyHex: string | null | undefined): string[] {
+  return rosterPeers(overlay.filter((row) => isDeprecated(row)), ownPubkeyHex);
+}
+
+/** Members of the given rosters other than the account itself (lower-case, de-duplicated). */
+export function rosterPeers(rosters: readonly Pick<GroupRoster, 'memberPubkeys'>[], ownPubkeyHex: string | null | undefined): string[] {
+  const own = ownPubkeyHex?.toLowerCase();
+  const peers = new Set<string>();
+  for (const row of rosters) {
+    for (const key of row.memberPubkeys ?? []) {
+      const lower = typeof key === 'string' ? key.toLowerCase() : '';
+      if (lower && lower !== own) peers.add(lower);
+    }
+  }
+  return [...peers];
 }
 
 export type WhitelistArgs = {

@@ -66,7 +66,7 @@ export default function InviteAwaitingBanner({ nonce, adminNpub, groupName }: In
   const copy = useCopy();
   const router = useRouter();
   const { hydrated, pubkeyHex } = useNostrIdentity();
-  const { groups, sendJoinRequest, ready } = useMarmot();
+  const { activeGroups: groups, sendJoinRequest, ready } = useMarmot();
   const { profile, saveProfile } = useProfile();
   const { records, loaded } = useOutboundJoinRequests();
 

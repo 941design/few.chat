@@ -89,7 +89,7 @@ export default function PollCard({ poll, votes, pubkey, profileMap }: PollCardPr
         </Text>
       )}
       <Text fontSize="xs" color="textMuted" mb={2}>
-        by {creatorName} &middot; {poll.pollType === 'singlechoice' ? copy.polls.singleChoice : copy.polls.multipleChoice}
+        {copy.polls.byCreator(creatorName)} &middot; {poll.pollType === 'singlechoice' ? copy.polls.singleChoice : copy.polls.multipleChoice}
       </Text>
 
       {/* Vote controls */}

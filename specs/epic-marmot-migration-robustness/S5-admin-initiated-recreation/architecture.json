@@ -1,0 +1,69 @@
+{
+  "module_name": "recreation",
+  "purpose": "Admin-initiated re-creation of a deprecated group (increment A: AC-REC-1..5 and 9): create the new group, persist recreatedFrom/recreatedTo/waitingMemberPubkeys durably BEFORE the first invite, classify key packages (a legacy kind-30443 package is never passed to the library invite call), invite the pre-selection one at a time, keep unusable members as 'waiting for update', explicit later invite re-checks the key package. Increment B adds legacyGroupId in the invite context and the eligibility-gated successor link (AC-REC-6..8).",
+  "public_api": [
+    {
+      "name": "recreateGroup",
+      "signature": "(ports: RecreateGroupPorts, sourceId: string, options?: { anyway?: boolean }) => Promise<RecreateResult>",
+      "description": "create -> linkNewGroup -> linkSource -> invites. Refuses (RecreateRefusedError) an unknown, live, not-eligible (isEligibleRecreator), already-linked (plain action) or concurrently running source. Resumes an interrupted run instead of creating a second group."
+    },
+    {
+      "name": "preselectMembers",
+      "signature": "(memberPubkeys, ownPubkey, blocked: ReadonlySet<string>) => string[]",
+      "description": "memberPubkeys minus the recreator and blocked peers; lowercase, valid hex, deduplicated."
+    },
+    {
+      "name": "session.recreate",
+      "signature": "(sourceId: string, options?: { anyway?: boolean }) => Promise<RecreateResult>",
+      "description": "Composition of the ports over the session's create, invite, overlay storage and blocked peers; lease holder only."
+    },
+    {
+      "name": "updateRecreationFields",
+      "signature": "(id, owner, update: (current) => Partial<RecreationFields>, assertLease?) => Promise<Group | undefined>",
+      "description": "Atomic read-modify-write of recreatedFrom/recreatedTo/waitingMemberPubkeys only (overlay-state)."
+    },
+    {
+      "name": "isCurrentKeyPackageEvent",
+      "signature": "(event: NostrEvent) => boolean",
+      "description": "Fail-closed app-side gate in front of group.invite: decodes with the library codec and requires the Marmot v2 baseline capabilities."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/membership/recreateGroup.ts",
+    "app/src/lib/marmot/invitations/currentKeyPackage.ts",
+    "app/src/components/groups/RecreateGroupButton.tsx",
+    "app/src/components/groups/WaitingMembersList.tsx"
+  ],
+  "owned_data": ["recreatedFrom", "recreatedTo", "waitingMemberPubkeys (overlay row fields)"],
+  "dependencies_allowed": [
+    "deprecation (eligibleRecreator predicate)",
+    "invitations (inviter, key-package lookup; types)",
+    "overlay-state (groupStorage updateRecreationFields, deprecatedRow)",
+    "group-session (composition in groupSessionMembership.ts)",
+    "groups-ui (deprecatedGroupView, DeprecatedGroupDetail, groups.tsx), i18n"
+  ],
+  "dependencies_forbidden": [
+    "legacy",
+    "client-wipe internals",
+    "any relay publish other than MLS 445 and gift wraps 1059 (the invite path)",
+    "invitations/inviteContext.ts (increment B)"
+  ],
+  "external_ports": [],
+  "events_emitted": ["kind 445 (commit) and kind 1059 (Welcome and invite-context gift wraps) through the existing invite path only"],
+  "events_consumed": [],
+  "test_targets": [
+    "app/tests/unit/marmot/recreation/recreateGroup.stops.test.ts",
+    "app/tests/unit/marmot/recreation/recreate.harness.test.ts",
+    "app/tests/unit/marmot/recreation/recreateSession.test.ts",
+    "app/tests/unit/marmot/recreation/legacyKeyPackage.test.ts",
+    "app/tests/unit/marmot/recreation/recreateRender.ui.test.ts"
+  ],
+  "seam": { "cross_story": true, "consumed_by": ["S5 increment B (invite-context legacyGroupId, successor link)", "S9 (AC-INV-2/3/6)"] },
+  "secondary_module_files": {
+    "overlay-state": ["app/src/lib/marmot/groupStorage.ts (updateRecreationFields)"],
+    "invitations (secondary)": ["app/src/lib/marmot/invitations/invite.ts (optional isUsableCandidate pre-filter, reason 'unsupported-format')", "app/src/lib/marmot/invitations/index.ts"],
+    "group-session (secondary)": ["app/src/lib/marmot/groupSessionMembership.ts (recreate, inviteMember with settleWaiting)"],
+    "composition (secondary)": ["app/src/context/MarmotContext.tsx (recreateGroup action)"],
+    "groups-ui (secondary)": ["app/src/components/groups/deprecatedGroupView.ts", "app/src/components/groups/DeprecatedGroupDetail.tsx", "app/pages/groups.tsx", "app/src/lib/i18n.ts"]
+  }
+}

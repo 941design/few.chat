@@ -1,0 +1,17 @@
+{
+  "story_id": "S8",
+  "captured_at": "2026-11-24",
+  "tests": {
+    "status": "PASS_WITH_NOTE",
+    "command": "make test-unit",
+    "note": "The pre-change run overlapped with this story's first source edits (same tree), so 4 files failed: exactly lease.test.ts, wipeCheckpoint.test.ts, lifecycleLease.property.test.ts and lifecycleEntryPoints.property.test.ts, the files S8 amends. All 359 other files passed (7719 passed, 1 skipped, 11 failed = tests of those four files). Prior clean baseline: S3 final, 355 files / 7620 tests, 0 failed.",
+    "test_files": 363,
+    "tests_passed": 7719,
+    "tests_skipped": 1,
+    "failed": 11
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "typecheck_command": "cd app && npx tsc -p tsconfig.tests-marmot.json --noEmit (first step of make test-unit)",
+  "exports_check": "node app/scripts/check-marmot-exports.mjs: clean before the story"
+}

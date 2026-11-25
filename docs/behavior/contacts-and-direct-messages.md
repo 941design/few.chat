@@ -224,6 +224,11 @@ casing, so key capitalisation never changes the outcome. This is a filter applie
 own app on messages that have already reached your device — not a restriction enforced by
 the relays.
 
+A **deprecated group** (one this device can no longer run, see
+[Groups](groups.md#9-groups-this-device-can-no-longer-run-deprecated-groups)) does not count
+as a group you are in: its former members are not co-members. They stay reachable only if
+they are ever-known peers (§8.2); people you shared a group with normally are.
+
 **Why gate at all.** The threat is unsolicited contact from strangers. Gating reachability
 on a real connection (a shared group) or an explicit act (opening someone's link) means an
 arbitrary party cannot reach you just by knowing your key (**ADR-002**, which also underpins
@@ -369,6 +374,8 @@ shipped implementation, and the automated test suite:
   `walledGarden.ts`, `blockedPeers.ts`, `blockContactAction.ts`, `pairing/`,
   `directMessages.ts`, `directMessageNotifications.ts`, `marmot/chatPersistence.ts`, and the
   contact components and pages.
+- `specs/epic-marmot-migration-robustness/` AC-VIEW-5 — `selectDmMembership` in
+  `walledGarden.ts` drops deprecated groups.
 - The `dm-*` and contact/walled-garden end-to-end specs and the unit tests for the pure
   predicates (reachability, blocking, pending confirmation).
 

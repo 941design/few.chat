@@ -179,6 +179,11 @@ type ChatBoxProps = {
    * announcement history; 1:1 DMs have neither.
    */
   isGroupContext?: boolean;
+  /**
+   * Read-only history (deprecated group, AC-VIEW-2): the composer (input, attachment button, drop and paste) is not
+   * rendered. The caller also omits the reaction, edit/delete and retry handlers; the action layer refuses them too.
+   */
+  readOnly?: boolean;
 };
 
 export default function ChatBox({
@@ -202,6 +207,7 @@ export default function ChatBox({
   allowMessageActions = true,
   isCurrentUserAdmin = false,
   isGroupContext = false,
+  readOnly = false,
 }: ChatBoxProps) {
   // Attachments are being deprecated: ATTACHMENTS_ENABLED turns off every
   // compose-an-attachment entry point (button, drop, paste) on every surface.
@@ -963,7 +969,8 @@ export default function ChatBox({
                       </Box>
                     )}
                     {/* Reaction badge row — real implementation (AC-49, story-08) */}
-                    {aggregates.length > 0 && onReact && reactable && (
+                    {/* A read-only view (deprecated group) still shows existing badges; they just cannot be toggled. */}
+                    {aggregates.length > 0 && (readOnly ? canReactToMessage(msg) : reactable) && (
                       <ReactionBadgeRow
                         messageId={msg.id}
                         message={msg}
@@ -1002,7 +1009,7 @@ export default function ChatBox({
         )}
       </Box>
 
-      <Box
+      {!readOnly && <Box
         borderTopWidth="1px"
         borderColor="borderSubtle"
         bg="surfaceMutedBg"
@@ -1129,7 +1136,7 @@ export default function ChatBox({
             onClick={() => void handleSend()}
           />
         </Flex>
-      </Box>
+      </Box>}
     </Flex>
   );
 }

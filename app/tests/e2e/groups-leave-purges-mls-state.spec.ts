@@ -10,8 +10,8 @@
  * must still receive it.
  *
  * Asserts, in order: Bob holds MLS state for the group; Bob leaves; Alice sees
- * "Bob left the group"; Bob's few-groups-state entry and his few-left-groups
- * tombstone are gone.
+ * "Bob left the group"; the library no longer lists the group for Bob and his
+ * overlay row is gone, also after a reload.
  *
  * All publishes go through the app (create, invite, accept, leave) — no raw
  * WebSocket relay writes.
@@ -122,7 +122,12 @@ test.describe.serial('Leaving deletes the group\'s MLS state after the departure
 
     await expect(alicePage.getByTestId(`member-item-${USER_B.pubkeyHex.slice(0, 8)}`)).toHaveCount(0, { timeout: 90_000 });
     await waitForLibraryGroupAbsent(bobPage, groupId);
-    expect(await readIdbRecord(bobPage, 'few-groups-meta', 'groups', `${USER_B.pubkeyHex}:${groupId}`)).toBeNull();
+    // The library drops the group inside leave(); the app purge runs after it and deletes the overlay row LAST (after the
+    // history step, which may wait one settle bound), so poll rather than read once.
+    await expect.poll(
+      () => readIdbRecord(bobPage, 'few-groups-meta', 'groups', `${USER_B.pubkeyHex}:${groupId}`),
+      { timeout: 30_000 },
+    ).toBeNull();
 
     // Still gone after a reload (the startup sweep has nothing to resurrect).
     await bobPage.reload();

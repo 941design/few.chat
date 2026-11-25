@@ -32,7 +32,8 @@
  *      direct-invite markers, invite contexts. Best effort: every step runs, a failing one is collected.
  *   5. the overlay row LAST, and only when nothing before failed: the overlay is the retry key. A group the library no
  *      longer holds but whose overlay row survives is purged again by the startup reconciliation.
- *   6. `onPurged` (the UI reload), always.
+ *   6. `onPurged` (the UI reload), always once the run started. The one exception: a run refused by its `precondition`
+ *      (see `PurgeOptions`) touched nothing and never reaches `onPurged`.
  * A failure of 1-5 is reported by rejecting `PurgeError` after the remaining steps ran.
  *
  * PURGE / ACCEPT EXCLUSION: a per-group async lock (`withGroupLock(groupId, fn)`, FIFO, one holder at a time, a
@@ -43,8 +44,9 @@
  * an in-flight purge. The lock is NOT re-entrant: code holding it must not call `purgeLocalGroup` / `withGroupLock`
  * for the same group id. `isPurging(groupId)` / `whenPurged(groupId)` expose the in-flight (running or queued) run.
  *
- * Concurrent calls for one group share one run (the `groupRemoved` event, the startup check and a finishing leave
- * can overlap). The purge makes account-scope client calls (`getGroup`, `abandon`): it must never run inside a library
+ * Concurrent plain calls for one group share one run (the `groupRemoved` event, the startup check and a finishing leave
+ * can overlap). A call carrying a `precondition` is never shared (nor shared into): it queues behind the lock and its
+ * refusal is its own. The purge makes account-scope client calls (`getGroup`, `abandon`): it must never run inside a library
  * frame (listener, inbox handler, history sink); `groupNotifications` enqueues it on the client job queue.
  *
  * Ports are validated at construction (TypeError naming the port): a purger missing a clear never degrades to "purge
@@ -105,6 +107,13 @@ export class PurgeError extends Error {
 
 interface PurgeOptions {
   /**
+   * Evaluated at the head of the LOCKED run, before anything is touched: a rejection refuses the purge (the
+   * promise rejects with it, nothing is deleted, `onPurged` is not called). The check-then-act of a caller
+   * (e.g. "the row is still deprecated, no handle exists") therefore cannot be raced by an accept or revival,
+   * which take the same group lock.
+   */
+  precondition?: () => Promise<void>;
+  /**
    * A solo abandon requires the reloaded roster to hold only the own account.
    * Every other caller leaves a group untouched whose readable roster holds the own account.
    */
@@ -118,9 +127,9 @@ export interface GroupDataPurger {
 
 /** What `createLocalGroupPurger` returns: the seam plus the in-flight view the accept paths use. */
 export interface LocalGroupPurger extends GroupDataPurger {
-  /** True while a purge of `groupId` runs. */
+  /** True while a purge of `groupId` runs or is queued, including a queued run that carries a `precondition`. */
   isPurging: (groupId: string) => boolean;
-  /** Resolves (never rejects) once no purge of `groupId` runs; immediately when none does. */
+  /** Resolves (never rejects) once no purge of `groupId` runs or is queued (guarded runs included); immediately when none does. */
   whenPurged: (groupId: string) => Promise<void>;
   /**
    * Runs `fn` while holding the group's lock (the purge holds it too): FIFO per group id, other ids are unaffected,
@@ -261,6 +270,8 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
     }
   };
   const inFlight = new Map<string, Promise<void>>();
+  /** Runs carrying a `precondition`: never shared (a refusal of one must not become another caller's outcome). */
+  const guardedRuns = new Map<string, Set<Promise<void>>>();
   /** Tail of each group's lock queue; removed when the queue drains. The tail promise never rejects. */
   const lockTails = new Map<string, Promise<void>>();
 
@@ -293,6 +304,7 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
   }
 
   async function run(groupId: string, options: PurgeOptions): Promise<void> {
+    if (options.precondition) await options.precondition();
     const failures: PurgeStepFailure[] = [];
     const attempt = async (step: PurgeStepName, fn: () => unknown): Promise<boolean> => {
       try {
@@ -403,6 +415,16 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
   return {
     purgeLocalGroup(groupId, options = {}) {
       if (typeof groupId !== 'string' || groupId === '') return Promise.reject(new TypeError('purgeLocalGroup: groupId is required'));
+      if (options.precondition) {
+        // Queued behind the lock like any run, but never shared and never shared INTO: a refusal is this caller's.
+        const run1 = withGroupLock(groupId, () => run(groupId, options));
+        const set = guardedRuns.get(groupId) ?? new Set<Promise<void>>();
+        guardedRuns.set(groupId, set);
+        set.add(run1);
+        const done = () => { set.delete(run1); if (!set.size && guardedRuns.get(groupId) === set) guardedRuns.delete(groupId); };
+        run1.then(done, done);
+        return run1;
+      }
       const existing = inFlight.get(groupId);
       if (existing) return existing;
       const promise = withGroupLock(groupId, () => run(groupId, options)).finally(() => {
@@ -412,9 +434,10 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
       return promise;
     },
     withGroupLock,
-    isPurging: (groupId) => inFlight.has(groupId),
+    isPurging: (groupId) => inFlight.has(groupId) || guardedRuns.has(groupId),
     async whenPurged(groupId) {
-      for (let running = inFlight.get(groupId); running !== undefined; running = inFlight.get(groupId)) {
+      for (let running = inFlight.get(groupId) ?? [...(guardedRuns.get(groupId) ?? [])][0]; running !== undefined;
+        running = inFlight.get(groupId) ?? [...(guardedRuns.get(groupId) ?? [])][0]) {
         await running.then(
           () => undefined,
           () => undefined,

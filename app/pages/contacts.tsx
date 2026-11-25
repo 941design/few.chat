@@ -48,7 +48,7 @@ function ContactListView() {
   // list re-derives live without a reload. Aliased to avoid colliding with the
   // page-local `contactsRevision` state below (which covers the group-change /
   // manual-confirm bumps).
-  const { groups, ready, contactsRevision: contactsSignal } = useMarmot();
+  const { activeGroups: groups, ready, contactsRevision: contactsSignal } = useMarmot();
   const unreadSlices = useUnreadCounts();
   const [showHidden, setShowHidden] = useState(false);
   // Revision counter forces a re-read of localStorage after rememberContactsFromGroups runs.

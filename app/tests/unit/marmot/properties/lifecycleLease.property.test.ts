@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { proceedBuildGuard } from '../../helpers/proceedBuildGuard';
 import 'fake-indexeddb/auto';
 import fc from 'fast-check';
 import { expect, it, vi } from 'vitest';
@@ -16,7 +17,7 @@ it('AC-OBS-5: lifecycle gates membership work across lease transitions', async (
       let session: ReturnType<typeof createGroupSessionMembership> | undefined;
       let currentInput: any;
       const trace: string[] = [], errors: unknown[] = [];
-      const guard = createStoreWipeGuard();
+      const guard = createStoreWipeGuard({ buildGuard: proceedBuildGuard });
       const stores = { lease: { get held() { return held; } }, account: { account: 'account', wipeMarker: async () => marker, wipe: async () => { expect(held).toBe(true); wipes++; marker = { at: Date.now(), reason: 'incompatible', engine: 'e', tsMls: 't' }; return marker; } } };
       const checkpoint = { read: async () => intent, write: async (_pk: string, previousMarker: any) => { intent = { previousMarker }; }, clear: async () => { intent = undefined; } };
       const own = 'ab'.repeat(32);
@@ -38,7 +39,7 @@ it('AC-OBS-5: lifecycle gates membership work across lease transitions', async (
         const teardown = createTeardown({ client: { dispose: () => { trace.push('dispose'); } }, stores: { close: async () => { await input.beforeStoresClose(stores); trace.push('close'); held = false; } }, closePool: () => {}, queue: { dispose: () => jobs.dispose() }, history: { dispose: () => {} }, unsubscribers: [() => { void membership.dispose(); }] });
         return { status: 'ready' as const, account: { handle, ensure: { keyPackage: 'present' }, teardown } as never };
       };
-      const make = () => startAccountLifecycle({ makeInput: signal => ({ signal, clientEvents: { storeIncompatible: () => {} } }) as never, start, wipeGuard: guard, wipeCheckpoint: checkpoint, clearAllGroupData: async () => { expect(held).toBe(true); }, onState: () => {}, onError: e => errors.push(e), pollMs: 10 });
+      const make = () => startAccountLifecycle({ makeInput: signal => ({ signal, clientEvents: { storeIncompatible: () => {} } }) as never, start, wipeGuard: guard, wipeCheckpoint: checkpoint, incompatibleWipe: { deprecateAccount: async () => { expect(held).toBe(true); } }, onState: () => {}, onError: e => errors.push(e), pollMs: 10 });
       let lifecycle = make();
       await lifecycle.whenReady();
       try {

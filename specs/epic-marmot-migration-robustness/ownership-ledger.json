@@ -1,0 +1,408 @@
+{
+  "epic": "marmot-migration-robustness",
+  "concepts": [
+    {
+      "id": "overlay-deprecation-fields",
+      "name": "Overlay deprecation and recreation fields and helpers",
+      "owning_module": "overlay-state",
+      "type": "invariant",
+      "added_by_story": "S1",
+      "enforcement": [
+        "app/src/types/index.ts (Group fields)",
+        "app/src/lib/marmot/groupStorage.ts (saveGroup carryOver over PRESERVED_FIELDS; markDeprecated/reviveGroup/isDeprecated; deprecateStoredGroup; reviveStoredGroup = sole removal path)",
+        "app/tests/unit/marmot/overlay/deprecationState.test.ts"
+      ],
+      "notes": "saveGroup fills undefined preserved fields from the owner row, then from a same-owner or ownerless bare row, and deletes that bare row. A preserved field cannot be removed through saveGroup; write [] to empty a list. markDeprecated keeps first reason/at. reviveStoredGroup does a non-merging set and removes deprecated+successor only. OBLIGATION for S3/S5/S8: deprecate, revive, syncOverlay and recreation writes for one group id must be serialized (per-group lock or job queue); revival must happen before syncOverlay of a re-listed id, or syncOverlayNow's {...previous} spread re-applies deprecated. UPDATE (S1 Fable remediation): each saveGroup / deprecateStoredGroup / reviveStoredGroup is one atomic readwrite IndexedDB transaction (mutateOverlay). Writers that don't own a preserved field pass their row through withoutPreserved(row, keep) so storage supplies the current value. The sync-vs-revive race is closed; per-group serialization is still needed for writers that read, modify and resubmit a preserved field they own (S3 deprecate, S5 waiting list). S9: loadGroup and loadAllGroups are each one readonly transaction. Revival (reviveGroup: deprecated+successor only) is applied by reviveStoredGroup, reviveStoredGroupIfDeprecated and saveGroup({live:true}); its only trigger is a library-listed group, decided inside the write transaction."
+    },
+    {
+      "id": "legacy-admin-decoding",
+      "name": "Read-only legacy admin decoder (no MLS imports, 'unknown' on failure)",
+      "owning_module": "legacy",
+      "type": "public_contract",
+      "added_by_story": "S2",
+      "enforcement": [
+        "app/src/lib/marmot/legacy/index.ts (sole export readLegacyAdmins)",
+        "app/src/lib/marmot/legacy/decodeLegacyState.ts",
+        "app/tests/unit/marmot/legacy/legacyImportBoundary.test.ts"
+      ],
+      "notes": "Contract: Promise<string[] | 'unknown'>; a returned array is always non-empty (empty admin list maps to 'unknown'). Never throws; bounded by READ_TIMEOUT_MS = 5000 ms and closes late-opened connections; one readonly transaction; never creates few-groups-state. Only group-data v2 accepted. State key must equal embedded MLS group id. AC-LEG-2: structurally undecodable public state -> 'unknown'; ratchet-tree contents and private tail never parsed. Consumers (S3 AC-DEP-1, S5 eligible recreator): leave adminPubkeys absent on 'unknown'; a non-empty adminPubkeys is the only 'admins known' signal. Up to 5 s per group on a stalled IDB at startup."
+    },
+    {
+      "id": "legacy-claim-and-deprecation",
+      "name": "Legacy claiming by memberPubkeys and deprecate-never-delete rule",
+      "owning_module": "deprecation",
+      "type": "invariant",
+      "added_by_story": "S3",
+      "enforcement": [
+        "app/src/lib/marmot/deprecation/claimLegacyGroups.ts",
+        "app/src/lib/marmot/deprecation/deprecateAccountRows.ts (S8 seam)",
+        "app/src/lib/marmot/deprecation/clearDeprecatedState.ts (AC-DEP-8, clear then mark)",
+        "app/src/lib/marmot/groupStorage.ts claimBareGroup"
+      ],
+      "notes": "Claim needs no client/signer/lease, runs in every tab (Web Lock is an optimisation; atomic writes converge). First claiming local account is sole owner of a legacy row (owner decision, AC-DEP-1). Deprecation writers serialize on deprecation/serial.ts serialByKey, NOT on the session withGroupLock; OBLIGATION for S8: order deprecateAccountRows against a live session (dispose the session first, or take withGroupLock per id) before marking. Bare-row ownership rule: groupStorage.bareRowBelongsTo (ownerless AND names owner, or accountPubkey === owner), used by mutateOverlay, loadGroup, deleteGroup; hasOtherGroupOwner treats a foreign bare row as another owner. NIP-07 claim+listing deferred until the extension reports its account (AC-DEP-11 amended)."
+    },
+    {
+      "id": "incompatible-wipe-ordering",
+      "name": "Incompatible wipe ordering (guard, checkpoint, deprecate, clear, wipe) with crash resume",
+      "owning_module": "client-wipe",
+      "type": "invariant",
+      "added_by_story": null,
+      "notes": "Plan = createIncompatibleWipePlan (deprecation/incompatibleWipePlan.ts): claim failure non-blocking; deprecateAccountRows failure (incl. AC-DEP-8 clearing) blocks the library wipe. beforeStoresClose gated on isCurrent(). Plan runs only after session disposal (teardown) or before session construction (resume). Guard refusal does not consume the page attempt. History-sink journal few-group-history:<pubkey> kept on incompatible wipe, cleared only by explicit wipe. S6 must replace permissiveBuildGuard by injection. Plan = createIncompatibleWipePlan (deprecation/incompatibleWipePlan.ts): claim failure non-blocking; deprecateAccountRows failure (incl. AC-DEP-8 clearing) blocks the library wipe. beforeStoresClose gated on isCurrent(). S6 (done): real guard = createPublishedBuildGuard (client/buildGuard.ts) wired in MarmotContext; permissiveBuildGuard removed. StoreWipeGuard.wipe returns the refusal reason ('stale-build'|'unverifiable'); lifecycle emits unsupported(reason) and re-bootstraps every refusalRetryMs (60 s default) without consuming the page attempt.",
+      "enforcement": [
+        "app/src/context/MarmotContext.tsx pageWipeGuard (permissiveBuildGuard MOCK-08-001)",
+        "app/src/lib/marmot/client/lease.ts",
+        "app/src/lib/marmot/client/wipe.ts",
+        "app/tests/unit/marmot/client/incompatibleWipe.test.ts"
+      ]
+    },
+    {
+      "id": "reconcile-skip-revive-purge",
+      "name": "Reconcile rules for deprecated, unowned and stale rows",
+      "owning_module": "client-reconcile",
+      "type": "validation_rule",
+      "added_by_story": "S3",
+      "notes": "OBLIGATION (S1 Fable re-check): revive-before-first-sync must be ENFORCED IN CODE by S3, not left to convention \u2014 the listed-group sync path calls reviveStoredGroup under the per-group lock before syncOverlay, with a test that syncs a deprecated listed id and asserts it comes back live. S3: takes full rows + owner; never touches bare/other-account rows; revives listed deprecated rows via session.reviveDeprecated under withGroupLock; keeps unlisted deprecated rows; purges only owner's non-deprecated unlisted rows. syncListed revives before syncOverlay (enforced). S9: revival also happens inside syncOverlayNow's write; purge-pending guard and S4 delete precondition keep purge/delete exclusive with it. Property-verified (AC-INV-1).",
+      "enforcement": [
+        "app/src/lib/marmot/client/reconcile.ts"
+      ]
+    },
+    {
+      "id": "published-build-id-check",
+      "name": "Published vs bundled build id check",
+      "owning_module": "published-build",
+      "type": "public_contract",
+      "added_by_story": "S6",
+      "enforcement": [
+        "app/src/lib/publishedBuild.ts (fetchPublishedBuildId: null on any failure, 5 s abort + race, no-store, credentials omit, non-empty string only)",
+        "app/src/lib/marmot/client/buildGuard.ts (createPublishedBuildGuard: non-production -> proceed; empty bundled id or null -> unverifiable; differ -> stale-build)",
+        "app/src/lib/marmot/client/wipe.ts (guard consulted before the attempt flag; isLive re-check after the verdict)",
+        "app/src/lib/marmot/client/lease.ts (refusal handled on both resolve and reject exits; stale-build terminal; unverifiable 60 s doubling to 10 min)",
+        "app/src/hooks/useUpdateChecker.ts (same fetch; null = no banner)",
+        "Makefile BUILD_VERSION (sha, or sha-dirty-<epoch>; one value per invocation for bundle and version.json)",
+        "app/tests/unit/marmot/client/staleTabGuard.test.ts, publishedBuild.test.ts, codecVersionPin.test.ts, pages/groups-availability.test.ts"
+      ],
+      "notes": "Fails closed: the library store is wiped only when the published id equals the bundled id. A refusal never sets the page attempt, checkpoint, deprecation or wipe. Same fetch, two failure policies by design: update checker shows no banner on null; guard returns unverifiable. MOCK-08-001 resolved; composition root injects createPublishedBuildGuard."
+    },
+    {
+      "id": "admin-snapshot-and-action-guards",
+      "name": "Admin snapshot on sync and action-layer deprecated guards",
+      "owning_module": "group-session",
+      "type": "validation_rule",
+      "added_by_story": "S1",
+      "enforcement": [
+        "app/src/lib/marmot/groupSessionMembership.ts (adminPubkeys = sorted, deduped, lowercased activeAdmins(); [] not persisted, last non-empty kept)",
+        "app/src/lib/marmot/deprecatedGroupGuard.ts (GroupDeprecatedError, assertGroupNotDeprecated)",
+        "app/src/lib/marmot/send/sendGroupRumor.ts (assertGroup: prepare, sendGroupRumor, retry refuse a deprecated group)",
+        "app/src/context/ChatStoreContext.tsx performGroupSendMessage/SendImage/Reaction/DeleteMessage/EditMessage; app/src/context/PollStoreContext.tsx performCreatePoll/CastVote/ClosePoll (guard first)",
+        "app/src/lib/marmot/groupSessionMembership.ts refuseDeprecated (invite, leave, removeMember, rename, grantAdmin, cancelInvitation, approveJoinRequest)",
+        "app/tests/unit/marmot/deprecation/viewGuards.compose.test.ts, viewGuards.membership.test.ts"
+      ],
+      "notes": "Snapshot = ACTIVE admins. adminPubkeys = last known non-empty list; absent = never known (AC-STATE-2 clarified). S4: a deprecated group refuses every action at the function boundary with GroupDeprecatedError (code 'group-deprecated'); message/poll actions use the composition root's sync view of the overlay (MarmotContext.isGroupDeprecated, fed by every overlay read); membership actions read the stored row. The sender is the unconditional backstop for every send path."
+    },
+    {
+      "id": "recreation-link-durability",
+      "name": "Recreation link persisted before first invite; legacyGroupId invite-context field",
+      "owning_module": "recreation",
+      "type": "invariant",
+      "added_by_story": "S5",
+      "enforcement": [
+        "app/src/lib/marmot/membership/recreateGroup.ts (order: create -> linkNewGroup -> linkSource -> invites; RecreateRefusedError; preselectMembers; resume of an interrupted run; 'already-recreated' action guard)",
+        "app/src/lib/marmot/groupStorage.ts updateRecreationFields (atomic read-modify-write of recreatedFrom/recreatedTo/waitingMemberPubkeys only)",
+        "app/src/lib/marmot/groupSessionMembership.ts recreate / inviteMember / settleWaiting",
+        "app/src/lib/marmot/invitations/currentKeyPackage.ts isCurrentKeyPackageEvent + invite.ts isUsableCandidate (legacy kind-30443 never reaches group.invite)",
+        "app/src/components/groups/deprecatedGroupView.ts (recreate offer, linkedGroupId, waitingMembersOf, recreateOptionsFor), RecreateGroupButton.tsx, WaitingMembersList.tsx, DeprecatedGroupDetail.tsx",
+        "app/tests/unit/marmot/recreation/*"
+      ],
+      "notes": "INCREMENT A (AC-REC-1..5, 9). waitingMemberPubkeys starts as the WHOLE pre-selection and shrinks as invites commit, so a stop leaves not-yet-invited members waiting (never auto-invited later). Link order: new row (recreatedFrom + waiting) first, then the deprecated row (recreatedTo), then the first invite; a stop between the two writes is resumed (found by recreatedFrom) instead of creating a second group. Plain 'Recreate group' is refused at the action layer once recreatedTo is set; 'Recreate anyway' (anyway:true) always creates a new group and re-points recreatedTo. Every recreation-field write goes through updateRecreationFields (never resubmits a stale row). Successor (invitee side) is shown by the same view model (linkedGroupId = recreatedTo ?? successor.groupId, offer 'anyway'); INCREMENT B owns inviteContext.ts legacyGroupId, parse validation and the eligibility-gated successor write (AC-REC-6..8). isEligibleRecreator stays the sole eligibility rule. Final: new group's first write carries recreatedFrom, waitingMemberPubkeys, recreatedFromMembers; waiting settled only by syncOverlayNow (leaf-held, isInviteCommitted); linkSource checks deprecated in-tx; failure on first write purges the unlinked group; 'anyway' resumes its own untouched run. legacyGroupId only in the former member's kind-21064 gift wrap (legacyGroupFor via recreatedFromMembers)."
+    },
+    {
+      "id": "deprecated-group-ui-copy",
+      "name": "Deprecated group view, notice and i18n copy",
+      "owning_module": "groups-ui",
+      "type": "naming_scheme",
+      "added_by_story": "S4",
+      "enforcement": [
+        "app/src/components/groups/deprecatedGroupView.ts (the one view model: notice sentences by eligible-recreator rule, delete offered by lease only)",
+        "app/src/components/groups/DeprecatedGroupDetail.tsx, DeleteDeprecatedGroupButton.tsx, GroupCard.tsx; app/pages/groups.tsx (list in every availability state, detail before availability states)",
+        "app/src/lib/i18n.ts groups.deprecated* (en, de)",
+        "app/tests/unit/marmot/deprecation/viewExclusions.test.ts, viewComposition.scan.test.ts"
+      ],
+      "notes": "Reads adminPubkeys/memberPubkeys from the overlay row; no live handle. The recreate sentence uses isEligibleRecreator (deprecation module); the Recreate action itself is S5. A waiting or unsupported tab shows the read-only history and no delete action. INVARIANT: every history read for a deprecated group (chat loadGroupMessageUpdate, polls loadGroupPollView, profiles buildMemberProfileMap, media cache-first incl. legacy 9eef568 attachments) works on groupId alone. Residual: reaction badges not rendered read-only (rows preserved)."
+    },
+    {
+      "id": "startup-composition-order",
+      "name": "Claim happens-before reconcile composition in MarmotContext",
+      "owning_module": "composition",
+      "type": "invariant",
+      "added_by_story": "S3",
+      "enforcement": [
+        "app/src/context/MarmotContext.tsx claimLegacyOnce",
+        "app/tests/unit/marmot/deprecation/composition.scan.test.ts"
+      ],
+      "notes": "Claim before first overlay read and before reconcile; deprecated rows listed but excluded from dmOverlay and invite-expiry scope; listWithoutClient covers AC-DEP-11 (runtime path covered end-to-end only by S9). Helpers in deprecation/startup.ts: claimLegacyOnce (per-row session getters), claimOwnerOf, listStoredGroupsWithoutClient (returns cleanup), claimThenReconcile = claim \u2192 discard held contexts via session \u2192 reconcile \u2192 sync. CORRECTION: claim happens-before reconcile; the first overlay read is immediate (bare rows are invisible to it) and refreshes after the claim. Observation: startup tail waits for the whole claim incl. legacy decoder reads (\u22645 s); no latency AC."
+    },
+    {
+      "id": "legacy-fixture-layout",
+      "name": "Legacy fixture and capture script locations",
+      "owning_module": "legacy-fixture",
+      "type": "path_convention",
+      "added_by_story": null
+    },
+    {
+      "id": "bare-row-ownership",
+      "name": "Single predicate for bare (ownerless legacy) row ownership",
+      "owning_module": "overlay-state",
+      "type": "invariant",
+      "added_by_story": "S3",
+      "notes": "Fable S3: forked_validation \u2014 membership-naming rule (claimBareGroup, clearAllGroupData) vs any-ownerless rule (mutateOverlay migrating, loadGroup fallback, deleteGroup); hasOtherGroupOwner ignored bare rows. Remediation unifies on: bare row belongs to owner iff ownerless AND memberPubkeys contains owner.",
+      "enforcement": [
+        "app/src/lib/marmot/groupStorage.ts bareRowBelongsTo",
+        "app/tests/unit/marmot/deprecation/bareRowOwnership.test.ts"
+      ]
+    },
+    {
+      "id": "incompatible-wipe-preserves-deprecated",
+      "name": "AC-DEP-7 incompatible-wipe clause",
+      "owning_module": "client-wipe",
+      "type": "invariant",
+      "added_by_story": "S8",
+      "notes": "S8 (reviewed: Opus+Fable clean; examiners YES on AC-DEP-4/5/6/10): incompatible path = guard \u2192 attempted \u2192 checkpoint \u2192 claimLegacyOnce + deprecateAccountRows('incompatible') in beforeStoresClose (after session/client disposal; lease re-checked) \u2192 account.wipe \u2192 plan again \u2192 checkpoint clear; resume replays the tail in beforeClientConstruction. Never calls clearAllGroupData.",
+      "enforcement": [
+        "app/src/lib/marmot/client/wipe.ts",
+        "app/src/lib/marmot/client/lease.ts",
+        "app/tests/unit/marmot/client/incompatibleWipe.test.ts"
+      ]
+    },
+    {
+      "id": "eligible-recreator-predicate",
+      "name": "Eligible recreator rule (admins when known, else any listed member)",
+      "owning_module": "deprecation",
+      "type": "validation_rule",
+      "added_by_story": "S4",
+      "enforcement": [
+        "app/src/lib/marmot/deprecation/eligibleRecreator.ts (isEligibleRecreator)",
+        "app/tests/unit/marmot/deprecation/viewExclusions.test.ts"
+      ],
+      "notes": "The ONE rule. S4 uses it for the notice sentence; S5 MUST reuse it for the Recreate offer (AC-REC-1) and for the successor link (AC-REC-7/8), never re-implement it."
+    },
+    {
+      "id": "deprecated-group-local-delete",
+      "name": "Local-only delete of a deprecated group (lease holder, hasOtherOwner)",
+      "owning_module": "deprecation",
+      "type": "invariant",
+      "added_by_story": "S4",
+      "enforcement": [
+        "app/src/lib/marmot/deprecation/deleteDeprecatedGroup.ts",
+        "app/src/lib/marmot/groupSessionMembership.ts deleteDeprecated (over the session purger and its guarded clear ports)",
+        "app/src/context/MarmotContext.tsx deleteDeprecatedGroup",
+        "app/tests/unit/marmot/deprecation/deleteDeprecated.test.ts"
+      ],
+      "notes": "Reuses purgeLocalGroup (no abandon: the library holds no such group), so group-id keyed history another local account's row uses is kept (hasOtherOwner) and the overlay row goes last. Refuses a row that is not deprecated; asserts the lease before and after the row read. Publishes nothing."
+    },
+    {
+      "id": "group-media-cache-key",
+      "name": "Group media cache key",
+      "owning_module": "overlay-state",
+      "type": "invariant",
+      "added_by_story": "S4",
+      "enforcement": [
+        "app/src/lib/media (attachmentFingerprint / blobKey)",
+        "app/tests/unit/marmot/deprecation/viewReadPaths.test.ts"
+      ],
+      "notes": "Legacy 9eef568 key `${groupId}:${sha256}:${nonce}:${version}` is load-bearing for deprecated history; never change without a migration."
+    },
+    {
+      "id": "purge-precondition",
+      "name": "Guarded local purge",
+      "owning_module": "group-session",
+      "type": "invariant",
+      "added_by_story": "S4",
+      "enforcement": [
+        "app/src/lib/marmot/membership/purgeLocalGroup.ts (precondition inside withGroupLock; guarded runs never shared, queued)",
+        "app/src/lib/marmot/groupSessionMembership.ts (purging marked only after precondition holds)"
+      ],
+      "notes": "Session `purging` blocks syncs only after the precondition holds; isPurging/whenPurged also cover queued guarded runs. A refused delete re-syncs the live overlay."
+    },
+    {
+      "id": "active-groups",
+      "name": "Live-only group list",
+      "owning_module": "composition",
+      "type": "invariant",
+      "added_by_story": "S4",
+      "enforcement": [
+        "app/src/context/MarmotContext.tsx activeGroups"
+      ],
+      "notes": "Single non-deprecated list for DM membership, contacts, profile, watchers, banners, awaiting requests; unread retirement keeps lastRead (dropUnreadCount)."
+    },
+    {
+      "id": "successor-link-lifecycle",
+      "name": "Successor link lifecycle",
+      "owning_module": "recreation",
+      "type": "invariant",
+      "added_by_story": "S5",
+      "enforcement": [
+        "app/src/lib/marmot/membership/linkSuccessors.ts",
+        "app/src/lib/marmot/groupStorage.ts linkSuccessorStored",
+        "app/src/components/groups/deprecatedGroupView.ts (offer from resolvability)"
+      ],
+      "notes": "Written by linkSuccessorStored only (pending path: matched sponsor context; joined path: sender in joined row adminPubkeys); removed only by revival (AC-INV-4). A stale successor is inert: no link, plain Recreate."
+    },
+    {
+      "id": "current-key-package-filter",
+      "name": "Current key-package filter",
+      "owning_module": "invitations",
+      "type": "validation_rule",
+      "added_by_story": "S5",
+      "enforcement": [
+        "app/src/lib/marmot/invitations/currentKeyPackage.ts",
+        "app/src/lib/marmot/invitations/invite.ts isUsableCandidate"
+      ],
+      "notes": "Strict subset of the library rule; fail-closed; reason unsupported-format."
+    }
+  ],
+  "stories": [
+    {
+      "id": "S2",
+      "surfaces_touched": [
+        "app/src/lib/marmot/legacy/*",
+        "app/tests/unit/marmot/legacy/*",
+        "app/tests/fixtures/legacy-9eef568/*",
+        "scripts/legacy-fixture/*",
+        "app/tsconfig.tests-marmot.json"
+      ],
+      "observations": [
+        "Single owner; legacy imports only relative paths and raw indexedDB.",
+        "AC-LEG-2 amended twice (public-state framing only)."
+      ],
+      "reviewed_at": "2026-11-24T10:49:32Z"
+    },
+    {
+      "id": "S1",
+      "surfaces_touched": [
+        "app/src/types/index.ts",
+        "app/src/lib/marmot/groupStorage.ts",
+        "app/src/lib/marmot/groupSessionMembership.ts",
+        "app/tests/unit/marmot/overlay/deprecationState.test.ts",
+        "app/tests/unit/marmot/groupSessionMembership.test.ts",
+        "app/tsconfig.tests-marmot.json"
+      ],
+      "observations": [
+        "Nothing calls reviveStoredGroup/deprecateStoredGroup yet (S3 seam).",
+        "AC-STATE-5 duplicate listing (bare + owner rows) open for S3 claim. [RESOLVED in S3: claimBareGroup]",
+        "deleteGroup/removeOverlay still purge deprecated rows; S3 must route through deprecation."
+      ],
+      "reviewed_at": "2026-11-24T12:04:23Z"
+    },
+    {
+      "id": "S3",
+      "surfaces_touched": [
+        "app/src/lib/marmot/deprecation/*",
+        "app/src/lib/marmot/groupStorage.ts",
+        "app/src/lib/marmot/client/reconcile.ts",
+        "app/src/lib/marmot/groupSessionMembership.ts",
+        "app/src/context/MarmotContext.tsx"
+      ],
+      "observations": [
+        "multi_owner: per-group serialization split between deprecation/serial.ts and purger.withGroupLock",
+        "pre-existing clearAllGroupData multi-account branch deleted other accounts' unclaimed bare rows (fix requested)",
+        "AC-DEP-8 clearing used a stale held snapshot and a separate contexts-store instance (fix requested)"
+      ],
+      "reviewed_at": "2026-11-24T14:44:38Z"
+    },
+    {
+      "id": "S8",
+      "surfaces_touched": [
+        "app/src/lib/marmot/client/wipe.ts",
+        "app/src/lib/marmot/client/lease.ts",
+        "app/src/lib/marmot/client/index.ts",
+        "app/src/context/MarmotContext.tsx"
+      ],
+      "observations": [
+        "MOCK-08-001 open until S6 [RESOLVED in S6: createPublishedBuildGuard]",
+        "history/index.ts comment fixed by lead"
+      ],
+      "reviewed_at": "2026-11-24T16:59:56Z"
+    },
+    {
+      "id": "S6",
+      "surfaces_touched": [
+        "app/src/lib/publishedBuild.ts",
+        "app/src/lib/marmot/client/buildGuard.ts",
+        "app/src/lib/marmot/client/wipe.ts",
+        "app/src/lib/marmot/client/lease.ts",
+        "app/src/context/MarmotContext.tsx",
+        "app/pages/groups.tsx",
+        "app/src/lib/i18n.ts",
+        "app/src/hooks/useUpdateChecker.ts",
+        "Makefile"
+      ],
+      "observations": [
+        "Build id: dirty tree yields sha-dirty-<epoch>; untracked files count as dirty, so most deploys produce dirty ids (update prompt every deploy; acceptable).",
+        "stale-build terminal per page load; unverifiable exponential backoff 60 s to 10 min.",
+        "CDN/alias lag on version.json is an accepted residual."
+      ],
+      "reviewed_at": "2026-11-24T19:27:19Z"
+    },
+    {
+      "id": "S4",
+      "surfaces_touched": [
+        "app/pages/groups.tsx",
+        "app/src/components/groups/*",
+        "app/src/context/{ChatStoreContext,PollStoreContext,MarmotContext}.tsx",
+        "app/src/hooks/useDecryptedImage.ts",
+        "app/src/lib/marmot/{deprecatedRow,deprecatedGroupGuard,groupSessionMembership,groupSessionHistory}.ts",
+        "app/src/lib/marmot/membership/purgeLocalGroup.ts",
+        "app/src/lib/marmot/send/sendGroupRumor.ts",
+        "app/src/lib/marmot/deprecation/*",
+        "app/src/lib/{walledGarden,contacts,i18n}.ts",
+        "watchers and banners"
+      ],
+      "observations": [
+        "Three remediation rounds; read paths needed groupId-only audit (history, then media, then legacy media).",
+        "S9 obligation: e2e opening a deprecated group after reload shows chat, poll history and a cached image."
+      ],
+      "reviewed_at": "2026-11-25T01:54:18Z"
+    },
+    {
+      "id": "S5",
+      "surfaces_touched": [
+        "app/src/lib/marmot/membership/{recreateGroup,linkSuccessors}.ts",
+        "app/src/lib/marmot/invitations/{currentKeyPackage,invite,inviteContext,inviteContextStore,inviteContextHandler}.ts",
+        "app/src/lib/marmot/groupStorage.ts",
+        "app/src/lib/marmot/groupSessionMembership.ts",
+        "app/src/context/MarmotContext.tsx",
+        "app/src/components/groups/*",
+        "app/pages/groups.tsx",
+        "app/src/lib/i18n.ts"
+      ],
+      "observations": [
+        "Deep imports of deprecation/eligibleRecreator kept (index would load IndexedDB stores at import).",
+        "Stop between library create and first row write can leave an unlinked group (residual)."
+      ],
+      "reviewed_at": "2026-11-25T04:32:25Z"
+    },
+    {
+      "id": "S9",
+      "surfaces_touched": [
+        "app/src/lib/marmot/groupStorage.ts (loadGroup, loadAllGroups, saveGroup live, reviveStoredGroup*)",
+        "app/src/lib/marmot/groupSessionMembership.ts (syncOverlayNow)",
+        "app/tests/unit/marmot/integration/*",
+        "app/tests/e2e/groups-migration-recreation.spec.ts",
+        "app/tests/e2e/helpers/legacy-profile.ts",
+        "CLAUDE.md",
+        "Makefile"
+      ],
+      "observations": [
+        "AC-INV-3/4 amended 2026-11-25",
+        "Torn overlay reads closed"
+      ],
+      "reviewed_at": "2026-11-25T06:09:26Z"
+    }
+  ],
+  "reviewer_state": {
+    "last_story_reviewed": "S9",
+    "pre_commit_gate": "passed (Opus, no blocking findings)",
+    "deploy_precondition": "make test-e2e-all green; deploy only via make (bundle id == version.json)",
+    "model_at": "2026-11-25T06:09:26Z"
+  }
+}

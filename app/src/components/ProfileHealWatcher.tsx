@@ -354,7 +354,7 @@ export async function applyInboundReachabilitySignal(
 
 export default function ProfileHealWatcher() {
   const { hydrated, pubkeyHex, privateKeyHex } = useNostrIdentity();
-  const { groups, knownPeersRevision, notifyContactsChanged } = useMarmot();
+  const { activeGroups: groups, knownPeersRevision, notifyContactsChanged } = useMarmot();
   const { profile } = useProfile();
 
   // Live ref to the contacts change-signal so the long-lived subscription

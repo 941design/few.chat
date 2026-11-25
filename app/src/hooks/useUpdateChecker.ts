@@ -7,6 +7,7 @@
  * Fail-soft: network errors, non-200 responses, and bad JSON are silent no-ops.
  */
 import { useEffect, useState } from 'react';
+import { fetchPublishedBuildId } from '@/src/lib/publishedBuild';
 
 const POLL_INTERVAL_MS = 300_000; // 5 minutes
 
@@ -49,23 +50,12 @@ export function useUpdateChecker(): UpdateCheckerResult {
 
     async function checkForUpdate() {
       if (!startupComplete) return;
-      try {
-        const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
-        if (!res.ok) {
-          // An unread response body leaves the underlying connection open
-          // indefinitely (observed: it never reaches the browser's network-idle
-          // state), so the common 404-in-dev case must still drain it.
-          await res.body?.cancel();
-          return;
-        }
-        const data = await res.json();
-        if (typeof data?.version !== 'string') return;
-        if (shouldShowUpdate(data.version, currentVersion, latched)) {
-          latched = true;
-          setUpdateAvailable(true);
-        }
-      } catch {
-        // Fail-soft: network failure, offline, bad JSON — all are silent no-ops.
+      // fetchPublishedBuildId is fail-soft: null covers network failure, non-200, bad JSON and timeout.
+      const published = await fetchPublishedBuildId();
+      if (published === null) return;
+      if (shouldShowUpdate(published, currentVersion, latched)) {
+        latched = true;
+        setUpdateAvailable(true);
       }
     }
 

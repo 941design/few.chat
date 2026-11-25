@@ -139,8 +139,10 @@ test.describe.serial('Group works after soft-leave', () => {
     await pgB.getByTestId('leave-group-btn').click();
     await pgB.getByTestId('leave-group-confirm-btn').click();
 
-    // Group disappears from B's local list
-    await expect(pgB.getByText(GROUP_NAME)).not.toBeVisible({ timeout: 30_000 });
+    // Group disappears from B's local list. Not getByText: until the leave settles, the name matches both the detail
+    // heading and Next's route announcer, a strict-mode violation that fails without retrying.
+    await expect(pgB.getByTestId('group-detail-page')).not.toBeVisible({ timeout: 30_000 });
+    await expect(pgB.locator('[data-testid^="group-card-"]', { hasText: GROUP_NAME })).toHaveCount(0, { timeout: 30_000 });
   });
 
   test('A can create a poll immediately (no unapplied proposals)', async () => {

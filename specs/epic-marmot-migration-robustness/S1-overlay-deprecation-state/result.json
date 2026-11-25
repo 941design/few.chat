@@ -1,0 +1,53 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "files_created": [
+    "app/tests/unit/marmot/overlay/deprecationState.test.ts"
+  ],
+  "files_modified": [
+    "app/src/types/index.ts",
+    "app/src/lib/marmot/groupStorage.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/tests/unit/marmot/groupSessionMembership.test.ts",
+    "app/tsconfig.tests-marmot.json",
+    "specs/epic-marmot-migration-robustness/S1-overlay-deprecation-state/architecture.json",
+    "specs/epic-marmot-migration-robustness/architecture.md",
+    "app/tests/unit/backup/relayBackup.test.ts",
+    "app/tests/unit/crossTab-writers.test.ts",
+    "app/tests/unit/helpers/callableMapStore.ts",
+    "app/tests/unit/marmotAdapter.test.ts"
+  ],
+  "implementation_summary": "Group gains deprecation/recreation fields. saveGroup is merge-preserving (single choke point for every overlay writer incl. disband marker, markUnloadable, syncOverlayNow). New helpers markDeprecated/reviveGroup/isDeprecated plus storage-level deprecateStoredGroup/reviveStoredGroup (revive bypasses the merge). syncOverlayNow snapshots lowercased sorted admins, never [].",
+  "tests": {
+    "baseline": 7543,
+    "final": 7638
+  },
+  "mocks_introduced": [],
+  "decisions": [
+    "successor typed {groupId, inviter} per spec.md; recreatedFrom/To strings",
+    "reviveStoredGroup writes raw (no merge) - only removal path",
+    "admin snapshot lowercased+deduped+sorted; empty list leaves previous snapshot",
+    "existing test updated: admin change now writes overlay once",
+    "normalizeAdmins validates admin pubkeys (64 lowercase hex after lowercasing, deduped, sorted; nothing valid = absent) on every saveGroup and on carried-over stored values",
+    "AC-STATE-1 test reads reaction (after refreshReactionsFromStorage, since loadReactions is cache-first), tombstoned message + slotMeta, and media blob/refs through real APIs",
+    "AC-STATE-3: raw owner-keyed pre-epic row shape (accountPubkey, no new fields) via raw idb set; session test drives syncListed then visibleGroups",
+    "pre-existing groupStorage imports recorded as accepted coupling in architecture.json/architecture.md, not refactored"
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "clean_run"
+  },
+  "final_outcome": "accepted",
+  "completed_at": "2026-11-24T12:55:09Z",
+  "modules_touched": [
+    "overlay-state",
+    "group-session"
+  ],
+  "review_notes": [
+    "VQ-S1-002 PARTIAL (baseline_overlap): pre-existing dirty files .clauded.yaml, REVIEW-2b42346.md, package.json.copy are outside the epic; accepted by lead inspection.",
+    "VQ-S1-010 closed by the lead after re-examination: added the examiner-specified pre-sync assertion session.visibleGroups([raw]) == [raw] to the AC-STATE-3 session test.",
+    "Fable sev-4 (request-error propagation in mutateOverlay onerror) fixed by the lead; no fake-indexeddb test injects an async request error (not modelable).",
+    "Lead (S3 examiner finding): recorded the four adoption-test mock edits caused by S1's transactional saveGroup (idb-keyval mocks switched to callable stores)."
+  ]
+}

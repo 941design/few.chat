@@ -1,0 +1,252 @@
+{
+  "story_id": "S3",
+  "authored_by": "story-planner",
+  "authored_at": "2026-11-24T11:00:00Z",
+  "questions": [
+    {
+      "question_id": "VQ-S3-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Do claimLegacyGroups, deprecateAccountRows and the reconcile skip/revive/purge rules contain a vacuous path (e.g. claim that returns without migrating when the Web Lock is unavailable, a swallowed error that skips deprecation yet reports success, a hard-coded 'unknown' admin reader left wired in production)? Is the readLegacyAdmins dependency injected from S2's real module in the composition root?"
+    },
+    {
+      "question_id": "VQ-S3-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the story stay inside its module boundaries and declared seams in architecture.md (no direct cross-module imports, secondary-module touches limited to those named in the story notes), and is dependency direction consistent with the module map?"
+    },
+    {
+      "question_id": "VQ-S3-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `deprecation` be deleted and rewritten without modifying any file outside its `dependencies_allowed` list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S3-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do tests cover claim idempotence and monotonic `at`, two-tab concurrency under the Web Lock, claim-before-reconcile ordering, reconcile skipping deprecated/unowned rows and purging only non-deprecated owned stale rows, the 'unknown' decoder path, and revival through reconcile and sync? Were the adoption tests (AC-WIPE-2 startup purge, reconcile tests) updated rather than deleted so the suite stays green, and does each new assertion differ pre-/post-change?"
+    },
+    {
+      "question_id": "VQ-S3-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the implementation conform to architecture.md: deprecation module owns claim/deprecateAccountRows, reconcile (client-reconcile) takes full rows, composition wiring only in MarmotContext, and explicit wipes (AC-DEP-9) untouched in behaviour?"
+    },
+    {
+      "question_id": "VQ-S3-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Does claiming only ever adopt legacy rows whose memberPubkeys contains the signed-in account (never another local account's), is the per-account Web Lock name account-scoped, and does deprecation never publish anything to a relay (privacy invariant)?"
+    },
+    {
+      "question_id": "VQ-S3-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Seam contract IncompatibleWipePlan (defined here via deprecateAccountRows): assert deprecateAccountRows(account, 'incompatible') => Promise<void> is idempotent, affects only that account's rows, preserves first reason/at, and never calls clearAllGroupData; and that the OverlayDeprecationApi and LegacyAdminReader contracts are consumed unchanged.",
+      "ac_id": "AC-DEP-4"
+    },
+    {
+      "question_id": "VQ-S3-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-8 clearing contract: show deprecateAccountRows and the claim both invoke the same clearing of pending direct invites, join requests, invite links and held invite contexts so S3 and S8 paths inherit it, with a test per item type.",
+      "ac_id": "AC-DEP-8"
+    },
+    {
+      "question_id": "VQ-S3-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-STATE-4: When a deprecated row's group id appears in `groups.list()` for the owning account, does it become live (`deprecated` and `successor` removed, history kept and shown, all actions available), and does a later sync NOT set `deprecated` again? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-STATE-4"
+    },
+    {
+      "question_id": "VQ-S3-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-STATE-5: After a stale pre-adoption tab writes an ownerless legacy row for a group id the account already holds as deprecated, does the account's list show exactly one entry for that id with `deprecated.at`, `adminPubkeys`, `successor`, `recreatedTo` unchanged, and does the next claim drop the stale duplicate without modifying the owner's row? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-STATE-5"
+    },
+    {
+      "question_id": "VQ-S3-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-1: On first startup over a legacy fixture profile, does every legacy row whose `memberPubkeys` contains the signed-in account become deprecated (reason `legacy`, `accountPubkey` set, `adminPubkeys` from the decoder or absent on 'unknown', history intact) with exactly one list entry per group id and no ownerless duplicate? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-1"
+    },
+    {
+      "question_id": "VQ-S3-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-2: Does a legacy row whose `memberPubkeys` lacks the signed-in account stay unchanged (not deprecated, not purged, not shown to that account)? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-2"
+    },
+    {
+      "question_id": "VQ-S3-013",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-3: Is an owned, non-deprecated overlay row absent from `groups.list()` and not hit by an incompatible wipe still purged with its history (interrupted-leave behaviour preserved)? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-3"
+    },
+    {
+      "question_id": "VQ-S3-014",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-7: Do a deprecated group's `reason`, `at` and history survive further startups, reconciliations and incompatible wipes, except when AC-STATE-4 revives it? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-7"
+    },
+    {
+      "question_id": "VQ-S3-015",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-8: Does deprecation clear the group's pending direct invites, join requests, invite links and held invite contexts so that none resurfaces as an actionable item afterwards? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-8"
+    },
+    {
+      "question_id": "VQ-S3-016",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-9: Does an explicit wipe (resetAllData, wipeApplicationGroups) remove deprecated groups and their history exactly as it removes live groups? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-9"
+    },
+    {
+      "question_id": "VQ-S3-017",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-11: Are legacy rows owned by the signed-in account deprecated and listed even when the client bootstrap ends `unsupported` or `waiting` (no NIP-44 signer, signer timeout, lease held by another tab)? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-11"
+    },
+    {
+      "question_id": "VQ-S3-018",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-12: Is claiming idempotent and monotonic: repeated runs or concurrent runs from two tabs of one account yield one deprecated row per group id with the first `deprecated.at` preserved (Web Lock per account)? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-12"
+    },
+    {
+      "question_id": "VQ-S3-019",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-13: Is a legacy row whose `memberPubkeys` contains the signed-in account never purged by reconciliation regardless of claim/reconcile timing at startup, and a legacy row naming no local account also never purged? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-13"
+    },
+    {
+      "question_id": "VQ-S3-020",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "S3 added one additive export to overlay-state, `claimBareGroup` (plus an internal `dropBare` plan flag in mutateOverlay), although groupStorage.ts is not in the story's scope.includes. Is the addition justified, i.e. could the claim be correct using only the existing OverlayDeprecationApi? (Without it: loadAllGroups + deprecateStoredGroup would deprecate a LIVE owner row when a stale bare duplicate exists, and cannot drop a bare duplicate without deleting the owner row; AC-STATE-5 / AC-INV-4.)"
+    },
+    {
+      "question_id": "VQ-S3-021",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Multi-account limitation: a bare legacy row naming two local accounts is consumed (moved) by whichever account claims first; the second account then has no row for that id although its history (keyed by group id) is intact. Spec terminology ('owning account') and AC-STATE-5 ('next claim drops the stale duplicate') assume a single owner. Does the owner accept this, or should the claim copy instead of move when other local accounts are named?"
+    },
+    {
+      "question_id": "VQ-S3-022",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "AC-DEP-8 clearing order: library-dependent state is cleared BEFORE the row is marked deprecated (crash-safe: a stop in between leaves the bare/live row and the next run redoes both). Race: if an owner row appears between listing and the atomic claim, the clear already ran for a group that turns out live (only for an id equal to a listed library group; negligible but not atomic). The held-invite-context clear opens a second InviteContextStore on the account's IDB snapshot; a lease holder's in-memory store could re-persist records for that group afterwards (legacy groups never had contexts; the incompatible path runs with the session torn down). Is this acceptable?"
+    },
+    {
+      "question_id": "VQ-S3-023",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Where deprecated rows are excluded: dmOverlay and the invite-expiry scope are fed non-deprecated rows only; initUnreadCounts keeps taking listLiveGroupIds() (live library handles can never be deprecated rows, since revival precedes sync). Is excluding only those two sites sufficient for 'unread init', or must the unread path also filter overlay rows?"
+    },
+    {
+      "question_id": "VQ-S3-024",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "The MarmotContext wiring (claim effect, listing without a client, claim-before-reconcile) is pinned by a source scan (composition.scan.test.ts) because the suite has no jsdom/renderHook; the behaviour behind it (claim needs no client) is tested on real storage. Is there a runtime-level gap for AC-DEP-11 that only the e2e bucket (S9 AC-INV-2) will close?"
+    },
+    {
+      "question_id": "VQ-S3-025",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "Claim vs a rejoin landing after the claim's snapshot: is the owner key re-checked inside the per-id serialization (loadOwnerRow) so AC-DEP-8 clearing never hits a now-live group, and is the bare duplicate dropped? (claimLegacyGroups.test 'an owner row that appears after the snapshot')"
+    },
+    {
+      "question_id": "VQ-S3-026",
+      "phase": "post-impl",
+      "category": "ARCH",
+      "question": "With a running session, does the claim run each id under the session purger.withGroupLock and discard held invite contexts through the session's own contexts store (ClaimSessionPort wired in MarmotContext via claimPortOf), so the pending view drops the deprecated id? Without a session it falls back to a fresh store."
+    },
+    {
+      "question_id": "VQ-S3-027",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-9 vs AC-DEP-2/13: does clearAllGroupData (multi-account branch and wholesale branch) delete only the wiping account's rows and unclaimed legacy rows NAMING it, leaving other accounts' unclaimed legacy rows? Known residual: deleteGroup(id, account) also deletes a bare row with the same id as an owned row even when that bare row does not name the account."
+    },
+    {
+      "question_id": "VQ-S3-028",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-1 amended (single owner): is 'first local account named claims, later accounts get no row, history intact' pinned by a test (claimLegacyGroups.test 'single owner of a legacy row')?"
+    },
+    {
+      "question_id": "VQ-S3-029",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-2: does ONE predicate (groupStorage.bareRowBelongsTo) decide bare-row ownership in mutateOverlay, loadGroup and deleteGroup, and does hasOtherGroupOwner count an unclaimed bare row naming only another account as another owner, so saveGroup/loadGroup/deleteGroup/purge as account B leave account A's unclaimed legacy row and its id-keyed history intact (bareRowOwnership.test.ts)?"
+    },
+    {
+      "question_id": "VQ-S3-030",
+      "phase": "post-impl",
+      "category": "ARCH",
+      "question": "Startup latency: is the per-account Web Lock wait bounded (3 s, then the idempotent unlocked run), is the lifecycle's first overlay read immediate with a refresh after the claim, and is claim-happens-before-reconcile preserved (claimThenReconcile awaits the claim before reconcile reads rows)?"
+    },
+    {
+      "question_id": "VQ-S3-031",
+      "phase": "post-impl",
+      "category": "ARCH",
+      "question": "Does the claim only start for a verified account (claimOwnerOf: local key, get_public_key-verified NIP-46 binding, NIP-07 only once the signer is active), and does a stale continuation of a no-client listing after effect cleanup write neither groups nor the DM overlay?"
+    },
+    {
+      "question_id": "VQ-S3-032",
+      "phase": "post-impl",
+      "category": "ARCH",
+      "question": "Does a session that opens after the shared claim run began still get its invite contexts discarded for deprecated rows (per-row session lookup across all callers' getters, plus the post-listing discard through the session's own contexts store)?"
+    },
+    {
+      "question_id": "VQ-S3-033",
+      "phase": "post-impl",
+      "category": "ARCH",
+      "question": "Does deprecation/startup.ts import nothing from the legacy module, with readLegacyAdmins a required parameter of claimLegacyOnce and claimThenReconcile that only the composition root (MarmotContext) supplies?"
+    },
+    {
+      "question_id": "VQ-S3-034",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "Does a behavioural test with a deferred claim prove nothing is loaded, reconciled or synced before the claim settles (and that it fails when the await in claimThenReconcile is removed)?"
+    },
+    {
+      "question_id": "VQ-S3-035",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "Is startup.test.ts free of fixed tick counts and stable over 10 standalone runs?"
+    },
+    {
+      "question_id": "VQ-S3-036",
+      "phase": "post-impl",
+      "category": "EDGE",
+      "question": "Is the cross-tab rejoin window between the owner-key re-check and the AC-DEP-8 clearing documented at the clear site and bounded to library-dependent state of the just-rejoined group (no overlay row lost)?"
+    }
+  ],
+  "results": [
+    {
+      "round": "re-exam-1",
+      "at": "2026-11-24T16:34:07Z",
+      "verdicts": {
+        "VQ-S3-001": "YES",
+        "VQ-S3-002": "NO\u2192resolved by lead (scope amendment, index import)",
+        "VQ-S3-003": "YES",
+        "VQ-S3-004": "YES",
+        "VQ-S3-005": "YES",
+        "VQ-S3-017": "PARTIAL\u2192resolved by lead (wiring scan pin, mutation-verified)",
+        "VQ-S3-024": "PARTIAL\u2192resolved by lead (same; runtime path in S9 e2e)",
+        "VQ-S3-030": "YES"
+      }
+    }
+  ]
+}

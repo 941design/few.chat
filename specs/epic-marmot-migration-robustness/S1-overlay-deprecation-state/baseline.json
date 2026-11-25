@@ -1,0 +1,16 @@
+{
+  "story_id": "S1",
+  "captured_at": "2026-11-24",
+  "tests": {
+    "status": "PASS",
+    "command": "make test-unit",
+    "test_files": 350,
+    "tests_passed": 7543,
+    "tests_skipped": 1,
+    "failed": 0,
+    "source": "S2 baseline (same tree minus S1; own pre-change run was overlapped by edits)"
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "typecheck_command": "cd app && npx tsc -p tsconfig.tests-marmot.json --noEmit"
+}

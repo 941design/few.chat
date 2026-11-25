@@ -1,0 +1,45 @@
+{
+  "module_name": "legacy",
+  "purpose": "Read-only access to state written by the deployed legacy build (9eef568): readLegacyAdmins(groupId) decodes the admin pubkeys from the serialized ts-mls client state in IDB few-groups-state without importing any MLS or Marmot library; returns 'unknown' on any failure. The capture tooling (legacy-fixture, outside app/) produces the fixtures that decide the decoder's format.",
+  "public_api": [
+    {
+      "name": "readLegacyAdmins",
+      "signature": "readLegacyAdmins(groupId: string): Promise<string[] | 'unknown'>",
+      "description": "Admin pubkeys (lowercase hex, stored order) of the legacy group, or 'unknown' for a missing entry, truncated/corrupt/foreign state or absent group-data extension. Never throws, never writes few-groups-state, does not create a missing database."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/legacy/readLegacyAdmins.ts",
+    "app/src/lib/marmot/legacy/decodeLegacyState.ts",
+    "app/src/lib/marmot/legacy/marmotGroupData.ts",
+    "app/src/lib/marmot/legacy/tlsReader.ts"
+  ],
+  "owned_data": [
+    "read-only view of IndexedDB few-groups-state / object store 'state' (written by the legacy build and the library, never by this module)",
+    "committed fixtures under app/tests/fixtures/legacy-9eef568/ and scripts/legacy-fixture/ (legacy-fixture module, folded into this story)"
+  ],
+  "dependencies_allowed": [],
+  "dependencies_forbidden": [
+    "@internet-privacy/marmot-ts",
+    "ts-mls",
+    "@941design/marmot*",
+    "idb-keyval (raw IndexedDB is used so a missing database is never created)"
+  ],
+  "external_ports": [
+    "indexedDB (global, readonly transaction on few-groups-state/state)"
+  ],
+  "events_emitted": [],
+  "events_consumed": [],
+  "test_targets": [
+    "app/tests/unit/marmot/legacy/readLegacyAdmins.fixture.test.ts",
+    "app/tests/unit/marmot/legacy/readLegacyAdmins.negative.test.ts",
+    "app/tests/unit/marmot/legacy/legacyImportBoundary.test.ts"
+  ],
+  "seam": {
+    "cross_story": true,
+    "consumed_by": [
+      "S3",
+      "S5"
+    ]
+  }
+}

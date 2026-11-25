@@ -99,6 +99,32 @@ export type Group = {
   /** Live Marmot availability, added to the view by the leased session. */
   fenced?: boolean;
   unloadable?: boolean;
+  /**
+   * Overlay-only deprecation marker for a group whose cryptographic state cannot
+   * be carried over. History stays in place; only `reviveGroup` removes it.
+   */
+  deprecated?: { reason: 'legacy' | 'incompatible'; at: number };
+  /**
+   * Last known non-empty active-admin list of the library (lowercase hex, sorted),
+   * refreshed on each sync. An empty current list never overwrites it; absence
+   * means the admins were never known. It is never an empty array. Via
+   * `saveGroup` it can be changed but not removed (writing `undefined` = "not given").
+   */
+  adminPubkeys?: string[];
+  /** Where the deprecated group continues, once the user was invited to a successor. Removed only by `reviveStoredGroup`. A link that no longer resolves is inert (the view shows no link and offers plain "Recreate group"); a newer eligible link replaces it. */
+  successor?: { groupId: string; inviter: string };
+  /** Id of the deprecated group this group recreates. Via `saveGroup` it can be changed, never removed (`undefined` = "not given"). */
+  recreatedFrom?: string;
+  /** Id of the successor group created from this deprecated group. Via `saveGroup` it can be changed, never removed (`undefined` = "not given"). */
+  recreatedTo?: string;
+  /** Members still to be invited to the recreated group (lowercase hex). Via `saveGroup` it can be changed, never removed (`undefined` = "not given"); write [] to empty it. */
+  waitingMemberPubkeys?: string[];
+  /**
+   * The members (lowercase hex) of the deprecated group this group recreates, as of the recreation: written in the new
+   * group's first overlay write. Decides who may be told `legacyGroupId` (AC-REC-6), so the answer survives the deletion
+   * of the deprecated row. Via `saveGroup` it can be changed, never removed (`undefined` = "not given").
+   */
+  recreatedFromMembers?: string[];
 };
 
 export type GroupMember = {

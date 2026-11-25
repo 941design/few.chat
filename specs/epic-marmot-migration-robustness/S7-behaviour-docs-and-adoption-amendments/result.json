@@ -1,0 +1,55 @@
+{
+  "story_id": "S7",
+  "status": "done",
+  "remediation_rounds": 1,
+  "implementation_status": "implemented",
+  "files_created": [
+    "specs/epic-marmot-migration-robustness/S7-behaviour-docs-and-adoption-amendments/result.json"
+  ],
+  "files_modified": [
+    "docs/behavior/groups.md (new section 9 'Groups this device can no longer run (deprecated groups)' with 9.1-9.7; former 9-12 renumbered to 10-13; subtitle, one-active-tab note, edge cases, out-of-scope, sources)",
+    "docs/behavior/notifications-and-unread.md (deprecated groups clear and never raise counts; source)",
+    "docs/behavior/contacts-and-direct-messages.md (deprecated groups grant no co-member reachability; source)",
+    "docs/behavior/backup-and-recovery.md (deprecated groups are device-local, not in backup; source)",
+    "docs/behavior/README.md (index hooks for all four changed documents)",
+    "specs/epic-marmot-library-adoption/acceptance-criteria.md (AC-WIPE-1, AC-WIPE-2, AC-CTX-1 rewritten with dated amendment notes)",
+    "specs/epic-marmot-library-adoption/spec.md (Non-Goals bullet replaced; Deferred Human Review items 9 and 10 superseded; Amendments entry 2026-11-25)",
+    "docs/behavior/polls.md (two 'Groups \u00a79' references relinked to groups.md \u00a710 message-authenticity anchor)",
+    "specs/epic-marmot-library-adoption/spec.md"
+  ],
+  "tests_added": {},
+  "test_counts": {
+    "note": "docs only; no code or test changes, no test run required",
+    "unit_passed": 0,
+    "e2e_passed": 0
+  },
+  "mocks": [],
+  "modules_touched": [
+    "docs"
+  ],
+  "summary": "Behaviour docs now state deprecation as current behaviour: when a group becomes deprecated (pre-adoption legacy groups claimed by the first local account named in their members, and groups hit by an incompatible store wipe), what a deprecated group keeps and refuses (read-only history incl. cached images, one notice, every action refused at the action layer, pending invites/links/requests cleared, no unread, no DM co-member reachability), lease-only local delete with confirmation keeping history another local account uses, who may recreate (recorded admins, any former member when admins are unknown), recreate vs. confirmed 'Recreate anyway', waiting-for-update members invited only explicitly, no automatic re-invite/retry/announcement, successor links on both sides with the eligible-recreator rule and late-context rule, inert stale links, revival, the stale-tab upgrade guard (stale-build: Reload, no retry; unverifiable: automatic backoff retry), NIP-07 claim deferral, and crash-safe ordering. groups.md carries the full section; notifications, contacts/DM and backup docs got the cross-topic consequences; README index updated. Adoption AC-WIPE-1/2, AC-CTX-1 and spec Non-Goals amended per the amendments table, dated 2026-11-25.",
+  "decisions": [
+    "Deprecation lives as a new section 9 in groups.md (group lifecycle) rather than a new topic doc; sections 9-12 renumbered to 10-13 (no external anchors pointed at them; checked).",
+    "No 'invitations' or 'local data' topic document exists; invitation consequences (legacyGroupId, successor links, waiting members) are in groups.md \u00a79.4-9.5, local-data consequences in groups.md \u00a79.3 plus backup-and-recovery.md.",
+    "Behaviour taken from code and story results where the spec was less specific: 'Recreate anyway' confirmation (deprecatedGroupView.recreateStepAfter), link shown only while its target resolves (deprecatedGroupView), late-context linking requires the sender to be an admin of the joined group, stale-build is terminal per page load while unverifiable retries with backoff (S6), reactions kept but not rendered and uncached images unavailable (S4), a failing preparation step blocks the library wipe (S8).",
+    "Adoption spec: besides the Non-Goals bullet, Deferred Human Review items 9 ('existing local groups are wiped') and 10 ('storeIncompatible silently deletes all local groups') state the same superseded behaviour, so they were struck through and marked superseded; 'orphaned legacy stores left inert' kept.",
+    "Adoption ACs rewritten in place with a blockquoted 'Amendment 2026-11-25' note naming the replaced clause, since the adoption AC file has no inline amendment convention; AC-WIPE-3 left unchanged per the table.",
+    "Reachability of former co-members is stated conditionally ('only if they are ever-known peers; people you shared a group with normally are') because whether the legacy build recorded every co-member as ever-known was not verified.",
+    "Fable docs review applied (12 findings): interrupted re-creation described per window (before link: continue the same group; after link: nothing resumed, only the confirmed repeated re-creation, which continues its own group if interrupted before any invite); three per-member outcomes incl. added-but-undelivered (+ \u00a712 edge case); waiting list only on the recreating device, shown to the recreator while admin; polls.md 'Groups \u00a79' refs relinked to the \u00a710 anchor (re-grep of docs/ and specs/ found no other stale groups.md section refs); re-creation invites former members regardless of contact status; interrupted-leave qualification (next normal start completes it, an incompatible upgrade instead keeps it deprecated and deletable); adoption AC-WIPE-2 scoped to rows owned by the signed-in account; 'except items another local account's copy still uses' in groups.md \u00a79.2 and notifications-and-unread.md; deleted/revived source per window; 'for that page load; the next start tries again' on both wipe edge cases; sourced whys for eligible-recreator-only linking, first-account ownership and active-tab-only delete/recreate; on-screen labels replaced by state names ('a repeated re-creation, which needs confirmation', 'the page must be reloaded to continue')."
+  ],
+  "residuals": [
+    "No dedicated topic documents for 'invitations' or 'local data' exist (AC-DOC-1 names them as coverage areas); covered inside groups.md and backup-and-recovery.md instead. A future topic split could move \u00a79.4-9.5 to an invitations document.",
+    "groups.md Sources flags that \u00a79 is verified by unit and library-harness tests only: the two-profile e2e (AC-INV-2) is S9 and no spec file exists yet.",
+    "Spec/code differences recorded: (1) S5 initially shipped 'Recreate anyway' without confirmation; code now confirms (R1.11) matching the 2026-11-25 amendment. (2) Spec Solution says recreation 'pre-selects' former members; code has no selection step - one action invites every former member except the recreator and blocked peers, the rest become waiting. (3) Spec says only the user deletes history; explicit wipes (reset/wipe device) also remove deprecated groups (AC-DEP-9), documented as such. (4) AC-VIEW-6 'notification bell' no longer exists; docs speak of counts. (5) Spec decision 12 says the existing update prompt; code shows a distinct stale-build message with Reload, terminal for the page load, and a separate unverifiable state with automatic retry.",
+    "profiles-and-identity.md ('Wiping the account') not changed: an explicit wipe removing deprecated groups is stated in groups.md \u00a79.1.",
+    "Fable docs review ran as an external pass (coordinator-relayed, 12 findings) and was applied in remediation round 1."
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "Routine markdown-only story; no friction beyond a heredoc python edit that silently no-oped once (redone with Edit)."
+  },
+  "final_outcome": "accepted",
+  "review_notes": [
+    "Fable docs review (12 findings) applied; examiner (general-purpose) 6 questions: 5 YES, 1 PARTIAL (stale clearAllGroupData paragraph in adoption spec.md design section) fixed by lead."
+  ]
+}

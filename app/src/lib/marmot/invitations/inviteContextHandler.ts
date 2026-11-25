@@ -45,7 +45,7 @@ export function createInviteContextHandler(deps: InviteContextHandlerDeps): Inbo
     const payload = parseInviteContextContent(rumor.content);
     if (!payload || typeof rumor.id !== 'string' || rumor.id.length === 0) return;
     try {
-      await store.add({ rumorId: rumor.id, sender, groupId: payload.groupId, name: payload.name }, { requirePersistence: true });
+      await store.add({ rumorId: rumor.id, sender, groupId: payload.groupId, name: payload.name, ...(payload.legacyGroupId ? { legacyGroupId: payload.legacyGroupId } : {}) }, { requirePersistence: true });
     } catch (e) {
       onError(e);
       throw e;

@@ -159,7 +159,10 @@ that did not answer holds one.
 - **Groups and group history.** Recovery does not restore groups, keys, messages,
   member profiles, or invite links. An admin may need to remove the old membership before
   sending a fresh invitation. A recovered account that was the sole admin cannot
-  administer that group from the recovered device.
+  administer that group from the recovered device. Deprecated groups (groups this device
+  can no longer run, kept read-only with their history; see
+  [Groups](groups.md#9-groups-this-device-can-no-longer-run-deprecated-groups)) are
+  device-local too: they are not in the backup and do not appear on a recovered device.
 - **Contacts and reachability exactly as they were.** These are **rebuilt** — from your current
   group membership and from DM partners whose messages re-appear — rather than carried in the
   backup. Someone you knew only through a 1:1 contact, with no messages the relays still hold,
@@ -261,3 +264,5 @@ automated test suite:
 - The `groups-seed-phrase`, `groups-seed-recovery`, `dm-historical-recovery`, and
   `groups-backup-restore-outcomes` end-to-end specs, and the unit tests for backup assembly, lookup
   outcomes, validation, restore, scheduling/retry, and the seed mnemonic — including the assertion that the profile is never broadcast on restore.
+- `specs/epic-marmot-migration-robustness/` (deprecated groups are local overlay rows) together
+  with the adoption epic's AC-BKP criteria (backups carry no group sections).

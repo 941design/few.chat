@@ -1,0 +1,44 @@
+{
+  "story_id": "S7",
+  "authored_by": "story-planner",
+  "authored_at": "2026-11-24T11:00:00Z",
+  "questions": [
+    {
+      "question_id": "VQ-S7-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Do the edited docs avoid placeholder text, stale or speculative claims and UI-instruction prose, and follow the /behavior-docs writing rules (current behaviour only, state-not-UI, honest guarantees, code wins over stale specs)? Are the adoption AC-WIPE-1, AC-WIPE-2, AC-CTX-1 amendments and the Non-Goals replacement consistent with what S3, S8 and S5 actually implemented?"
+    },
+    {
+      "question_id": "VQ-S7-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the story stay inside its module boundaries and declared seams in architecture.md (no direct cross-module imports, secondary-module touches limited to those named in the story notes), and is dependency direction consistent with the module map?"
+    },
+    {
+      "question_id": "VQ-S7-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `docs` be deleted and rewritten without modifying any file outside its `dependencies_allowed` list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S7-004",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Do the edits stay within scope (markdown only, no code or test change, no new topic document authored; gaps noted in the run report) and keep `docs/behavior/README.md` index in sync with every changed document?"
+    },
+    {
+      "question_id": "VQ-S7-005",
+      "phase": "pre-impl",
+      "category": "BEST_PRACTICES",
+      "question": "Are the documentation statements verifiable against code (each guarantee traced to a function or test), without overstating guarantees (e.g. not claiming deletion on relays, or automatic re-invite), and consistent with the privacy invariant wording in CLAUDE.md? A grep check for each AC-DOC-1 statement must return nothing on the pre-change docs and a match post-change."
+    },
+    {
+      "question_id": "VQ-S7-006",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DOC-1: Do the `docs/behavior/` topic documents on group lifecycle, invitations and local data state as current behaviour: when a group becomes deprecated, that history stays until the user deletes it, who may recreate it, that nothing is re-invited or announced automatically, and that a rejoined group becomes live again; and does `docs/behavior/README.md` list every changed document? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DOC-1"
+    }
+  ]
+}

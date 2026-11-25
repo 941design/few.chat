@@ -1,5 +1,5 @@
 import { createStore, del } from 'idb-keyval';
-import { clearAllGroupData as clearGroupMetadata, clearMemberProfiles, deleteGroup, loadAllGroups } from './groupStorage';
+import { bareRowBelongsTo, clearAllGroupData as clearGroupMetadata, clearMemberProfiles, deleteGroup, loadAllGroups } from './groupStorage';
 import { clearUnreadGroup, clearJoinRequestGroup, clearInviteExpiries } from '../unreadStore';
 import { clearProfileRequestMemos } from './profileRequestStorage';
 import { clearPendingDirectInvitesForGroup, clearSponsorPendingDirectInvites } from './pendingDirectInviteStorage';
@@ -18,12 +18,19 @@ export async function clearAllGroupData(pubkey: string): Promise<void> {
   if (typeof pubkey !== 'string' || !/^[0-9a-f]{64}$/i.test(pubkey)) throw new TypeError('clearAllGroupData: invalid pubkey');
   const account = pubkey.toLowerCase();
   const overlay = await loadAllGroups();
-  const otherGroupIds = new Set(overlay.filter((group) => group.accountPubkey && group.accountPubkey !== account).map(({ id }) => id));
-  if (otherGroupIds.size > 0) {
+  // An unclaimed legacy row that does not belong to this account is another local account's group (AC-DEP-2/13):
+  // the wholesale clear would destroy it, and an owned row sharing its id must not clear its id-keyed history.
+  const foreignBareRows = overlay.filter((group) => group && !group.accountPubkey && !bareRowBelongsTo(group, account));
+  const otherGroupIds = new Set([
+    ...overlay.filter((group) => group?.accountPubkey && group.accountPubkey !== account).map(({ id }) => id),
+    ...foreignBareRows.map(({ id }) => id),
+  ]);
+  const foreignBare = foreignBareRows.length > 0;
+  if (otherGroupIds.size > 0 || foreignBare) {
     await clearSponsorPendingDirectInvites(account);
-    // Only groups with a known owner or pre-adoption rows belong to this cleanup.
+    // Only this account's rows and the pre-adoption rows naming it belong to this cleanup.
     // Keep their overlay until all group stores clear so an interrupted wipe can retry.
-    for (const { id } of overlay.filter((group) => !group.accountPubkey || group.accountPubkey === account)) {
+    for (const { id } of overlay.filter((group) => group && (group.accountPubkey ? group.accountPubkey === account : bareRowBelongsTo(group, account)))) {
       if (otherGroupIds.has(id)) {
         await deleteGroup(id, account);
         continue;

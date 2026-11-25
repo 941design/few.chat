@@ -227,8 +227,8 @@ Decisions the run makes on Fable's authority, for the owner to confirm or revers
 6. D2: NIP-07 extensions without `nip44` lose group features; bunker sessions need the library's permission set.
 7. D7: two kind-1059 subscribers each decrypt every gift wrap, doubling remote-signer decrypt calls.
 8. D16: a rename or admin grant lost to a fork is not surfaced to the user.
-9. Non-goals: existing local groups are wiped; old builds cannot interoperate. Orphaned legacy IDB stores and localStorage keys on existing devices are left inert; no cleanup code ships.
-10. An incompatible library store (`storeIncompatible`) silently deletes all local groups and their history.
+9. Non-goals: ~~existing local groups are wiped~~ existing local groups become deprecated (read-only, history kept, recreatable; amendment 2026-11-25, `specs/epic-marmot-migration-robustness/`); old builds cannot interoperate. Orphaned legacy IDB stores and localStorage keys on existing devices are left inert; no cleanup code ships.
+10. ~~An incompatible library store (`storeIncompatible`) silently deletes all local groups and their history.~~ Superseded 2026-11-25 by `specs/epic-marmot-migration-robustness/`: an incompatible store deprecates the account's groups (history kept) and a tab behind the published build refuses the wipe.
 11. D17: Few publishes the account's global kind-10050 inbox list (only when absent or app-tagged); a foreign list is respected, never overwritten.
 12. D3/D6/D9 fixed numbers (8/64/7-day context cap, 60 s own-send confirmation timeout, 10 s leave + 5 s settle) were chosen by the run.
 
@@ -253,9 +253,11 @@ signer (adapter)
   → ensure kind-10050 published
 ```
 
-On `storeIncompatible`, run `stores.account.wipe({reason:'incompatible'})`, then the app's `clearAllGroupData` (overlay, member profiles, group chat and poll rows, `few-group-history`, join requests, invite links, pending-direct-invite markers), then reinitialise. This happens at most once per page load; a second occurrence sets `unsupported`.
+On `storeIncompatible` (amended 2026-11-25 by epic-marmot-migration-robustness, see AC-WIPE-1): after a passing published-build check, deprecate every overlay row of the account (keeping name, members and history) and clear only library-dependent state, then run `stores.account.wipe({reason:'incompatible'})`, then reinitialise. `clearAllGroupData` is used only for explicit wipes. This happens at most once per page load; a second occurrence sets `unsupported`.
 
-At every startup, overlay groups absent from `groups.list()` are purged through the same path. This standing reconciliation is also what removes pre-adoption groups. After `groups.list()` and before `inbox.start()`, a sweep re-dispatches history rows still marked `dispatched:false` for groups not yet touched; the sink also recovers a group's undispatched rows on its first touch of that group, so recovered rows always precede newer entries (see Inbound, AC-HIST-7).
+At every startup, overlay groups owned by the signed-in account that are absent from `groups.list()` and not deprecated are purged through the same path; claimed pre-adoption groups are kept as deprecated rather than purged (amended 2026-11-25, AC-WIPE-2).
+
+After `groups.list()` and before `inbox.start()`, a sweep re-dispatches history rows still marked `dispatched:false` for groups not yet touched; the sink also recovers a group's undispatched rows on its first touch of that group, so recovered rows always precede newer entries (see Inbound, AC-HIST-7).
 
 Teardown is `client.dispose()` followed by `stores.close()`.
 
@@ -367,7 +369,7 @@ The planner splits these. Expected seams:
 7. Context slim-down, dead-code sweep, docs and ADR
 
 ## Non-Goals
-- No migration of existing local group state or stored data. Users re-create or re-join groups.
+- No migration of existing local MLS group state. Pre-adoption groups, and groups later lost to an incompatible library store, are kept as read-only **deprecated** groups with their history; their admins (or any former member when the admins are unknown) can recreate them, and a rejoined group becomes live again (amendment 2026-11-25, `specs/epic-marmot-migration-robustness/`). Orphaned legacy IDB stores and localStorage keys on existing devices are left inert; no cleanup code ships.
 - No compatibility with the old marmot-ts wire formats (kind 443 key packages, kind 30051 relay lists, kind 13 / 21063 app kinds). Peers on old builds cannot interoperate.
 - No adapter layer that lets the old and new implementations coexist, and no feature flag.
 - No change to DM, calls, pairing or theming beyond reading membership through the new API.
@@ -381,6 +383,7 @@ No manual-validation rows are claimed; all ACs are automated (unit, library-back
 
 ## Amendments
 
+- 2026-11-25 (`specs/epic-marmot-migration-robustness/`, S7): deprecation replaces deletion of existing local groups. Non-Goals "no migration of existing local group state" and Deferred Human Review items 9 ("existing local groups are wiped") and 10 are replaced; "orphaned legacy stores left inert" stays. AC-WIPE-1 (deprecate before the library wipe, no `clearAllGroupData`), AC-WIPE-2 (purge only non-deprecated owned rows; pre-adoption rows deprecate) and AC-CTX-1 (optional `legacyGroupId`) amended; AC-WIPE-3 unchanged.
 - 2026-11-23: Adopt Marmot alpha.6 for selected-history Welcome issuance. Few reconciles its operation-backed markers from fresh SDK evidence across re-drives and rewinds.
 - 2026-11-22: Adopt Marmot alpha.4 for cleanup-conditioned handoff, recoverable invite lineage and terminal cleanup attempts, and own-message history evidence. Keep AC-OBS-4’s physical-publish wording open.
 - 2026-11-21: Pin Marmot alpha.3 for the durable candidate identity on recorded Welcome outcomes. A provisional expected identity is reconciled from live or persisted issued-delivery evidence. This supplies the association required to update the original invitation marker after a decline. AC-OBS-4 still requires a single physical publish.

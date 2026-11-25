@@ -1,0 +1,91 @@
+{
+  "story_id": "S9",
+  "authored_by": "story-planner",
+  "authored_at": "2026-11-24T11:00:00Z",
+  "questions": [
+    {
+      "question_id": "VQ-S9-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Do the integration tests run against the REAL producers of S1-S6 and S8 (no mocks-registry entries, no stubbing of the claim, wipe, deprecation or recreation modules), and does any property test assert something tautological (e.g. comparing a function with itself) or rely on a hand-picked sequence instead of the generator?"
+    },
+    {
+      "question_id": "VQ-S9-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the story stay inside its module boundaries and declared seams in architecture.md (no direct cross-module imports, secondary-module touches limited to those named in the story notes), and is dependency direction consistent with the module map?"
+    },
+    {
+      "question_id": "VQ-S9-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could this integration story's verification surface be deleted and rewritten without modifying any file outside its `dependencies_allowed` list (the union of its owned ACs' `Spans modules:` set)? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S9-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do the property tests use fast-check with a fixed seed and recorded numRuns/seed, generators covering startups, stop points, wipes, library lists, stale legacy writes, tab interleavings and key-package outcomes, and does each fail under a targeted mutation of the owning module (verified by temporarily re-introducing the defect and observing red)? Is the relay e2e named groups-*.spec.ts so it lands in the relay bucket (spec-name trap), and was `make test-e2e-all` run in full (not a subset) with the CLAUDE.md e2e counts updated to the real discovered numbers?"
+    },
+    {
+      "question_id": "VQ-S9-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the final integration story satisfy the cross-cutting ACs only by verification (any defects found fixed inside the owning module's code, no logic re-implemented in test helpers) and are all six INV ACs covered by a named test?"
+    },
+    {
+      "question_id": "VQ-S9-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Does the privacy assertion use the recording transport (privacyHarness.ts) over recreate, invite and deprecated-delete flows and check event kinds and legacyGroupId placement rather than a mock of the publisher? Does the e2e publish exclusively through the app (second browser.newContext, no raw WebSocket to strfry) per CLAUDE.md?"
+    },
+    {
+      "question_id": "VQ-S9-007",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Does the e2e run start from a clean relay (`down -v && up -d --wait`), avoid editing app/ during the run, and report the run VALID (no INVALID banner from scripts/run-e2e.mjs) with both buckets green?"
+    },
+    {
+      "question_id": "VQ-S9-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-INV-1: PROPERTY: for any generated sequence of startups, reconciliations, incompatible wipes (incl. process stops inside), library-listed group sets, stale-tab legacy writes and user actions (excluding explicit wipes, deprecated-group delete, explicit leave of a live group), is the history of an owned legacy row or a row hit by an incompatible wipe never deleted? Evidence must name the fast-check generators (startups, stop points, wipes, library lists, stale writes, tab interleavings), a fixed seed and numRuns, and an assertion that fails on the first sequence that loses a row; demonstrate it fails against a deliberately re-introduced purge (mutation), not a single hand-picked sequence. Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-INV-1"
+    },
+    {
+      "question_id": "VQ-S9-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-INV-2: E2E on the relay bucket (spec named `groups-*.spec.ts`): do two browser profiles seeded from the S2 legacy fixture (sharing a group) both show the shared group deprecated with history on the new build, and can an eligible recreator recreate it so the second profile receives the pending invitation, sees its deprecated copy linked, accepts, and exchanges a message in the new group, with every publish driven through the app (no raw WebSocket to strfry)? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-INV-2"
+    },
+    {
+      "question_id": "VQ-S9-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-INV-3: Using the recording transport harness (app/tests/unit/marmot/properties/privacyHarness.ts), over the recreation, invitation and deprecated-group-delete flows, are only kind-1059 and kind-445 events observed and does `legacyGroupId` appear in no published event except the invitee's gift wrap? Evidence must show the assertion fails if legacyGroupId is placed in a group message or a non-wrapped event. Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-INV-3"
+    },
+    {
+      "question_id": "VQ-S9-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-INV-4: PROPERTY: for any generated interleaving of claims (one or two tabs), lease-holder syncs, revivals and stale pre-adoption legacy writes over the same group ids, are the resulting overlay rows identical across every other interleaving of the same operations, and are `deprecated`, `successor`, `recreatedFrom`, `recreatedTo`, `waitingMemberPubkeys`, `adminPubkeys` lost only through revival (and then only `deprecated` and `successor`)? Evidence must name the fast-check interleaving generator, fixed seed and numRuns, and show the assertion fails on a mutated writer that drops a field or is order-dependent. Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-INV-4"
+    },
+    {
+      "question_id": "VQ-S9-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-INV-5: PROPERTY: for any generated incompatible-wipe run (one or several accounts, any stop point, any restart count, guard passing or refusing, stub raising `storeIncompatible` on every build): no destructive step precedes a passing guard; deprecation precedes the library store wipe; after the next completed startup every row of that account is deprecated with first `reason`/`at`; at most one wipe per page load; other accounts' rows unchanged? Evidence must name the generators, fixed seed and numRuns, and show each of the five clauses has an assertion that fails under a targeted mutation (e.g. guard moved after checkpoint write, deprecation moved after account.wipe). Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-INV-5"
+    },
+    {
+      "question_id": "VQ-S9-013",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-INV-6: PROPERTY: for any generated stop point in recreation and any mix of key-package outcomes (valid, none-found, timed-out, legacy kind-30443) among pre-selected members: no invitation published before the `recreatedTo`/`recreatedFrom` link is persisted; once persisted 'Recreate group' is not re-offered after restart; a legacy or unusable member is never passed to the library invite call and is in `waitingMemberPubkeys`; no member invited without an explicit admin action beyond the initial pre-selected set? Evidence must name the generators, fixed seed and numRuns, and mutation demonstrations that each clause fails when violated. Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-INV-6"
+    }
+  ]
+}

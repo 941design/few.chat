@@ -1,0 +1,50 @@
+{
+  "module_name": "cross-cutting-integration",
+  "purpose": "Verification-only integration story: proves the six cross-cutting invariants (AC-INV-1..6) against the REAL, already-built producers of S1-S6 and S8 (overlay storage, legacy claim, deprecation, reconcile, group session, incompatible wipe, published-build guard, recreation, invitations, deprecated-group view). It owns no production code and no data; defects found while verifying were fixed in the owning module (overlay-state: groupStorage.ts).",
+  "public_api": [],
+  "private_files": [
+    "app/tests/unit/marmot/integration/world.ts",
+    "app/tests/unit/marmot/integration/inv1.noRowLoss.property.test.ts",
+    "app/tests/unit/marmot/integration/inv3.privacy.test.ts",
+    "app/tests/unit/marmot/integration/inv4.overlayInterleaving.property.test.ts",
+    "app/tests/unit/marmot/integration/inv5.incompatibleWipe.property.test.ts",
+    "app/tests/unit/marmot/integration/inv6.recreation.property.test.ts",
+    "app/tests/e2e/groups-migration-recreation.spec.ts",
+    "app/tests/e2e/helpers/legacy-profile.ts"
+  ],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "legacy",
+    "deprecation",
+    "overlay-state",
+    "client-reconcile",
+    "client-wipe",
+    "published-build",
+    "group-session",
+    "recreation",
+    "invitations",
+    "groups-ui",
+    "composition"
+  ],
+  "dependencies_forbidden": [],
+  "external_ports": [
+    "fake-indexeddb (test double of the browser store, unit tests)",
+    "FakeRelay from @941design/nostr-events (relay double, unit privacy and recreation tests)",
+    "strfry relay via docker-compose.e2e.yml (relay-bucket e2e)"
+  ],
+  "events_emitted": [],
+  "events_consumed": [],
+  "test_targets": [
+    "AC-INV-1: inv1.noRowLoss.property.test.ts",
+    "AC-INV-2: groups-migration-recreation.spec.ts",
+    "AC-INV-3: inv3.privacy.test.ts (+ the relay scan in the e2e spec)",
+    "AC-INV-4: inv4.overlayInterleaving.property.test.ts",
+    "AC-INV-5: inv5.incompatibleWipe.property.test.ts",
+    "AC-INV-6: inv6.recreation.property.test.ts"
+  ],
+  "seam": {
+    "cross_story": false
+  },
+  "integration_story": true,
+  "notes": "is_integration_story: the spanned modules' public surfaces are the legitimate touch points (architecture.md Order-Sensitive Composition 1-5). Real producers only; no mocks-registry entries. Stand-ins are limited to: the library group handle and the transport's requestWithDeadline in the session-level property tests, the client bootstrap stub of the lifecycle test (as in S8), and fault-injection wrappers that call through until the stop point. Production changes made while verifying (cross-story, overlay-state/group-session): app/src/lib/marmot/groupStorage.ts (loadGroup, loadAllGroups, reviveStoredGroup, saveGroup live option, reviveStoredGroupIfDeprecated) and app/src/lib/marmot/groupSessionMembership.ts (syncOverlayNow)."
+}

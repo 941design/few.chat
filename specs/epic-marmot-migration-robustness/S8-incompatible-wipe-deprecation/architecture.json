@@ -1,0 +1,89 @@
+{
+  "module_name": "client-wipe",
+  "purpose": "Crash-safe incompatible wipe that deprecates instead of deleting: build guard -> attempt flag -> checkpoint -> IncompatibleWipePlan.deprecateAccount (legacy claim + deprecateAccountRows 'incompatible', which clears AC-DEP-8 state) -> library account.wipe -> idempotent tail (plan again, checkpoint clear). resumeWipeCleanup replays the same tail. The incompatible path never calls clearAllGroupData; explicit wipes are unchanged. Secondary edits: composition (MarmotContext wires the plan and the page's single StoreWipeGuard with the permissive MOCK-08-001 build guard); lease.ts (AccountLifecycleOptions carries IncompatibleWipePlan and a required wipeGuard instead of clearAllGroupData and an implicit page guard).",
+  "public_api": [
+    {
+      "name": "IncompatibleWipePlan",
+      "signature": "interface { deprecateAccount(account: string): Promise<void> }",
+      "description": "Seam client-wipe <- composition. Must deprecate every row of the account (reason 'incompatible', first reason/at kept, history untouched, AC-DEP-8 state cleared), touch no other account, be idempotent. Composition implements it as claimLegacyOnce(owner) then deprecateAccountRows(owner, 'incompatible')."
+    },
+    {
+      "name": "BuildGuard / permissiveBuildGuard",
+      "signature": "interface BuildGuard { check(): Promise<'proceed' | 'stale-build' | 'unverifiable'> }; const permissiveBuildGuard: BuildGuard",
+      "description": "Port consulted first by StoreWipeGuard.wipe (before attempted=true, before the checkpoint write). permissiveBuildGuard is MOCK-08-001, wired only in MarmotContext; S6 replaces it with a fetchPublishedBuildId-backed guard by injection."
+    },
+    {
+      "name": "createStoreWipeGuard",
+      "signature": "(deps: { buildGuard: BuildGuard }) => StoreWipeGuard",
+      "description": "One guard per page load: at most one incompatible wipe (AC-DEP-10). buildGuard is required: no implicit default inside the wipe module."
+    },
+    {
+      "name": "StoreWipeGuard.wipe",
+      "signature": "(stores: WritableStores, plan: IncompatibleWipePlan, checkpoint: WipeCheckpoint) => Promise<'wiped' | 'unsupported'>",
+      "description": "Refusal (guard verdict != proceed, second attempt, lease not held) returns 'unsupported' without any state change; a plan or library failure rejects (plan failure BEFORE the library store is wiped)."
+    },
+    {
+      "name": "resumeWipeCleanup",
+      "signature": "(stores: WritableStores, checkpoint: WipeCheckpoint, plan: IncompatibleWipePlan) => Promise<void>",
+      "description": "Idempotent tail: when an intent exists and the library marker shows a committed incompatible wipe, plan.deprecateAccount then checkpoint.clear. An uncommitted intent is left in place."
+    },
+    {
+      "name": "AccountLifecycleOptions.incompatibleWipe / .wipeGuard",
+      "signature": "incompatibleWipe: IncompatibleWipePlan; wipeGuard: StoreWipeGuard",
+      "description": "Replace clearAllGroupData and the implicit pageStoreWipeGuard default."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/client/wipe.ts",
+    "app/src/lib/marmot/client/lease.ts",
+    "app/src/lib/marmot/client/index.ts",
+    "app/src/lib/marmot/groupSessionWipeCheckpoint.ts (unchanged; checkpoint store and explicit-wipe resume)"
+  ],
+  "owned_data": [
+    "few-group-wipe-checkpoints (incompatible-wipe intents, written before the plan, cleared after the tail)"
+  ],
+  "dependencies_allowed": [
+    "@941design/marmot/storage (WritableStores, WipeMarker)",
+    "IncompatibleWipePlan (injected; implemented in composition over the deprecation module)",
+    "BuildGuard (injected)"
+  ],
+  "dependencies_forbidden": [
+    "groupSessionStores.clearAllGroupData on the incompatible path",
+    "deprecation/ and groupStorage imports from client/wipe.ts",
+    "any relay publish"
+  ],
+  "external_ports": [
+    "WipeCheckpoint",
+    "IncompatibleWipePlan",
+    "BuildGuard"
+  ],
+  "events_emitted": [],
+  "events_consumed": [
+    "storeIncompatible (via lease.ts)"
+  ],
+  "test_targets": [
+    "app/tests/unit/marmot/client/incompatibleWipe.test.ts",
+    "app/tests/unit/marmot/client/lease.test.ts",
+    "app/tests/unit/marmot/client/wipeCheckpoint.test.ts",
+    "app/tests/unit/marmot/properties/lifecycleLease.property.test.ts",
+    "app/tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts"
+  ],
+  "seam": {
+    "cross_story": true,
+    "consumed_by": [
+      "S6",
+      "S9"
+    ]
+  },
+  "seams_consumed": [
+    "OverlayDeprecationApi (deprecateAccountRows from S3, real)",
+    "BuildGuard (S6 supplies the real one)"
+  ],
+  "notes": {
+    "live_session_ordering": "deprecateAccountRows serialises on deprecation/serial.ts, not on the session withGroupLock. S8 guarantees no live session runs concurrently by construction: StoreWipeGuard.wipe runs inside createTeardown's beforeStoresClose, which runs only after the history sink (= the session: membership.dispose awaits in-flight writes and gates later ones) and client.dispose(); resumeWipeCleanup runs in beforeClientConstruction, before onAccountOpened creates the session. The library lease (stores.lease.held, re-checked before each step) excludes another tab's session. Pinned by the teardown-order test in incompatibleWipe.test.ts.",
+    "bare_rows": "The composition plan runs claimLegacyOnce(owner) first (shared with the startup claim, serialised per account): an unclaimed legacy row whose memberPubkeys name the account becomes that account's deprecated group (reason 'legacy', first-claim rule AC-DEP-1) instead of being left behind or dropped. Ownership uses groupStorage.bareRowBelongsTo only (inside the claim); a bare row naming only another account is untouched (AC-DEP-6).",
+    "double_deprecate": "The plan runs before the library wipe and again in the tail: the second run finds nothing to mark (idempotent) but repairs an intent left by an older build whose wipe committed before its cleanup finished.",
+    "crash_matrix": "Every stop point is covered: checkpoint-write, before/during/after the first deprecation, library wipe before/after commit, tail start/end, checkpoint clear. Before the library commit the incompatible store re-raises storeIncompatible next page load and the wipe runs again; after it the resume tail finishes.",
+    "plan_factory_location": "The plan factory createIncompatibleWipePlan lives in the deprecation module (app/src/lib/marmot/deprecation/incompatibleWipePlan.ts); deprecation provides the plan to client-wipe through the IncompatibleWipePlan seam type exported by the client index, and MarmotContext wires it. client/wipe.ts imports nothing from deprecation, matching architecture.md's seam direction."
+  }
+}

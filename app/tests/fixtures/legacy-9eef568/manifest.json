@@ -1,0 +1,138 @@
+{
+ "build": "9eef568",
+ "capturedAt": "2026-11-24T10:13:59.205Z",
+ "note": "admins/members are what the legacy build reported in its group-detail member list at capture time (member rows minus pending rows; admin badges). Pubkeys are hex, sorted.",
+ "profiles": {
+  "a": {
+   "pubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+   "file": "profile-a.json",
+   "groups": [
+    {
+     "id": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+     "name": "Legacy Alpha",
+     "creator": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+     "joinedByWelcome": false,
+     "initialAdmins": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475"
+     ],
+     "adminSetChangedAfterCreation": true,
+     "members": [
+      "35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada",
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ],
+     "pendingMembers": [],
+     "admins": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ]
+    },
+    {
+     "id": "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+     "name": "Legacy Beta",
+     "creator": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+     "joinedByWelcome": true,
+     "initialAdmins": [
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ],
+     "adminSetChangedAfterCreation": false,
+     "members": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ],
+     "pendingMembers": [],
+     "admins": [
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ]
+    },
+    {
+     "id": "0cd4780aa35cb990a36e7abeb65d092bf7360f9001622fb2960640fbaf58c914",
+     "name": "Legacy Gamma",
+     "creator": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+     "joinedByWelcome": false,
+     "initialAdmins": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475"
+     ],
+     "adminSetChangedAfterCreation": false,
+     "members": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475"
+     ],
+     "pendingMembers": [],
+     "admins": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475"
+     ]
+    }
+   ]
+  },
+  "b": {
+   "pubkey": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+   "file": "profile-b.json",
+   "groups": [
+    {
+     "id": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+     "name": "Legacy Alpha",
+     "creator": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+     "joinedByWelcome": true,
+     "initialAdmins": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475"
+     ],
+     "adminSetChangedAfterCreation": true,
+     "members": [
+      "35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada",
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ],
+     "pendingMembers": [],
+     "admins": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ]
+    },
+    {
+     "id": "46b04af3aa9246619ccf5828c63cddca523c6baeb07adab591e31e83b0be5010",
+     "name": "Legacy Beta",
+     "creator": "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8",
+     "joinedByWelcome": false,
+     "initialAdmins": [
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ],
+     "adminSetChangedAfterCreation": false,
+     "members": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ],
+     "pendingMembers": [],
+     "admins": [
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ]
+    }
+   ]
+  },
+  "c": {
+   "pubkey": "35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada",
+   "file": "profile-c.json",
+   "groups": [
+    {
+     "id": "19cfcd08a171dcd76082c61f7be7bbc39747bbc1ee5fb068bc7614748ff1d8d7",
+     "name": "Legacy Alpha",
+     "creator": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+     "joinedByWelcome": true,
+     "initialAdmins": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475"
+     ],
+     "adminSetChangedAfterCreation": true,
+     "members": [
+      "35cf34cabb14f79bb79ee5c35e2b9ab9f39140a97292931b5db509023e875ada",
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ],
+     "pendingMembers": [],
+     "admins": [
+      "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+      "c0168a20bd42752c50cc5de7a71d4d2e9a7206e761a217b1852a81703e2733a8"
+     ]
+    }
+   ]
+  }
+ }
+}

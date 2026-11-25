@@ -17,8 +17,9 @@ export { type SweepResult } from './sweep';
 import { createAccountHistoryStore } from './historyStore';
 
 /**
- * Deletes every row of every group of ONE account's `few-group-history:<pubkey>` store (`clearAllGroupData`,
- * storeIncompatible wipe). Other accounts' stores are untouched.
+ * Deletes every row of every group of ONE account's `few-group-history:<pubkey>` store (explicit wipe via
+ * `clearAllGroupData` only; an incompatible wipe keeps it as deprecated-group history). Other accounts' stores are
+ * untouched.
  *
  * Bypasses the backend's per-group serialiser: call it ONLY after that account's backend is disposed (the client
  * teardown has settled), otherwise a live append/recovery can interleave with the wipe and re-create rows.

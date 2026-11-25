@@ -45,6 +45,8 @@ import {
 
 import type { MarmotGroup as MarmotGroupType } from '@941design/marmot';
 import type { GroupRumorSender } from '@/src/lib/marmot/send';
+import { assertGroupNotDeprecated, type DeprecatedGroupPredicate } from '@/src/lib/marmot/deprecatedGroupGuard';
+import type { GroupImageService } from '@/src/lib/media/imageMessage';
 import { useMarmot } from './MarmotContext';
 import { registerPendingOwnSend, pendingOwnSendsFor, ownRowStatusesFor, subscribeOwnRowStatus } from '@/src/lib/pendingOwnSends';
 
@@ -135,6 +137,11 @@ export interface GroupSendDeps {
    * pre-S8 own-message-only behavior unchanged.
    */
   isCurrentUserAdmin?: boolean;
+  /**
+   * Whether the group is deprecated (read-only, AC-VIEW-2). A deprecated group refuses the action with
+   * `GroupDeprecatedError` before any view change, storage write or send. The sender refuses it too.
+   */
+  isGroupDeprecated?: DeprecatedGroupPredicate;
 }
 
 /**
@@ -183,6 +190,7 @@ export interface GroupSendDeps {
  */
 export async function performGroupDeleteMessage(messageId: string, deps: GroupSendDeps): Promise<void> {
   const { group, sender, groupId, privateKeyHex, pubkey, resolveAuthoritativeGroupRev, getSnapshot, setMessages } = deps;
+  assertGroupNotDeprecated(groupId, deps.isGroupDeprecated);
   const snapshot = getSnapshot();
   // An image still uploading has a temporary id no peer ever sees.
   if (!snapshot || snapshot.uploading) return;
@@ -257,6 +265,7 @@ export async function performGroupEditMessage(
   deps: GroupSendDeps,
 ): Promise<void> {
   const { group, sender, groupId, privateKeyHex, pubkey, resolveAuthoritativeGroupRev, getSnapshot, setMessages } = deps;
+  assertGroupNotDeprecated(groupId, deps.isGroupDeprecated);
   const snapshot = getSnapshot();
   // An image still uploading has a temporary id no peer ever sees.
   if (!snapshot || snapshot.uploading) return;
@@ -324,6 +333,242 @@ export async function performGroupEditMessage(
     setMessages((prev) => rollbackOptimisticEditView(prev, messageId, snapshot));
     throw err;
   }
+}
+
+/**
+ * Deps of the group send actions below. Like `GroupSendDeps`, they carry every side-effecting dependency the
+ * provider closures would otherwise capture, so a unit test calls the REAL action body (no React, no shadow copy).
+ */
+export interface GroupComposeDeps {
+  group: MarmotGroupType;
+  groupId: string;
+  pubkey: string;
+  setMessages: (updater: (prev: ChatMessage[]) => ChatMessage[]) => void;
+  /** Deprecated groups refuse the action before any view change, storage write or send (AC-VIEW-2). */
+  isGroupDeprecated?: DeprecatedGroupPredicate;
+}
+
+/** Group text send: builds the rumor with its canonical id, shows the optimistic row, sends through the group sender. */
+export async function performGroupSendMessage(
+  content: string,
+  deps: GroupComposeDeps & { sender: GroupRumorSender },
+): Promise<void> {
+  const { group, sender: groupSender, groupId, pubkey, setMessages } = deps;
+  assertGroupNotDeprecated(groupId, deps.isGroupDeprecated);
+  if (!content.trim()) return;
+  // Build the rumor with its canonical id BEFORE the optimistic write so
+  // the local row uses the same id peers will store on receive (the
+  // chatHandler keys by rumor.id). Otherwise sender and receiver carry
+  // different ids for the same message and reactions / bubble lookups
+  // diverge across pages — see AC-AR-21.
+  const prepared = groupSender.prepare(group, CHAT_MESSAGE_KIND, content, []);
+  const rumor = prepared.rumor;
+  const optimistic: ChatMessage = {
+    id: rumor.id,
+    content,
+    senderPubkey: pubkey,
+    groupId,
+    createdAt: rumor.created_at * 1000,
+  };
+
+  registerPendingOwnSend(pubkey, optimistic);
+  setMessages((prev) => [...prev, optimistic]);
+
+  try {
+    await prepared.send();
+    // S5 gate-remediation (finding 4): resolve-after-append calling
+    // convention (messageEdits/api.ts module doc comment) — a same-
+    // account other-device delete/edit for this SAME rumor id arriving
+    // between publish and this IDB commit would otherwise buffer as
+    // pending with no resolve hook ever firing on THIS device. Swallowed
+    // independently of the appendMessage failure log below.
+    appendMessage(groupId, optimistic)
+      .then(() => resolvePendingSignalsForSlot({ kind: 'group', groupId }, rumor.id, pubkey).catch(() => {}))
+      .catch((err) => {
+        console.error('[chat-store] Failed to persist sent message:', err);
+      });
+  } catch (err) {
+    // The tracker retains the failed row for an explicit, stable-id retry.
+    return;
+  }
+}
+
+/** Group image send (button, paste and drop all arrive here): processes, uploads and sends one image message. */
+export async function performGroupSendImage(
+  file: File,
+  caption: string,
+  deps: GroupComposeDeps & { groupImages: GroupImageService },
+): Promise<void> {
+  const { group, groupImages, groupId, pubkey, setMessages } = deps;
+  assertGroupNotDeprecated(groupId, deps.isGroupDeprecated);
+  // Optimistic display uses a placeholder id only until publish completes;
+  // once useImageSend returns the canonical rumor.id we re-key the local
+  // row + IDB persistence to match the id peers will see (AC-AR-21).
+  const tempId = crypto.randomUUID();
+  const now = Math.floor(Date.now() / 1000);
+  const { buildImageMessageContent } = await import('@/src/lib/media/imageMessage');
+  const optimistic: ChatMessage = {
+    id: tempId,
+    content: buildImageMessageContent(caption),
+    senderPubkey: pubkey,
+    groupId,
+    createdAt: now * 1000,
+    attachments: { full: null, thumb: null },
+    localMediaRefs: [],
+    uploading: true,
+  };
+  setMessages((prev) => [...prev, optimistic]);
+
+  const { sendImageMessage: doSend } = await import('@/src/hooks/useImageSend');
+  let finalMsg: ChatMessage | undefined;
+  try {
+    await doSend(file, caption, {
+      group,
+      groupImages,
+      onProgress: () => {},
+      onPrepared: ({ full, thumb, rumorId, createdAt }) => {
+        finalMsg = {
+          ...optimistic,
+          uploading: undefined,
+          id: rumorId,
+          createdAt: createdAt * 1000,
+          attachments: {
+            full, thumb,
+          },
+          localMediaRefs: [],
+        };
+        registerPendingOwnSend(pubkey, finalMsg);
+        const row = finalMsg;
+        setMessages(prev => [...prev.filter(m => m.id !== tempId && m.id !== row.id), row]);
+      },
+    });
+    if (finalMsg) {
+      const row = finalMsg;
+      appendMessage(groupId, row)
+        .then(() => resolvePendingSignalsForSlot({ kind: 'group', groupId }, row.id, pubkey).catch(() => {}))
+        .catch(err => console.error('[chat-store] Failed to persist image message:', err));
+    }
+  } catch (err) {
+    if (finalMsg) return; // The tracker retains this exact rumor for retry.
+    setMessages(prev => prev.filter(m => m.id !== tempId));
+    throw err;
+  }
+}
+
+/**
+ * Send a kind-7 group reaction.
+ *
+ * Mirrors ContactChat.tsx handleReact.
+ *
+ * 1. prepareOwnReaction (AC-36, AC-35, AC-59) builds the kind-7 rumor exactly
+ *    once via buildReactionRumor (no p tag for groups, spec §3.3), so the
+ *    optimistic row id == published event id. In the same write-queue step it
+ *    floors the rumor's stamp at our own latest state for the triple and
+ *    persists the optimistic state with that stamp:
+ *    - remove path → the existing live row is tombstoned in place.
+ *    - add path → a row keyed on rumor.id is inserted (or the triple's
+ *      tombstone is revived).
+ * 2. (Prepare failure) Throws before anything is sent; nothing to roll back.
+ * 3. Send through the group rumor sender (AC-36).
+ * 4. On failure: branch on isRemoval for the rollback (D7, AC-37, AC-59):
+ *    - remove path → re-insert a fresh removed:false row (restores badge).
+ *    - add path → rollbackOptimistic removes the in-flight insert by rumor.id.
+ *
+ * The history sink routes inbound reactions through reactionHandler.ts.
+ * The echoed rumor carries the optimistic row's identifier.
+ */
+export async function performGroupReaction(
+  emoji: string,
+  targetMessage: ChatMessage,
+  isRemoval: boolean | undefined,
+  deps: Pick<GroupComposeDeps, 'group' | 'groupId' | 'pubkey' | 'isGroupDeprecated'> & { sender: GroupRumorSender; privateKeyHex: string },
+): Promise<void> {
+  const { group, sender: groupSender, groupId, pubkey, privateKeyHex } = deps;
+  assertGroupNotDeprecated(groupId, deps.isGroupDeprecated);
+  if (targetMessage.uploading) return; // temporary id, see canReactToMessage
+
+  const thread = { kind: 'group' as const, groupId };
+
+  // AC-36 / AC-35 / AC-59: prepareOwnReaction builds the rumor exactly once
+  // (optimistic row id == published event id) and, in the same write-queue
+  // step, floors its stamp at our own latest state for this triple and
+  // persists the optimistic add row / tombstone with that same stamp, so
+  // same-second remove/re-add converge on every receiver.
+  let prepared: ReturnType<GroupRumorSender['prepare']> | undefined;
+  const { rumor } = await prepareOwnReaction(thread, {
+    messageId: targetMessage.id,
+    reactorPubkey: pubkey,
+    emoji,
+    isRemoval: !!isRemoval,
+    build: (notBeforeSec) => {
+      const draft = buildReactionRumor({
+        emoji,
+        targetMessageId: targetMessage.id,
+        targetMessageKind: CHAT_MESSAGE_KIND,
+        targetAuthorPubkey: undefined,
+        selfPrivKeyHex: privateKeyHex,
+        isRemoval,
+        notBeforeSec,
+      });
+      prepared = groupSender.prepare(group, draft.kind, draft.content, draft.tags, { createdAt: draft.created_at });
+      return prepared.rumor;
+    },
+  });
+
+  try {
+    // AC-36: send via MLS (kind-445 on wire — no plaintext kind-7 published, AC-61)
+    await prepared!.send();
+  } catch (err) {
+    // D7, AC-37, AC-59: rollback optimistic state on failure.
+    // remove path → re-insert a fresh non-removed row so the badge returns.
+    //   The original row id is unknown here; aggregateForMessage groups by
+    //   (messageId, emoji) and counts non-removed rows, so re-inserting under
+    //   rumor.id is observationally correct. No echo is expected on failure.
+    // add path → rollbackOptimistic removes the in-flight insert by rumor.id.
+    if (isRemoval) {
+      // Local-only timestamp: applyOptimistic bumps it past the tombstone's
+      // removal second, and nothing is published for it.
+      const restoreRow: Reaction = {
+        id: rumor.id,
+        messageId: targetMessage.id,
+        reactorPubkey: pubkey,
+        emoji,
+        eventId: '',
+        createdAt: Date.now(),
+        removed: false,
+      };
+      await applyOptimistic(thread, restoreRow);
+    } else {
+      await rollbackOptimistic(thread, rumor.id);
+    }
+
+    // Optimistic state was rolled back above. We re-throw with a
+    // `couldntReact` sentinel that callers can detect; today every caller
+    // swallows it (silent revert — no user-facing notice), matching the DM
+    // path. The sentinel is retained so a caller could reintroduce failure
+    // UX (e.g. an inline marker) without re-plumbing the throw.
+    throw Object.assign(err instanceof Error ? err : new Error(String(err)), {
+      couldntReact: true,
+    });
+  }
+}
+
+/** The optimistic own sends of a live group; a group without a handle (deprecated history) has none. */
+export function seedGroupMessages(groupId: string | null, group: unknown, pubkey: string): ChatMessage[] {
+  if (!groupId || !group) return [];
+  return pendingOwnSendsFor(pubkey, groupId).flatMap((entry) => entry.message ? [entry.message] : []);
+}
+
+/**
+ * Reads the stored history of a group thread and returns the functional merge to apply to the CURRENT view
+ * (`setMessages(update)`): rows only the view has (an uploading placeholder, a newer reload) are kept, tombstones
+ * are filtered. It depends on the group id ALONE, so a deprecated group (no live handle) shows its history
+ * (AC-VIEW-1).
+ */
+export async function loadGroupMessageUpdate(groupId: string | null): Promise<(prev: ChatMessage[]) => ChatMessage[]> {
+  if (!groupId) return (prev) => prev;
+  const { messages: stored } = await loadMessages(groupId);
+  return (prev) => reconcileMessagesWithStorage(prev, stored);
 }
 
 interface ChatStoreContextValue {
@@ -395,8 +640,9 @@ export function ChatStoreProvider({
   isCurrentUserAdmin,
   children,
 }: ChatStoreProviderProps) {
-  const { groupSender, groupImages } = useMarmot();
+  const { groupSender, groupImages, isGroupDeprecated } = useMarmot();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const loadedGroupIdRef = useRef<string | null>(null);
   const [rowStatuses, setRowStatuses] = useState<Map<string, 'sending' | 'failed' | 'confirmed'>>(new Map());
   useEffect(() => {
     if (!groupId) { setRowStatuses(new Map()); return; }
@@ -406,9 +652,10 @@ export function ChatStoreProvider({
     return unsubscribe;
   }, [groupId, pubkey]);
   const retryMessage = useCallback(async (id: string) => {
+    if (groupId) assertGroupNotDeprecated(groupId, isGroupDeprecated);
     if (!group || !groupSender) throw new Error('Group sender unavailable');
     await groupSender.retry(group, id);
-  }, [group, groupSender]);
+  }, [groupId, group, groupSender, isGroupDeprecated]);
   const [loading, setLoading] = useState(false);
   // Story-06: aggregated reactions per message id. Updated by the subscribeReactions listener.
   const [reactionsByMessageId, setReactionsByMessageId] = useState<Map<string, ReactionAggregate[]>>(new Map());
@@ -466,23 +713,33 @@ export function ChatStoreProvider({
   // Load the initial messages from IndexedDB. The history sink dispatches
   // incoming messages and bumps chatVersion to trigger the reload below.
   useEffect(() => {
-    if (!groupId || !group) {
+    if (!groupId) {
+      loadedGroupIdRef.current = null;
       setMessages([]);
       setLoading(false);
       return;
     }
 
     let active = true;
-    setMessages(pendingOwnSendsFor(pubkey, groupId).flatMap(entry => entry.message ? [entry.message] : []));
+    // The stored history is read on the group id alone (a deprecated group has no live handle); only the
+    // pending-own-sends seed and the sweep below need the handle.
+    // Reset the view only when the thread changes; a re-run for the same group (the handle resolving) merges the
+    // seed into what is shown, so history does not flicker to seed-only and back.
+    // Keyed by account too, so an account switch onto the same group id never carries the previous view over.
+    const threadKey = `${pubkey ?? ''}:${groupId}`;
+    const seed = seedGroupMessages(groupId, group, pubkey);
+    if (loadedGroupIdRef.current !== threadKey) setMessages(seed);
+    else if (seed.length) setMessages((prev) => reconcileMessagesWithStorage(prev, seed));
+    loadedGroupIdRef.current = threadKey;
     setLoading(true);
 
-    loadMessages(groupId)
-      .then(({ messages: stored }) => {
+    loadGroupMessageUpdate(groupId)
+      .then((update) => {
         if (!active) return;
         // S5: reconcileMessagesWithStorage's filterVisibleMessages pass
         // strips any already-tombstoned row on initial load (mirrors S4's
         // init-seed fix for the DM surface).
-        setMessages((prev) => reconcileMessagesWithStorage(prev, stored));
+        setMessages(update);
       })
       .catch(() => {
         if (active) setMessages([]);
@@ -552,201 +809,31 @@ export function ChatStoreProvider({
 
   const sendMessage = useCallback(
     async (content: string) => {
+      if (groupId) assertGroupNotDeprecated(groupId, isGroupDeprecated);
       if (!content.trim()) return;
       if (!groupId || !group || !groupSender) throw new Error('Group sender unavailable');
-
-      // Build the rumor with its canonical id BEFORE the optimistic write so
-      // the local row uses the same id peers will store on receive (the
-      // chatHandler keys by rumor.id). Otherwise sender and receiver carry
-      // different ids for the same message and reactions / bubble lookups
-      // diverge across pages — see AC-AR-21.
-      const prepared = groupSender.prepare(group, CHAT_MESSAGE_KIND, content, []);
-      const rumor = prepared.rumor;
-      const optimistic: ChatMessage = {
-        id: rumor.id,
-        content,
-        senderPubkey: pubkey,
-        groupId,
-        createdAt: rumor.created_at * 1000,
-      };
-
-      registerPendingOwnSend(pubkey, optimistic);
-      setMessages((prev) => [...prev, optimistic]);
-
-      try {
-        await prepared.send();
-        // S5 gate-remediation (finding 4): resolve-after-append calling
-        // convention (messageEdits/api.ts module doc comment) — a same-
-        // account other-device delete/edit for this SAME rumor id arriving
-        // between publish and this IDB commit would otherwise buffer as
-        // pending with no resolve hook ever firing on THIS device. Swallowed
-        // independently of the appendMessage failure log below.
-        appendMessage(groupId, optimistic)
-          .then(() => resolvePendingSignalsForSlot({ kind: 'group', groupId }, rumor.id, pubkey).catch(() => {}))
-          .catch((err) => {
-            console.error('[chat-store] Failed to persist sent message:', err);
-          });
-      } catch (err) {
-        // The tracker retains the failed row for an explicit, stable-id retry.
-        return;
-      }
+      await performGroupSendMessage(content, { group, sender: groupSender, groupId, pubkey, setMessages, isGroupDeprecated });
     },
-    [groupId, group, groupSender, pubkey],
+    [groupId, group, groupSender, pubkey, isGroupDeprecated],
   );
 
   const sendImageMessage = useCallback(
     async (file: File, caption: string) => {
+      if (groupId) assertGroupNotDeprecated(groupId, isGroupDeprecated);
       if (!groupId || !group || !groupImages) throw new Error('Group image service unavailable');
-
-      // Optimistic display uses a placeholder id only until publish completes;
-      // once useImageSend returns the canonical rumor.id we re-key the local
-      // row + IDB persistence to match the id peers will see (AC-AR-21).
-      const tempId = crypto.randomUUID();
-      const now = Math.floor(Date.now() / 1000);
-      const { buildImageMessageContent } = await import('@/src/lib/media/imageMessage');
-      const optimistic: ChatMessage = {
-        id: tempId,
-        content: buildImageMessageContent(caption),
-        senderPubkey: pubkey,
-        groupId,
-        createdAt: now * 1000,
-        attachments: { full: null, thumb: null },
-        localMediaRefs: [],
-        uploading: true,
-      };
-      setMessages((prev) => [...prev, optimistic]);
-
-      const { sendImageMessage: doSend } = await import('@/src/hooks/useImageSend');
-      let finalMsg: ChatMessage | undefined;
-      try {
-        await doSend(file, caption, {
-          group,
-          groupImages,
-          onProgress: () => {},
-          onPrepared: ({ full, thumb, rumorId, createdAt }) => {
-            finalMsg = {
-              ...optimistic,
-              uploading: undefined,
-              id: rumorId,
-              createdAt: createdAt * 1000,
-              attachments: {
-                full, thumb,
-              },
-              localMediaRefs: [],
-            };
-            registerPendingOwnSend(pubkey, finalMsg);
-            const row = finalMsg;
-            setMessages(prev => [...prev.filter(m => m.id !== tempId && m.id !== row.id), row]);
-          },
-        });
-        if (finalMsg) {
-          const row = finalMsg;
-          appendMessage(groupId, row)
-            .then(() => resolvePendingSignalsForSlot({ kind: 'group', groupId }, row.id, pubkey).catch(() => {}))
-            .catch(err => console.error('[chat-store] Failed to persist image message:', err));
-        }
-      } catch (err) {
-        if (finalMsg) return; // The tracker retains this exact rumor for retry.
-        setMessages(prev => prev.filter(m => m.id !== tempId));
-        throw err;
-      }
+      await performGroupSendImage(file, caption, { group, groupImages, groupId, pubkey, setMessages, isGroupDeprecated });
     },
-    [groupId, group, groupImages, pubkey],
+    [groupId, group, groupImages, pubkey, isGroupDeprecated],
   );
 
-  /**
-   * Send a kind-7 group reaction.
-   *
-   * Mirrors ContactChat.tsx handleReact.
-   *
-   * 1. prepareOwnReaction (AC-36, AC-35, AC-59) builds the kind-7 rumor exactly
-   *    once via buildReactionRumor (no p tag for groups, spec §3.3), so the
-   *    optimistic row id == published event id. In the same write-queue step it
-   *    floors the rumor's stamp at our own latest state for the triple and
-   *    persists the optimistic state with that stamp:
-   *    - remove path → the existing live row is tombstoned in place.
-   *    - add path → a row keyed on rumor.id is inserted (or the triple's
-   *      tombstone is revived).
-   * 2. (Prepare failure) Throws before anything is sent; nothing to roll back.
-   * 3. Send through the group rumor sender (AC-36).
-   * 4. On failure: branch on isRemoval for the rollback (D7, AC-37, AC-59):
-   *    - remove path → re-insert a fresh removed:false row (restores badge).
-   *    - add path → rollbackOptimistic removes the in-flight insert by rumor.id.
-   *
-   * The history sink routes inbound reactions through reactionHandler.ts.
-   * The echoed rumor carries the optimistic row's identifier.
-   */
+  /** Send a kind-7 group reaction (add or remove); see `performGroupReaction`. */
   const sendReaction = useCallback(
     async (emoji: string, targetMessage: ChatMessage, isRemoval?: boolean) => {
+      if (groupId) assertGroupNotDeprecated(groupId, isGroupDeprecated);
       if (!groupId || !group || !groupSender || !privateKeyHex) return;
-      if (targetMessage.uploading) return; // temporary id, see canReactToMessage
-
-      const thread = { kind: 'group' as const, groupId };
-
-      // AC-36 / AC-35 / AC-59: prepareOwnReaction builds the rumor exactly once
-      // (optimistic row id == published event id) and, in the same write-queue
-      // step, floors its stamp at our own latest state for this triple and
-      // persists the optimistic add row / tombstone with that same stamp, so
-      // same-second remove/re-add converge on every receiver.
-      let prepared: ReturnType<GroupRumorSender['prepare']> | undefined;
-      const { rumor } = await prepareOwnReaction(thread, {
-        messageId: targetMessage.id,
-        reactorPubkey: pubkey,
-        emoji,
-        isRemoval: !!isRemoval,
-        build: (notBeforeSec) => {
-          const draft = buildReactionRumor({
-            emoji,
-            targetMessageId: targetMessage.id,
-            targetMessageKind: CHAT_MESSAGE_KIND,
-            targetAuthorPubkey: undefined,
-            selfPrivKeyHex: privateKeyHex,
-            isRemoval,
-            notBeforeSec,
-          });
-          prepared = groupSender.prepare(group, draft.kind, draft.content, draft.tags, { createdAt: draft.created_at });
-          return prepared.rumor;
-        },
-      });
-
-      try {
-        // AC-36: send via MLS (kind-445 on wire — no plaintext kind-7 published, AC-61)
-        await prepared!.send();
-      } catch (err) {
-        // D7, AC-37, AC-59: rollback optimistic state on failure.
-        // remove path → re-insert a fresh non-removed row so the badge returns.
-        //   The original row id is unknown here; aggregateForMessage groups by
-        //   (messageId, emoji) and counts non-removed rows, so re-inserting under
-        //   rumor.id is observationally correct. No echo is expected on failure.
-        // add path → rollbackOptimistic removes the in-flight insert by rumor.id.
-        if (isRemoval) {
-          // Local-only timestamp: applyOptimistic bumps it past the tombstone's
-          // removal second, and nothing is published for it.
-          const restoreRow: Reaction = {
-            id: rumor.id,
-            messageId: targetMessage.id,
-            reactorPubkey: pubkey,
-            emoji,
-            eventId: '',
-            createdAt: Date.now(),
-            removed: false,
-          };
-          await applyOptimistic(thread, restoreRow);
-        } else {
-          await rollbackOptimistic(thread, rumor.id);
-        }
-
-        // Optimistic state was rolled back above. We re-throw with a
-        // `couldntReact` sentinel that callers can detect; today every caller
-        // swallows it (silent revert — no user-facing notice), matching the DM
-        // path. The sentinel is retained so a caller could reintroduce failure
-        // UX (e.g. an inline marker) without re-plumbing the throw.
-        throw Object.assign(err instanceof Error ? err : new Error(String(err)), {
-          couldntReact: true,
-        });
-      }
+      await performGroupReaction(emoji, targetMessage, isRemoval, { group, sender: groupSender, groupId, pubkey, privateKeyHex, isGroupDeprecated });
     },
-    [groupId, group, groupSender, pubkey, privateKeyHex],
+    [groupId, group, groupSender, pubkey, privateKeyHex, isGroupDeprecated],
   );
 
   /**
@@ -774,6 +861,7 @@ export function ChatStoreProvider({
    */
   const handleDeleteMessage = useCallback(
     async (messageId: string): Promise<void> => {
+      if (groupId) assertGroupNotDeprecated(groupId, isGroupDeprecated);
       if (!groupId || !group || !groupSender || !privateKeyHex) return;
       await performGroupDeleteMessage(messageId, {
         group,
@@ -785,9 +873,10 @@ export function ChatStoreProvider({
         getSnapshot: () => messagesRef.current.find((m) => m.id === messageId),
         setMessages,
         isCurrentUserAdmin,
+        isGroupDeprecated,
       });
     },
-    [groupId, group, groupSender, privateKeyHex, pubkey, resolveAuthoritativeGroupRev, isCurrentUserAdmin],
+    [groupId, group, groupSender, privateKeyHex, pubkey, resolveAuthoritativeGroupRev, isCurrentUserAdmin, isGroupDeprecated],
   );
 
   /**
@@ -797,6 +886,7 @@ export function ChatStoreProvider({
    */
   const handleEditMessage = useCallback(
     async (messageId: string, newContent: string): Promise<void> => {
+      if (groupId) assertGroupNotDeprecated(groupId, isGroupDeprecated);
       if (!groupId || !group || !groupSender || !privateKeyHex) return;
       await performGroupEditMessage(messageId, newContent, {
         group,
@@ -807,9 +897,10 @@ export function ChatStoreProvider({
         resolveAuthoritativeGroupRev,
         getSnapshot: () => messagesRef.current.find((m) => m.id === messageId),
         setMessages,
+        isGroupDeprecated,
       });
     },
-    [groupId, group, groupSender, privateKeyHex, pubkey, resolveAuthoritativeGroupRev],
+    [groupId, group, groupSender, privateKeyHex, pubkey, resolveAuthoritativeGroupRev, isGroupDeprecated],
   );
 
   // S5: __fewGroupMessageEdits dev bridge, mirroring DM's __fewDmMessageEdits

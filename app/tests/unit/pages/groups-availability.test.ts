@@ -32,7 +32,7 @@ let outboundRecords: OutboundJoinRequestRecord[];
 
 vi.mock('next/router', () => ({ useRouter: () => ({ query, replace }) }));
 vi.mock('@/src/context/LanguageContext', () => ({ useCopy: () => copy }));
-vi.mock('@/src/context/MarmotContext', () => ({ useMarmot: () => marmot }));
+vi.mock('@/src/context/MarmotContext', () => ({ useMarmot: () => ({ ...marmot, activeGroups: marmot.groups.filter((group) => !group.deprecated) }) }));
 vi.mock('@/src/context/NostrIdentityContext', () => ({
   useNostrIdentity: () => ({ hydrated: true, backedUp: true, pubkeyHex: own, isFreshIdentity }),
 }));
@@ -193,11 +193,15 @@ describe('group startup status', () => {
     ['storage', copy.groups.storageUnavailable, 'groups-unavailable'],
     ['store-incompatible', copy.groups.storageUnavailable, 'groups-unavailable'],
     ['startup', copy.groups.startupUnavailable, 'groups-unavailable'],
+    ['stale-build', copy.groups.staleBuild, 'groups-unavailable'],
+    ['unverifiable', copy.groups.unverifiableBuild, 'groups-unavailable'],
   ] as const)('shows the correct terminal message for %s', (unavailableReason, description, testId) => {
     Object.assign(marmot, { waitingForLease: false, unsupported: true, unavailableReason });
     const html = renderPage();
     expect(html).toContain(description);
     expect(html).toContain(`data-testid="${testId}"`);
     expect(html).not.toContain(copy.groups.loading);
+    // Reload is offered only when the bundle itself is stale.
+    expect(html.includes('data-testid="groups-stale-build-reload"')).toBe(unavailableReason === 'stale-build');
   });
 });

@@ -76,10 +76,10 @@ describe('uploading image rows', () => {
     expect(box).toContain('const reactable = !!onReact && canReactToMessage(msg);');
     expect(box).toContain('if (!reactable) return;');
     expect(box).toMatch(/\{onReact && reactable && \(\s*<Box alignSelf="center" flexShrink=\{0\}>\s*<EmojiReactionPicker/);
-    expect(box).toMatch(/\{aggregates\.length > 0 && onReact && reactable && \(\s*<ReactionBadgeRow/);
+    expect(box).toMatch(/\{aggregates\.length > 0 && \(readOnly \? canReactToMessage\(msg\) : reactable\) && \(\s*<ReactionBadgeRow/);
     const dm = between(read('components/contacts/ContactChat.tsx'), 'const handleReact = useCallback(', 'connectNdk(');
     expect(dm).toContain('if (message.uploading) return;');
-    const group = between(read('context/ChatStoreContext.tsx'), 'const sendReaction = useCallback(', 'const thread =');
+    const group = between(read('context/ChatStoreContext.tsx'), 'export async function performGroupReaction(', 'const thread =');
     expect(group).toContain('if (targetMessage.uploading) return;');
   });
 

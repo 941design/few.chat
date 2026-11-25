@@ -1,0 +1,95 @@
+{
+  "story_id": "S8",
+  "status": "done",
+  "remediation_rounds": 1,
+  "implementation_status": "implemented",
+  "files_created": [
+    "app/tests/unit/marmot/client/incompatibleWipe.test.ts",
+    "specs/epic-marmot-migration-robustness/S8-incompatible-wipe-deprecation/architecture.json",
+    "specs/epic-marmot-migration-robustness/S8-incompatible-wipe-deprecation/baseline.json",
+    "app/src/lib/marmot/deprecation/incompatibleWipePlan.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/client/wipe.ts",
+    "app/src/lib/marmot/client/lease.ts",
+    "app/src/lib/marmot/client/index.ts",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/lib/marmot/deprecation/deprecateAccountRows.ts (comment only)",
+    "app/tests/unit/marmot/client/lease.test.ts",
+    "app/tests/unit/marmot/client/wipeCheckpoint.test.ts",
+    "app/tests/unit/marmot/properties/lifecycleLease.property.test.ts",
+    "app/tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts",
+    "app/tests/unit/marmot/deprecation/deprecateAccountRows.test.ts (comment only)",
+    "specs/epic-marmot-migration-robustness/S8-incompatible-wipe-deprecation/verification.json (6 post-impl questions appended)",
+    "app/src/lib/marmot/deprecation/index.ts (export createIncompatibleWipePlan)",
+    "app/tests/unit/marmot/client/incompatibleWipe.test.ts (review-gate additions)",
+    "app/src/lib/marmot/history/index.ts (comment only, lead edit)",
+    "app/src/lib/marmot/deprecation/incompatibleWipePlan.ts (round 1: type imported via '../client' index)",
+    "app/tests/unit/marmot/client/incompatibleWipe.test.ts (round 1: real-plan deprecate-failure test, guard-ordering tests, condition-based runPage settle)",
+    "app/tests/unit/marmot/deprecation/deprecateAccountRows.test.ts (round 1: already-deprecated no-op test)",
+    "specs/epic-marmot-migration-robustness/S8-incompatible-wipe-deprecation/verification.json (round 1: VQ-S8-019/020 appended)"
+  ],
+  "tests_added": {
+    "integration": 19,
+    "property": 1
+  },
+  "test_counts": {
+    "unit_passed": 7759,
+    "skipped": 1,
+    "exit": 0,
+    "at": "2026-11-24T18:03:30Z"
+  },
+  "mocks": [
+    {
+      "name": "MOCK-08-001 permissiveBuildGuard",
+      "reason": "Always-proceed BuildGuard wired only in MarmotContext until S6 supplies the published-build comparison",
+      "resolution_story": "S6"
+    }
+  ],
+  "modules_touched": [
+    "client-wipe",
+    "composition"
+  ],
+  "summary": "Incompatible wipe now: build guard -> attempt flag -> checkpoint -> plan.deprecateAccount (legacy claim + deprecateAccountRows 'incompatible') -> library wipe -> tail (plan again, checkpoint clear). resumeWipeCleanup replays the tail. clearAllGroupData is no longer used on this path; explicit wipes untouched. make test-unit: 364 files, 7749 passed, 1 skipped, exit 0.",
+  "decisions": [
+    "IncompatibleWipePlan = { deprecateAccount(account) } injected via AccountLifecycleOptions.incompatibleWipe, replacing clearAllGroupData; wipeGuard is now required (no implicit pageStoreWipeGuard) and createStoreWipeGuard({buildGuard}) requires its guard, so no code path silently skips the guard.",
+    "BuildGuard = { check(): Promise<'proceed'|'stale-build'|'unverifiable'> }; any non-proceed returns 'unsupported' with no state change and does not use the page's attempt. Early return for attempted/lease-not-held precedes the guard (avoids refetching); both re-checked after the guard's await.",
+    "Live-session ordering: wipe runs in beforeStoresClose (after session/history dispose and client.dispose in createTeardown); resume runs in beforeClientConstruction (before the session exists); lease re-checked before each step. Pinned by a teardown-order test.",
+    "Unclaimed legacy rows naming the account: composition plan runs claimLegacyOnce(owner) first, so they become deprecated 'legacy' groups (first-claim rule), never dropped; bare ownership only via bareRowBelongsTo inside the claim. Bare rows naming only another account untouched.",
+    "Plan runs before the library wipe and again in the tail (idempotent no-op normally; repairs intents from older builds). A failing plan rejects before the library wipe.",
+    "BuildGuardVerdict type kept unexported (check-marmot-exports rejects unused exports); S6 can export it when it consumes it.",
+    "Schema status enum has no 'implemented'; 'done' used, with implementation_status extra field.",
+    "Review gate: the incompatible plan's legacy claim is best-effort (createIncompatibleWipePlan catches+warns); only a deprecateAccountRows failure blocks the library wipe. Session-dispose ordering: kept the wipe running after a rejected history.dispose and documented that late session overlay writes preserve `deprecated` (carryOver/PRESERVED_FIELDS), proven by a test; beforeStoresClose wipe additionally gated on isCurrent().",
+    {
+      "id": "lead-clear-failure-blocks",
+      "decision": "A deprecateAccountRows failure \u2014 including a persistent AC-DEP-8 clearing failure of one group's pending invites/links/join requests \u2014 blocks the library wipe (fail-safe: never wipe while a row is unmarked or half-cleared). Cost: such an account stays unsupported:store-incompatible until the store recovers. Accepted by lead after Opus S8 quick check (sev 3); follow-up tracked in BACKLOG (incompatible-wipe-clearing-failure-blocks)."
+    },
+    "Remediation round 1: test-gap closure by mutation (4 mutants killed, tree restored byte-identically); runPage settles on lifecycle.whenReady with a 120 s hang ceiling; incompatibleWipePlan imports IncompatibleWipePlan from the client index (already exported, no new export)."
+  ],
+  "adoption_tests_updated": [
+    "client/lease.test.ts AC-WIPE-1 'wipes after disposal...': trace now deprecate,wipe,deprecate (was wipe,clear group data); one-wipe/unsupported assertions kept",
+    "client/lease.test.ts 'library wipe fails': renamed; asserts only the pre-wipe deprecation ran (was clearAllGroupData not called)",
+    "client/lease.test.ts 'reacquires the lease after teardown rejects...': deprecate called twice (was clearAllGroupData once)",
+    "client/wipeCheckpoint.test.ts: plan failure injected on the tail (2nd call) so the wipe commits first; resume expectations unchanged",
+    "properties/lifecycleLease.property.test.ts (AC-WIPE-3 harness): guard factory and plan wiring only; invariants unchanged",
+    "properties/lifecycleEntryPoints.property.test.ts: page-guard mock now overrides createStoreWipeGuard; added assertion that the provider's plan deprecates a seeded row on the first incompatible wipe"
+  ],
+  "residuals": [
+    "Pre-change baseline run overlapped with my first edits (4 failing files = exactly the amended ones); clean prior baseline is S3's 7620 tests.",
+    "ownership-ledger.json concept incompatible-wipe-preserves-deprecated still says OPEN until S8; lead should flip it. mocks-registry MOCK-08-001 stays pending until S6.",
+    "AC-VER-2 refusal surfacing (stale-build/unverifiable UI reasons) is S6; S8 maps all refusals to the existing unsupported/store-incompatible state.",
+    "Property test with 20 runs takes ~18 s; claim in the plan can wait on the claim lock up to 3 s.",
+    "For S6 (review item 6): carry the build-guard refusal reason (stale-build vs unverifiable) through to the unsupported state, and define retry semantics for a refused wipe; S8 maps all refusals to unsupported/store-incompatible without consuming the page attempt."
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine"
+  },
+  "final_outcome": "accepted",
+  "review_notes": [
+    "Reviews: Opus clean (2 passes); Fable cold review found 1 sev-5 (claim failure blocked wipe/resume) \u2014 fixed; Opus re-check clean.",
+    "Examiners (general-purpose agents with the examiner contract; base:verification-examiner unavailable mid-session): 18 questions, 12 YES, 6 PARTIAL (test gaps + import path + bookkeeping), no product bug; ~25 mutants, 4 survivors.",
+    "Remediation round 1 closed all 4 surviving mutants (each re-applied and confirmed killed), de-flaked runPage (whenReady), fixed the deep import, bookkeeping. Lead accepted on that evidence (no Decider needed: no NO verdicts).",
+    "Lead decision: AC-DEP-8 clearing failure blocks the library wipe (fail-safe); follow-up BACKLOG incompatible-wipe-clearing-failure-blocks. MOCK-08-001 pending until S6."
+  ]
+}

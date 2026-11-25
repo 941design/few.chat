@@ -21,6 +21,7 @@ export {
   type KeyPackageInviter,
   type NoUsableKeyPackage,
 } from './invite';
+export { isCurrentKeyPackageEvent } from './currentKeyPackage';
 export { createDenyLayer, type DenyLayer } from './denyLayer';
 export {
   applyPendingCaps,
@@ -43,6 +44,7 @@ export {
   buildInviteContextContent,
   createContextSendingInviter,
   createInviteContextSender,
+  isGroupIdShape,
   parseInviteContextContent,
   sanitizeContextName,
 } from './inviteContext';

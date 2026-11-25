@@ -402,6 +402,20 @@ export function markAsRead(groupId: string) {
   }
 }
 
+/**
+ * Zeroes a group's in-memory unread count and KEEPS its last-read mark, so a group that is later revived does not
+ * show its whole history as unread (unlike `clearUnreadGroup`, which forgets the mark).
+ */
+export function dropUnreadCount(groupId: string) {
+  noteGroupReadDuringScan(groupId);
+  if (state.counts[groupId]) {
+    const next = { ...state.counts };
+    delete next[groupId];
+    state = { ...state, counts: next };
+    emit();
+  }
+}
+
 /** Remove tracking for a group (called on group leave). */
 export function clearUnreadGroup(groupId: string) {
   noteGroupReadDuringScan(groupId);

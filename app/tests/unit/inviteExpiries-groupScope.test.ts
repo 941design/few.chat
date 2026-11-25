@@ -142,6 +142,8 @@ describe('MarmotContext wiring (source assertion — no jsdom in this repo)', ()
   const SOURCE = fs.readFileSync(path.join(APP_ROOT, 'src', 'context', 'MarmotContext.tsx'), 'utf8');
 
   it('scopes invite expiry to the owner only after committing the visible overlay', () => {
-    expect(SOURCE).toMatch(/overlay = \(await loadAllGroups\(\)\)\.filter[\s\S]*?const shown = source \? source\.membership\.visibleGroups\(overlay\) : overlay;[\s\S]*?setGroups\(shown\);\s*scopeInviteExpiriesToOwner\(owner, shown\.map\(\(\{ id \}\) => id\)\)/);
+    expect(SOURCE).toMatch(/overlay = \(await loadAllGroups\(\)\)\.filter[\s\S]*?const shown = source \? source\.membership\.visibleGroups\(overlay\) : overlay;[\s\S]*?setGroups\(shown\);\s*scopeInviteExpiriesToOwner\(owner, active\.map\(\(\{ id \}\) => id\)\)/);
+    // S3: deprecated rows are listed but never counted toward invite-expiry badges.
+    expect(SOURCE).toMatch(/const active = shown\.filter\(\(group\) => !isDeprecated\(group\)\);/);
   });
 });

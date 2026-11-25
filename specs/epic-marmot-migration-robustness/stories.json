@@ -1,0 +1,565 @@
+{
+  "epic_name": "marmot-migration-robustness",
+  "created_at": "2026-11-24T10:00:00Z",
+  "total_stories": 9,
+  "stories": [
+    {
+      "id": "S1",
+      "name": "overlay-deprecation-state",
+      "title": "Overlay deprecation state and admin snapshot",
+      "description": "Adds the deprecated, adminPubkeys, successor, recreatedFrom, recreatedTo and waitingMemberPubkeys fields to Group; markDeprecated (idempotent, keeps first reason/at), reviveGroup, isDeprecated; a merge-preserving overlay write that keeps deprecation/recreation fields when a stale pre-adoption tab rewrites a legacy key; admin snapshot recorded in syncOverlayNow from the library admin API.",
+      "acceptance_criteria": [
+        "AC-STATE-1",
+        "AC-STATE-2",
+        "AC-STATE-3"
+      ],
+      "scope": {
+        "includes": [
+          "Group type fields in app/src/types/index.ts",
+          "markDeprecated / reviveGroup / isDeprecated / merge-preserving write in groupStorage.ts (history untouched)",
+          "adminPubkeys snapshot in syncOverlayNow (groupSessionMembership.ts)",
+          "Every existing overlay writer routed through the merge-preserving write",
+          "Seam contracts OverlayDeprecationApi, consumed by S3-S5",
+          "Adoption-test mock adaptations for the transactional saveGroup: app/tests/unit/{backup/relayBackup.test.ts,crossTab-writers.test.ts,helpers/callableMapStore.ts,marmotAdapter.test.ts}"
+        ],
+        "excludes": [
+          "Claiming, reconciliation, revival wiring (S3)",
+          "Any UI or action guard (S4)",
+          "Adoption-test edits are only needed if a writer change breaks one; fix them in this story"
+        ]
+      },
+      "complexity": "medium",
+      "owning_module": "overlay-state",
+      "creates_seam": true,
+      "status": "done",
+      "notes": "STATE-5 and STATE-4 are owned by S3 because their observable (single list entry after claim, revival through reconcile/sync) needs the claim and reconcile wiring; S1 delivers the merge rule and reviveGroup helper they rely on. group-session admin snapshot is a secondary-module touch (no story owns group-session)."
+    },
+    {
+      "id": "S2",
+      "name": "legacy-fixture-and-decoder",
+      "title": "Legacy fixture capture and admin decoder",
+      "description": "Committed capture script under scripts/legacy-fixture/ that builds commit 9eef568 in a scratch worktree (outside app/'s dependency tree) and records IndexedDB/localStorage of at least two profiles plus a manifest of admin and member lists; fixtures committed under app/tests/fixtures/legacy-9eef568/; readLegacyAdmins(groupId) in app/src/lib/marmot/legacy/ as a minimal read-only TLS-prefix decoder returning 'unknown' on any failure.",
+      "acceptance_criteria": [
+        "AC-LEG-1",
+        "AC-LEG-2",
+        "AC-LEG-3",
+        "AC-LEG-4"
+      ],
+      "scope": {
+        "includes": [
+          "scripts/legacy-fixture/ capture script (re-runnable)",
+          "Fixture diversity required by the Terminology section (shared group, several admins, non-creator admin, Welcome joiner, changed admin set, both stored shapes, kind-30443 key package)",
+          "legacy/ module with readLegacyAdmins and no MLS imports",
+          "Import-scan unit test (including transitive relative imports) and byte-identical few-groups-state check",
+          "Add the new test directory to app/tsconfig.tests-marmot.json include"
+        ],
+        "excludes": [
+          "Any use of the decoder by claim/reconcile (S3)",
+          "Changes to app/package.json dependencies",
+          "Decoding pre-9eef568 state (returns 'unknown')"
+        ]
+      },
+      "complexity": "high",
+      "owning_module": "legacy",
+      "creates_seam": true,
+      "status": "done",
+      "notes": "Riskiest story, ordered first. The capture touches the legacy-fixture module (scripts/legacy-fixture/, no separate story) and is folded into this story because the decoder format is inferred and only the fixture can decide it. Follow architecture.md Implementation Constraints (HTTPS rewrite of git+ssh lockfile, copy @rotheric/visuals 0f27a82 from app/node_modules, verify scratch install, never npm in the main tree). The fixture's kind-30443 key-package file is also consumed by S5 (AC-REC-5). S3 must remain correct if this story is incomplete: its claim treats readLegacyAdmins as returning 'unknown'."
+    },
+    {
+      "id": "S3",
+      "name": "deprecate-instead-of-purge",
+      "title": "Deprecate instead of purge",
+      "description": "Adds the deprecation module: claimLegacyGroups (migrates a legacy row to the owner key by memberPubkeys, serialised with an app-level Web Lock per account, idempotent and monotonic, drops stale bare-key duplicates), deprecateAccountRows(account, reason), revival, clearing of pending invites/join requests/invite links/held invite contexts on deprecation. Reconcile skips deprecated and unowned rows, revives listed deprecated rows, purges only non-deprecated owned stale rows. MarmotContext gains a claim effect independent of client readiness; sync revival clears deprecated explicitly. Explicit wipes keep deleting everything.",
+      "acceptance_criteria": [
+        "AC-STATE-4",
+        "AC-STATE-5",
+        "AC-DEP-1",
+        "AC-DEP-2",
+        "AC-DEP-3",
+        "AC-DEP-7",
+        "AC-DEP-8",
+        "AC-DEP-9",
+        "AC-DEP-11",
+        "AC-DEP-12",
+        "AC-DEP-13"
+      ],
+      "scope": {
+        "includes": [
+          "app/src/lib/marmot/deprecation/ (claimLegacyGroups, deprecateAccountRows, deleteDeprecatedGroup port helpers as needed by S4)",
+          "client/reconcile.ts taking full rows, skip/revive/purge rules, claim happens-before reconcile",
+          "MarmotContext claim effect independent of the lifecycle effect",
+          "Revival clearing deprecated/successor in the sync path (groupSessionMembership.ts), serialised with purge by withGroupLock",
+          "Exclusion of deprecated rows from dmOverlay, unread and invite-expiry init in MarmotContext (wiring only; selectDmMembership assertion is S4)",
+          "Update the adoption tests broken by this behaviour change (AC-WIPE-2 startup purge, reconcile tests) in this story, so the suite is never red",
+          "app/src/lib/marmot/groupSessionStores.ts clearAllGroupData bare-row filter (AC-DEP-2: explicit wipe must not destroy another local account's unclaimed legacy rows) \u2014 declared per Decider S3 round 1"
+        ],
+        "excludes": [
+          "Incompatible-wipe path and checkpoint changes (S8)",
+          "Build guard (S6)",
+          "UI, action guards, delete UI (S4)",
+          "Adoption AC markdown edits (S7)"
+        ]
+      },
+      "complexity": "high",
+      "consumes_seams": [
+        "LegacyAdminReader",
+        "OverlayDeprecationApi"
+      ],
+      "creates_seam": true,
+      "owning_module": "deprecation",
+      "status": "done",
+      "notes": "Uses readLegacyAdmins from S2; AC-DEP-1 must still pass with 'unknown' (adminPubkeys absent). client-reconcile and composition are secondary modules edited here (no story owns them as owning_module). deprecateAccountRows is the seam S8 consumes. AC-DEP-8 clearing lives in deprecateAccountRows and the claim so both S3 and S8 paths inherit it."
+    },
+    {
+      "id": "S8",
+      "name": "incompatible-wipe-deprecation",
+      "title": "Crash-safe incompatible wipe that deprecates",
+      "description": "Split from the spec's S3 because the crash-safe wipe plan (checkpoint phases, resume tail, StoreWipeGuard split, multi-account isolation, one-wipe-per-load) is a separate architect pass on a separate module (client-wipe). Splits the incompatible-wipe callback from the explicit-wipe callback: build-guard port -> checkpoint -> deprecateAccountRows(account,'incompatible') -> clear library-dependent state (AC-DEP-8 list) -> account.wipe -> checkpoint clear; resumeWipeCleanup resumes the same idempotent tail; the incompatible path never calls clearAllGroupData.",
+      "acceptance_criteria": [
+        "AC-DEP-4",
+        "AC-DEP-5",
+        "AC-DEP-6",
+        "AC-DEP-10"
+      ],
+      "scope": {
+        "includes": [
+          "client/wipe.ts, client/lease.ts, groupSessionWipeCheckpoint.ts, groupSessionStores.ts, AccountLifecycleOptions injection of IncompatibleWipePlan",
+          "A BuildGuard port consulted at the head of StoreWipeGuard.wipe, before attempted=true and before the checkpoint write, with a permissive default until S6 wires the real guard",
+          "Per-account affect only; first reason/at preserved across resumes",
+          "Update adoption tests broken by this behaviour change (AC-WIPE-1, AC-WIPE-3 harness) in this story, so the suite is never red"
+        ],
+        "excludes": [
+          "fetchPublishedBuildId and the stale-build/unverifiable refusal semantics (S6)",
+          "Explicit-wipe behaviour changes (unchanged, AC-DEP-9 owned by S3)",
+          "Adoption AC markdown edits (S7)"
+        ]
+      },
+      "complexity": "high",
+      "mock_dependencies": [],
+      "introduces_mocks": [
+        {
+          "mock_id": "MOCK-08-001",
+          "description": "Permissive default BuildGuard wired in the composition root until S6 supplies the real published-build comparison.",
+          "interface_mocked": "BuildGuard (fetchPublishedBuildId-backed check at the head of StoreWipeGuard.wipe)",
+          "resolution_story": "S6"
+        }
+      ],
+      "consumes_seams": [
+        "OverlayDeprecationApi",
+        "IncompatibleWipePlan"
+      ],
+      "creates_seam": true,
+      "owning_module": "client-wipe",
+      "status": "done",
+      "notes": "Uses deprecateAccountRows from S3 (real, S3 runs first). The permissive guard exists only so S8 is independently verifiable; S6 replaces it and the epic ships as one deploy, so the interim state never reaches production."
+    },
+    {
+      "id": "S6",
+      "name": "upgrade-guards",
+      "title": "Upgrade guards: codec-version pin and stale-tab wipe guard",
+      "description": "Codec-version guard unit test pinning CURRENT_CODEC_VERSIONS and ENVELOPE_FORMAT. Pure fetchPublishedBuildId() (bounded timeout, null on failure) in app/src/lib/publishedBuild.ts shared by useUpdateChecker and the wipe guard. Real BuildGuard replaces S8's permissive default: refusal ends bootstrap unsupported with reason stale-build or unverifiable (translated en/de), does not consume the page load's single wipe attempt, dev builds skip the check.",
+      "acceptance_criteria": [
+        "AC-VER-1",
+        "AC-VER-2",
+        "AC-VER-3",
+        "AC-VER-4"
+      ],
+      "scope": {
+        "includes": [
+          "Codec-version guard test with the failure message required by AC-VER-1",
+          "publishedBuild.ts and useUpdateChecker refactor onto it",
+          "Real BuildGuard wired into the incompatible-wipe plan; no destructive step before it passes",
+          "unsupported reasons stale-build / unverifiable and their en/de UI messages",
+          "Two-tab scenario test (AC-VER-3)"
+        ],
+        "excludes": [
+          "Changing the library's version stamp (out of scope, library repo)",
+          "Wipe plan internals (S8)"
+        ]
+      },
+      "complexity": "medium",
+      "consumes_seams": [
+        "IncompatibleWipePlan",
+        "BuildGuard"
+      ],
+      "creates_seam": true,
+      "owning_module": "published-build",
+      "status": "done",
+      "notes": "Resolves MOCK-08-001. Depends on S8."
+    },
+    {
+      "id": "S4",
+      "name": "deprecated-group-view",
+      "title": "Deprecated group view",
+      "description": "Read-only deprecated-group list and detail rendering with a short translated notice, action-layer deprecated guards next to the fenced checks (send, react, edit, delete message, vote, create poll, invite, remove member, rename, change admins, leave, image button/paste/drop), local-only delete with confirmation (danger-outline, lease holder only, keeps history another account still uses via hasOtherOwner), exclusion from DM membership, unread and notification bell.",
+      "acceptance_criteria": [
+        "AC-VIEW-1",
+        "AC-VIEW-2",
+        "AC-VIEW-3",
+        "AC-VIEW-4",
+        "AC-VIEW-5",
+        "AC-VIEW-6",
+        "AC-VIEW-7"
+      ],
+      "scope": {
+        "includes": [
+          "app/pages/groups.tsx and app/src/components/groups/* deprecated rendering and notice",
+          "Action-layer guards in sendGroupRumor.ts, ChatStoreContext.tsx, PollStoreContext.tsx, membership/admin/leave action modules, with a unit test per action using the recording transport",
+          "deleteDeprecatedGroup UI wiring (lease-gated) over S3's helper",
+          "selectDmMembership, unread counters and notification bell exclusion tests",
+          "en and de copy in i18n.ts; follow docs/design-rationales.md"
+        ],
+        "excludes": [
+          "Recreate button and waiting-members UI (S5)",
+          "Behaviour docs (S7)"
+        ]
+      },
+      "complexity": "high",
+      "consumes_seams": [
+        "OverlayDeprecationApi"
+      ],
+      "owning_module": "groups-ui",
+      "status": "done",
+      "notes": "group-session guards are a secondary-module touch. The notice's recreate sentence for eligible recreators is rendered here using the eligible-recreator predicate; the action itself is S5."
+    },
+    {
+      "id": "S5",
+      "name": "admin-initiated-recreation",
+      "title": "Admin-initiated re-creation",
+      "description": "recreateGroup (create group -> persist recreatedTo/recreatedFrom/waitingMemberPubkeys -> classify key packages -> invite) reusing create-group, key-package lookup and invite paths; pre-selection excluding recreator and blocked peers; kind-30443 key packages classified waiting-for-update and never passed to the library invite call; explicit later invite of waiting members re-checks the key package; optional legacyGroupId in invite-context kind 21064 (validated, only to former members, gift-wrapped to invitee); successor linking only for eligible-recreator inviters; 'Recreate anyway'; recreator-side link to the new group. Includes the UI entry points and waiting-members list.",
+      "acceptance_criteria": [
+        "AC-REC-1",
+        "AC-REC-2",
+        "AC-REC-3",
+        "AC-REC-4",
+        "AC-REC-5",
+        "AC-REC-6",
+        "AC-REC-7",
+        "AC-REC-8",
+        "AC-REC-9"
+      ],
+      "scope": {
+        "includes": [
+          "app/src/lib/marmot/membership/recreateGroup.ts",
+          "invitations/inviteContext.ts legacyGroupId and parseInviteContextContent validation",
+          "Successor linking on the pending-invitation path",
+          "Recreate / Recreate anyway / waiting-members UI in groups components and en/de copy",
+          "Reuse of the S2 kind-30443 fixture for AC-REC-5",
+          "Update adoption tests broken by the invite-context change (AC-CTX-1) in this story"
+        ],
+        "excludes": [
+          "Automatic re-invite, retry or DM notification (Non-Goals)",
+          "Adoption AC markdown edits (S7)"
+        ]
+      },
+      "complexity": "high",
+      "consumes_seams": [
+        "OverlayDeprecationApi",
+        "LegacyAdminReader"
+      ],
+      "creates_seam": true,
+      "owning_module": "recreation",
+      "status": "done",
+      "notes": "Kept as one story per the lead; if the architect finds it too large, the natural cut is REC-6..8 (invite-context and successor link) vs REC-1..5,9, as a new S10. Admin-unknown groups rely on memberPubkeys-based eligibility, so S5 works even if S2's decoder yields 'unknown'. Privacy: legacyGroupId must appear only in the invitee's gift wrap."
+    },
+    {
+      "id": "S7",
+      "name": "behaviour-docs-and-adoption-amendments",
+      "title": "Behaviour docs and adoption amendments",
+      "description": "Updates docs/behavior topic documents (groups.md and the invitation/local-data coverage, plus README.md index) to state deprecation, retained history, who may recreate, no automatic re-invite or announcement, and revival as current behaviour; edits the adoption epic's AC-WIPE-1, AC-WIPE-2, AC-CTX-1 and its spec Non-Goals per the spec's amendments table. Markdown only; tests were already adjusted in S3, S8 and S5.",
+      "acceptance_criteria": [
+        "AC-DOC-1"
+      ],
+      "scope": {
+        "includes": [
+          "docs/behavior/groups.md, backup-and-recovery.md and any other affected existing topic document",
+          "docs/behavior/README.md index sync",
+          "specs/epic-marmot-library-adoption/acceptance-criteria.md AC-WIPE-1, AC-WIPE-2, AC-CTX-1 amendments",
+          "specs/epic-marmot-library-adoption/spec.md Non-Goals replacement"
+        ],
+        "excludes": [
+          "Any code or test change",
+          "Authoring a new topic document (note the gap in the run report instead)"
+        ]
+      },
+      "complexity": "low",
+      "owning_module": "docs",
+      "lighter_path": true,
+      "status": "done",
+      "notes": "No architecture.md module covers documentation; 'docs' is a placeholder owner (lead may override). Every file target is markdown, AC-DOC-1 is complete, and all named docs exist, so lighter_path is true. Use the /behavior-docs writing rules."
+    },
+    {
+      "id": "S9",
+      "name": "cross-cutting-integration",
+      "title": "Cross-cutting invariants: property tests and end-to-end flow",
+      "description": "Final integration story verified against the real producers of S1-S6 and S8. Adds the property tests for AC-INV-1, 4, 5, 6, the recording-transport privacy assertion for AC-INV-3, and the two-profile relay e2e (spec file named groups-*.spec.ts, e.g. groups-migration-recreation.spec.ts) for AC-INV-2, driven through the app per CLAUDE.md. Updates the CLAUDE.md e2e counts and runs the full make test-e2e-all gate.",
+      "acceptance_criteria": [
+        "AC-INV-1",
+        "AC-INV-2",
+        "AC-INV-3",
+        "AC-INV-4",
+        "AC-INV-5",
+        "AC-INV-6"
+      ],
+      "scope": {
+        "includes": [
+          "Property tests with generators over startups, stop points, wipes, library lists, stale legacy writes, tab interleavings and key-package outcomes",
+          "Relay-bucket e2e seeded from the S2 legacy fixture, publishing only through the app",
+          "Recording-transport assertion over recreate, invite and delete flows",
+          "Add new test directories to app/tsconfig.tests-marmot.json include",
+          "CLAUDE.md e2e count update"
+        ],
+        "excludes": [
+          "Re-implementing logic owned by other modules; fixes found here go back into the owning module's code"
+        ]
+      },
+      "complexity": "high",
+      "is_integration_story": true,
+      "lighter_path": false,
+      "consumes_seams": [
+        "LegacyAdminReader",
+        "OverlayDeprecationApi",
+        "IncompatibleWipePlan",
+        "BuildGuard"
+      ],
+      "status": "done",
+      "notes": "Omits owning_module by design (FR-A7). Never mock real producers; no mocks-registry entries."
+    }
+  ],
+  "story_order": [
+    "S2",
+    "S1",
+    "S3",
+    "S8",
+    "S6",
+    "S4",
+    "S5",
+    "S7",
+    "S9"
+  ],
+  "dependency_notes": "S2 first (riskiest; independent of everything). S1 supplies the overlay fields and helpers for S3-S5. S3 depends on S1 and consumes S2's decoder (must keep working when it returns 'unknown'). S8 depends on S3 (deprecateAccountRows). S6 depends on S8 (replaces its permissive BuildGuard). S4 depends on S1/S3. S5 depends on S1/S3/S4 (UI surface) and reuses S2's kind-30443 fixture. S7 is markdown only and follows all behaviour stories. S9 integration story depends on S1, S2, S3, S4, S5, S6, S8 (union of its owned ACs' spanned_by sets) and runs last. Story S8 was split from the spec's S3 because the crash-safe wipe plan is a separate module and architect pass; S9 is the FR-A7 integration story.",
+  "mock_resolution_plan": "MOCK-08-001 (permissive BuildGuard default introduced in S8) is resolved by S6, which wires the real published-build comparison. The S3 claim's use of readLegacyAdmins needs no mock: S2 runs first, and a stub returning 'unknown' is a permanent test fixture.",
+  "seams": [
+    {
+      "data": "Legacy group admin list",
+      "source": {
+        "story": "S2",
+        "artifact": "readLegacyAdmins"
+      },
+      "destination": {
+        "story": "S3",
+        "artifact": "claimLegacyGroups"
+      },
+      "contract": {
+        "type_name": "LegacyAdminReader",
+        "fields": [
+          {
+            "name": "readLegacyAdmins",
+            "type": "(groupId: string) => Promise<string[] | 'unknown'>"
+          }
+        ],
+        "invariants": [
+          "never throws; returns 'unknown' on missing, corrupt or foreign-format state",
+          "never writes to few-groups-state",
+          "consumers treat 'unknown' as absent adminPubkeys"
+        ]
+      }
+    },
+    {
+      "data": "Overlay deprecation state and helpers",
+      "source": {
+        "story": "S1",
+        "artifact": "markDeprecated / reviveGroup / isDeprecated / merge-preserving write"
+      },
+      "destination": {
+        "story": "S3",
+        "artifact": "deprecation module, reconcile, revival"
+      },
+      "intermediaries": [
+        {
+          "story": "S4",
+          "artifact": "action-layer guards and view"
+        },
+        {
+          "story": "S5",
+          "artifact": "recreation link fields"
+        }
+      ],
+      "contract": {
+        "type_name": "OverlayDeprecationApi",
+        "fields": [
+          {
+            "name": "markDeprecated",
+            "type": "(row, reason: 'legacy'|'incompatible') => Group"
+          },
+          {
+            "name": "reviveGroup",
+            "type": "(row) => Group"
+          },
+          {
+            "name": "isDeprecated",
+            "type": "(row) => boolean"
+          },
+          {
+            "name": "deprecateAccountRows",
+            "type": "(account: string, reason) => Promise<void>",
+            "optional": true
+          }
+        ],
+        "invariants": [
+          "markDeprecated is idempotent and preserves the first reason and at",
+          "reviveGroup removes only deprecated and successor",
+          "no overlay writer drops deprecation or recreation fields except reviveGroup",
+          "history rows are never touched by marking or reviving"
+        ]
+      }
+    },
+    {
+      "data": "Incompatible-wipe plan",
+      "source": {
+        "story": "S3",
+        "artifact": "deprecateAccountRows"
+      },
+      "destination": {
+        "story": "S8",
+        "artifact": "StoreWipeGuard incompatible path"
+      },
+      "contract": {
+        "type_name": "IncompatibleWipePlan",
+        "fields": [
+          {
+            "name": "deprecateAccountRows",
+            "type": "(account: string, reason: 'incompatible') => Promise<void>"
+          },
+          {
+            "name": "clearLibraryDependentState",
+            "type": "(account: string) => Promise<void>"
+          }
+        ],
+        "invariants": [
+          "deprecation precedes the library account wipe",
+          "every step is idempotent so resumeWipeCleanup can rerun the tail",
+          "affects only the wiped account's rows",
+          "never calls clearAllGroupData"
+        ]
+      }
+    },
+    {
+      "data": "Published build id check",
+      "source": {
+        "story": "S6",
+        "artifact": "fetchPublishedBuildId"
+      },
+      "destination": {
+        "story": "S8",
+        "artifact": "BuildGuard at head of StoreWipeGuard.wipe"
+      },
+      "contract": {
+        "type_name": "BuildGuard",
+        "fields": [
+          {
+            "name": "fetchPublishedBuildId",
+            "type": "() => Promise<string | null>"
+          },
+          {
+            "name": "check",
+            "type": "() => Promise<'pass' | 'stale-build' | 'unverifiable'>"
+          }
+        ],
+        "invariants": [
+          "fetchPublishedBuildId returns null on network failure, non-OK response, malformed body or timeout",
+          "non-production builds always pass",
+          "a refusal does not consume the page load's single wipe attempt",
+          "no destructive step runs before check returns 'pass'"
+        ]
+      }
+    },
+    {
+      "data": "Invite context legacy group link",
+      "source": {
+        "story": "S5",
+        "artifact": "inviteContext.ts legacyGroupId"
+      },
+      "destination": {
+        "story": "S5",
+        "artifact": "successor linking on pending invitation"
+      },
+      "contract": {
+        "type_name": "InviteContextPayload",
+        "fields": [
+          {
+            "name": "groupId",
+            "type": "string (lowercase hex)"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "legacyGroupId",
+            "type": "string (lowercase hex, same length bound as groupId)",
+            "optional": true
+          }
+        ],
+        "invariants": [
+          "legacyGroupId is carried only to invitees in the deprecated group's memberPubkeys",
+          "legacyGroupId appears in no published event other than the invitee's gift wrap",
+          "malformed legacyGroupId is ignored for linking and the invitation stays normal"
+        ]
+      }
+    }
+  ],
+  "cross_cutting_acs": [
+    {
+      "ac_id": "AC-INV-1",
+      "spanned_by": [
+        "S1",
+        "S3",
+        "S4",
+        "S6",
+        "S8"
+      ]
+    },
+    {
+      "ac_id": "AC-INV-2",
+      "spanned_by": [
+        "S2",
+        "S3",
+        "S4",
+        "S5"
+      ]
+    },
+    {
+      "ac_id": "AC-INV-3",
+      "spanned_by": [
+        "S3",
+        "S4",
+        "S5"
+      ]
+    },
+    {
+      "ac_id": "AC-INV-4",
+      "spanned_by": [
+        "S1",
+        "S3"
+      ]
+    },
+    {
+      "ac_id": "AC-INV-5",
+      "spanned_by": [
+        "S1",
+        "S3",
+        "S6",
+        "S8"
+      ]
+    },
+    {
+      "ac_id": "AC-INV-6",
+      "spanned_by": [
+        "S1",
+        "S4",
+        "S5"
+      ]
+    }
+  ]
+}

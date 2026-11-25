@@ -166,7 +166,7 @@ and a close is applied only when its authenticated sender is that creator (§6).
   open).
 - **Attribution comes from the authenticated sender.** A poll's creator and each vote's
   voter are the member who actually sent that message, as proven by the group's
-  cryptographic state (see *Groups*, §9) — never an identity the message claims for
+  cryptographic state (see [Groups §10](groups.md#10-message-authenticity-who-really-sent-a-message)) — never an identity the message claims for
   itself. A member therefore cannot cast a vote, open a poll, or close one in another
   member's name. Non-members cannot see or take part in a poll at all.
 - **Nothing is public.** Polls, votes, and results travel only inside the group's encrypted
@@ -351,7 +351,7 @@ shipped implementation, and the automated test suite:
   `bug-reports/poll-followups-report.md`). Votes are ordered by sequence number,
   then send time, then message identity — not by arrival and not by time alone.
 - `specs/epic-group-message-author-auth-app-layer/` (AC-POLL-1..4 — creator and voter bound
-  to the authenticated sender, creator-only close, recomputed tally) and *Groups* §9.
+  to the authenticated sender, creator-only close, recomputed tally) and [Groups §10](groups.md#10-message-authenticity-who-really-sent-a-message).
   (The vote order is the per-voter sequence of §3, not the timestamp arbitration ADR-003
   describes for group metadata.)
 - Implementation under `app/src/lib/marmot/` (`pollSync` limits and parsing,

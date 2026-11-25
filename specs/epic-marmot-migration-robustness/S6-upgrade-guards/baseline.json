@@ -1,0 +1,12 @@
+{
+  "story_id": "S6",
+  "captured_at": "2026-11-24",
+  "tests": {
+    "status": "NOT_CAPTURED_PRE_CHANGE",
+    "command": "make test-unit",
+    "note": "Tree already carried uncommitted S1-S8 work; no clean pre-edit run was taken before S6's first edit. Prior story figure: S8 final 364 files, 7749 passed, 1 skipped, exit 0."
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean (tsc -p tsconfig.tests-marmot.json is the first step of make test-unit)",
+  "exports_check": "check-marmot-exports.mjs clean before the story"
+}

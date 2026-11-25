@@ -102,7 +102,11 @@ Unread counts are designed so they neither miss activity nor invent it:
   unread. See [Groups](groups.md#fork-withdrawal-and-send-retry).
 - **Some counts are cleared entirely** (rather than marked read) when the underlying
   relationship ends: blocking a contact removes their unread count along with the wiped
-  conversation, and leaving a group or being removed clears that group’s counts.
+  conversation, and leaving a group or being removed clears that group’s counts. A group
+  that becomes deprecated (no longer runnable on this device) has its unread and
+  join-request counts cleared, except items another local account's copy of the same group
+  still uses, and never raises anything again unless it becomes live
+  again (see [Groups](groups.md#9-groups-this-device-can-no-longer-run-deprecated-groups)).
 - **A blocked contact never counts.** The startup reconstruction skips blocked contacts and
   drops any count one still holds — this covers contacts that were hidden before blocking
   existed and kept their history. Only the count goes; their stored conversation is untouched.
@@ -187,3 +191,5 @@ shipped implementation, and the automated test suite:
 - The `groups-notification-domain-invariants` end-to-end spec and the unit tests for the
   counter increment/clear, last-read, active-view suppression, and pending/blocked/stranger
   gates.
+- `specs/epic-marmot-migration-robustness/` AC-VIEW-6 and `app/src/lib/marmot/deprecation/retireCounters.ts`
+  — deprecated groups clear and never raise counts.

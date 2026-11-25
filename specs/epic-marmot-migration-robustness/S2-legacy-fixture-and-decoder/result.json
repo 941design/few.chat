@@ -1,0 +1,164 @@
+{
+  "story_id": "S2",
+  "status": "done",
+  "remediation_rounds": 2,
+  "files_created": [
+    "scripts/legacy-fixture/capture.mjs",
+    "scripts/legacy-fixture/capture.spec.ts",
+    "app/tests/fixtures/legacy-9eef568/manifest.json",
+    "app/tests/fixtures/legacy-9eef568/profile-a.json",
+    "app/tests/fixtures/legacy-9eef568/profile-b.json",
+    "app/tests/fixtures/legacy-9eef568/profile-c.json",
+    "app/tests/fixtures/legacy-9eef568/keypackage-30443.json",
+    "app/src/lib/marmot/legacy/index.ts",
+    "app/src/lib/marmot/legacy/readLegacyAdmins.ts",
+    "app/src/lib/marmot/legacy/decodeLegacyState.ts",
+    "app/src/lib/marmot/legacy/marmotGroupData.ts",
+    "app/src/lib/marmot/legacy/tlsReader.ts",
+    "app/tests/unit/marmot/legacy/legacyFixture.ts",
+    "app/tests/unit/marmot/legacy/readLegacyAdmins.fixture.test.ts",
+    "app/tests/unit/marmot/legacy/readLegacyAdmins.negative.test.ts",
+    "app/tests/unit/marmot/legacy/legacyImportBoundary.test.ts",
+    "scripts/legacy-fixture/visualsLock.mjs",
+    "scripts/legacy-fixture/visualsLock.d.mts",
+    "scripts/legacy-fixture/compare.mjs",
+    "app/tests/unit/marmot/legacy/visualsLock.test.ts",
+    "app/tests/unit/marmot/legacy/readLegacyAdmins.openConnection.test.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/legacy/decodeLegacyState.ts",
+    "app/src/lib/marmot/legacy/marmotGroupData.ts",
+    "app/src/lib/marmot/legacy/readLegacyAdmins.ts",
+    "app/src/lib/marmot/legacy/tlsReader.ts",
+    "app/tests/unit/marmot/legacy/readLegacyAdmins.negative.test.ts",
+    "app/tsconfig.tests-marmot.json",
+    "scripts/legacy-fixture/capture.mjs"
+  ],
+  "tests_added": {
+    "unit_fixture": 18,
+    "unit_negative": 12,
+    "unit_import_scan": 7
+  },
+  "test_counts": {
+    "baseline": 7543,
+    "final": 7620,
+    "unit_legacy_after_remediation": 77
+  },
+  "mocks": [],
+  "modules_touched": [
+    "legacy",
+    "legacy-fixture"
+  ],
+  "architect_skipped": false,
+  "retrospective": {
+    "skipped": false,
+    "harder_than_needed": "The brief's install recipe (git+ssh -> https rewrite, copy @rotheric/visuals) was not enough: npm's git-dependency preparation crashes inside the two forks' own devDependency tree (arborist 'edgesOut' null) even with --ignore-scripts, so each fork had to be cloned at the pinned sha, built with tsc, packed and referenced as a local tarball. The root disk was 100% full (167 MB free) so the ~1 GB scratch install only worked in /dev/shm; recursive removal of the fixtures directory on the project mount also left a ghost directory entry (EACCES). The legacy build's own helpers also mis-assume that a co-member is not yet a contact (the 'already in your contacts' info alert has no test id), which broke the invite step for the second group.",
+    "surprised_by": "The deployed legacy build stores ONLY raw Uint8Array rows in few-groups-state (all rows, all three profiles); the exploration's second shape ({bytes}) is not produced by it, so that shape can only be covered by a derived (re-wrapped) test, not captured evidence. The legacy overlay row also has no adminPubkeys, so the manifest's admin/member lists had to be read from the member list the legacy UI renders rather than from storage.",
+    "scope": "project_specific",
+    "outcome": "planning_only",
+    "commits_made": [],
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "remediation": {
+    "round_1": [
+      "AC-LEG-2 (amended): TlsReader.varint rejects non-canonical 2-byte (<64) and 4-byte (<16384) prefixes; tests at 63/64 and 16383/16384, via readLegacyAdmins and TlsReader directly",
+      "Explicit tests: ratchet-tree length overrunning the blob, consuming the whole rest (no private state), and wrong in-range under-claim still returning GroupContext admins",
+      "decodeLegacyState: group-id byte length compared to expected hex length before hex-encoding (oversized id test)",
+      "marmotGroupData: MAX_ADMINS=1024 cap (module-private) checked before allocating strings; 1024 decodes, 1025 unknown",
+      "readLegacyAdmins: active transaction kept; finish() aborts it before db.close(); db.onversionchange settles as unknown. Tests: stub tests for versionchange and timeout (abort then close order); fake-indexeddb test that a competing upgrade proceeds. Limit: fake-indexeddb completes a get in the same task, so a genuinely stalled get is only modelled by stubs",
+      "capture.mjs: refuses unless main app/package-lock.json pins @rotheric/visuals at the same commit sha as the legacy lock (checks the lock, not the installed bytes)"
+    ],
+    "round_2": [
+      "VQ-S2-020: visuals lock-commit check extracted to scripts/legacy-fixture/visualsLock.mjs (pure, with .d.mts) and called from installLegacyApp() BEFORE the .legacy-fixture-installed early return (fresh install and resume). Tests: visualsLock.test.ts (match, mismatch refusal with error text, fail-closed on missing pins, source-order check that checkVisualsCommit precedes the early return). End-to-end resume test judged impractical (needs docker, worktree add and a mismatched main lock); helper + ordering test used instead.",
+      "VQ-S2-015: readLegacyAdmins.openConnection.test.ts keeps a v1 connection open, runs readLegacyAdmins on a fixture group, asserts resolution within 1s, manifest admins, no versionchange event, version still 1. Discrimination: temporarily opening with version 2 turned it red (timeout assertion); readLegacyAdmins.ts restored byte-identically (md5 a79d6709571147705896e698e37b4635 before and after).",
+      "VQ-S2-016: scripts/legacy-fixture/compare.mjs <fresh-dir> [--committed DIR] added (sibling script); exits non-zero on any mismatch (verified red on a tampered manifest copy). Recapture + compare done, see reproducibility_record_round_2.",
+      "VQ-S2-018: WAIVED (severity 2, outcome unaffected, performance guard only; Decider ruling)."
+    ]
+  },
+  "reproducibility_record": {
+    "command": "node scripts/legacy-fixture/capture.mjs --out <scratchpad>/recapture",
+    "date": "2026-11-24",
+    "duration": "5m52s",
+    "from_scratch": true,
+    "outcome": "succeeded (5 capture specs passed); committed fixtures untouched",
+    "comparison": "manifest structure identical to committed: same 3 profiles with the same pubkeys, same group names, creators, joinedByWelcome, initial/current admin sets, members, pending members; group ids and key material differ as expected. Decoder over the 6 recaptured state rows returned exactly the recaptured manifest admins.",
+    "cleanup": "recapture output deleted, e2e compose down -v (no containers), /dev/shm empty"
+  },
+  "verification_waivers": {
+    "VQ-S2-018": {
+      "status": "waived",
+      "severity": 2,
+      "outcome": "unaffected",
+      "reason": "performance guard only",
+      "authority": "Decider ruling"
+    }
+  },
+  "reproducibility_record_round_2": {
+    "date": "2026-11-24",
+    "capture_command": "node scripts/legacy-fixture/capture.mjs --out <scratchpad>/recapture2",
+    "compare_command": "node scripts/legacy-fixture/compare.mjs <scratchpad>/recapture2",
+    "from_scratch": true,
+    "capture_outcome": "succeeded; scratch under /dev/shm removed by the script",
+    "script_md5": {
+      "scripts/legacy-fixture/capture.mjs": "f1e00535b9ef025cea5b7ed1d2ddda79",
+      "scripts/legacy-fixture/compare.mjs": "c0280d8da24b65418637bfc3777ddef5",
+      "scripts/legacy-fixture/visualsLock.mjs": "890369414538bc29733c6ef00c0646ba",
+      "scripts/legacy-fixture/visualsLock.d.mts": "1a5f889782768e68a0feebe379c7def9",
+      "scripts/legacy-fixture/capture.spec.ts": "7750be727a43bddc5d0b01c683fcbe15"
+    },
+    "script_md5_unchanged_since_run": true,
+    "committed_fixture_md5": {
+      "keypackage-30443.json": "3421b95c3c3d5483cc7e8a06bf8b83ed",
+      "manifest.json": "155f10c4d0ee62c4adc7a7a1009b2595",
+      "profile-a.json": "10f74d885045131d8354f03457aa734d",
+      "profile-b.json": "1bed955ccfc671649a77635a9bdd8886",
+      "profile-c.json": "b9c87f90ac4ff800480109b338557a40"
+    },
+    "compare_summary": {
+      "pass": true,
+      "exit_code": 0,
+      "profiles": {
+        "a": {
+          "pubkeyEqual": true,
+          "groups": {
+            "Legacy Alpha": "creator/admins/members equal",
+            "Legacy Beta": "creator/admins/members equal",
+            "Legacy Gamma": "creator/admins/members equal"
+          }
+        },
+        "b": {
+          "pubkeyEqual": true,
+          "groups": {
+            "Legacy Alpha": "creator/admins/members equal",
+            "Legacy Beta": "creator/admins/members equal"
+          }
+        },
+        "c": {
+          "pubkeyEqual": true,
+          "groups": {
+            "Legacy Alpha": "creator/admins/members equal"
+          }
+        }
+      },
+      "decoder": "6 of 6 fresh state rows decode to the fresh manifest admins"
+    },
+    "cleanup": "recapture output deleted, e2e compose down -v (0 containers), no worktree left, /dev/shm has no few-legacy-fixture-* (only a pre-existing .pnpm-store)"
+  },
+  "final_verification": {
+    "legacy_vitest": "5 files, 77 passed",
+    "make_test_unit": "355 files passed; 7620 passed, 1 skipped (7621)"
+  },
+  "final_outcome": "accepted",
+  "completed_at": "2026-11-24T11:44:43Z",
+  "decider_caveats": [
+    "VQ-S2-020 (waived, impl_bug sev 5): capture.mjs refuses a visuals commit mismatch by comparing lockfile pins only (main lock vs legacy lock, both 0f27a822\u2026). It does not verify the bytes of the installed app/node_modules/@rotheric/visuals beyond version === '0.1.2', because the hand-installed package has no commit metadata. For the committed fixture, the lead verified out of band that the install came from the pinned commit. Before any future recapture, add a content-hash pin of the known-good package and verify it before copying. Tracked as a backlog follow-up.",
+    "VQ-S2-016 (waived, documentation sev 3): The committed fixture bytes app/tests/fixtures/legacy-9eef568/ came from the 10:13Z run of an earlier revision of the capture script. Recapture with the final script (md5s recorded in result.json) reproduces it structurally only, by design, because key material and group IDs are random per run. The decoder matched all 6 rows of that recapture.",
+    "Review notes (not changed): Two sev-2 Opus notes on compare.mjs (exit codes; esbuild resolution) are kept as review notes and not applied, so the recorded md5s stay valid."
+  ],
+  "review_notes": [
+    "Opus sev-3 (S2 re-review): capture.mjs failure leaves scratch dir for --resume; documented.",
+    "Opus sev-2 compare.mjs: exit code 1 for both mismatch and unusable input (header promises 2); esbuild resolved transitively via app/node_modules (not declared in app/package.json).",
+    "Examiner batch C ran an unrequested Codex adversarial review (owner asked for no Codex); findings were triaged and remediated in round 1."
+  ]
+}

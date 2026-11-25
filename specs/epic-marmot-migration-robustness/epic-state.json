@@ -1,0 +1,55 @@
+{
+  "epic_name": "marmot-migration-robustness",
+  "status": "in_progress",
+  "phase": "IMPLEMENTING",
+  "created_at": "2026-11-24T09:22:06Z",
+  "updated_at": "2026-11-24T18:03:30Z",
+  "pre_existing_dirty_files": [
+    ".clauded.yaml",
+    "BACKLOG.json",
+    "REVIEW-2b42346.md",
+    "package.json.copy",
+    "specs/epic-marmot-migration-robustness/acceptance-criteria.md",
+    "specs/epic-marmot-migration-robustness/spec.md"
+  ],
+  "completed_stories": [
+    "S2",
+    "S1",
+    "S3",
+    "S8",
+    "S6",
+    "S4",
+    "S5",
+    "S7",
+    "S9"
+  ],
+  "escalated_stories": [],
+  "phase_history": [
+    {
+      "phase": "SPEC_VALIDATED",
+      "timestamp": "2026-11-24T09:22:06Z",
+      "trigger": "validation_passed"
+    },
+    {
+      "phase": "IMPLEMENTING",
+      "timestamp": "2026-11-24T09:33:18Z",
+      "trigger": "planning_complete"
+    }
+  ],
+  "plugin_sha": "unknown",
+  "consumer_sha": "d5e244ffcef096c636d6284c1d0d60bb92366bdb",
+  "models": {
+    "lead": "opus",
+    "examiner": "haiku",
+    "implementer": "sonnet"
+  },
+  "gate_runs": [
+    {
+      "gate_id": "spec_adversary_review",
+      "outcome": "fired_remediated"
+    }
+  ],
+  "ownership_ledger_path": "ownership-ledger.json",
+  "reviewer_agent_id": "a16e10e40c08f0ebc",
+  "review_backend_override": "fable replaces codex for Stage-2 and pre-commit review (owner, 2026-11-24)"
+}

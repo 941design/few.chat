@@ -235,6 +235,23 @@ function canonicalImageType(mediaType: string): string {
   return t === 'image/jpg' ? 'image/jpeg' : t;
 }
 
+/**
+ * Handle-free read of the decrypted-image cache, keyed by group id and attachment fingerprint exactly as
+ * `loadImage` keys it. Needs no client, no group handle and no network: the only read a deprecated group has.
+ * `undefined` on a miss or an unusable tag.
+ */
+export async function readCachedGroupImage(
+  groupId: string,
+  imeta: readonly string[],
+  cache: { getBlob(groupId: string, fingerprint: string): Promise<{ bytes: Uint8Array; type: string } | undefined | null> },
+): Promise<{ bytes: Uint8Array; type: string } | undefined> {
+  const attachment = parseGroupMediaImetaTag([...imeta]);
+  if (!attachment) return undefined;
+  assertGroupImageType(attachment.mediaType, 'load');
+  const cached = await cache.getBlob(groupId, groupAttachmentFingerprint(attachment));
+  return cached ? { bytes: cached.bytes, type: cached.type } : undefined;
+}
+
 function assertGroupImageType(mediaType: string, what: string): void {
   if (!GROUP_IMAGE_MEDIA_TYPES.includes(mediaType)) {
     throw new GroupMediaError('unsupported-media-type', `refusing to ${what} a ${mediaType} attachment as an image`);

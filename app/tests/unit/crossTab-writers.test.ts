@@ -43,9 +43,9 @@ function maybeFail(): void {
 }
 vi.mock('idb-keyval', async (importOriginal) => ({
   // pollPersistence's read-check-write transactions run on the default
-  // database ('keyval-store'): a Map-backed transactional store over the same
+  // database ('keyval-store') and the group overlay's read-merge-write too: a Map-backed transactional store over the same
   // Map whose commit fails while idbFail is set. Other stores stay inert.
-  createStore: vi.fn((db: string) => (db === 'keyval-store' ? pollTxnStore(idb) : ({}))),
+  createStore: vi.fn((db: string) => (db === 'keyval-store' || db === 'few-groups-meta' ? pollTxnStore(idb) : ({}))),
   promisifyRequest: (await importOriginal<typeof import('idb-keyval')>()).promisifyRequest,
   get: vi.fn(async (k: string) => idb.get(k)),
   set: vi.fn(async (k: string, v: unknown) => {
@@ -295,19 +295,19 @@ describe('groupStorage.ts', () => {
   });
 
   it.each([
-    ['saveGroup', () => groupStorage.saveGroup(group)],
-    ['deleteGroup', () => groupStorage.deleteGroup('g1')],
-    ['clearAllGroupMeta', () => groupStorage.clearAllGroupMeta()],
-  ])('%s: a failed write still rejects and posts nothing', async (_n, fn) => {
+    ['saveGroup', () => groupStorage.saveGroup(group), /injected commit failure/],
+    ['deleteGroup', () => groupStorage.deleteGroup('g1'), /IDB write failed/],
+    ['clearAllGroupMeta', () => groupStorage.clearAllGroupMeta(), /IDB write failed/],
+  ] as const)('%s: a failed write still rejects and posts nothing', async (_n, fn, expected) => {
     idbFail = true;
-    await expect(fn()).rejects.toThrow('IDB write failed');
+    await expect(fn()).rejects.toThrow(expected);
     expect(posted).toEqual([]);
   });
 
   it('a failed post does not fail saveGroup', async () => {
     throwOnPost = true;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(groupStorage.saveGroup(group)).resolves.toBeUndefined();
+    await expect(groupStorage.saveGroup(group)).resolves.toMatchObject(group);
     expect(await groupStorage.loadGroup('g1')).toEqual(group);
     warn.mockRestore();
   });

@@ -2,8 +2,8 @@
 
 *The full lifecycle of a group: creating one, the admin and member roles, bringing
 people in (by identity, by link, by join request), joining one, renaming, leaving,
-and membership removal — with the reasoning and failure modes the product
-deliberately accepts.*
+membership removal, and groups this device can no longer run (deprecation and
+re-creation) — with the reasoning and failure modes the product deliberately accepts.*
 
 ---
 
@@ -15,7 +15,8 @@ saved group list for reference. Group changes do not live-sync into the waiting 
 DM reachability.
 When the active tab releases access, a waiting tab takes over automatically without a
 reload. See [Contacts & direct messages](contacts-and-direct-messages.md#7-direct-messages)
-for the separate DM behaviour.
+for the separate DM behaviour. Deprecated groups (§9) are listed read-only in every tab;
+only the active tab can delete or recreate one.
 
 ## Receiving messages after reopening
 
@@ -354,7 +355,217 @@ rejoin without bringing back the deleted local history.
 
 ---
 
-## 9. Message authenticity: who really sent a message
+## 9. Groups this device can no longer run (deprecated groups)
+
+A group becomes **deprecated** when this device still knows it but can no longer take
+part in it. A deprecated group keeps its name, its last known members and admins, and
+its history. It is shown as unavailable and is read-only. Nothing about it is sent to
+the other members.
+
+### 9.1 When a group becomes deprecated
+
+- **Groups from the previous app generation.** The group engine changed, and groups
+  created or joined with the earlier build cannot be carried over: their encryption
+  state is in a format the current engine cannot run. On the first start of the current
+  build, each such group that names the signed-in account as a member becomes a
+  deprecated group of that account.
+- **Groups lost to an incompatible storage upgrade.** When an app update can no longer
+  read the group engine's stored state, the app must discard that state to keep working.
+  Before it does, every group of the affected account becomes deprecated, so the account
+  keeps the names and history instead of losing them. Only that account is affected;
+  other local accounts on the device keep their groups untouched.
+
+**Why deprecate instead of delete.** Deleting these groups would erase the user's
+conversations without notice and leave no way back. A deprecated group keeps what this
+device still has and gives a way to start over (§9.4). Its history is removed only by
+the user's explicit delete (§9.3) or by a full reset or wipe of the device's data, which
+removes deprecated groups exactly like live ones.
+
+**Which account an old group belongs to.** An old group is claimed by the local account
+named among its members, on that account's first start of the current build. The first
+such account to start keeps it. A second local account named in the same group gets no
+copy of its own; the history stays on the device under the first account. *Why:* this
+was an owner decision (2026-11-24, recorded in AC-DEP-1 of the migration-robustness epic);
+the case of two local accounts in one old group is rare, and a single owner keeps
+claiming simple and permanent without losing history. An old group
+that names no local account stays stored but is shown to no one. Claiming is permanent,
+and it works even when group features cannot start (for example with a signer that lacks
+group-encryption support), so old groups are still listed. With a browser-extension
+signer, the app waits until the extension reports which account is active before claiming
+or listing any group, because the remembered account may be stale and a wrong claim could
+not be undone. Until then the waiting state is shown. If the old group's stored state
+cannot be read at that moment (a timeout or a storage error), the group is not claimed
+yet and stays as it was; the next start tries again, so its admins are not recorded as
+unknown because of a passing failure. This is bounded: after three such starts the group
+is claimed anyway with its admins unknown, so a state that never becomes readable cannot
+hide the group forever (*why:* an unbounded retry would also add the read's wait to every
+start). Held invitation details of a group that has a pending invitation are kept when the
+group is claimed. A state that is simply absent or undecodable is
+claimed at once, with the admins unknown.
+
+### 9.2 What a deprecated group is like
+
+- It appears in the groups list marked as unavailable, with **one short notice** that
+  the group is no longer available on this version. For an eligible recreator (§9.4) the
+  notice adds that it can be recreated.
+- Its **chat and poll history** stays readable: messages, closed polls with their
+  results, and open polls without tallies. Images show only if this device still has them
+  cached; others show as unavailable. Member names come from the profiles kept on the
+  device. Reactions already stored are shown as read-only badges with their counts and
+  reactor names; they cannot be added, removed or toggled.
+- **Every group action is refused**: sending text or images, reacting, editing or
+  deleting messages, voting, creating polls, inviting, approving join requests, removing
+  members, renaming, granting admin, and leaving. The app's action layer refuses them, not
+  only the interface, so no action on a deprecated group stores or publishes anything.
+- Its pending invitations, join requests, invite links and held invitation details are
+  cleared when it becomes deprecated, except items another local account's copy of the
+  same group still uses, and never resurface as something to act on.
+- It raises **no unread counts or notifications**. Counts it held before are cleared.
+- It does not make its former members **reachable for direct messages** the way current
+  co-members are. Former members stay reachable only as ever-known peers (see
+  [Contacts & direct messages](contacts-and-direct-messages.md#82-ever-known-peers)). On the
+  first start after a group becomes deprecated, its former members are recorded as
+  ever-known peers before any stranger clean-up runs, so their existing direct-message
+  threads are kept.
+- It is not a live group for any other feature: calls, profile sharing, or inviting a
+  contact into one of your groups.
+
+### 9.3 Deleting a deprecated group
+
+The user can delete a deprecated group from this device after an explicit confirmation
+that the group and its history are removed from this device only and that other members
+are not affected. Deleting publishes nothing. Only the tab that holds the account's group
+access (see [One active tab per account](#one-active-tab-per-account)) can delete; other
+tabs show the history without offering the delete. History that another local account's
+copy of the same group still uses is kept.
+
+*Why only the active tab:* deleting and recreating change the account's group records,
+and only the tab holding the account's group access runs the group session that may
+write them; a second tab writing at the same time could race the active tab's processing
+of the same group (AC-VIEW-7 of the migration-robustness epic). Re-creation additionally
+needs that session to create the new group and send the invitations.
+
+### 9.4 Recreating a group
+
+A deprecated group cannot be resumed on this device, but it can be **recreated**: a new
+group with the same name, with the recreator as its sole admin, to which the former
+members are invited.
+
+**Who may recreate (eligible recreator).** An admin of the deprecated group, as last
+recorded on this device. When the admins are unknown — the old group's state could not
+be read, or no admin list was ever recorded — any former member may recreate it. The
+account that counts is the one that owns the group on this device (with a remote or
+browser-extension signer, the signer's account, not the device's own key). Only the
+tab holding the account's group access can recreate.
+
+**Why admins, with any member as the fallback.** Admins already decide who belongs to the
+group, so letting them rebuild it changes nobody's authority. Where no admin is known,
+refusing everyone would leave the group with no way back at all, so the rule falls back
+to any former member. This rule is app-enforced: the new group is an ordinary group, and
+any user can create a group of the same name and invite the same people.
+
+**What recreating does.**
+
+- It creates an ordinary new group and invites every former member, and every member the
+  old group was itself still waiting for (when it was a recreation whose invitations were
+  not all delivered), except the recreator and blocked peers (ADR-008), whether or not they are contacts; the contacts-only rule
+  of §4.1 applies to the ordinary invite path, not to re-creation. Each invitation is a
+  normal pending invitation that the member must accept (§5.1); nobody joins
+  automatically.
+- Each former member ends in one of three outcomes:
+  - **Invited** — added to the new group, with the invitation delivered.
+  - **Added, but the invitation was not delivered** — the member is in the new group's
+    roster but the invitation could not be sent. The member is not waiting; the
+    recreator is told, and it is handled like any outstanding invitation (§4.1, §4.4).
+  - **Waiting for an update** — not added, because no usable keys were found right now:
+    no published keys, keys only in the earlier generation's format, a key lookup that
+    timed out, or an invitation that failed before adding them.
+- The waiting list exists only on the device that recreated the group, and is shown to
+  the recreator while they are an admin of the new group; other admins and other devices
+  do not see it. The recreator invites a waiting member explicitly when they choose; each
+  such invitation checks the member's keys again at that moment. A waiting member who
+  joins by any route leaves the list.
+- **Nothing is re-invited, retried or announced automatically.** There is no automatic
+  retry for waiting members, no automatic re-creation, and no direct message telling
+  former members about the change. *Why:* every invitation stays an explicit act of an
+  admin (pull-only invitations, ADR-002), and an announcement would be an unrequested
+  message to every former member.
+- The deprecated group stays on the recreator's device, still deprecated, and links to
+  the new group (§9.5). The link is stored before the first invitation is sent. For an
+  interruption:
+  - **before the link is stored**, at most one new group exists and no invitation has
+    been sent; re-creation is offered again and continues that same group;
+  - **after the link is stored**, nothing is resumed: members not yet invited stay
+    waiting and are invited explicitly, and the only re-creation still offered is the
+    repeated one below.
+
+**A repeated re-creation, which needs confirmation.** Once a deprecated group links to a
+successor, an eligible recreator can still recreate it, because the link alone does not
+prove that the successor is the group they want. A repeated re-creation creates a further
+group and invites every former member again, so it requires an explicit confirmation that
+says so; a group created earlier stays in the list. If a repeated re-creation is itself
+interrupted before any invitation, repeating it continues its own new group. The first
+re-creation needs no confirmation.
+
+### 9.5 The link between the old and the new group
+
+- **On the recreator's device** the deprecated group links to the group it recreated
+  (the newest one, after a repeated re-creation).
+- **On a former member's device** a pending invitation to the new group links that
+  member's deprecated copy to it, so the member sees where the group continues before
+  accepting. Only invitations to former members of the old group name it, and only inside
+  the invitation details sealed to that member. Nothing about the old group is published
+  openly.
+- A link is recorded only when the inviter is an eligible recreator of that deprecated
+  group (§9.4). An invitation from anyone else, or one naming a group this device does
+  not hold as deprecated, links nothing and stays an ordinary invitation. When the details
+  arrive after the member has already joined, they link only if the sender is an admin of
+  the joined group and an eligible recreator of the old one. *Why:* the old group's id is
+  known to every former member, so without this rule any former member could point
+  everyone's old group at a group of their choosing (owner decision 2026-11-24, AC-REC-7
+  of the migration-robustness epic).
+- A newer link from an eligible recreator replaces an older one.
+- **A stale link is inert.** A link is shown only while its target exists on this device:
+  the new group, or the pending invitation to it. If the invitation was declined or
+  expired, or the new group is gone, no link is shown and plain re-creation is offered
+  again; if the target reappears, so does the link. A group the account recreated itself
+  keeps offering only the repeated re-creation.
+
+**Known limitation.** If two eligible recreators recreate the same group at about the
+same time, two new groups exist. Each former member's deprecated copy links to the newest
+eligible invitation it received.
+
+### 9.6 Revival
+
+If a deprecated group is in fact still running — for example the account is invited back
+into that same group — it becomes **live again** as soon as the group engine lists it:
+the deprecation and any successor link are removed, its history is kept and shown, and
+every group action is available again. A later sync never deprecates it on its own.
+
+### 9.7 Upgrade guards
+
+Only a tab running the currently published build handles an incompatible storage
+upgrade. Before discarding anything, the tab compares its own build with the published
+one:
+
+| Situation | What the tab does |
+|---|---|
+| The tab is outdated (a different build is published) | Changes nothing and reports that this page is outdated, that the groups are untouched, and that the page must be reloaded to continue. It does not retry until reloaded. |
+| The version cannot be checked (offline, no answer, malformed answer) | Changes nothing, reports that, and retries automatically with growing pauses. |
+| The builds match | Deprecates the account's groups (§9.1), then discards the old state, at most once per page load. |
+
+*Why:* without the check, a tab still running an older build could read state written by
+a newer tab, treat it as incompatible and discard it, and the two builds could keep
+discarding each other's state. Rolling the published build back is the deliberate
+exception: a tab that matches the rolled-back build does deprecate the groups.
+
+Deprecating comes before discarding, and an interrupted run resumes on the next start, so
+a crash or closed tab at any point still ends with every affected group deprecated and its
+history intact.
+
+---
+
+## 10. Message authenticity: who really sent a message
 
 Group messages are attributed to the member authenticated by the group's
 cryptographic state. The name or author claimed inside the message cannot confer
@@ -364,7 +575,7 @@ membership or admin rules before applying it.
 
 ---
 
-## 10. The central trade-off
+## 11. The central trade-off
 
 - **What you gain:** membership and the group's name can only be changed by a small,
   trusted set of admins, not by anyone who happens to be a member.
@@ -379,7 +590,7 @@ members early; there is no recovery after the fact.
 
 ---
 
-## 11. Edge cases and how they resolve
+## 12. Edge cases and how they resolve
 
 **A group send is not confirmed.** The message stays in the conversation. If it fails,
 you can retry the same message (see [Fork withdrawal and send retry](#fork-withdrawal-and-send-retry)).
@@ -454,9 +665,53 @@ cancelled", "invited/joined/declined" or "admitted" notice whose named member is
 well-formed identity is not treated as an announcement at all — it shows as an ordinary
 text message, and the conversation keeps rendering for everyone.
 
+**A group you left or were removed from versus a deprecated group.** A group that is gone
+because you left it or were removed is deleted with its history (§7–§8); it never becomes
+deprecated. An interrupted leave's cleanup is completed at the next normal start. If that
+start instead hits an incompatible storage upgrade, the leftover group is kept as
+deprecated, and the user can delete it (§9.3). Only groups this device can no longer run
+(§9.1) are kept as deprecated.
+
+**An old-generation tab is still open after the update.** It can rewrite an old group's
+record. The account still sees exactly one copy of that group, with its deprecation,
+admins and links unchanged; the stray record is dropped at the next claim. A deleted old
+group can come back as deprecated if such a tab rewrites it; this stops once no
+old-generation tab is left.
+
+**Two tabs of the same account start at once.** Claiming old groups is idempotent: each
+group ends up as one deprecated copy that keeps the time it was first deprecated.
+
+**An incompatible storage upgrade hits the same page twice.** The state is discarded at
+most once per page load, and the groups deprecated by the first run keep their history.
+Group features stay unavailable for that page load; the next start tries again.
+
+**Preparing a group for discarding fails** (for example clearing its pending invitations
+cannot be stored). The old state is not discarded, and group features stay unavailable,
+rather than discarding state while a group is only half prepared. This holds for that page
+load; the next start tries again.
+
+**A re-creation is interrupted.** Before the deprecated group's link is stored, at most
+one new group exists and no invitation has been sent; re-creation is offered again and
+continues that same group. After the link is stored, nothing is resumed: members not yet
+invited stay waiting and are invited only by the recreator's explicit action, and the only
+re-creation offered is the repeated one, which needs confirmation and creates a further
+group. If that repeated run is itself interrupted before any invitation, repeating it
+continues its own group (§9.4).
+
+**The deprecated group is deleted or revived while its re-creation runs.** If this happens
+before the link is stored, the run stops with no invitation sent; the new group already
+created stays as an ordinary group. Once the link is stored, the run completes.
+
+**A re-creation invitation is added but not delivered.** The member is in the new group's
+roster, so they are not on the waiting list. The recreator is told, and the invitation is
+handled like any other outstanding invitation (§4.1, §4.4).
+
+**A waiting member is invited explicitly but still has no usable keys.** The invitation is
+refused and the member stays waiting; nothing is retried on its own.
+
 ---
 
-## 12. Deliberately out of scope
+## 13. Deliberately out of scope
 
 - **Demoting or revoking an admin** — contradicts the add-only invariant (§3.3).
 - **Retroactively demoting members of older all-admin groups** — forward-only; no
@@ -469,6 +724,16 @@ text message, and the conversation keeps rendering for everyone.
 - **Reactivating a deleted or expired invite link** — deletion and expiry are terminal;
   the admin creates a fresh link.
 - **Telling a declined or ignored requester** anything — silence is deliberate.
+- **Restoring an old group's encryption state, or moving its history into the recreated
+  group** — the earlier state cannot run on the current engine; history stays with the
+  deprecated group on this device.
+- **Talking to people still on the earlier app generation inside a group** — the two
+  generations' groups cannot interoperate.
+- **Automatic re-invitation, invitation retry or re-creation, and any direct message
+  about the change** — every invitation is an explicit admin act (§9.4).
+- **Deleting deprecated groups automatically** — only the user deletes them (§9.3).
+- **Explaining why group features are unavailable for a given signer** (for example a
+  remote signer awaiting re-approval) — old groups are still listed (§9.1).
 
 ---
 
@@ -500,3 +765,15 @@ the shipped implementation, and the automated test suite:
   `app/src/lib/marmot/send/` — history, withdrawal and
   send confirmation. See the history, send, membership and invitation suites under
   `app/tests/unit/marmot/`.
+- `specs/epic-marmot-migration-robustness/` (spec amendments and AC-STATE, AC-DEP,
+  AC-VIEW, AC-REC, AC-VER, AC-INV) — deprecated groups, claiming, deletion,
+  re-creation, successor links, revival and the upgrade guards (§9). The adoption epic's
+  AC-WIPE-1, AC-WIPE-2 and AC-CTX-1 are amended by it.
+- `app/src/lib/marmot/deprecation/`, `app/src/lib/marmot/legacy/`,
+  `app/src/lib/marmot/client/reconcile.ts`, `app/src/lib/marmot/client/lease.ts`,
+  `app/src/lib/marmot/client/buildGuard.ts`, `app/src/lib/marmot/membership/recreateGroup.ts`,
+  `app/src/lib/marmot/groupStorage.ts` and `app/src/components/groups/deprecatedGroupView.ts`,
+  with the deprecation, overlay, legacy, recreation and stale-tab suites under
+  `app/tests/unit/marmot/`. §9 is verified by unit and library-harness tests only so
+  far: the two-profile end-to-end path (deprecate, recreate, link, accept; that epic's
+  AC-INV-2) has no end-to-end spec yet.

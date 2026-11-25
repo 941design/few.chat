@@ -116,8 +116,10 @@ test.describe.serial('Group Lifecycle', () => {
     await pageB.getByTestId('leave-group-btn').click();
     await pageB.getByTestId('leave-group-confirm-btn').click();
 
-    // Group should be removed from User B's local list
-    await expect(pageB.getByText('E2E Test Group')).not.toBeVisible({ timeout: 30_000 });
+    // Group should be removed from User B's local list. Not getByText: until the leave settles, the name matches
+    // both the detail heading and Next's route announcer, a strict-mode violation that fails without retrying.
+    await expect(pageB.getByTestId('group-detail-page')).not.toBeVisible({ timeout: 30_000 });
+    await expect(pageB.locator('[data-testid^="group-card-"]', { hasText: 'E2E Test Group' })).toHaveCount(0, { timeout: 30_000 });
   });
 
   // NOTE: A "Reset clears processedGiftWraps cache" test previously lived here. It

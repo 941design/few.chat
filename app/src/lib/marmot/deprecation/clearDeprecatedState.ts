@@ -1,0 +1,80 @@
+/**
+ * Library-dependent state a deprecated group can no longer act on (AC-DEP-8): pending direct
+ * invites, incoming join requests, invite links (and their expiry badges) and held invite
+ * contexts. Local only: nothing here publishes. Group history (chat, polls, reactions,
+ * edits, media, member profiles) is never touched.
+ *
+ * Stores keyed by group id alone (join requests, invite links) are shared with every local
+ * account that holds the same group, so they are cleared only when no other account owns an
+ * overlay row for the id; account-scoped state (direct invites, invite contexts) always is.
+ */
+import { hasOtherGroupOwner } from '../groupStorage';
+import { clearPendingDirectInvitesForGroup, clearSponsorPendingDirectInvites } from '../pendingDirectInviteStorage';
+import { clearPendingJoinRequestsForGroup } from '../joinRequestStorage';
+import { clearInviteLinksForGroup } from '../inviteLinkStorage';
+import { createInviteContextStore } from '../invitations';
+import { createIdbInviteContextPort } from '../inviteContextIdbPort';
+import { clearInviteExpiries, clearJoinRequestGroup } from '../../unreadStore';
+
+export interface DeprecatedStatePorts {
+  hasOtherOwner(groupId: string, account: string): Promise<boolean>;
+  clearPendingDirectInvites(groupId: string, account: string): Promise<void>;
+  clearSponsorDirectInvites(groupId: string, account: string): Promise<void>;
+  clearJoinRequests(groupId: string): Promise<void>;
+  clearInviteLinks(groupId: string): Promise<void>;
+  clearInviteContexts(groupId: string, account: string): Promise<void>;
+}
+
+export const defaultStatePorts: DeprecatedStatePorts = {
+  hasOtherOwner: hasOtherGroupOwner,
+  clearPendingDirectInvites: (groupId, account) => clearPendingDirectInvitesForGroup(groupId, account),
+  clearSponsorDirectInvites: (groupId, account) => clearSponsorPendingDirectInvites(account, groupId),
+  async clearJoinRequests(groupId) {
+    await clearPendingJoinRequestsForGroup(groupId);
+    clearJoinRequestGroup(groupId);
+  },
+  async clearInviteLinks(groupId) {
+    await clearInviteLinksForGroup(groupId);
+    clearInviteExpiries(groupId);
+  },
+  async clearInviteContexts(groupId, account) {
+    const store = createInviteContextStore({ port: createIdbInviteContextPort(account), now: Date.now, getPending: () => [] });
+    try {
+      await store.load();
+      await store.discard({ groupId });
+    } finally {
+      store.stopExpiry();
+    }
+  },
+};
+
+/**
+ * Clears every item type, each attempted even when another fails; rejects with an AggregateError
+ * after all ran, so the caller does not mark the group deprecated while a clear is outstanding.
+ */
+export async function clearDeprecatedGroupState(
+  account: string, groupId: string, ports: DeprecatedStatePorts = defaultStatePorts,
+): Promise<void> {
+  const tasks: Array<() => Promise<void>> = [
+    () => ports.clearSponsorDirectInvites(groupId, account),
+    () => ports.clearInviteContexts(groupId, account),
+  ];
+  let shared: boolean;
+  try {
+    shared = await ports.hasOtherOwner(groupId, account);
+  } catch (error) {
+    // Fail closed for the shared stores: an unknown ownership never clears another account's data.
+    shared = true;
+    tasks.push(() => Promise.reject(error));
+  }
+  if (!shared) {
+    tasks.push(
+      () => ports.clearPendingDirectInvites(groupId, account),
+      () => ports.clearJoinRequests(groupId),
+      () => ports.clearInviteLinks(groupId),
+    );
+  }
+  const results = await Promise.allSettled(tasks.map((task) => Promise.resolve().then(task)));
+  const errors = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected').map((r) => r.reason);
+  if (errors.length) throw new AggregateError(errors, `Failed to clear library-dependent state of group ${groupId}`);
+}

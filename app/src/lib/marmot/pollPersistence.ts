@@ -306,10 +306,17 @@ export async function receiptNow(atLeast?: number): Promise<number> {
 
 // ---- Polls CRUD ----
 
-/** Load all polls for a group, sorted newest-first by createdAt. */
+/**
+ * Load all polls for a group, sorted newest-first by createdAt. `createdAt` has whole-second resolution (rumor
+ * created_at), so polls opened within one second tie: the tie goes to storage order reversed, which is arrival order
+ * (new polls are appended), so the later poll still comes first.
+ */
 export async function loadPolls(groupId: string): Promise<Poll[]> {
   const stored = await get<Poll[]>(pollsKey(groupId));
-  return (stored ?? []).sort((a, b) => b.createdAt - a.createdAt);
+  return (stored ?? [])
+    .map((poll, index) => ({ poll, index }))
+    .sort((a, b) => b.poll.createdAt - a.poll.createdAt || b.index - a.index)
+    .map(({ poll }) => poll);
 }
 
 // Per-key write serialization to avoid race conditions (same pattern as chatPersistence.ts)

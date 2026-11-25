@@ -1,0 +1,95 @@
+{
+  "story_id": "S1",
+  "authored_by": "story-planner",
+  "authored_at": "2026-11-24T11:00:00Z",
+  "questions": [
+    {
+      "question_id": "VQ-S1-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Do markDeprecated, reviveGroup, isDeprecated and the merge-preserving overlay write contain any vacuous path (no-op write that returns success, constant stand-in `at`, tautological assertion in tests)? Every overlay writer (including legacy-key writers a stale tab could reach) must be named and shown routed through the merge-preserving write."
+    },
+    {
+      "question_id": "VQ-S1-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the story stay inside its module boundaries and declared seams in architecture.md (no direct cross-module imports, secondary-module touches limited to those named in the story notes), and is dependency direction consistent with the module map?"
+    },
+    {
+      "question_id": "VQ-S1-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `overlay-state` be deleted and rewritten without modifying any file outside its `dependencies_allowed` list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S1-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (vitest, no jsdom, tests/unit/**) cover markDeprecated idempotence (first reason/at kept), reviveGroup removing only `deprecated` and `successor`, merge preservation when a stale legacy shape rewrites the key, and history rows untouched? Each assertion must differ between pre-fix (fields dropped) and post-fix code; show it by reverting the merge rule."
+    },
+    {
+      "question_id": "VQ-S1-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the implementation match architecture.md's overlay-state module decisions (deprecation fields on Group, `deprecated` carrying `{reason, at}`, adminPubkeys snapshot sourced only from the library admin API in syncOverlayNow) without leaking claim, reconcile or UI concerns that belong to S3/S4?"
+    },
+    {
+      "question_id": "VQ-S1-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Does the adminPubkeys snapshot and the merge-preserving write validate/normalise stored pubkeys (lowercase hex) and refuse to let a legacy (ownerless) write overwrite an owned row's deprecation or recreation fields? No profile metadata may be written to any relay by this story (CLAUDE.md privacy invariant)."
+    },
+    {
+      "question_id": "VQ-S1-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Seam contract OverlayDeprecationApi: assert the exact shapes and invariants in stories.json seams: markDeprecated(row, reason 'legacy'|'incompatible') => Group idempotent keeping first reason and at; reviveGroup removes only deprecated and successor; isDeprecated(row) => boolean; no overlay writer drops deprecation or recreation fields except reviveGroup; history rows never touched. Show a test per invariant.",
+      "ac_id": "AC-STATE-1"
+    },
+    {
+      "question_id": "VQ-S1-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-STATE-1: Does markDeprecated persist `deprecated: {reason, at}` on the overlay row, and do chats, polls, reactions, edits, media and member profiles load identically (same rows) before and after marking? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-STATE-1"
+    },
+    {
+      "question_id": "VQ-S1-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-STATE-2: Does syncOverlayNow set the row's `adminPubkeys` equal to the library's current admin list, and after an admin add/remove plus another sync does the stored snapshot reflect the change? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-STATE-2"
+    },
+    {
+      "question_id": "VQ-S1-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-STATE-3: Does an overlay row written before this epic (no `adminPubkeys`, no `deprecated`) still load and render as a normal live group when present in `groups.list()`? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-STATE-3"
+    },
+    {
+      "question_id": "VQ-S1-011",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "saveGroup's merge reads the owner row and the compatible bare row then writes non-atomically (get/get/set/del, no transaction), as the previous saveGroup also did across keys. Can two concurrent writers (tab A syncOverlayNow, tab B markDeprecated) interleave so a stale read overwrites a just-written `deprecated`? Callers are expected to serialise per group (group lock / job queue); S3 must call deprecateStoredGroup/reviveStoredGroup under that lock."
+    },
+    {
+      "question_id": "VQ-S1-012",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "syncOverlayNow now persists adminPubkeys (lowercased, deduped, sorted) and never persists [] (empty library list leaves the previous snapshot). Existing test 'skips unchanged overlays...' was updated: an admin change now writes the overlay once (previously live-only). Confirm no consumer relied on admin changes being write-free."
+    },
+    {
+      "question_id": "VQ-S1-013",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Admin snapshots are validated in normalizeAdmins (64 lowercase hex, deduped, sorted; nothing valid = absent) for incoming rows and for stored values carried over. Confirm no writer or reader depends on a non-hex or mixed-case admin entry being persisted."
+    },
+    {
+      "question_id": "VQ-S1-014",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "The AC-STATE-1 test asserts reaction rows (re-read from storage, not the cache), tombstoned message and slotMeta, and media blob/refs unchanged after deprecation. Confirm each seeded row is non-empty before deprecating, so the equality is not over empty results."
+    }
+  ]
+}

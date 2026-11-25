@@ -35,3 +35,12 @@ export { removeMember } from './removeMember';
 export { cancelInvitation } from './cancelInvitation';
 export { grantAdmin } from './setAdmins';
 export { renameGroup } from './renameGroup';
+export {
+  preselectMembers,
+  isInviteCommitted,
+  isInviteUndelivered,
+  recreateGroup,
+  RecreateRefusedError,
+  type RecreateGroupPorts,
+} from './recreateGroup';
+export { linkSuccessors } from './linkSuccessors';

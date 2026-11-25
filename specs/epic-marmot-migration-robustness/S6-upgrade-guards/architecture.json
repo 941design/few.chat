@@ -1,0 +1,32 @@
+{
+  "module_name": "published-build",
+  "purpose": "Shared, fail-closed read of the published build id (/version.json) used by the update checker and, through the injected createPublishedBuildGuard, by the incompatible-wipe build guard (AC-VER-2..4). Secondary edits: client-wipe (refusal reason carried out of StoreWipeGuard.wipe and the lifecycle), composition (MarmotContext wires the real guard), groups-ui (stale-build / unverifiable copy).",
+  "public_api": [
+    {
+      "name": "fetchPublishedBuildId",
+      "signature": "(options?: { timeoutMs?: number; fetchImpl?: typeof fetch }) => Promise<string | null>",
+      "description": "GET /version.json?t=<now>, cache no-store, credentials omit, 5 s bounded (abort + race). Non-empty string `version` or null on network failure, non-OK (body drained), malformed body, timeout. Never throws."
+    },
+    {
+      "name": "createPublishedBuildGuard",
+      "signature": "(deps: { production: boolean; bundledBuildId: string; fetchPublishedBuildId(): Promise<string | null> }) => BuildGuard",
+      "description": "Lives in client-wipe (client/buildGuard.ts) so published-build does not depend on client-wipe. Non-production: proceed without fetching. Production: empty bundled id -> unverifiable; fetch null -> unverifiable; differing id -> stale-build; equal -> proceed."
+    }
+  ],
+  "private_files": ["app/src/lib/publishedBuild.ts"],
+  "owned_data": [],
+  "dependencies_allowed": [],
+  "dependencies_forbidden": ["app/src/lib/marmot/**"],
+  "external_ports": ["fetch (own origin /version.json only)"],
+  "events_emitted": [],
+  "events_consumed": [],
+  "test_targets": [
+    "app/tests/unit/publishedBuild.test.ts",
+    "app/tests/unit/marmot/client/codecVersionPin.test.ts",
+    "app/tests/unit/marmot/client/staleTabGuard.test.ts"
+  ],
+  "seams": [
+    { "name": "BuildGuard", "seam": { "cross_story": true, "consumed_by": ["S8", "S9"] } },
+    { "name": "fetchPublishedBuildId", "seam": { "cross_story": false } }
+  ]
+}

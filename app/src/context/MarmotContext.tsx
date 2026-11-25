@@ -8,16 +8,16 @@ import type { WritableStores } from '@941design/marmot/storage';
 import { groupSessionWipeCheckpoint, resumeApplicationWipe, wipeApplicationGroups } from '@/src/lib/marmot/groupSessionWipeCheckpoint';
 import { startInviteExpirySweep } from '@/src/lib/marmot/inviteExpirySweep';
 import { clearAllGroupData } from '@/src/lib/marmot/groupSessionStores';
-import { selectDmMembership } from '@/src/lib/walledGarden';
+import { deprecatedGroupPeers, rosterPeers, selectDmMembership } from '@/src/lib/walledGarden';
 import { useNostrIdentity } from './NostrIdentityContext';
 import { useProfile } from './ProfileContext';
 import { useCopy } from './LanguageContext';
 import { STORAGE_KEYS, type Group, type UserProfile } from '@/src/types';
 import {
-  bootstrapAccountClient, inboxRelayList, reconcileOverlayGroups, openAccountStores,
+  bootstrapAccountClient, createStoreWipeGuard, inboxRelayList, createPublishedBuildGuard, reconcileOverlayGroups, openAccountStores,
   rebuildAccountForRelays, startAccountLifecycle, type AccountClient, type AccountClientHandle, type AccountLifecycle, type BootstrapInput, type LeaseState,
 } from '@/src/lib/marmot/client';
-import { readLiveMembers } from '@/src/lib/marmot/membership';
+import { isInviteUndelivered, readLiveMembers } from '@/src/lib/marmot/membership';
 import { buildInvitationCardViewModels } from '@/src/lib/marmot/invitations';
 import { createGroupSessionHistory } from '@/src/lib/marmot/groupSessionHistory';
 import { createGroupSessionMembership } from '@/src/lib/marmot/groupSessionMembership';
@@ -27,7 +27,10 @@ import { createGroupImageService, type GroupImageService } from '@/src/lib/media
 import { blossomMediaPorts } from '@/src/lib/media/blossomClient';
 import { groupMediaCachePort } from '@/src/lib/marmot/mediaPersistence';
 import { activeEventSignerOverride, createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
-import { loadAllGroups, loadGroup, loadMemberProfiles } from '@/src/lib/marmot/groupStorage';
+import { activeGroups as selectActiveGroups } from '@/src/lib/marmot/deprecatedRow';
+import { bareRowBelongsTo, isDeprecated, loadAllGroups, loadGroup, loadMemberProfiles } from '@/src/lib/marmot/groupStorage';
+import { readLegacyAdmins } from '@/src/lib/marmot/legacy';
+import { accountOwnerOf, retireDeprecatedCounters, claimLegacyOnce, claimOwnerOf, claimPortOf, claimThenReconcile, createIncompatibleWipePlan, deprecateAccountRows, listOwnerOf, listStoredGroupsWithoutClient } from '@/src/lib/marmot/deprecation';
 import { loadPendingJoinRequests, type PendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
 import { type JoinRequestSender } from '@/src/lib/marmot/joinRequestSender';
 import { getPendingDirectInviteMarker } from '@/src/lib/marmot/pendingDirectInviteStorage';
@@ -43,13 +46,18 @@ import { MAINTAINER_PUBKEYS_HEX } from '@/src/config/maintainer';
 import { purgeStrangerContacts } from '@/src/lib/contacts';
 import { purgeStrangerDmThreads } from '@/src/lib/marmot/chatPersistence';
 import { sendGroupNotice as publishGroupNotice } from '@/src/lib/marmot/sendGroupNotice';
+import { disposeSessionParts } from '@/src/lib/marmot/sessionDispose';
 import { purgeStrangerDmReactions, refreshReactionsFromStorage } from '@/src/lib/reactions/api';
 import { initInviteExpiries, initJoinRequestCounts, initUnreadCounts, purgeStrangerDmCounters, scopeInviteExpiriesToOwner } from '@/src/lib/unreadStore';
+import { fetchPublishedBuildId } from '@/src/lib/publishedBuild';
 import { subscribeStoreChanged } from '@/src/lib/crossTab';
 import { applyStoreChanged } from '@/src/lib/crossTabReceiver';
 
 export type InvitationView = PendingInvitation & { displayName?: string };
-export type GroupActionResult = { ok: boolean; error?: string; changed?: boolean };
+export type GroupActionResult = { ok: boolean; error?: string; changed?: boolean; reason?: string; undelivered?: boolean };
+
+/** Result of recreating a deprecated group: the new group and how many members were invited vs wait for an update. */
+export type RecreateGroupOutcome = { ok: true; groupId: string; invited: number; waiting: number; undelivered: number } | { ok: false; error?: string };
 
 type Session = {
   handle: AccountClientHandle;
@@ -87,7 +95,16 @@ function isStoredWipeAccount(mode: 'local' | 'nip07' | 'nip46', owner: string): 
   return storedOwner?.toLowerCase() === owner.toLowerCase();
 }
 
+/** The group ids with a pending invitation in the session's library (the one rule for keeping held invite contexts). */
+const pendingGroupIdsOf = (session: Session) => async () =>
+  new Set((await session.handle.client.invitations.pending()).map((invitation) => invitation.groupId));
+
 interface MarmotContextValue {
+  /**
+   * The account that owns the stored group rows: the live session's account, else the overlay owner the list is read
+   * under. In a signer mode this is the signer's account, not the device identity key.
+   */
+  accountPubkey: string | null;
   ready: boolean;
   waitingForLease: boolean;
   unsupported: boolean;
@@ -96,9 +113,13 @@ interface MarmotContextValue {
   whenDmGroupsReady(): Promise<void>;
   getDmGroups(): readonly Pick<Group, 'memberPubkeys'>[];
   groups: Group[];
+  /** `groups` without the deprecated (read-only) ones: the list every live feature consumes. */
+  activeGroups: Group[];
   pendingInvitations: InvitationView[];
   createGroup(name: string): Promise<Group | null>;
   inviteByNpub(groupId: string, npub: string): Promise<GroupActionResult>;
+  /** Recreates a deprecated group (AC-REC-1..5, 9); `anyway` creates a new group although one is already linked. Lease holder only. */
+  recreateGroup(sourceGroupId: string, options?: { anyway?: boolean }): Promise<RecreateGroupOutcome>;
   leaveGroup(groupId: string): Promise<'accepted' | 'blocked' | 'failed'>;
   publishProfileUpdate(profile?: UserProfile): Promise<boolean>;
   getMemberProfiles: typeof loadMemberProfiles;
@@ -107,6 +128,10 @@ interface MarmotContextValue {
   sendGroupNotice(groupId: string, content: string): Promise<void>;
   groupSender: GroupRumorSender | null;
   groupImages: GroupImageService | null;
+  /** Sync view of the overlay: whether the group is a deprecated (read-only) group of the signed-in account. */
+  isGroupDeprecated(groupId: string): boolean;
+  /** Local-only deletion of a deprecated group (AC-VIEW-4); refuses without the lease (AC-VIEW-7). */
+  deleteDeprecatedGroup(groupId: string): Promise<'deleted' | 'failed'>;
   profileVersion: number;
   chatVersion: number;
   groupDataVersion: number;
@@ -141,6 +166,18 @@ function readiness() {
   return { promise, resolve };
 }
 
+/**
+ * The page's one incompatible-wipe guard (at most one wipe per page load, AC-DEP-10). Its build guard compares
+ * the published build id with this bundle's (AC-VER-2); non-production builds skip the check.
+ */
+const pageWipeGuard = createStoreWipeGuard({
+  buildGuard: createPublishedBuildGuard({
+    production: process.env.NODE_ENV === 'production',
+    bundledBuildId: process.env.NEXT_PUBLIC_BUILD_VERSION ?? '',
+    fetchPublishedBuildId: (signal) => fetchPublishedBuildId({ signal }),
+  }),
+});
+
 const MarmotContext = createContext<MarmotContextValue | null>(null);
 const notReady = () => new Error('Groups are not ready');
 const unavailable = async (): Promise<never> => { throw notReady(); };
@@ -163,6 +200,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   ui.current = { profile, copy, toast };
 
   const [groups, setGroups] = useState<Group[]>([]);
+  const activeGroups = useMemo(() => selectActiveGroups(groups), [groups]);
   const [pendingInvitations, setPendingInvitations] = useState<InvitationView[]>([]);
   const [pendingRequests, setPendingRequests] = useState<Record<string, PendingJoinRequest[]>>({});
   const [status, setStatus] = useState<LeaseState['state'] | 'loading'>('loading');
@@ -178,11 +216,28 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   const [contactsRevision, notifyContactsChanged] = useVersion();
 
   const current = useRef<Session | null>(null);
+  const claimLegacy = useCallback((owner: string) => claimLegacyOnce(owner, () => {
+    const running = current.current;
+    return running && running.handle.pubkey.toLowerCase() === owner.toLowerCase() ? claimPortOf(running, pendingGroupIdsOf(running)) : undefined;
+  }, { readLegacyAdmins }), []);
   const dmOverlay = useRef<readonly Group[]>([]);
+  /**
+   * Ids of the signed-in account's deprecated rows, refreshed with every overlay read (the sync guard view).
+   * It starts empty on each lifecycle run until the first overlay read lands, so the chat/poll/sender guards that
+   * read it are belt-and-braces: a deprecated group has no library handle (no live group to send into), and the
+   * authority is the storage-reading guards of the session membership actions (`refuseDeprecated`).
+   */
+  const deprecatedIds = useRef<ReadonlySet<string>>(new Set());
+  const noteDeprecated = useCallback((rows: readonly Group[]) => {
+    deprecatedIds.current = retireDeprecatedCounters(rows, deprecatedIds.current);
+  }, []);
+  const isGroupDeprecated = useCallback((groupId: string) => deprecatedIds.current.has(groupId), []);
   const dmGate = useRef<ReturnType<typeof readiness> | null>(null);
   dmGate.current ??= readiness();
   const account = useRef<AccountClient | null>(null);
   const resolvedAccount = useRef<string | null>(null);
+  // The same resolved account as state, so the account exposed to the UI follows the rule the overlay reads use.
+  const [resolvedAccountState, setResolvedAccountState] = useState<string | null>(null);
   const closing = useRef(Promise.resolve());
   const activeLifecycle = useRef<AccountLifecycle | null>(null);
   const wipeIdentityKey = `${signerMode}:${pubkeyHex ?? ''}:${signerAccountPubkey ?? ''}`;
@@ -191,6 +246,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   const [deviceResetGeneration] = useState(getDeviceResetGeneration);
   const [lifecycleRevision, restartLifecycle] = useVersion();
   const explicitWipe = useRef<ExplicitWipe | null>(null);
+  /** Re-reads the overlay of the running lifecycle effect (set by it, called when a claim finishes). */
+  const overlayRefresh = useRef<(() => void) | null>(null);
   const gate = useRef<ReturnType<typeof readiness> | null>(null);
   gate.current ??= readiness();
   const [relays, setRelays] = useState<string[] | null>(null);
@@ -206,17 +263,32 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     return dmOverlay.current;
   }, []);
 
+  // Claiming legacy rows needs no client: it runs whether the bootstrap ends held, waiting or unsupported (AC-DEP-11).
+  // Only a verified account claims (see claimOwnerOf); a deferred one claims when its client resolves it.
+  useEffect(() => {
+    if (!hydrated) return;
+    const owner = claimOwnerOf({ signerMode, pubkeyHex, signerAccountPubkey, signerAvailable });
+    if (!owner) return;
+    let active = true;
+    void claimLegacy(owner)
+      .catch((error) => console.warn('[marmot] legacy group claim failed', error))
+      .then(() => { if (active) overlayRefresh.current?.(); });
+    return () => { active = false; };
+  }, [hydrated, signerMode, pubkeyHex, signerAccountPubkey, signerAvailable, deviceResetGeneration]);
+
   useEffect(() => {
     let live = true;
     const prior = closing.current;
     const changes = relayChange.current;
     let resolvedPubkey = signerMode === 'local' ? pubkeyHex : null;
     resolvedAccount.current = resolvedPubkey;
+    setResolvedAccountState(resolvedPubkey ?? null);
     const ownGate = readiness();
     const ownDmGate = readiness();
     dmGate.current?.resolve();
     dmGate.current = ownDmGate;
     dmOverlay.current = [];
+    deprecatedIds.current = new Set();
     scopeInviteExpiriesToOwner(null, []);
     let leaseSettled = false;
     gate.current?.resolve();
@@ -227,8 +299,19 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     setGroups([]);
     setPendingInvitations([]);
     setPendingRequests({});
+    // The overlay owner before a client resolved it (and when none ever does).
+    const listOwner = listOwnerOf({ signerMode, pubkeyHex, signerAccountPubkey, signerAvailable });
+    const claimOwner = claimOwnerOf({ signerMode, pubkeyHex, signerAccountPubkey, signerAvailable });
+    // Lists the account's stored groups (deprecated ones included) while no client runs; returns its cleanup.
+    const listWithoutClient = () => listStoredGroupsWithoutClient({
+      owner: listOwner, claimOwner, claim: claimLegacy, refreshSlot: overlayRefresh,
+      publish: (own, active) => { dmOverlay.current = active; noteDeprecated(own); setGroups(own); },
+    });
+    const noClientCleanup = (stopListing: () => void) => () => { live = false; stopListing(); };
     if (!hydrated || !pubkeyHex || !signerAvailable) {
+      let stopListing = () => {};
       if (hydrated) {
+        stopListing = listWithoutClient();
         if (signerMode === 'nip07' && !window.nostr?.nip44) {
           setStatus('unsupported');
           setUnavailableReason('nip44');
@@ -240,19 +323,20 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
         ownDmGate.resolve();
         changes?.complete(new Error('Group relay update requires a signer'));
       }
-      return;
+      return noClientCleanup(stopListing);
     }
 
     const eventSigner = signerMode === 'local'
       ? privateKeyHex && createPrivateKeySigner(privateKeyHex)
       : activeEventSignerOverride.current;
     if (!eventSigner) {
+      const stopListing = listWithoutClient();
       ownGate.resolve();
       ownDmGate.resolve();
       changes?.complete(new Error('Group relay update requires a signer'));
       setStatus('unsupported');
       setUnavailableReason('startup');
-      return;
+      return noClientCleanup(stopListing);
     }
 
     const defaults = relays ?? getEffectiveRelays();
@@ -260,12 +344,12 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     let latestOverlayRead = 0;
     let publishedSession: Session | null = null;
     async function reloadOverlay(source?: Session) {
-      const owner = source?.handle.pubkey ?? resolvedPubkey;
+      const owner = accountOwnerOf({ session: source?.handle.pubkey, resolved: resolvedPubkey, listOwner });
       if (!owner) return;
       const seq = ++latestOverlayRead;
       let overlay: Group[];
       try {
-        overlay = (await loadAllGroups()).filter((group) => group.accountPubkey === owner);
+        overlay = (await loadAllGroups()).filter((group) => group.accountPubkey?.toLowerCase() === owner);
       } catch (error) {
         if (source && live && seq === latestOverlayRead && current.current === source && !publishedSession) {
           setStatus('unsupported');
@@ -277,9 +361,12 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       }
       if (!live || seq !== latestOverlayRead || (source && current.current !== source)) return;
       const shown = source ? source.membership.visibleGroups(overlay) : overlay;
-      dmOverlay.current = shown;
+      // A deprecated group is read-only history: it is listed, but feeds no DM membership and no invite-expiry badge.
+      const active = shown.filter((group) => !isDeprecated(group));
+      dmOverlay.current = active;
+      noteDeprecated(shown);
       setGroups(shown);
-      scopeInviteExpiriesToOwner(owner, shown.map(({ id }) => id));
+      scopeInviteExpiriesToOwner(owner, active.map(({ id }) => id));
       void initInviteExpiries().catch(console.warn);
       if (leaseSettled) ownDmGate.resolve();
       if (source?.handle.leaseHeld()) {
@@ -297,7 +384,13 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     const refreshOverlay = () => {
       if (live) void reloadOverlay(current.current ?? undefined).catch(console.warn);
     };
+    overlayRefresh.current = refreshOverlay;
+    // Read at once (the claim may wait on another tab's lock), then again once the claim moved legacy rows.
     void reloadOverlay().catch(console.warn);
+    if (claimOwner) {
+      void claimLegacy(claimOwner).catch(console.warn)
+        .then(() => { if (live) return reloadOverlay(current.current ?? undefined); }).catch(console.warn);
+    }
     window.addEventListener('focus', refreshOverlay);
 
     let assembling: Session | null = null;
@@ -363,7 +456,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
             if (resolvedPubkey === pubkey) return;
             resolvedPubkey = pubkey;
             resolvedAccount.current = pubkey;
-            void reloadOverlay().catch(console.warn);
+            setResolvedAccountState(pubkey);
+            void claimLegacy(pubkey).catch(console.warn).then(() => reloadOverlay(current.current ?? undefined)).catch(console.warn);
           },
           inboxRelayList,
           history: {
@@ -387,10 +481,12 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
             async dispose() {
               if (!opened) return;
               if (current.current === opened) current.current = null;
-              await drainExpiry();
-              await opened.profile.dispose();
-              await opened.membership.dispose();
-              await opened.inbound.dispose();
+              const session = opened;
+              await disposeSessionParts(drainExpiry, [
+                () => session.profile.dispose(),
+                () => session.membership.dispose(),
+                () => session.inbound.dispose(),
+              ]);
             },
           },
           onAccountOpened(handle, transport, attachGroup) {
@@ -402,6 +498,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
               pubkey: handle.pubkey, groupOf, leaseHeld: handle.leaseHeld, enqueue: handle.enqueue, getActiveGroupId,
               onLegacyPublications: (report) => console.warn('[marmot] Legacy publication is holding the application queue', report),
               sendOwnProfile: (groupId) => available().profile.sendOwnProfile(groupId),
+              isGroupDeprecated,
               onChatChanged: bumpChat, onProfilesChanged: bumpProfiles,
               onReactionsChanged: bumpReactions, onPollsChanged: bumpPolls,
               heldGroupIds: () => available().listedGroupIds,
@@ -433,6 +530,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
                   if (live && current.current === opened) setPendingRequests((prev) => ({ ...prev, [groupId]: rows }));
                 }).catch(console.warn);
               },
+              isGroupDeprecated,
               onLeaveFailed: () => ui.current.toast({ title: ui.current.copy.groups.leaveFailed, status: 'error' }),
               onLastAdminBlocked: () => ui.current.toast({ title: ui.current.copy.groups.lastAdminLeaveBlocked, status: 'warning' }),
             });
@@ -450,14 +548,23 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
             const value = available();
             value.listedGroupIds = listedSnapshot.map(({ id }) => id);
             for (const id of value.listedGroupIds) value.inbound.recoverPublications(id);
-            await reconcileOverlayGroups({
-              hasLease: () => value.handle.leaseHeld() && !signal.aborted,
-              overlayGroups: (await loadAllGroups())
-                .filter((group) => !group.accountPubkey || group.accountPubkey === value.handle.pubkey),
-              listedGroups: listedSnapshot,
-              purger: value.membership.purger,
+            // Claim happens-before reconcile: a legacy row is deprecated and owned before it is looked at
+            // (reconcile skips unowned rows anyway, so a failed claim never leads to a purge).
+            await claimThenReconcile({
+              owner: value.handle.pubkey,
+              readLegacyAdmins,
+              session: claimPortOf(value, pendingGroupIdsOf(value))!,
+              loadRows: loadAllGroups,
+              reconcile: (overlayGroups) => reconcileOverlayGroups({
+                hasLease: () => value.handle.leaseHeld() && !signal.aborted,
+                owner: value.handle.pubkey,
+                overlayGroups,
+                listedGroups: listedSnapshot,
+                purger: value.membership.purger,
+                revive: (id) => value.membership.reviveDeprecated(id),
+              }),
+              syncListed: () => value.membership.syncListed(listedSnapshot.map(({ group }) => group)),
             });
-            await value.membership.syncListed(listedSnapshot.map(({ group }) => group));
             await value.membership.start();
           },
           async beforeClientConstruction(stores) {
@@ -500,7 +607,17 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
           },
         };
       },
-      clearAllGroupData,
+      // Incompatible wipe: deprecate, never delete (AC-DEP-4). The legacy claim runs first through the shared claim
+      // path, so an unclaimed pre-adoption row naming the account becomes a deprecated group instead of staying
+      // behind; deprecateAccountRows then marks the account's own rows and clears their library-dependent state.
+      // It never calls clearAllGroupData (explicit wipes keep it, AC-DEP-9). A claim failure is logged and
+      // does not block (bare rows are never purged, the next claim retries); a deprecation failure rejects
+      // before the library store is wiped.
+      incompatibleWipe: createIncompatibleWipePlan({
+        claim: claimLegacy,
+        deprecate: (owner) => deprecateAccountRows(owner, 'incompatible'),
+      }),
+      wipeGuard: pageWipeGuard,
       wipeCheckpoint: groupSessionWipeCheckpoint,
       onError: (error) => console.warn('[marmot] account lifecycle failed', error),
       onState(result) {
@@ -557,11 +674,13 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     activeLifecycle.current = lifecycle;
     return () => {
       live = false;
+      if (overlayRefresh.current === refreshOverlay) overlayRefresh.current = null;
       scopeInviteExpiriesToOwner(null, []);
       window.removeEventListener('focus', refreshOverlay);
       removeTestHook?.();
       changes?.complete(new Error('Group relay update was interrupted'));
       resolvedAccount.current = null;
+      setResolvedAccountState(null);
       current.current = null;
       account.current = null;
       ownGate.resolve();
@@ -569,7 +688,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       activeLifecycle.current = null;
       closing.current = lifecycle.stop().catch(console.warn);
     };
-  }, [privateKeyHex, pubkeyHex, signerMode, signerAvailable, hydrated, relays, lifecycleRevision, deviceResetGeneration, bumpChat, bumpGroups, bumpPolls, bumpProfiles, bumpReactions]);
+  }, [privateKeyHex, pubkeyHex, signerMode, signerAccountPubkey, signerAvailable, hydrated, relays, lifecycleRevision, deviceResetGeneration, bumpChat, bumpGroups, bumpPolls, bumpProfiles, bumpReactions]);
 
   useEffect(() => {
     if (process.env.NODE_ENV === 'production') return;
@@ -584,22 +703,33 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     if (!session || !active?.leaseHeld()) return;
     let currentSweep = true;
     const canSweep = () => currentSweep && active.leaseHeld();
-    const membership = selectDmMembership(groups, session.membership.listLiveGroups(), active.leaseHeld());
-    const peers = membership.flatMap(({ memberPubkeys }) => memberPubkeys.filter((peer) => peer !== active.pubkey));
-    rememberKnownPeers([...MAINTAINER_PUBKEYS_HEX, ...peers]);
-    notifyKnownPeersChanged();
-    const whitelist = () => ({
-      groups: selectDmMembership(groups, session.membership.listLiveGroups(), active.leaseHeld()),
-      ownPubkeyHex: active.pubkey,
-      knownPeers: loadKnownPeers(),
-    });
-    purgeStrangerDmCounters(whitelist);
-    purgeStrangerContacts(whitelist);
-    if (canSweep()) {
-      void Promise.all([purgeStrangerDmThreads(whitelist, canSweep), purgeStrangerDmReactions(whitelist, canSweep)])
-        .then(() => { if (canSweep()) markKnownPeersMigrationComplete(); })
-        .catch(console.warn);
-    }
+    void (async () => {
+      let bareLegacyPeers: string[] = [];
+      try {
+        bareLegacyPeers = rosterPeers((await loadAllGroups()).filter((row) => row && !row.accountPubkey && bareRowBelongsTo(row, active.pubkey)), active.pubkey);
+      } catch (error) {
+        console.warn('[marmot] reading unclaimed legacy rows failed', error);
+      }
+      if (!currentSweep) return;
+      const membership = selectDmMembership(groups, session.membership.listLiveGroups(), active.leaseHeld());
+      const peers = membership.flatMap(({ memberPubkeys }) => memberPubkeys.filter((peer) => peer !== active.pubkey));
+      // Deprecated groups have no live roster; their former members are remembered before the sweeps look at the whitelist.
+      // So are the members of this account's still-unclaimed legacy rows (a claim deferred by an unreadable state).
+      rememberKnownPeers([...MAINTAINER_PUBKEYS_HEX, ...peers, ...deprecatedGroupPeers(groups, active.pubkey), ...bareLegacyPeers]);
+      notifyKnownPeersChanged();
+      const whitelist = () => ({
+        groups: selectDmMembership(groups, session.membership.listLiveGroups(), active.leaseHeld()),
+        ownPubkeyHex: active.pubkey,
+        knownPeers: loadKnownPeers(),
+      });
+      purgeStrangerDmCounters(whitelist);
+      purgeStrangerContacts(whitelist);
+      if (canSweep()) {
+        void Promise.all([purgeStrangerDmThreads(whitelist, canSweep), purgeStrangerDmReactions(whitelist, canSweep)])
+          .then(() => { if (canSweep()) markKnownPeersMigrationComplete(); })
+          .catch(console.warn);
+      }
+    })();
     return () => { currentSweep = false; };
   }, [session, groups, notifyKnownPeersChanged]);
 
@@ -766,6 +896,17 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   const sendGroupNotice = useCallback((groupId: string, content: string) =>
     publishGroupNotice(liveSession, pubkeyHex, bumpChat, groupId, content), [liveSession, pubkeyHex, bumpChat]);
 
+  const deleteDeprecatedGroup = useCallback(async (groupId: string): Promise<'deleted' | 'failed'> => {
+    const active = liveSession();
+    if (!active) return 'failed';
+    try {
+      await active.membership.deleteDeprecated(groupId);
+      return 'deleted';
+    } catch (error) {
+      console.warn('[marmot] deleting a deprecated group failed', error);
+      return 'failed';
+    }
+  }, [liveSession]);
   const action = useCallback(async (op: (membership: Session['membership']) => Promise<unknown>): Promise<GroupActionResult> => {
     try {
       const result = await op(requireSession().membership);
@@ -776,7 +917,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   }, [requireSession]);
 
   const membershipActions = useMemo<Pick<MarmotContextValue,
-    'createGroup' | 'inviteByNpub' | 'leaveGroup' | 'publishProfileUpdate' |
+    'createGroup' | 'inviteByNpub' | 'recreateGroup' | 'leaveGroup' | 'publishProfileUpdate' |
     'approveJoinRequest' | 'denyJoinRequest' | 'sendJoinRequest' | 'acceptPendingInvitation' |
     'declinePendingInvitation' | 'removeMember' | 'cancelPendingInvitation' | 'grantAdmin' | 'renameGroup'
   >>(() => ({
@@ -790,9 +931,21 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       const pubkey = npubToPubkeyHex(npub);
       return pubkey ? action(async (membership) => {
         const result = await membership.invite(groupId, pubkey);
-        if ('error' in result) return { ok: false, error: result.error };
-        return { ok: result.outcome.status !== 'failed' };
+        if ('error' in result) return { ok: false, error: result.error, ...('reason' in result ? { reason: result.reason } : {}) };
+        // The commit that adds the member was applied; a failed Welcome is reported as undelivered, not as an invite that did not happen.
+        return isInviteUndelivered(result) ? { ok: false, undelivered: true } : { ok: true };
       }) : failed();
+    },
+    recreateGroup: async (sourceGroupId, options) => {
+      const active = liveSession();
+      if (!active) return { ok: false, error: 'not_ready' };
+      try {
+        const result = await active.membership.recreate(sourceGroupId, options);
+        return { ok: true, groupId: result.groupId, invited: result.invited.length, waiting: result.waiting.length, undelivered: result.undelivered.length };
+      } catch (error) {
+        console.warn('[marmot] recreating a group failed', error);
+        return { ok: false, error: errorOf(error) };
+      }
     },
     leaveGroup: async (groupId) => {
       const result = await liveSession()?.membership.leave(groupId);
@@ -828,15 +981,21 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     renameGroup: (groupId, name) => action(async (membership) => { await membership.rename(groupId, name); return { ok: true, changed: true }; }),
   }), [action, liveSession, requireSession]);
 
+  const accountPubkey = accountOwnerOf({
+    session: session?.handle.pubkey, resolved: resolvedAccountState,
+    listOwner: listOwnerOf({ signerMode, pubkeyHex, signerAccountPubkey, signerAvailable }),
+  });
   const value: MarmotContextValue = {
+    accountPubkey,
     ready: status === 'held' && !!session?.handle.leaseHeld(),
     waitingForLease: status === 'waiting',
     unsupported: status === 'unsupported',
     unavailableReason,
-    whenReady, whenDmGroupsReady, getDmGroups, groups, pendingInvitations, getGroup, getLiveMemberPubkeys, sendGroupNotice,
+    whenReady, whenDmGroupsReady, getDmGroups, groups, activeGroups, pendingInvitations, getGroup, getLiveMemberPubkeys, sendGroupNotice,
     getMemberProfiles: loadMemberProfiles, getPendingDirectInvites,
     groupSender: session?.inbound.sender ?? null,
     groupImages: session?.images ?? null,
+    isGroupDeprecated, deleteDeprecatedGroup,
     profileVersion, chatVersion, groupDataVersion, pollVersion, reactionsVersion,
     pendingRequests, loadPendingRequestsForGroup, requestProfilesIfStale,
     ...membershipActions,
@@ -848,12 +1007,12 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
 }
 
 const DEFAULT_MARMOT: MarmotContextValue = {
-  ready: false, unsupported: false, unavailableReason: null, waitingForLease: false, whenReady: ignoreAsync, whenDmGroupsReady: ignoreAsync, getDmGroups: () => [], groups: [],
+  accountPubkey: null, ready: false, unsupported: false, unavailableReason: null, waitingForLease: false, whenReady: ignoreAsync, whenDmGroupsReady: ignoreAsync, getDmGroups: () => [], groups: [], activeGroups: [],
   pendingInvitations: [], pendingRequests: {},
-  groupSender: null, groupImages: null,
+  groupSender: null, groupImages: null, isGroupDeprecated: () => false, deleteDeprecatedGroup: async () => 'failed',
   profileVersion: 0, chatVersion: 0, groupDataVersion: 0, pollVersion: 0, reactionsVersion: 0,
   createGroup: async () => null, getGroup: async () => null, getLiveMemberPubkeys: async () => undefined,
-  inviteByNpub: failed, leaveGroup: async () => 'failed', publishProfileUpdate: async () => false,
+  inviteByNpub: failed, recreateGroup: async () => ({ ok: false, error: 'not_ready' }), leaveGroup: async () => 'failed', publishProfileUpdate: async () => false,
   getMemberProfiles: async () => [], loadPendingRequestsForGroup: ignoreAsync, requestProfilesIfStale: ignoreAsync,
   getPendingDirectInvites: async () => new Map(),
   approveJoinRequest: failed, denyJoinRequest: unavailable, sendJoinRequest: unavailable,

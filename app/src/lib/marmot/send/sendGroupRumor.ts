@@ -35,6 +35,7 @@ import type { CleanupReference } from '@941design/marmot';
 import type { Rumor } from '@941design/nostr-events/event';
 import { hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
 import { newOrdinaryPublicationRef } from '../publicationRefs';
+import { assertGroupNotDeprecated, type DeprecatedGroupPredicate } from '../deprecatedGroupGuard';
 import type { OwnRowTracker } from './ownRowTracker';
 
 /** The slice of `MarmotGroup` the helper uses. */
@@ -77,6 +78,12 @@ interface GroupRumorSenderOptions {
   guardApplicationPublications?: boolean;
   /** Seconds since epoch; default `Math.floor(Date.now() / 1000)`. */
   nowSeconds?: () => number;
+  /**
+   * Whether a group is deprecated (read-only history, AC-VIEW-2). `prepare`, `sendGroupRumor` and `retry` refuse
+   * such a group with `GroupDeprecatedError` BEFORE a row is registered or anything is sent, so no send path
+   * (message, reaction, edit, delete, vote, poll, notice) can reach a deprecated group through this sender.
+   */
+  isGroupDeprecated?: DeprecatedGroupPredicate;
 }
 
 interface SendRumorOptions {
@@ -217,6 +224,7 @@ export function createGroupRumorSender(options: GroupRumorSenderOptions): GroupR
 
   const assertGroup = (group: SendableGroup) => {
     if (!group || typeof group.id !== 'string' || typeof group.send !== 'function') throw new TypeError('sendGroupRumor: group must have id and send');
+    assertGroupNotDeprecated(group.id, options.isGroupDeprecated);
   };
 
   const prepare: GroupRumorSender['prepare'] = (group, kind, content, tags, options) => {

@@ -30,5 +30,12 @@ export { createTeardown } from './lifecycle';
 export { inboxRelayList, ensureInboxRelayList } from './inboxRelayList';
 export { rebuildAccountForRelays } from './relaySettingsRebuild';
 export { startAccountLifecycle, type AccountLifecycle, type AccountLifecycleOptions, type LeaseState } from './lease';
-export { createStoreWipeGuard, type StoreWipeGuard } from './wipe';
+export {
+  createStoreWipeGuard,
+  type BuildGuard,
+  type BuildRefusal,
+  type IncompatibleWipePlan,
+  type StoreWipeGuard,
+} from './wipe';
+export { createPublishedBuildGuard } from './buildGuard';
 export { reconcileOverlayGroups } from './reconcile';

@@ -1,0 +1,10 @@
+{
+  "story_id": "S3",
+  "captured_at": "2026-11-24",
+  "tests": { "status": "PASS", "command": "make test-unit", "test_files": 355, "tests_passed": 7620, "tests_skipped": 1, "failed": 0, "source": "S2 final run on the same tree (S1/S2 changes uncommitted); S3 changed nothing before capture" },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "typecheck_command": "cd app && npx tsc -p tsconfig.tests-marmot.json --noEmit (first step of make test-unit); re-run at S3 start: clean, 11 s",
+  "exports_check": "node app/scripts/check-marmot-exports.mjs: clean at S3 start",
+  "notes": "No ESLint config in app/ (package.json 'lint' is `next lint`, which would prompt to scaffold a config), so lint is NO_LINT."
+}

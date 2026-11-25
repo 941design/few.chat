@@ -65,7 +65,7 @@ export default function Layout({ children }: LayoutProps) {
   const router = useRouter();
   const { profile } = useProfile();
   const { pubkeyHex, backedUp } = useNostrIdentity();
-  const { groups, ready, pendingInvitations } = useMarmot();
+  const { activeGroups: groups, ready, pendingInvitations } = useMarmot();
   const copy = useCopy();
   const { isOpen, onToggle } = useDisclosure();
   const { navStyle, surfaceStyle, bannerDecorStyle, contentPanelStyle } = useThemeStyles();

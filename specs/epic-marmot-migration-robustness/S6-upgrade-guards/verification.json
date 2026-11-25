@@ -1,0 +1,125 @@
+{
+  "story_id": "S6",
+  "authored_by": "story-planner",
+  "authored_at": "2026-11-24T11:00:00Z",
+  "questions": [
+    {
+      "question_id": "VQ-S6-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Is fetchPublishedBuildId genuinely bounded (AbortController timeout), returning null on every failure class, and does the real BuildGuard actually compare against NEXT_PUBLIC_BUILD_VERSION rather than defaulting to 'pass'? MOCK-08-001 (permissive default BuildGuard introduced by S8) MUST be shown resolved: no production wiring still references the permissive default, mocks-registry.json lists MOCK-08-001 status resolved with resolved_by S6, and `all_resolved` is true."
+    },
+    {
+      "question_id": "VQ-S6-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the story stay inside its module boundaries and declared seams in architecture.md (no direct cross-module imports, secondary-module touches limited to those named in the story notes), and is dependency direction consistent with the module map?"
+    },
+    {
+      "question_id": "VQ-S6-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `published-build` be deleted and rewritten without modifying any file outside its `dependencies_allowed` list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S6-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do tests cover the codec-version pin (failing message wording), fetchPublishedBuildId null on network failure/non-OK/malformed/timeout, guard outcomes pass/stale-build/unverifiable, dev-build skip, no destructive step before pass (ordered-call assertion), refusal not consuming the single wipe attempt, and the two-tab scenario? Show the codec test fails when a version constant is changed and the guard test fails when the guard is bypassed."
+    },
+    {
+      "question_id": "VQ-S6-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the implementation follow architecture.md's published-build module: publishedBuild.ts shared by useUpdateChecker and the wipe guard (no duplicated fetch logic), unsupported reasons stale-build/unverifiable added with en/de copy in i18n.ts, and the wipe plan internals left to S8?"
+    },
+    {
+      "question_id": "VQ-S6-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Does the build-id fetch treat /version.json as untrusted input (schema-checked `version` string, no eval, cache-busted, no credentials sent) and fail closed (refuse the destructive wipe) on any ambiguity? Does it send no user identifiers?"
+    },
+    {
+      "question_id": "VQ-S6-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Seam contract BuildGuard: assert fetchPublishedBuildId: () => Promise<string|null> and check: () => Promise<'pass'|'stale-build'|'unverifiable'>; null on network failure, non-OK, malformed body or timeout; non-production builds always pass; a refusal does not consume the single wipe attempt; no destructive step before check returns 'pass'.",
+      "ac_id": "AC-VER-2"
+    },
+    {
+      "question_id": "VQ-S6-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Mocks registry: verify MOCK-08-001 is resolved by this story (registry status resolved, real BuildGuard wired in the composition root, permissive default removed or unreachable in production) and report the registry's all_resolved value.",
+      "ac_id": "AC-VER-2"
+    },
+    {
+      "question_id": "VQ-S6-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VER-1: Does a unit test fail when `CURRENT_CODEC_VERSIONS` or `ENVELOPE_FORMAT` differ from committed expected values, with a failure message stating that changing them deprecates every group on every device? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VER-1"
+    },
+    {
+      "question_id": "VQ-S6-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VER-2: Before an incompatible wipe, does the tab fetch the published build id with a bounded timeout and, on mismatch or fetch failure (network, non-OK, malformed body, timeout), do nothing destructive (no checkpoint write, deprecation, clear, library wipe) and show the update prompt or 'cannot verify version' and retry next startup; on match does the wipe proceed; and in non-production builds is the check skipped? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VER-2"
+    },
+    {
+      "question_id": "VQ-S6-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VER-3: In the two-tab scenario (A on build N, B on N+1 with changed codec stamp, `/version.json` = N+1, B wrote the store and closed, A acquires the lease), does A leave B's groups and history untouched and show the update prompt? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VER-3"
+    },
+    {
+      "question_id": "VQ-S6-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-VER-4: Does a refused wipe end bootstrap `unsupported` with reason `stale-build` or `unverifiable`, rendered as distinct translated (en, de) messages, and does a refusal NOT consume the page load's single wipe attempt (a later passing check in the same load wipes once)? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-VER-4"
+    },
+    {
+      "question_id": "VQ-S6-013",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Refusal reason carried out: StoreWipeGuard.wipe now returns 'wiped' | 'unsupported' | 'stale-build' | 'unverifiable' (previously every refusal collapsed to 'unsupported'). Does lease.ts map exactly the two refusal values to LeaseState unsupported reasons and keep 'unsupported' (attempt used / lease lost) as store-incompatible?",
+      "ac_id": "AC-VER-4"
+    },
+    {
+      "question_id": "VQ-S6-014",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "Retry semantics: after a refusal the lifecycle emits unsupported(reason), waits refusalRetryMs (default 60 s, abortable by stop()) and bootstraps again instead of returning; the state recovers to held when a retry passes the guard and wipes once. Is a fixed 60 s poll (one same-origin fetch/min while refused, stale tabs included) acceptable, or should stale-build stop retrying (it can only clear on reload or a rollback)?",
+      "ac_id": "AC-VER-4"
+    },
+    {
+      "question_id": "VQ-S6-015",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Production bundle without NEXT_PUBLIC_BUILD_VERSION: the guard answers 'unverifiable' without fetching (fail closed) rather than comparing against ''. Confirm make build always bakes the id.",
+      "ac_id": "AC-VER-2"
+    },
+    {
+      "question_id": "VQ-S6-016",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "useUpdateChecker now treats an empty-string version in /version.json as malformed (null) where it previously compared it; behaviour otherwise unchanged. Acceptable?"
+    },
+    {
+      "question_id": "VQ-S6-017",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "createPublishedBuildGuard lives in client-wipe (client/buildGuard.ts) with fetchPublishedBuildId injected, so published-build has no marmot dependency and architecture.md's 'fetchPublishedBuildId -> client-wipe, update banner' seam is honoured by injection from the composition root. Confirm."
+    },
+    {
+      "question_id": "VQ-S6-018",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Stale-build UI: the groups availability alert shows copy.groups.staleBuild plus a Reload button (copy.updateBanner.reload) rather than embedding the UpdateBanner, because the banner depends on useUpdateChecker's own latch/dismissal; the banner still appears independently via the 5-minute/focus poll. Confirm acceptable reuse.",
+      "ac_id": "AC-VER-4"
+    }
+  ]
+}

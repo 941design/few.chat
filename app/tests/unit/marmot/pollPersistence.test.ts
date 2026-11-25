@@ -87,6 +87,14 @@ describe('pollPersistence', () => {
       const polls = await loadPolls('group-1');
       expect(polls.map((p) => p.id)).toEqual(['p2', 'p3', 'p1']);
     });
+
+    it('breaks a createdAt tie (same second) by arrival: the later stored poll comes first', async () => {
+      await savePoll(makePoll({ id: 'first', createdAt: 5000 }));
+      await savePoll(makePoll({ id: 'older', createdAt: 1000 }));
+      await savePoll(makePoll({ id: 'second', createdAt: 5000 }));
+      const polls = await loadPolls('group-1');
+      expect(polls.map((p) => p.id)).toEqual(['second', 'first', 'older']);
+    });
   });
 
   describe('savePoll', () => {

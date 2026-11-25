@@ -46,7 +46,7 @@ export function getCallManager(): CallManager | null {
 
 export function IncomingCallWatcher() {
   const { hydrated, pubkeyHex, privateKeyHex } = useNostrIdentity();
-  const { groups, getLiveMemberPubkeys, sendGroupNotice, knownPeersRevision, blockedPeersRevision } = useMarmot();
+  const { activeGroups: groups, getLiveMemberPubkeys, sendGroupNotice, knownPeersRevision, blockedPeersRevision } = useMarmot();
 
   // Live ref keeps the group roster current without tearing down the subscription
   // on every membership change. Mirrors the pattern in ContactChat.tsx / DMNotificationsWatcher.

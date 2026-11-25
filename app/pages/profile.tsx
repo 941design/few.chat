@@ -624,7 +624,7 @@ export default function ProfilePage() {
   const router = useRouter();
   const copy = useCopy();
   const { pubkeyHex: ownPubkeyHex } = useNostrIdentity();
-  const { groups, ready, inviteByNpub, getGroup, groupDataVersion } = useMarmot();
+  const { activeGroups: groups, ready, inviteByNpub, getGroup, groupDataVersion } = useMarmot();
   const [version, setVersion] = useState(0);
   // const [npubCopied, setNpubCopied] = useState(false); // npub display hidden — see handleCopyNpub/JSX below
   const [selectedGroupId, setSelectedGroupId] = useState('');

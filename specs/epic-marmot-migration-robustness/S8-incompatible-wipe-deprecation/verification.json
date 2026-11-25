@@ -1,0 +1,139 @@
+{
+  "story_id": "S8",
+  "authored_by": "story-planner",
+  "authored_at": "2026-11-24T11:00:00Z",
+  "questions": [
+    {
+      "question_id": "VQ-S8-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Does the incompatible-wipe path contain a vacuous piece: the permissive BuildGuard (MOCK-08-001) must be a clearly marked, tracked temporary default injected only in the composition root and listed in mocks-registry.json as pending resolved_by S6; does any other production code path silently skip the guard, checkpoint or deprecation step?"
+    },
+    {
+      "question_id": "VQ-S8-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the story stay inside its module boundaries and declared seams in architecture.md (no direct cross-module imports, secondary-module touches limited to those named in the story notes), and is dependency direction consistent with the module map?"
+    },
+    {
+      "question_id": "VQ-S8-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `client-wipe` be deleted and rewritten without modifying any file outside its `dependencies_allowed` list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S8-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do tests cover the ordered plan (guard -> checkpoint -> deprecateAccountRows -> clear library-dependent state -> account.wipe -> checkpoint clear) with an ordered-call assertion on real StoreWipeGuard (not a mock-spy of the unit under test), crash at every phase with resumeWipeCleanup rerunning the tail, two accounts isolation, and the every-build-raises stub? Were AC-WIPE-1/AC-WIPE-3 harness tests updated rather than weakened? Each ordering assertion must fail if the steps are reordered."
+    },
+    {
+      "question_id": "VQ-S8-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the implementation follow architecture.md's client-wipe module: separated incompatible vs explicit callbacks, IncompatibleWipePlan injected through AccountLifecycleOptions, BuildGuard port consulted at the head of StoreWipeGuard.wipe before attempted=true and before the checkpoint write, and clearAllGroupData never called on the incompatible path?"
+    },
+    {
+      "question_id": "VQ-S8-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Is the wipe path fail-safe for data: if deprecation throws, is the library store NOT wiped (no data loss path), and does a resumed wipe never touch another account's rows or overwrite the first reason/at?"
+    },
+    {
+      "question_id": "VQ-S8-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "MOCK-08-001: confirm the permissive BuildGuard is registered in mocks-registry.json (introduced_by S8, resolved_by S6, status pending) and is only a default, so S6 can replace it by injection without editing wipe internals.",
+      "ac_id": "AC-DEP-10"
+    },
+    {
+      "question_id": "VQ-S8-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-4: On an incompatible wipe, does every overlay row of the affected account become deprecated (reason `incompatible`, keeping `name`, `memberPubkeys`, `adminPubkeys`, history) BEFORE the library account store is wiped, with the library store still wiped and the client reinitialised once? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-4"
+    },
+    {
+      "question_id": "VQ-S8-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-5: If the process stops at any point between the start of an incompatible wipe and client reinitialisation, does the next startup end with every affected row deprecated and history intact (resumeWipeCleanup reruns the idempotent tail)? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-5"
+    },
+    {
+      "question_id": "VQ-S8-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-6: Does an incompatible wipe leave overlay rows and history of every other local account untouched? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-6"
+    },
+    {
+      "question_id": "VQ-S8-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-DEP-10: With a stub raising `storeIncompatible` on every client build, is there at most one incompatible wipe per page load followed by `unsupported` (adoption AC-WIPE-3 unchanged), with rows deprecated by that wipe keeping their history? Show (a) the production code (file:function), (b) the test(s) that exercise this AC end-to-end through real collaborators, and (c) confirmation the tests are not pure mock-spy proxies: reverting the production change must turn at least one named test red.",
+      "ac_id": "AC-DEP-10"
+    },
+    {
+      "question_id": "VQ-S8-012",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "Live-session ordering: deprecateAccountRows serialises on deprecation/serial.ts, not on the session withGroupLock. Is it true that no live session of the wiped account can run concurrently with the plan? Check createTeardown (client/lifecycle.ts) runs history.dispose (the session: groupSessionMembership.dispose awaits in-flight writes, writers gate on `disposed`) and client.dispose before beforeStoresClose, that resumeWipeCleanup runs in beforeClientConstruction (before onAccountOpened builds the session in createClient.ts), and that the teardown-order test in incompatibleWipe.test.ts turns red if the plan were moved before session disposal."
+    },
+    {
+      "question_id": "VQ-S8-013",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "StoreWipeGuard.wipe returns 'unsupported' early when `attempted || !lease.held` BEFORE consulting the build guard (so a second storeIncompatible does not refetch the published build), and re-checks both after the guard's await. Confirm no state (attempt flag, checkpoint, deprecation, library wipe) can change before the guard answers 'proceed' (AC-VER-2 position) and that a refusal does not consume the page's single attempt.",
+      "ac_id": "AC-VER-2"
+    },
+    {
+      "question_id": "VQ-S8-014",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Unclaimed legacy rows: the composition plan runs claimLegacyOnce(owner) before deprecateAccountRows, so a bare row naming the account becomes a deprecated group with reason 'legacy' (first-claim rule, AC-DEP-1) rather than being dropped or left unowned; a bare row naming only another account is untouched. Confirm via the AC-DEP-4 and AC-DEP-6 tests, and that bare-row ownership goes only through groupStorage.bareRowBelongsTo (inside claimLegacyGroups).",
+      "ac_id": "AC-DEP-6"
+    },
+    {
+      "question_id": "VQ-S8-015",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "The plan runs twice on the normal path (before the library wipe and in the resume tail). Is the second run a pure no-op by idempotency (no row's deprecated.reason/at changes, no extra history or clear), and is the redundancy justified by repairing an intent left by an older build whose library wipe committed before its cleanup finished?",
+      "ac_id": "AC-DEP-5"
+    },
+    {
+      "question_id": "VQ-S8-016",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "Adoption tests amended, not deleted: lease.test.ts (AC-WIPE-1 trace now deprecate -> wipe -> deprecate; AC-WIPE-3 one-wipe assertions kept; library-wipe-failure test asserts only the pre-wipe deprecation ran), wipeCheckpoint.test.ts (tail failure injected on the 2nd plan call), lifecycleLease.property.test.ts and lifecycleEntryPoints.property.test.ts (guard factory/plan wiring; the latter now also asserts the provider's own plan deprecates a seeded row). Verify each still asserts its original invariant (single wipe, restart once, unsupported afterwards, wipe only under lease).",
+      "ac_id": "AC-DEP-10"
+    },
+    {
+      "question_id": "VQ-S8-017",
+      "phase": "post-impl",
+      "category": "SECURITY",
+      "question": "Privacy: the incompatible path performs only local storage operations (idb overlay/stores, library memory/indexeddb wipe) and no relay publish; confirm nothing in wipe.ts, the composition plan, claimLegacyGroups or deprecateAccountRows touches a transport or NDK."
+    },
+    {
+      "question_id": "VQ-S8-018",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "StoreWipeGuard now has no implicit default build guard (createStoreWipeGuard requires `buildGuard`, AccountLifecycleOptions.wipeGuard is required). Confirm the only production site of permissiveBuildGuard is MarmotContext (module-level pageWipeGuard) and that S6 replaces it there by injection without editing wipe.ts internals (MOCK-08-001).",
+      "ac_id": "AC-DEP-10"
+    },
+    {
+      "question_id": "VQ-S8-019",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "Remediation round 1: do the real createIncompatibleWipePlan (rejecting deprecate), the already-deprecated-rows no-op run and the StoreWipeGuard ordering tests (no guard consult after a spent attempt; guard verdict re-validated after its await, lease-lost and overlapping-wipe cases) each fail when the corresponding production line is mutated (swallow deprecate failure; drop !isDeprecated filter; drop early attempted check; drop post-await re-check)?",
+      "ac_id": "AC-DEP-4"
+    },
+    {
+      "question_id": "VQ-S8-020",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "Remediation round 1: does incompatibleWipe.test.ts runPage settle on the lifecycle's own whenReady (120 s ceiling only to turn a genuine hang into a failure) rather than a 3 s wall-clock limit, keeping the seed-80808 property unchanged?",
+      "ac_id": "AC-DEP-5"
+    }
+  ]
+}

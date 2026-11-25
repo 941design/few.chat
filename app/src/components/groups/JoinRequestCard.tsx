@@ -55,7 +55,7 @@ export function isWelcomeJoinRequestDisabled(draftName: string): boolean {
 export default function JoinRequestCard({ nonce, adminNpub, groupName, startupAlert }: JoinRequestCardProps) {
   const copy = useCopy();
   const { pubkeyHex, hydrated, isFreshIdentity } = useNostrIdentity();
-  const { groups, sendJoinRequest, ready, waitingForLease } = useMarmot();
+  const { activeGroups: groups, sendJoinRequest, ready, waitingForLease } = useMarmot();
   const { profile, saveProfile } = useProfile();
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);

@@ -4,7 +4,7 @@ import { createStore, get, set } from 'idb-keyval';
 import { clearAllGroupData } from '@/src/lib/marmot/groupSessionStores';
 import { reconcileOverlayGroups } from '@/src/lib/marmot/client/reconcile';
 import { createAccountHistoryStore } from '@/src/lib/marmot/history';
-import { loadGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
+import { loadAllGroups, loadGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
 import { createSponsorDeclineMarkerStore } from '@/src/lib/marmot/pendingDirectInviteStorage';
 import { createJoinRequestStore } from '@/src/lib/marmot/joinRequestStorage';
 import { createInviteLinkStore } from '@/src/lib/marmot/inviteLinkStorage';
@@ -43,7 +43,7 @@ describe('group storage wipe', () => {
     const history = createAccountHistoryStore(account);
     const now = Date.now();
     await Promise.all([
-      set('g', { id: 'g' }, groups), set('group:g', ['profile'], profiles),
+      set('g', { id: 'g', memberPubkeys: [account] }, groups), set('group:g', ['profile'], profiles),
       set(account, ['context'], contexts), set(other, ['other'], contexts),
       set('orphan:media', 'group', blobs), set('dm:peer:media', 'dm', blobs),
       set('request-event', { groupId: 'orphan', nonce: 'group-link', pubkeyHex: other, eventId: 'request-event', receivedAt: now }, requests),
@@ -112,10 +112,18 @@ describe('group storage wipe', () => {
 });
 
 describe('overlay reconciliation', () => {
-  it('purges only absent groups and stops if the lease is lost', async () => {
+  const owner = 'ab'.repeat(32);
+  const other = 'cd'.repeat(32);
+  const owned = (id: string, extra: Record<string, unknown> = {}) => ({ id, accountPubkey: owner, ...extra });
+  const base = (overrides: Record<string, unknown> = {}) => ({
+    hasLease: () => true, owner, overlayGroups: [] as { id: string; accountPubkey?: string; deprecated?: unknown }[], listedGroups: [] as { id: string }[],
+    purger: { purgeLocalGroup: vi.fn(async (_groupId: string) => {}) }, revive: vi.fn(async (_groupId: string) => {}), ...overrides,
+  });
+
+  it('purges only absent owned groups and stops if the lease is lost (AC-DEP-3)', async () => {
     let held = true;
     const purgeLocalGroup = vi.fn(async (_groupId: string) => { held = false; });
-    const options = { hasLease: () => held, overlayGroups: [{ id: 'live' }, { id: 'stale' }, { id: 'later' }], listedGroups: [{ id: 'live' }], purger: { purgeLocalGroup } };
+    const options = base({ hasLease: () => held, overlayGroups: [owned('live'), owned('stale'), owned('later')], listedGroups: [{ id: 'live' }], purger: { purgeLocalGroup } });
     await reconcileOverlayGroups(options);
     expect(purgeLocalGroup).toHaveBeenCalledTimes(1);
     expect(purgeLocalGroup).toHaveBeenCalledWith('stale');
@@ -128,6 +136,35 @@ describe('overlay reconciliation', () => {
   });
   it('propagates purge errors so startup cannot silently deliver into stale state', async () => {
     const error = new Error('storage');
-    await expect(reconcileOverlayGroups({ hasLease: () => true, overlayGroups: [{ id: 'stale' }], listedGroups: [], purger: { purgeLocalGroup: async () => { throw error; } } })).rejects.toBe(error);
+    await expect(reconcileOverlayGroups(base({ overlayGroups: [owned('stale')], purger: { purgeLocalGroup: async () => { throw error; } } }))).rejects.toBe(error);
+  });
+  it('never purges legacy (unowned), other-account or deprecated rows, whatever the library lists (AC-DEP-13, AC-DEP-7)', async () => {
+    const options = base({ overlayGroups: [
+      { id: 'legacy-naming-us' }, { id: 'legacy-naming-nobody' }, { id: 'theirs', accountPubkey: other },
+      owned('deprecated', { deprecated: { reason: 'legacy', at: 1 } }), owned('stale'),
+    ] });
+    await reconcileOverlayGroups(options);
+    expect(options.purger.purgeLocalGroup.mock.calls.map(([id]) => id)).toEqual(['stale']);
+    expect(options.revive).not.toHaveBeenCalled();
+  });
+  it('revives a deprecated owned row the library lists again, and does not purge it (AC-STATE-4)', async () => {
+    const options = base({ overlayGroups: [owned('back', { deprecated: { reason: 'incompatible', at: 1 } }), owned('gone', { deprecated: { reason: 'legacy', at: 1 } })], listedGroups: [{ id: 'back' }] });
+    await reconcileOverlayGroups(options);
+    expect(options.revive.mock.calls).toEqual([['back']]);
+    expect(options.purger.purgeLocalGroup).not.toHaveBeenCalled();
+  });
+  it('does nothing without the lease', async () => {
+    const options = base({ hasLease: () => false, overlayGroups: [owned('stale'), owned('back', { deprecated: {} })], listedGroups: [{ id: 'back' }] });
+    await reconcileOverlayGroups(options);
+    expect(options.revive).not.toHaveBeenCalled();
+    expect(options.purger.purgeLocalGroup).not.toHaveBeenCalled();
+  });
+  it('AC-WIPE-2 (adoption) amended: a seeded pre-adoption row is no longer purged at startup; an owned stale row still is', async () => {
+    const group = { id: 'pre-adoption', name: 'Old', createdAt: 1, memberPubkeys: [owner], relays: [] };
+    await set('pre-adoption', group, createStore('few-groups-meta', 'groups'));
+    await saveGroup({ ...group, id: 'owned-stale', accountPubkey: owner });
+    const options = base({ overlayGroups: await loadAllGroups() });
+    await reconcileOverlayGroups(options);
+    expect(options.purger.purgeLocalGroup.mock.calls.map(([id]) => id)).toEqual(['owned-stale']);
   });
 });

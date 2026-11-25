@@ -1189,9 +1189,10 @@ describe('sendMessage / sendImageMessage resolve-after-append (S5 gate-remediati
   const CHAT_STORE_SOURCE = fs.readFileSync(path.join(APP_ROOT, 'src', 'context', 'ChatStoreContext.tsx'), 'utf8');
 
   it('sendMessage and sendImageMessage both chain resolvePendingSignalsForSlot after their appendMessage call — the only original-append sites in this file must comply with S3\'s calling convention, matching chatHandler.ts and both S4 DM append sites', () => {
-    const sendMessageStart = CHAT_STORE_SOURCE.indexOf('const sendMessage = useCallback');
-    const sendImageMessageStart = CHAT_STORE_SOURCE.indexOf('const sendImageMessage = useCallback');
-    const sendReactionStart = CHAT_STORE_SOURCE.indexOf('const sendReaction = useCallback');
+    // The bodies live in the exported action functions the provider closures delegate to (S4: directly testable).
+    const sendMessageStart = CHAT_STORE_SOURCE.indexOf('export async function performGroupSendMessage');
+    const sendImageMessageStart = CHAT_STORE_SOURCE.indexOf('export async function performGroupSendImage');
+    const sendReactionStart = CHAT_STORE_SOURCE.indexOf('export async function performGroupReaction');
     expect(sendMessageStart).toBeGreaterThan(-1);
     expect(sendImageMessageStart).toBeGreaterThan(sendMessageStart);
     expect(sendReactionStart).toBeGreaterThan(sendImageMessageStart);

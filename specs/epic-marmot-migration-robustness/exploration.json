@@ -1,0 +1,202 @@
+{
+ "created_at": "2026-11-24",
+ "prior_learnings": [
+  {
+   "id": "marmot-group-sync-live-subscription-opens",
+   "title": "marmot group sync: live subscription opens after the history pass; silent relays delay it; invite needs synced()",
+   "tags": "marmot,941design,mls,testing,relay"
+  },
+  {
+   "id": "linux-webkit-playwright-x25519-generatekey-returns",
+   "title": "Linux WebKit (Playwright) X25519 generateKey returns mismatched public key",
+   "tags": "webkit,playwright,webcrypto,x25519,mls,ts-mls,hpke,e2e"
+  },
+  {
+   "id": "marmot-lib-disposed-client-throws-synchronously",
+   "title": "marmot lib: disposed client throws synchronously; simulate incompatible store via memory codecVersions",
+   "tags": "marmot,testing,lifecycle,storage"
+  },
+  {
+   "id": "marmot-inbox-handler-follow-up-work",
+   "title": "Marmot inbox-handler follow-up work must leave the handler's re-entrancy frame via a macrotask, not a microtask",
+   "tags": "marmot,941design,reentrancy,inbox"
+  },
+  {
+   "id": "testing-marmot-inbox-redelivery-pool-dedups",
+   "title": "Testing marmot inbox redelivery: pool dedups re-emitted wraps; use seenSetCap:1 plus inbox.stop()/start()",
+   "tags": "marmot,941design,testing,fakerelay,inbox"
+  },
+  {
+   "id": "marmot-welcome-processed-after-expectwelcome",
+   "title": "marmot: a Welcome processed after the expectWelcome deadline surfaces in invitations.pending() and must be accepted explicitly",
+   "tags": "marmot,941design,welcome,invitations"
+  },
+  {
+   "id": "941design-marmot-new-mls-member-cannot",
+   "title": "@941design/marmot: new MLS member cannot read pre-join epochs; late joiners need state in the admission message",
+   "tags": "marmot,mls,late-joiner,941design"
+  },
+  {
+   "id": "941design-marmot-inbox-handlers-must-not",
+   "title": "@941design/marmot inbox handlers must not call client methods; defer app callbacks via setTimeout(0)",
+   "tags": "marmot,941design,reentrancy"
+  },
+  {
+   "id": "941design-marmot-0-2-0-alpha",
+   "title": "@941design/marmot 0.2.0-alpha.0 integration quirks (raw-ws transport, keyPackageRefOf, early Welcome)",
+   "tags": "marmot,mls,nostr,941design"
+  },
+  {
+   "id": "ts-mls-refuses-application-messages-while",
+   "title": "ts-mls refuses application messages while any proposal is staged; createCommit bundles every staged proposal",
+   "tags": "ts-mls,mls,proposals,marmot"
+  },
+  {
+   "id": "next-js-app-router-always-renders",
+   "title": "Next.js App Router always renders a role=alert route announcer, so getByRole('alert') count-0 assertions fail",
+   "tags": "playwright,nextjs,e2e,a11y"
+  },
+  {
+   "id": "chromium-context-setoffline-true-also-cuts",
+   "title": "Chromium context.setOffline(true) also cuts already-open WebSockets, so offline-echo e2e tests work",
+   "tags": "playwright,websocket,offline,e2e"
+  },
+  {
+   "id": "vacuous-getbytext-wait-after-action-masks",
+   "title": "Vacuous getByText wait after action masks e2e failures",
+   "tags": "e2e,playwright,vacuous-assertion"
+  },
+  {
+   "id": "idb-keyval-store-must-created-e2e",
+   "title": "idb-keyval store must be created in e2e IDB helpers",
+   "tags": "e2e,indexeddb,idb-keyval"
+  },
+  {
+   "id": "stage-deterministic-same-epoch-fork-rewind",
+   "title": "Stage a deterministic same-epoch fork (rewind + HistoryBackend.withdraw) between two real @941design/marmot clients",
+   "tags": "marmot,941design-marmot,testing,fork,rewind,history-backend,harness"
+  },
+  {
+   "id": "nostr-events-simple-pool-dedupes-by",
+   "title": "nostr-events simple-pool dedupes by event id before signature verification",
+   "tags": "marmot,nostr-events,nostr-tools,security,transport"
+  },
+  {
+   "id": "941design-marmot-reentrancy-guard-covers-group",
+   "title": "@941design/marmot reentrancy guard covers group writes only, not reads",
+   "tags": "marmot,reentrancy,harness"
+  },
+  {
+   "id": "marmot-same-epoch-fork-winner-equal",
+   "title": "marmot same-epoch fork winner: equal witness score breaks ties by lowest tip-committer pubkey",
+   "tags": "marmot,harness,fork,testing"
+  },
+  {
+   "id": "marmot-group-send-blocks-group-op",
+   "title": "marmot group send() blocks the group op queue: hold a publish to stage an abandoned-before-ack send, then fail it",
+   "tags": "marmot,harness,fork,send,publish-hold,testing"
+  },
+  {
+   "id": "941design-marmot-invitations-decline-sends-decline",
+   "title": "@941design/marmot invitations.decline sends the decline rumor only when declineRumor === true",
+   "tags": "marmot,invitations"
+  },
+  {
+   "id": "941design-marmot-group-handles-throw-from",
+   "title": "@941design/marmot group handles throw from id and every accessor once abandoned; leave() purges after its timeout",
+   "tags": "marmot,group-lifecycle,leave,abandon,testing"
+  }
+ ],
+ "similar_features": {
+  "readonly_precedents": [
+   "app/src/types/index.ts:85-102 Group (disbanded persisted; fenced/unloadable view-only)",
+   "app/pages/groups.tsx:477,493,654-659 disbanded/fenced early-return alerts (deprecated must instead render history read-only)",
+   "app/src/components/contacts/ContactChat.tsx:330-357,1343-1357 isFeedback per-send-path gating via ChatBox props allowImageAttachments/allowMessageActions/onReact",
+   "app/src/lib/contacts.ts:443-446 addableGroupsForContact filters !fenced && !disbanded"
+  ],
+  "action_choke_points": [
+   "app/src/lib/marmot/groupSessionMembership.ts:450-496 create/invite(fenced double-check :455-464)/leave/removeMember/rename/grantAdmin/cancelInvitation/joinRequests; requiredGroup :376",
+   "app/src/lib/marmot/send/sendGroupRumor.ts:129 createGroupRumorSender (all message-level sends)",
+   "app/src/context/ChatStoreContext.tsx sendMessage:553 sendImageMessage:597 sendReaction:679 delete:775 edit:798 retry:408",
+   "app/src/context/PollStoreContext.tsx createPoll:118 castVote:159 closePoll",
+   "app/src/context/MarmotContext.tsx:100-127 wrappers"
+  ],
+  "invite_flow": [
+   "app/src/lib/marmot/invitations/keyPackageLookup.ts:43,63-70 lookup -> ok/none-found/timed-out (legacy 30443 not distinguishable here)",
+   "app/src/lib/marmot/invitations/inviteContext.ts:150-190 build/parse strict {groupId,name}; sender sendAfterInvite :212-260; createContextSendingInviter :275",
+   "app/src/lib/marmot/invitations/denyLayer.ts isBlocked; app/src/lib/blockedPeers.ts isBlockedPeer/loadBlockedPeers"
+  ],
+  "purge_wipe": [
+   "app/src/lib/marmot/membership/purgeLocalGroup.ts:120-130,242,363 createLocalGroupPurger with hasOtherOwner guard",
+   "app/src/lib/marmot/groupSessionStores.ts:17-72 clearAllGroupData (wholesale branch wipes device-global stores incl. legacy rows)",
+   "app/src/lib/storage.ts:181 resetAllData"
+  ],
+  "update_checker": [
+   "app/src/hooks/useUpdateChecker.ts:19 shouldShowUpdate, fetch inline :42-66",
+   "Makefile:90-91 writes out/version.json {version,builtAt}",
+   "next.config.mjs:3-18 NEXT_PUBLIC_BUILD_VERSION never empty (env|git sha|Date.now)"
+  ],
+  "overlay_sync": [
+   "app/src/lib/marmot/groupSessionMembership.ts:255-292 syncOverlayNow spreads ...previous; activeAdmins computed :272-279 not persisted"
+  ]
+ },
+ "architecture": {
+  "lifecycle": [
+   "app/src/lib/marmot/client/createClient.ts:294-701 bootstrap order; unsupported/lease-held return before stores open",
+   "app/src/lib/marmot/client/lease.ts:116-203 attempt loop; storeIncompatible capture :139-144; wipe in beforeStoresClose :151-156; resume in beforeClientConstruction :146-149; unsupported reason union :12",
+   "app/src/lib/marmot/client/wipe.ts:216-266 StoreWipeGuard (once per page load), resumeWipeCleanup :228-239",
+   "app/src/lib/marmot/groupSessionWipeCheckpoint.ts {previousMarker} keyed by pubkey / application:<pubkey>"
+  ],
+  "shared_callback": "clearAllGroupData is shared by incompatible (lease.ts:148,153) and explicit (MarmotContext.tsx:464,711) paths; must be split",
+  "overlay_keying": "groupStorage.ts:339 groupKey = owner ? owner:id : id; saveGroup migrates bare->owner key :345-352; loadGroup prefers owner key; loadAllGroups returns duplicates; legacy build wrote set(id,row) whole-object",
+  "history_scope": {
+   "per_account": [
+    "few-group-history:<pubkey>",
+    "marmot:<pubkey>",
+    "few-invite-contexts[pubkey]",
+    "outbound join requests",
+    "wipe checkpoints"
+   ],
+   "per_group_id_device_global": [
+    "few-member-profiles group:<id>",
+    "chat few:messages:<id>",
+    "polls few:polls*/few:poll-votes*",
+    "reactions few:reactions:group:<id>",
+    "edits few:messageEdits*:v1 by threadKey",
+    "media few-media-blobs/meta <id>:<fp>",
+    "join requests, invite links, memos, unread"
+   ]
+  },
+  "claim_points": [
+   "MarmotContext.tsx:222-243 early return on unavailable signer before reloadOverlay (blocks AC-DEP-11)",
+   "MarmotContext.tsx:268 reloadOverlay filters accountPubkey===owner",
+   "MarmotContext.tsx:455-456 reconcile input includes unowned legacy rows (why they are purged today)",
+   "MarmotContext.tsx:277 dmOverlay.current = shown (must exclude deprecated)",
+   "MarmotContext.tsx:278,531 unread/invite-expiry init (exclude deprecated)"
+  ],
+  "legacy_state": {
+   "store": "IDB few-groups-state / object store state, key = MLS group id hex (overlay id = mlsGroup.idStr)",
+   "value_shapes": [
+    "Uint8Array",
+    "{bytes: Uint8Array}"
+   ],
+   "inferred_format": "ts-mls clientState = [publicGroupState=[groupContext, ratchetTree], groupState]; GroupContext RFC9420 TLS: version u16, cipherSuite u16, groupId<V>, epoch u64, treeHash<V>, confirmedTranscriptHash<V>, extensions<V> of {type u16, data<V>}; legacy Marmot group data ext 0xf2ee (MIP-01) carries admin_pubkeys",
+   "unverified": [
+    "legacy serializeClientState outer envelope at ts-mls fork 9f0c7bd",
+    "0xf2ee internal layout",
+    "legacy overlay id == new library group.id"
+   ]
+  }
+ },
+ "testing": {
+  "unit": "vitest 4, tests/unit/**/*.test.ts, // @vitest-environment node + fake-indexeddb/auto; new test dirs must be added to app/tsconfig.tests-marmot.json include; make test-unit",
+  "property": "tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts:289,556 (storeIncompatible sim, seed 190608), lifecycleLease.property.test.ts",
+  "wipe_reconcile": "tests/unit/marmot/client/groupWipeReconcile.test.ts, wipeCheckpoint.test.ts, wipeRace.test.ts, lease.test.ts, groupStorage.test.ts",
+  "privacy_recorder": "tests/unit/marmot/properties/privacyHarness.ts:35-197 attempts[], startRelay/startPeer/inviteWithContext",
+  "codec": "CURRENT_CODEC_VERSIONS {engine,tsMls} and ENVELOPE_FORMAT exported from @941design/marmot/storage; codecVersions option on storage kits simulates another build",
+  "e2e": "relay bucket by filename groups-*/dm-*; helpers/idb-record.ts writeIdbRecord; groups-migration-backfill.spec.ts two-peer seed precedent; update-detection.spec.ts version.json route stub; full gate make test-e2e-all",
+  "legacy_fixture_capture": "9eef568 deps: marmot-ts fork cb0025c and ts-mls fork 9f0c7bd reachable anonymously over HTTPS (lockfile pins git+ssh -> rewrite); @rotheric/visuals private but the installed app/node_modules/@rotheric/visuals is the exact pinned commit 0f27a82 -> copy into the scratch worktree; host npm drops random .js files (memory npm_install_drops_random_js_files) -> verify install",
+  "i18n": "app/src/lib/i18n.ts Copy en/de; *.i18n.test.ts pattern",
+  "docs": "docs/behavior/groups.md (+README index); rules .claude/skills/behavior-docs/references/"
+ }
+}

@@ -1,0 +1,43 @@
+{
+ "content": "AAEAASDQro08luTdIFpEEKalSpjqYZKOvD4WKxD234atYhqUZSDPX7AoqNozXJbXyGaaAh1IBwlX5Uv3n52uiQ+yBnm+PiDNN5j4XtTnZl2XD+lHlpg4evGFJ+fYug4Lacu+io0N5wABIJ2UlsZHkeBk+80AUU4YhErsQvaSjwf+/ov1lY4NZjR1AgABAgABBPLuAAoGOjqamsrKAgABAQAAAABrBWM9AAAAAGt8Cj0AQEAoelbjTUMiL5pyUrdn5m3KTkmXNjBUCuqAAo0JNXz6hWhR0OfyPo/PV/UWUjEvcMfDe4vyznsFRvHZgGx6q68CAwAKAEBA8B/+4mq4h5xCT/NUu+7Ni2UzgGCgip/YsgUGGXjgACgT2rFSj/qeebfzpgvxAJsYTHLBymRrKjPTn4+4jDk8CA==",
+ "created_at": 1795515197,
+ "id": "048a6cb6efe8d1a5b56ee7a9b9ebb16bc2a6fb62b38a963f925dbf8946424ba4",
+ "kind": 30443,
+ "pubkey": "9d9496c64791e064fbcd00514e18844aec42f6928f07fefe8bf5958e0d663475",
+ "sig": "ca7f7ce28e32e7e86791dd952e6b969567926c962ee00819420e657ed4d9a38da1f9c3698c3bf31d5e8f51921bda8fbbd860b729f3bb45decfb81e9b76995b46",
+ "tags": [
+  [
+   "d",
+   "dffb43f1ecefa2efa3901f1dfa69ecdd62812ed17cf6df1961e5e0f034dba89d"
+  ],
+  [
+   "mls_protocol_version",
+   "1.0"
+  ],
+  [
+   "mls_ciphersuite",
+   "0x0001"
+  ],
+  [
+   "mls_extensions",
+   "0x000a",
+   "0xf2ee"
+  ],
+  [
+   "encoding",
+   "base64"
+  ],
+  [
+   "mls_proposals",
+   "0x000a"
+  ],
+  [
+   "i",
+   "7670712e1ffc4cfb4fefb70afc07a7696bdfb7c2c899c97e84f5660814982cd4"
+  ],
+  [
+   "relays",
+   "ws://localhost:7777/"
+  ]
+ ]
+}
