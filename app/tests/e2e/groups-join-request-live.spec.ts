@@ -1,6 +1,6 @@
 import { test, expect, BrowserContext, Page } from '@playwright/test';
+import { requireInboxAuthentication } from './helpers/authenticated-inbox';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
-import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
@@ -20,9 +20,6 @@ async function bootUser(
     }
   }, { privateKeyHex: user.privateKeyHex, pubkeyHex: user.pubkeyHex, seedHex: user.seedHex, nickname: opts?.nickname ?? '' });
   const page = await context.newPage();
-  await page.goto('/');
-  await clearAppState(page);
-  await page.reload();
   await page.goto('/groups/');
   await expect(
     page.getByTestId('groups-empty-state').or(page.getByTestId('groups-list')),
@@ -151,4 +148,44 @@ test.describe.serial('Join request live-refreshes an already-open group detail v
     await dismissErrorOverlay(pageA);
     await expect(pageA.getByTestId('groups-nav-badge')).toHaveCount(0);
   });
+});
+
+test('an offline administrator recovers one authenticated join request and the requester joins', async ({ browser }) => {
+  test.setTimeout(150_000);
+  await computeTestKeypairs({ perTest: true });
+  const admin = await bootUser(browser, USER_A, { nickname: 'Admin' });
+  const peer = await bootUser(browser, USER_B, { nickname: 'Invitee' });
+  const group = 'Offline approval';
+  try {
+    await createGroup(admin.page, group);
+    await openGroupDetail(admin.page, group);
+    await admin.page.getByTestId('invite-link-btn').click();
+    const link = new URL(await admin.page.getByTestId('invite-link-url').innerText());
+    await admin.page.getByTestId('invite-link-copy-btn').click();
+    await admin.page.getByTestId('generate-invite-link-modal').locator('[aria-label="Close"]').click();
+    await expect(admin.page.getByTestId('generate-invite-link-modal')).toBeHidden();
+    const trace = await requireInboxAuthentication(admin.context, process.env.E2E_RELAY_URL || 'ws://localhost:7777', USER_A.pubkeyHex);
+    await admin.page.reload();
+    await expect.poll(() => trace.giftWrapHistory, { timeout: 30_000 }).toBeGreaterThan(0);
+    trace.setOnline(false);
+    await peer.page.goto(link.pathname + link.search);
+    await peer.page.getByTestId('invite-awaiting-request-btn').click();
+    await expect(peer.page.locator('[data-testid^="outbound-request-card-"]')).toBeVisible();
+
+    const historyBefore = trace.giftWrapHistory;
+    trace.setOnline(true);
+    const row = admin.page.locator('[data-testid^="pending-request-row-"]');
+    await expect.poll(() => trace.giftWrapHistory, { timeout: 45_000 }).toBeGreaterThan(historyBefore);
+    await expect(row).toHaveCount(1, { timeout: 30_000 });
+    const beforeReload = trace.giftWrapHistory;
+    await admin.page.reload();
+    await expect.poll(() => trace.giftWrapHistory, { timeout: 30_000 }).toBeGreaterThan(beforeReload);
+    await expect(row).toHaveCount(1);
+    await row.locator('[data-testid^="approve-request-"]').click();
+    await expect(row).toHaveCount(0, { timeout: 30_000 });
+    await expect(peer.page.locator('[data-testid^="group-card-"]', { hasText: group })).toBeVisible({ timeout: 45_000 });
+  } finally {
+    await admin.context.close();
+    await peer.context.close();
+  }
 });

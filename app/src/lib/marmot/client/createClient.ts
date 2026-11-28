@@ -128,6 +128,7 @@ export type BootstrapStep =
   | 'inboxHandlers'
   | 'groups.list'
   | 'groupNotifications'
+  | 'inboxAuthentication'
   | 'historySweep'
   | 'inbox.start'
   | 'keyPackageEnsure'
@@ -398,7 +399,15 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     let inboxFallbackRelays: readonly string[] | undefined;
 
     // 3. client
-    transport = (seams.createTransport ?? ((relays) => createClientTransport({ relays })))(input.relays);
+    transport = seams.createTransport?.(input.relays) ?? createClientTransport({
+      relays: input.relays,
+      inbox: {
+        pubkey, signer: accountSigner.signer, isActive,
+        onFailure: (relay, error) => {
+          if (isActive()) reportError('inboxAuthentication', new Error(`${relay}: ${error.message}`, { cause: error }));
+        },
+      },
+    });
     const network = transport.transport;
     const publish: typeof network.publish = async (relays, event, opts) => {
       opts?.signal?.throwIfAborted();

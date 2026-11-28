@@ -1,12 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import type { BrowserContext } from '@playwright/test';
+import type { BrowserContext, WebSocketRoute } from '@playwright/test';
 import { verifyEvent, type Filter } from 'nostr-tools';
 
 /** Add NIP-42 inbox access control in front of the isolated test relay, per socket. */
 export async function requireInboxAuthentication(context: BrowserContext, relayUrl: string, recipient: string) {
-  const trace = { denied: 0, authenticated: 0, retried: 0 };
+  const sockets = new Set<WebSocketRoute>();
+  let online = true;
+  const trace = {
+    denied: 0, authenticated: 0, retried: 0, giftWrapHistory: 0,
+    setOnline(value: boolean) {
+      online = value;
+      if (!value) for (const socket of sockets) socket.close({ code: 1001, reason: 'Relay offline' });
+    },
+  };
   await context.routeWebSocket(url => url.href === new URL(relayUrl).href, client => {
+    if (!online) { client.close({ code: 1001, reason: 'Relay offline' }); return; }
+    sockets.add(client);
     const upstream = client.connectToServer();
+    client.onClose((code, reason) => { sockets.delete(client); upstream.close({ code, reason }); });
     const challenge = randomUUID();
     const rejected = new Set<string>();
     let authenticated = false;
@@ -30,6 +41,8 @@ export async function requireInboxAuthentication(context: BrowserContext, relayU
         return;
       }
       if (protectedRequest && rejected.delete(JSON.stringify(filters))) trace.retried++;
+      if (authenticated && protectedRequest && filters.some((filter: Filter) =>
+        filter.kinds?.length === 1 && filter.kinds[0] === 1059 && (filter.limit ?? 0) > 0)) trace.giftWrapHistory++;
       upstream.send(message);
     });
   });
