@@ -3,8 +3,9 @@
  * Initialized lazily — safe to import in SSR but only connects on client.
  */
 
-import NDK, { NDKPrivateKeySigner, type NDKEvent, type NDKRelay, type NDKSigner } from '@nostr-dev-kit/ndk';
-import { DEFAULT_RELAYS } from '@/src/types';
+import NDK, { normalizeRelayUrl, NDKPrivateKeySigner, type NDKEvent, type NDKRelay, type NDKSigner } from '@nostr-dev-kit/ndk';
+import { getEffectiveRelays } from './relay';
+import { createInboxAuthHandler } from './ndkInboxAuth';
 
 let ndkInstance: NDK | null = null;
 
@@ -37,7 +38,13 @@ export function getNdk(privateKeyHex?: string): NDK | null {
 
   if (!ndkInstance) {
     ndkInstance = new NDK({
-      explicitRelayUrls: [...DEFAULT_RELAYS],
+      explicitRelayUrls: [...getEffectiveRelays()],
+      netDebug: createInboxAuthHandler(
+        () => externalSigner ?? (signerPrivateKeyHex ? ndkInstance?.signer : undefined),
+        url => getEffectiveRelays().some(configured => {
+          try { return normalizeRelayUrl(configured) === url; } catch { return false; }
+        }),
+      ),
     });
     if (externalSigner) ndkInstance.signer = externalSigner;
   }

@@ -1,0 +1,134 @@
+import { NDKEvent, type NDKRelay, type NDKSigner } from '@nostr-dev-kit/ndk';
+
+type RelaySubscription = NDKRelay['connectivity']['openSubs'] extends Map<string, infer S> ? S : never;
+
+interface Session {
+  signer: NDKSigner;
+  challenge?: string;
+  generation: number;
+  phase: 'idle' | 'signing' | 'waiting' | 'accepted' | 'failed';
+  authId?: string;
+  recipient?: string;
+  pending: WeakSet<RelaySubscription>;
+  retried: WeakSet<RelaySubscription>;
+  attempts: WeakMap<RelaySubscription, number>;
+}
+
+function inboxFilters(sub: RelaySubscription) {
+  return sub.executeFilters?.filter(f => f.kinds?.some(k => k === 4 || k === 1059) && f['#p']?.length) ?? [];
+}
+
+function pendingSubscriptions(relay: NDKRelay, state: Session) {
+  return [...relay.connectivity.openSubs].filter(([, sub]) =>
+    sub.items.size && state.pending.has(sub) && !state.retried.has(sub)
+    && inboxFilters(sub).some(f => f['#p']!.includes(state.recipient!)));
+}
+
+function retryRequests(relay: NDKRelay, state: Session) {
+  for (const [id, sub] of pendingSubscriptions(relay, state)) {
+    state.retried.add(sub);
+    void relay.connectivity.send(JSON.stringify(['REQ', id, ...sub.executeFilters!])).catch(error =>
+      relay.emit('auth:failed', error instanceof Error ? error : new Error('Inbox request retry failed')));
+  }
+}
+
+/**
+ * NDK 3.0.3 reports CLOSED to subscribers but does not retry their REQ after
+ * an auth challenge. Observe the protocol on the relay's own connection so
+ * that the signed AUTH and the resumed subscription share the same session.
+ * Using NDK's netDebug frame observer preserves its event dispatch and grouping.
+ * Its built-in sign-in policy emits authed early and retries unrelated requests.
+ */
+export function createInboxAuthHandler(currentSigner: () => NDKSigner | undefined, allowed: (url: string) => boolean) {
+  const sessions = new WeakMap<NDKRelay, Session>();
+  const challenges = new WeakMap<NDKRelay, string>();
+
+  async function signChallenge(relay: NDKRelay, state: Session) {
+    const { signer, challenge, generation } = state;
+    const current = () => sessions.get(relay) === state && state.generation === generation
+      && currentSigner() === signer && allowed(relay.url);
+    state.phase = 'signing';
+    try {
+      const user = await signer.user();
+      if (!current()) return;
+      state.recipient = user.pubkey;
+      const requests = pendingSubscriptions(relay, state);
+      if (!requests.length) {
+        state.phase = 'idle';
+        return;
+      }
+      // Allow one rotation while a signer prompt is outstanding. Further
+      // challenges cannot keep prompting on behalf of the same rejected REQ.
+      if (requests.every(([, sub]) => (state.attempts.get(sub) ?? 0) >= 2)) {
+        throw new Error('Relay repeatedly challenged the inbox request');
+      }
+      for (const [, sub] of requests) state.attempts.set(sub, (state.attempts.get(sub) ?? 0) + 1);
+      const event = new NDKEvent();
+      event.kind = 22242;
+      event.tags = [['relay', relay.url], ['challenge', challenge!]];
+      await event.sign(signer);
+      if (!current()) return;
+      if (!pendingSubscriptions(relay, state).length) {
+        state.phase = 'idle';
+        return;
+      }
+      state.authId = event.id;
+      state.phase = 'waiting';
+      await relay.connectivity.send(JSON.stringify(['AUTH', event.rawEvent()]));
+    } catch (error) {
+      if (current()) {
+        state.phase = 'failed';
+        relay.emit('auth:failed', error instanceof Error ? error : new Error('Inbox authentication failed'));
+      }
+    }
+  }
+
+  return function observe(message: string, relay: NDKRelay, direction?: 'recv' | 'send') {
+    if (!direction) {
+      sessions.delete(relay);
+      challenges.delete(relay);
+      return;
+    }
+    // EVENT frames may contain large media payloads. Only parse control frames.
+    if (direction !== 'recv' || typeof message !== 'string' || !/^\s*\[\s*"(AUTH|CLOSED|OK)"/.test(message)) return;
+    if (!allowed(relay.url)) return;
+    let frame: unknown[];
+    try { frame = JSON.parse(message); } catch { return; }
+    const [command, id, result] = frame;
+    if (typeof id !== 'string') return;
+    if (command === 'AUTH' && id) challenges.set(relay, id);
+    const signer = currentSigner();
+    if (!signer) return;
+    let state = sessions.get(relay);
+    if (!state || state.signer !== signer) {
+      state = {
+        signer, challenge: command === 'AUTH' ? undefined : challenges.get(relay), generation: 0,
+        phase: 'idle', pending: new WeakSet(), retried: new WeakSet(), attempts: new WeakMap(),
+      };
+      sessions.set(relay, state);
+    }
+    if (command === 'AUTH') {
+      if (!id || state.challenge === id) return;
+      state.challenge = id;
+      state.generation++;
+      state.phase = 'idle';
+      state.authId = undefined;
+    } else if (command === 'CLOSED') {
+      if (typeof result !== 'string' || !/^(?:error:\s*)?auth-required:/i.test(result)) return;
+      const sub = relay.connectivity.openSubs.get(id);
+      if (!sub?.items.size || !inboxFilters(sub).length || state.retried.has(sub)) return;
+      state.pending.add(sub);
+    } else if (command === 'OK' && state.phase === 'waiting' && state.authId === id) {
+      state.phase = result === true ? 'accepted' : 'failed';
+      state.authId = undefined;
+      if (result !== true) {
+        relay.emit('auth:failed', new Error(typeof frame[3] === 'string' ? frame[3] : 'Relay rejected inbox authentication'));
+      }
+    } else return;
+
+    if (state.phase === 'accepted') retryRequests(relay, state);
+    if (state.phase === 'idle' && state.challenge && [...relay.connectivity.openSubs.values()].some(s => state.pending.has(s))) {
+      void signChallenge(relay, state);
+    }
+  };
+}
