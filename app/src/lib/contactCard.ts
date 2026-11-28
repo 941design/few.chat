@@ -1,5 +1,5 @@
 /**
- * contactCard.ts — Contact Card Format v1 + v2 (epic: contact-card-exchange
+ * contactCard.ts — Contact Card Formats v1–v3 (epic: contact-card-exchange
  * story S1; epic: contact-pairing-code story S1).
  *
  * A pure, side-effect-free codec: bytes in, bytes out, sign/verify via
@@ -42,15 +42,15 @@
  *                         JSON.stringify({v:2,h,exp,nonce,name})) — never a
  *                         publishable kind-0 profile event (RD-4, AC-CODEC-3).
  *
- * The whole buffer is base64url-encoded (RFC 4648 §5, no padding), for both
- * versions.
- *
- * Both versions share one STRICT parser: any header whose version bits are
- * neither 00 nor 01, or whose HAS_AVATAR/reserved bits are non-zero, is
- * rejected rather than tolerated, so a future format cannot be misparsed by
- * an older reader (AC-CARD-3 for v1; AC-CODEC-4 for v2).
+ * v3 uses header 0xb0 and appends the ASCII catalog identifier (1–64 bytes)
+ * between the name and the fixed-size signature. Its signed content is
+ * JSON.stringify({v:3,h,exp,nonce,name,avatarId}). Unknown catalog identifiers
+ * resolve to a name-only profile. Other header combinations remain reserved.
+ * All formats use unpadded base64url.
  */
 
+import { avatarFromCatalogId } from './avatar';
+import type { ProfileAvatar } from '@/src/types';
 import { getEventHash, verifyEvent } from 'nostr-tools/pure';
 import type { Event as NostrToolsEvent, UnsignedEvent } from 'nostr-tools';
 import type { EventSigner } from 'applesauce-core';
@@ -80,6 +80,9 @@ const HEADER_SIGNED = 0x20;
  * every caller of encodeCardV2), HAS_AVATAR 0, reserved 0000.
  */
 const HEADER_SIGNED_V2 = 0x60;
+// v3 appends a bounded ASCII catalog ID between the name and signature.
+const HEADER_SIGNED_AVATAR = 0xb0;
+const CATALOG_ID = /^[a-zA-Z0-9_-]{1,64}$/;
 
 /** 4-byte big-endian expires_at field width, v2 only (RD-2). */
 const PAIRING_EXPIRES_AT_LEN = 4;
@@ -321,13 +324,15 @@ function packSignedV2(
   nonceHex: string,
   name: string,
   sigHex: string,
+  avatarId?: string,
 ): Uint8Array {
   const nameBytes = new TextEncoder().encode(name);
   const sigBytes = hexToBytes(sigHex);
   const nonceBytes = hexToBytes(nonceHex);
-  const buf = new Uint8Array(SIGNED_CARD_FIXED_OVERHEAD_BYTES_V2 + nameBytes.length);
+  const avatarBytes = new TextEncoder().encode(avatarId ?? '');
+  const buf = new Uint8Array(SIGNED_CARD_FIXED_OVERHEAD_BYTES_V2 + nameBytes.length + avatarBytes.length);
   let offset = 0;
-  buf[offset++] = HEADER_SIGNED_V2;
+  buf[offset++] = avatarId ? HEADER_SIGNED_AVATAR : HEADER_SIGNED_V2;
   buf.set(hexToBytes(pubkeyHex), offset);
   offset += 32;
   buf[offset++] = (createdAt >>> 24) & 0xff;
@@ -343,7 +348,8 @@ function packSignedV2(
   buf[offset++] = nameBytes.length;
   buf.set(nameBytes, offset);
   offset += nameBytes.length;
-  buf.set(sigBytes, offset);
+  buf.set(avatarBytes, offset);
+  buf.set(sigBytes, offset + avatarBytes.length);
   return buf;
 }
 
@@ -362,6 +368,7 @@ function buildV2SigPreimageEvent(params: {
   expiresAt: number;
   nonceHex: string;
   name: string;
+  avatarId?: string;
 }): UnsignedEvent {
   return {
     pubkey: params.pubkeyHex,
@@ -369,11 +376,12 @@ function buildV2SigPreimageEvent(params: {
     kind: CARD_SIG_KIND_V2,
     tags: [],
     content: JSON.stringify({
-      v: 2,
+      v: params.avatarId ? 3 : 2,
       h: params.headerByte,
       exp: params.expiresAt,
       nonce: params.nonceHex,
       name: params.name,
+      avatarId: params.avatarId,
     }),
   };
 }
@@ -473,7 +481,7 @@ export type EncodedCardV2 = {
  */
 export async function encodeCardV2(
   pubkeyHex: string,
-  profile: { nickname: string; createdAt: number },
+  profile: { nickname: string; createdAt: number; avatarId?: string },
   nonceHex: string,
   expiresAt: number,
   signEvent: EventSigner['signEvent'],
@@ -493,10 +501,12 @@ export async function encodeCardV2(
     throw new Error('contactCard: encodeCardV2 requires a non-empty nickname (a pairing card is always signed)');
   }
 
+  if (profile.avatarId !== undefined && !CATALOG_ID.test(profile.avatarId)) throw new Error('contactCard: invalid avatar ID');
   const draft = buildV2SigPreimageEvent({
     pubkeyHex,
     createdAt: profile.createdAt,
-    headerByte: HEADER_SIGNED_V2,
+    headerByte: profile.avatarId ? HEADER_SIGNED_AVATAR : HEADER_SIGNED_V2,
+    avatarId: profile.avatarId,
     expiresAt,
     nonceHex,
     name,
@@ -508,7 +518,7 @@ export async function encodeCardV2(
   // Pack the SIGNED created_at (what the signature actually covers), not the
   // input value, for the same reason encodeCard does (see its comment).
   const cardB64Url = bytesToBase64Url(
-    packSignedV2(pubkeyHex, signed.created_at, expiresAt, nonceHex, name, signed.sig),
+    packSignedV2(pubkeyHex, signed.created_at, expiresAt, nonceHex, name, signed.sig, profile.avatarId),
   );
   return { pubkeyHex, name, nonceHex, expiresAt, cardB64Url };
 }
@@ -516,10 +526,10 @@ export async function encodeCardV2(
 // ── decodeCard ─────────────────────────────────────────────────────────────
 
 export type DecodedCard = {
-  version: 0 | 1;
+  version: 0 | 1 | 2;
   pubkeyHex: string;
-  profile?: { nickname: string; createdAt: number };
-  /** Present iff `version === 1` (a v2 card) — AC-CODEC-1. */
+  profile?: { nickname: string; createdAt: number; avatar?: ProfileAvatar };
+  /** Both signed pairing formats (v2 and v3) carry a nonce and expiry. */
   pairing?: { nonce: string; expiresAt: number };
 };
 
@@ -549,12 +559,9 @@ export function decodeCard(b64url: string): DecodeCardResult {
 
     const header = bytes[0];
     const version = (header >> 6) & 0x03;
-    // AC-CODEC-4: only 00 (v1) and 01 (v2) are recognized; 10/11 are hard
-    // parse failures, not a best-effort partial decode — this is the ONE
-    // strict-parser gate both versions share (see file header doc).
-    if (version !== 0 && version !== 1) return { error: UNSUPPORTED_VERSION_ERROR };
-    const hasAvatar = (header >> 4) & 0x01;
-    if (hasAvatar !== 0) return { error: 'contactCard: HAS_AVATAR is reserved and must be unset' };
+    const avatarCard = header === HEADER_SIGNED_AVATAR;
+    if (version > 1 && !avatarCard) return { error: UNSUPPORTED_VERSION_ERROR };
+    if ((header & 0x10) && !avatarCard) return { error: 'contactCard: HAS_AVATAR is reserved and must be unset' };
     const reserved = header & 0x0f;
     if (reserved !== 0) return { error: 'contactCard: reserved header bits must be unset' };
     const signed = ((header >> 5) & 0x01) === 1;
@@ -567,7 +574,7 @@ export function decodeCard(b64url: string): DecodeCardResult {
       // a malformed v2 card — reject it under the strict-parser discipline
       // (AC-CODEC-4) rather than silently accepting it as a bare-pubkey
       // one-directional add. Only the v1 (version 00) unsigned layout is valid.
-      if (version === 1) {
+      if (version > 0) {
         return { error: 'contactCard: v2 card must be signed (SIGNED bit unset)' };
       }
       // v1 unsigned layout: header + bare pubkey, no version-specific fields.
@@ -583,7 +590,7 @@ export function decodeCard(b64url: string): DecodeCardResult {
     const NAME_LEN_LEN = 1;
     const SIG_LEN = 64;
     // v2 splices expires_at(4) + nonce(16) between created_at and name_len.
-    const v2ExtraLen = version === 1 ? PAIRING_EXPIRES_AT_LEN + PAIRING_NONCE_LEN : 0;
+    const v2ExtraLen = version > 0 ? PAIRING_EXPIRES_AT_LEN + PAIRING_NONCE_LEN : 0;
     const minSignedLen = HEADER_LEN + PUBKEY_LEN + CREATED_AT_LEN + v2ExtraLen + NAME_LEN_LEN;
     if (bytes.length < minSignedLen) {
       return { error: 'contactCard: signed payload truncated before name_len' };
@@ -596,7 +603,7 @@ export function decodeCard(b64url: string): DecodeCardResult {
 
     let expiresAt = 0;
     let nonceHex = '';
-    if (version === 1) {
+    if (version > 0) {
       expiresAt =
         ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
       offset += PAIRING_EXPIRES_AT_LEN;
@@ -615,12 +622,19 @@ export function decodeCard(b64url: string): DecodeCardResult {
     if (nameLen === 0) return { error: 'contactCard: signed card must carry a non-empty name' };
 
     const expectedLen = HEADER_LEN + PUBKEY_LEN + CREATED_AT_LEN + v2ExtraLen + NAME_LEN_LEN + nameLen + SIG_LEN;
-    if (bytes.length !== expectedLen) {
+    const avatarLength = avatarCard ? bytes.length - expectedLen : 0;
+    if (avatarCard && (avatarLength < 1 || avatarLength > 64)) return { error: 'contactCard: invalid avatar ID length' };
+    if (bytes.length !== expectedLen + avatarLength) {
       return { error: 'contactCard: payload length inconsistent with name_len' };
     }
 
     const nameBytes = bytes.slice(offset, offset + nameLen);
     offset += nameLen;
+    // Read bytes literally. A UTF-8 decoder would strip a leading BOM and
+    // allow different wire payloads to share a valid signature.
+    const avatarId = avatarCard ? String.fromCharCode(...bytes.subarray(offset, offset + avatarLength)) : undefined;
+    if (avatarId && !CATALOG_ID.test(avatarId)) return { error: 'contactCard: invalid avatar ID' };
+    offset += avatarLength;
     const sigBytes = bytes.slice(offset, offset + SIG_LEN);
     const sigHex = bytesToHex(sigBytes);
 
@@ -635,8 +649,8 @@ export function decodeCard(b64url: string): DecodeCardResult {
     // `id`, so the computed hash MUST be attached before calling it — an
     // id-less reconstruction would fail closed for every card, valid or not.
     const unsignedEvent: UnsignedEvent =
-      version === 1
-        ? buildV2SigPreimageEvent({ pubkeyHex, createdAt, headerByte: header, expiresAt, nonceHex, name })
+      version > 0
+        ? buildV2SigPreimageEvent({ pubkeyHex, createdAt, headerByte: header, expiresAt, nonceHex, name, avatarId })
         : { pubkey: pubkeyHex, created_at: createdAt, kind: 0, tags: [], content: CARD_CONTENT(name) };
     const id = getEventHash(unsignedEvent);
     const fullEvent = { ...unsignedEvent, id, sig: sigHex } as NostrToolsEvent;
@@ -649,8 +663,9 @@ export function decodeCard(b64url: string): DecodeCardResult {
     }
     if (!verified) return { error: 'contactCard: signature verification failed' };
 
-    if (version === 1) {
-      return { version: 1, pubkeyHex, profile: { nickname: name, createdAt }, pairing: { nonce: nonceHex, expiresAt } };
+    if (version > 0) {
+      const avatar = avatarId ? avatarFromCatalogId(avatarId) : undefined;
+      return { version: avatarCard ? 2 : 1, pubkeyHex, profile: { nickname: name, createdAt, ...(avatar && { avatar }) }, pairing: { nonce: nonceHex, expiresAt } };
     }
     return { version: 0, pubkeyHex, profile: { nickname: name, createdAt } };
   } catch {
@@ -662,10 +677,10 @@ export function decodeCard(b64url: string): DecodeCardResult {
 
 export type ParseContactCardResult =
   | { pubkeyHex: string }
-  | { pubkeyHex: string; profile: { nickname: string; updatedAt: string } }
+  | { pubkeyHex: string; profile: { nickname: string; updatedAt: string; avatar?: ProfileAvatar } }
   | {
       pubkeyHex: string;
-      profile: { nickname: string; updatedAt: string };
+      profile: { nickname: string; updatedAt: string; avatar?: ProfileAvatar };
       /**
        * The `ParsedPairingCard` seam's nonce-bearing shape (specs/epic-
        * contact-pairing-code/stories.json) — present iff the decoded card is
@@ -731,6 +746,7 @@ export function parseContactCard(input: string): ParseContactCardResult {
 
     const profile = {
       nickname: decoded.profile.nickname,
+      ...(decoded.profile.avatar && { avatar: decoded.profile.avatar }),
       updatedAt: new Date(decoded.profile.createdAt * 1000).toISOString(),
     };
 

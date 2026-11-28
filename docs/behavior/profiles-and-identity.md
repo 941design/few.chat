@@ -16,7 +16,7 @@ cannot be turned into a public posting of your profile. Concretely, it travels:
 - **inside a group**, as a message encrypted to that group's members;
 - **to a single contact**, as a sealed, single-recipient private message (a join request
   likewise carries your name privately to the one admin who receives it);
-- **on a contact card you deliberately hand out**, which carries your name; and
+- **on a contact card you deliberately hand out**, which carries your name and your selected catalog avatar; and
 - **inside your own backup**, encrypted so that only you can read it (see the backup
   document).
 
@@ -135,6 +135,12 @@ Two properties of this channel are deliberate:
   no profile and their updates are not taken in — even though the underlying "ever-known"
   trust never forgets them (see the Contacts document). Profile disclosure is gated on the
   contact being *currently active*, not merely ever-known.
+
+A newly shared pairing card can display its owner's catalog avatar even when the owner is
+offline. The signature covers the catalog identifier. The recipient resolves it in their
+bundled catalog. Older cards remain readable, and cards without a recognized catalog avatar
+still provide a name. Adding a bare npub requests missing profile details privately. The
+recipient's existing contact and block checks govern whether their client answers.
 
 ---
 

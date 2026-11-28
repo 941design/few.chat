@@ -34,6 +34,7 @@ import {
   createNip46EventSigner,
   createNip07EventSigner,
 } from '@/src/lib/marmot/signerAdapter';
+import manifest from '@/src/data/avatarManifest.json';
 import { parseContactCard } from '@/src/lib/contactCard';
 import {
   shouldRebuildShareCard,
@@ -703,4 +704,31 @@ describe('getOwnShareCard — real nonce-store wiring (no getActiveNonce overrid
     expect(second.cache.key.nonceHex).not.toBe(first.cache.key.nonceHex);
     expect(second.shareUrl).not.toBe(first.shareUrl);
   });
+});
+
+it('signs the catalog avatar, rejects a substituted ID, and rebuilds after an avatar edit', async () => {
+  const { skHex, pubkeyHex } = makeIdentity();
+  const [first, second] = manifest.items;
+  const signer = createPrivateKeySigner(skHex);
+  const params = {
+    pubkeyHex, nickname: 'Mara', signerMode: 'local' as const, cache: null,
+    getSignEvent: async () => signer.signEvent,
+    getActiveNonce: fixedNonceProvider(), now: () => FIXED_CREATED_AT,
+  };
+  const original = await getOwnShareCard({ ...params, avatar: { imageUrl: first.imageUrl } });
+  expect(parseContactCard(original.shareUrl)).toMatchObject({ profile: { avatar: { imageUrl: first.imageUrl } } });
+  const payload = Buffer.from(original.shareUrl.split('#c=')[1], 'base64url');
+  const idOffset = payload.indexOf(first.id);
+  expect(idOffset).toBeGreaterThan(0);
+  const prefixed = Buffer.concat([payload.subarray(0, idOffset), Buffer.from([0xef, 0xbb, 0xbf]), payload.subarray(idOffset)]);
+  expect(parseContactCard(prefixed.toString('base64url'))).toHaveProperty('error');
+  payload[idOffset] = first.id.startsWith('a') ? 98 : 97;
+  expect(parseContactCard(payload.toString('base64url'))).toHaveProperty('error');
+
+  const changed = await getOwnShareCard({ ...params, cache: original.cache, avatar: { imageUrl: 'https:' + second.imageUrl } });
+  expect(changed.rebuilt).toBe(true);
+  expect(parseContactCard(changed.shareUrl)).toMatchObject({ profile: { avatar: { imageUrl: second.imageUrl } } });
+  const legacy = await getOwnShareCard({ ...params, avatar: { imageUrl: 'https://example.invalid/image' } });
+  expect(parseContactCard(legacy.shareUrl)).toHaveProperty('profile.nickname', 'Mara');
+  expect(parseContactCard(legacy.shareUrl)).not.toHaveProperty('profile.avatar');
 });

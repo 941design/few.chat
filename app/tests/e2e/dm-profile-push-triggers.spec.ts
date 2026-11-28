@@ -32,6 +32,16 @@ test.describe('DM profile exchange: push-trigger complements (AC-PROF-11b)', () 
     await Promise.all(browser.contexts().map((c) => c.close()));
   });
 
+  test('adding a bare npub retrieves the avatar from a mutual private contact', async ({ browser }) => {
+    const owner = await bootIdentity(browser, USER_A, 'Mara');
+    await owner.page.goto(`/add#c=${USER_B.npub}`);
+    await expect(owner.page.getByTestId('contact-added-success')).toBeVisible();
+
+    const scanner = await bootIdentity(browser, USER_B, 'Ben');
+    await scanner.page.goto(`/add#c=${USER_A.npub}`);
+    await expect(scanner.page.getByTestId('contact-detail-avatar').getByAltText('Mara')).toBeVisible({ timeout: 45_000 });
+  });
+
   test(
     'pairing pushes a complete profile both ways immediately (incl. the issuer showing the scanner\'s submitted name), and a later edit propagates without a request',
     async ({ browser }) => {

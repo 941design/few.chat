@@ -39,6 +39,8 @@
  * its function-level doc for the full rationale.
  */
 
+import { catalogAvatarId } from './avatar';
+import type { ProfileAvatar } from '@/src/types';
 import type { EventSigner } from 'applesauce-core';
 import { encodeCard, encodeCardV2, buildShareUrl, SignerPubkeyMismatchError } from '@/src/lib/contactCard';
 import type { SignerMode } from '@/src/context/NostrIdentityContext';
@@ -48,6 +50,7 @@ import { getOrMintActiveNonce, type StoredNonce } from '@/src/lib/pairing/nonceS
 
 export type ShareCardCacheKey = {
   nickname: string;
+  avatarId?: string;
   signerMode: SignerMode;
   /**
    * The active identity's pubkey at the time of build. Without this, a
@@ -102,6 +105,7 @@ export function shouldRebuildShareCard(
   if (!cached) return true;
   return (
     cached.key.nickname !== key.nickname ||
+    cached.key.avatarId !== key.avatarId ||
     cached.key.signerMode !== key.signerMode ||
     cached.key.pubkeyHex !== key.pubkeyHex ||
     cached.key.nonceHex !== key.nonceHex
@@ -159,7 +163,7 @@ export async function buildOwnShareCard(
  */
 export async function buildOwnShareCardV2(
   pubkeyHex: string,
-  profile: { nickname: string; createdAt: number },
+  profile: { nickname: string; createdAt: number; avatarId?: string },
   nonceHex: string,
   expiresAt: number,
   signEvent: EventSigner['signEvent'],
@@ -173,6 +177,7 @@ export async function buildOwnShareCardV2(
 export type GetOwnShareCardParams = {
   pubkeyHex: string;
   nickname: string;
+  avatar?: ProfileAvatar | null;
   signerMode: SignerMode;
   /** The caller's current cache entry (or null on a cold start). */
   cache: ShareCardCacheEntry | null;
@@ -231,6 +236,7 @@ export async function getOwnShareCard(params: GetOwnShareCardParams): Promise<Ge
 
   const key: ShareCardCacheKey = {
     nickname: params.nickname,
+    avatarId: catalogAvatarId(params.avatar),
     signerMode: params.signerMode,
     pubkeyHex: params.pubkeyHex,
     nonceHex: activeNonce.nonce,
@@ -244,7 +250,7 @@ export async function getOwnShareCard(params: GetOwnShareCardParams): Promise<Ge
   const signEvent = await params.getSignEvent();
   const { shareUrl } = await buildOwnShareCardV2(
     params.pubkeyHex,
-    { nickname: params.nickname, createdAt: nowSec },
+    { nickname: params.nickname, createdAt: nowSec, avatarId: key.avatarId },
     activeNonce.nonce,
     activeNonce.expiresAt,
     signEvent,

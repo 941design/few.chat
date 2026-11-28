@@ -26,6 +26,10 @@ import {
 import { attemptOrQueuePairingEcho, type PendingIntentSendContext } from '@/src/lib/pairing/pendingIntent';
 import { deriveInviterName } from '@/src/lib/contactInviteLine';
 import { hasShareableName } from '@/src/lib/shareCard';
+import { readContactEntry } from '@/src/lib/contactCache';
+import { isBlockedPeer, loadBlockedPeers } from '@/src/lib/blockedPeers';
+import { connectNdk } from '@/src/lib/ndkClient';
+import { sendProfileRequest } from '@/src/lib/dmProfile/send';
 import WelcomeInvite from '@/src/components/WelcomeInvite';
 
 /**
@@ -198,6 +202,23 @@ export default function AddPage(): JSX.Element {
     if (result.state === 'awaiting_identity') return;
     settledRef.current = true;
     if (result.state !== 'complete') return;
+
+    // A bare npub or legacy card cannot carry an avatar. Ask the contact
+    // privately now; the recipient's disclosure gate decides whether to reply.
+    // Pairing already triggers an exchange, and the background watcher handles retries.
+    const peer = result.ok || (result.error === 'already_exists' && !result.blocked)
+      ? result.pubkeyHex : undefined;
+    if (peer && !result.pairingEcho && pubkeyHex && privateKeyHex && !readContactEntry(peer)?.avatar) {
+      void connectNdk(privateKeyHex).then(ndk => {
+        if (!isBlockedPeer(peer, loadBlockedPeers())) {
+          return sendProfileRequest({
+            ndk,
+            recipientPubkeyHex: peer,
+            keys: { ownPubkeyHex: pubkeyHex, ownPrivateKeyHex: privateKeyHex },
+          });
+        }
+      }).catch(() => { /* Offline contacts are retried by ProfileHealWatcher. */ });
+    }
 
     if (result.ok) {
       // Mirrors AddContactModal.tsx's handleAdd — bump the revision so the

@@ -68,6 +68,7 @@ export default function ShareContactCard({
       const result = await getOwnShareCard({
         pubkeyHex,
         nickname: savedProfile.nickname,
+        avatar: savedProfile.avatar,
         signerMode,
         cache: shareCardCacheRef.current,
         getSignEvent: async () => {
@@ -92,7 +93,7 @@ export default function ShareContactCard({
     } finally {
       setShareCardLoading(false);
     }
-  }, [npub, privateKeyHex, pubkeyHex, savedProfile.nickname, signerMode, copy.profile.shareCardError, copy.profile.shareCardSignerMismatchError, shareCardDisclosure]);
+  }, [npub, privateKeyHex, pubkeyHex, savedProfile.nickname, savedProfile.avatar, signerMode, copy.profile.shareCardError, copy.profile.shareCardSignerMismatchError, shareCardDisclosure]);
 
   return (
     <>

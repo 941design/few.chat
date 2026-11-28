@@ -1,9 +1,19 @@
 import avatarManifest from '@/src/data/avatarManifest.json';
 import type { ProfileAvatar, UserProfile } from '@/src/types';
 
-type AvatarManifestItem = { imageUrl: string };
+type AvatarManifestItem = { id: string; imageUrl: string };
 
 const AVATAR_ITEMS = (avatarManifest as { items: AvatarManifestItem[] }).items;
+
+export function catalogAvatarId(avatar?: ProfileAvatar | null): string | undefined {
+  const imageUrl = avatar?.imageUrl.replace(/^https?:/, '');
+  return AVATAR_ITEMS.find(item => item.imageUrl === imageUrl)?.id;
+}
+
+export function avatarFromCatalogId(id: string): ProfileAvatar | undefined {
+  const item = AVATAR_ITEMS.find(candidate => candidate.id === id);
+  return item && { imageUrl: item.imageUrl };
+}
 
 /**
  * Pick a random avatar from the bundled manifest. Used to seed every profile

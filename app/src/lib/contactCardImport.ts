@@ -14,6 +14,7 @@
  * can report whether this call actually wrote (see `importCard` below).
  */
 
+import type { ProfileAvatar } from '@/src/types';
 import { readContactEntry, writeContactEntry } from '@/src/lib/contactCache';
 
 /**
@@ -51,7 +52,7 @@ export type ImportCardResult = {
  */
 export function importCard(
   pubkeyHex: string,
-  profile: { nickname: string; updatedAt: string },
+  profile: { nickname: string; updatedAt: string; avatar?: ProfileAvatar },
 ): ImportCardResult {
   const existing = readContactEntry(pubkeyHex);
   // Mirrors writeContactEntry's own gate purely to report the outcome; the
@@ -61,7 +62,7 @@ export function importCard(
 
   writeContactEntry(pubkeyHex, {
     nickname: profile.nickname,
-    avatar: existing?.avatar ?? null,
+    avatar: profile.avatar ?? existing?.avatar ?? null,
     updatedAt: profile.updatedAt,
   });
 

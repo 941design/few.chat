@@ -79,6 +79,22 @@ test.describe('/add deep link (AC-UX-3 / AC-UX-7)', () => {
     await computeTestKeypairs();
   });
 
+  test('a new private contact shows the shared avatar while its owner is offline', async ({ browser }) => {
+    const sharer = await bootIdentity(browser, USER_B, 'Mara');
+    const cardLink = await getShareCardLink(sharer.page);
+    const avatar = await sharer.page.getByAltText('Selected avatar', { exact: true }).getAttribute('src');
+    expect(avatar).toBeTruthy();
+    await sharer.context.close();
+
+    const visitor = await bootIdentity(browser, USER_A, 'Ben');
+    try {
+      await visitor.page.goto(`/add#c=${extractCardPayload(cardLink)}`);
+      await expect(visitor.page.getByTestId('contact-detail-avatar').locator('img')).toHaveAttribute('src', avatar!);
+    } finally {
+      await visitor.context.close();
+    }
+  });
+
   test('AC-UX-3: existing identity — direct load of /add#c=<card> parses the hash, completes the one-directional add, and (nameless) redirects to pairing name setup (RD-7)', async ({ browser }) => {
     const sharer = await bootIdentity(browser, USER_B, 'DeepLinkBob');
     const cardLink = await getShareCardLink(sharer.page);
