@@ -2,6 +2,17 @@ import type { LanguageCode } from '@/src/types';
 
 export type Copy = {
   appName: string;
+  relayErrors: {
+    serviceUrl: string;
+    auth: string;
+    unsupported: string;
+    refused: string;
+    unavailable: string;
+    noInbox: string;
+    lookup: string;
+    incomplete: string;
+    retry: string;
+  };
   languageNames: Record<LanguageCode, string>;
   layout: {
     nav: {
@@ -679,6 +690,17 @@ export function detectBrowserLanguage(): LanguageCode {
 const copy: Record<LanguageCode, Copy> = {
   en: {
     appName: 'few.chat',
+    relayErrors: {
+      serviceUrl: 'The relay reports a missing service URL. Ask its operator to configure the public relay address.',
+      auth: 'The relay requires authentication and access was not granted. Check the account and relay settings.',
+      unsupported: 'The relay does not support this operation. Check its capabilities with the operator.',
+      refused: 'The relay refused this operation. Check its access policy.',
+      unavailable: 'The relay did not confirm the operation. Check the connection, relay address and certificate, then retry.',
+      noInbox: 'No inbox relay is available for the recipient. Ask them to check their inbox settings.',
+      lookup: 'The inbox relay lookup timed out. Check the relay connection and try again.',
+      incomplete: 'Message history could not be loaded. Try again.',
+      retry: 'Retry',
+    },
     languageNames: { en: 'English', de: 'Deutsch' },
     layout: {
       nav: {
@@ -1303,6 +1325,17 @@ const copy: Record<LanguageCode, Copy> = {
   },
   de: {
     appName: 'few.chat',
+    relayErrors: {
+      serviceUrl: 'Der Relay meldet eine fehlende Service-URL. Bitte den Betreiber, die öffentliche Relay-Adresse einzutragen.',
+      auth: 'Der Relay verlangt eine Anmeldung und hat den Zugriff nicht freigegeben. Prüfe dein Konto und die Relay-Einstellungen.',
+      unsupported: 'Der Relay unterstützt diesen Vorgang nicht. Frage den Betreiber nach den unterstützten Funktionen.',
+      refused: 'Der Relay hat den Vorgang abgelehnt. Prüfe seine Zugriffsregeln.',
+      unavailable: 'Der Relay hat den Vorgang nicht bestätigt. Prüfe Verbindung, Relay-Adresse und Zertifikat und versuche es erneut.',
+      noInbox: 'Für den Empfänger ist kein Postfach-Relay verfügbar. Bitte ihn, seine Postfach-Einstellungen zu prüfen.',
+      lookup: 'Die Suche nach dem Postfach-Relay hat zu lange gedauert. Prüfe die Verbindung und versuche es erneut.',
+      incomplete: 'Der Nachrichtenverlauf konnte nicht geladen werden. Versuche es erneut.',
+      retry: 'Erneut versuchen',
+    },
     languageNames: { en: 'English', de: 'Deutsch' },
     layout: {
       nav: {

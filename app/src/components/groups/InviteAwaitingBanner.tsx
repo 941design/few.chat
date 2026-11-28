@@ -32,6 +32,7 @@
  * query params still present in this render pass.
  */
 
+import { describeJoinRequestError } from '@/src/lib/marmot/joinRequestSender';
 import React, { useEffect, useState } from 'react';
 import {
   Box,
@@ -163,7 +164,7 @@ export default function InviteAwaitingBanner({ nonce, adminNpub, groupName }: In
       void router.replace(computeGroupsPathAfterJoinSend(router.asPath));
     } catch (err) {
       console.error('[InviteAwaitingBanner] Failed to send join request:', err);
-      setError(copy.groups.joinRequestError);
+      setError(describeJoinRequestError(copy, err));
     } finally {
       setSending(false);
     }

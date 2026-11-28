@@ -1,0 +1,37 @@
+diff --git a/node_modules/@941design/marmot/dist/client/inbox-send.d.ts b/node_modules/@941design/marmot/dist/client/inbox-send.d.ts
+index 36fece7..53b64cd 100644
+--- a/node_modules/@941design/marmot/dist/client/inbox-send.d.ts
++++ b/node_modules/@941design/marmot/dist/client/inbox-send.d.ts
+@@ -11,6 +11,8 @@ export interface InboxRumorDelivery {
+     readonly reason?: string;
+     /** The inbox relays the wrap was published to (absent when nothing was published). */
+     readonly relays?: readonly string[];
++    /** Per-relay responses from this failed gift-wrap publication. */
++    readonly failures?: readonly { readonly relay: string; readonly message?: string }[];
+ }
+ export interface InboxSendDeps extends InboxRelayDeps {
+     /** The budgeted account signer, routed through the re-entrancy guard. */
+diff --git a/node_modules/@941design/marmot/dist/client/inbox-send.js b/node_modules/@941design/marmot/dist/client/inbox-send.js
+index ae6a74f..f6f2524 100644
+--- a/node_modules/@941design/marmot/dist/client/inbox-send.js
++++ b/node_modules/@941design/marmot/dist/client/inbox-send.js
+@@ -18,9 +18,10 @@ import { classifyPublish, MarmotError } from '../shared/index.js';
+ function invalid(message, details) {
+     return new MarmotError('invalid-options', `extensions.sendInboxRumor: ${message}`, details === undefined ? undefined : { details });
+ }
+-function delivery(status, reason, relays) {
++function delivery(status, reason, relays, failures) {
+     return Object.freeze({
+         status,
++        ...(failures === undefined ? {} : { failures: Object.freeze(failures) }),
+         ...(reason === undefined ? {} : { reason }),
+         ...(relays === undefined ? {} : { relays: Object.freeze([...relays]) }),
+     });
+@@ -67,5 +68,6 @@ export async function sendInboxRumor(deps, input) {
+     const { outcome } = classifyPublish(relays, responses);
+     if (outcome === 'accepted')
+         return delivery('delivered', undefined, relays);
+-    return outcome === 'terminal' ? delivery('failed', 'publish-refused', relays) : delivery('retryable', 'publish-failed', relays);
++    const failures = relays.map(relay => Object.freeze({ relay, message: responses[relay]?.message }));
++    return outcome === 'terminal' ? delivery('failed', 'publish-refused', relays, failures) : delivery('retryable', 'publish-failed', relays, failures);
+ }

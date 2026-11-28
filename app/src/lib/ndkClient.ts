@@ -3,8 +3,9 @@
  * Initialized lazily — safe to import in SSR but only connects on client.
  */
 
-import NDK, { normalizeRelayUrl, NDKPrivateKeySigner, type NDKEvent, type NDKRelay, type NDKSigner } from '@nostr-dev-kit/ndk';
+import NDK, { normalizeRelayUrl, tryNormalizeRelayUrl, NDKPrivateKeySigner, type NDKEvent, type NDKRelay, type NDKSigner } from '@nostr-dev-kit/ndk';
 import { getEffectiveRelays } from './relay';
+import { classifyRelayReason, type RelayFailure } from './relayFailure';
 import { createInboxAuthHandler } from './ndkInboxAuth';
 
 let ndkInstance: NDK | null = null;
@@ -89,6 +90,7 @@ const FETCH_TIMEOUT_MS = 8_000;
 export type FetchResult = {
   events: Set<import('@nostr-dev-kit/ndk').NDKEvent>;
   timedOut: boolean;
+  failure?: RelayFailure;
 };
 
 /**
@@ -114,13 +116,27 @@ export function fetchEventsWithTimeout(
 
   return new Promise<FetchResult>((resolve) => {
     let settled = false;
+    const refusals = new Map<NDKRelay, RelayFailure>();
+
+    sub.on('closed', (relay: NDKRelay, reason: string) => {
+      const issue = classifyRelayReason(reason);
+      refusals.set(relay, { relay: relay.url, issue });
+    });
 
     function settle(timedOut: boolean) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      const unresolved = [...refusals].filter(([relay]) => !sub.eosesSeen?.has(relay));
+      let failure = unresolved.find(([, f]) => f.issue === 'serviceUrl')?.[1] ?? unresolved[0]?.[1];
+      const confirmed = new Set(Array.from(sub.eosesSeen ?? [], relay => relay.url));
+      const targets = sub.relayFilters?.size ? [...sub.relayFilters.keys()] : ndk.explicitRelayUrls ?? [];
+      const missing = targets.find(url => !confirmed.has(tryNormalizeRelayUrl(url) ?? url));
+      if (!failure && (timedOut || !confirmed.size || missing)) {
+        failure = { issue: 'unavailable', relay: missing };
+      }
       sub.stop();
-      resolve({ events: new Set(byId.values()), timedOut });
+      resolve({ events: new Set(byId.values()), timedOut, ...(failure && { failure }) });
     }
 
     const timer = setTimeout(() => settle(true), timeoutMs);

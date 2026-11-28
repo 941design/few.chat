@@ -2,7 +2,9 @@ This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next
 
 ## Getting Started
 
-First, run the development server:
+Install dependencies with `npm ci` and lifecycle scripts enabled. The postinstall step applies the versioned Marmot patch in `patches/`. It preserves each relay's response to a failed group join publication so the client can explain the failure. When upgrading Marmot, check whether its delivery result includes per-relay reasons before updating or removing the patch.
+
+Then run the development server:
 
 ```bash
 npm run dev

@@ -11,7 +11,7 @@ async function harness() {
   const filters = [{ kinds: [4, 1059], '#p': [recipient] }];
   const openSubs = new Map();
   function subscribe(id: string, requested = filters) {
-    const sub = { items: new Map([['client', {}]]), executeFilters: requested };
+    const sub = { onclosed: vi.fn(), items: new Map([['client', {}]]), executeFilters: requested };
     openSubs.set(id, sub);
     return sub;
   }
@@ -108,6 +108,25 @@ describe('NIP-42 inbox subscription recovery', () => {
     expect(h.sent[1][1].pubkey).toBe(recipient);
     h.receive('OK', h.sent[1][1].id, true);
     expect(h.sent[2][1]).toBe('new');
+  });
+
+  it('keeps AUTH failure scoped to the refused inbox and authenticates a fresh read on Retry', async () => {
+    const h = await harness();
+    const inbox = h.subscribe('inbox');
+    const elsewhere = h.subscribe('other', [{ kinds: [1059], '#p': ['other-user'] }]);
+    h.closed('inbox');
+    h.closed('other');
+    h.receive('AUTH', 'session');
+    const first = await h.auth();
+    h.receive('OK', first.id, false, 'missing serviceUrl');
+    expect(inbox.onclosed).toHaveBeenCalledWith('auth-failed: missing serviceUrl');
+    expect(elsewhere.onclosed).not.toHaveBeenCalled();
+    inbox.items.clear();
+    h.subscribe('retry');
+    h.closed('retry');
+    await vi.waitFor(() => expect(h.sent).toHaveLength(2));
+    h.receive('OK', h.sent[1][1].id, true);
+    expect(h.sent[2]).toEqual(['REQ', 'retry', ...h.filters]);
   });
 
   it('surfaces rejection and bounds retries when a relay rotates challenges', async () => {

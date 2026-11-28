@@ -1,14 +1,15 @@
 import { getEventHash } from 'nostr-tools/pure';
+import type { MarmotClient } from '@941design/marmot';
 import type { Rumor } from '@941design/nostr-events/event';
 import type { OutboundJoinRequestRecord } from './outboundJoinRequests';
+import type { Copy } from '../i18n';
+import { classifyRelayReason, describeRelayFailure, type RelayFailure } from '../relayFailure';
 import { APP_INBOX_KINDS } from './kinds';
 
 export const JOIN_REQUEST_RUMOR_KIND: number = APP_INBOX_KINDS.joinRequest;
 
 /** The slice of `MarmotClient['extensions']` the sender uses. */
-interface JoinRequestInbox {
-  sendInboxRumor: (input: { readonly to: string; readonly rumor: Rumor }) => Promise<{ readonly status: 'delivered' | 'retryable' | 'failed'; readonly reason?: string }>;
-}
+type JoinRequestInbox = Pick<MarmotClient['extensions'], 'sendInboxRumor'>;
 
 /**
  * A join request that was not delivered: the existing send-failure state of the UI (its catch shows the join-request
@@ -21,10 +22,33 @@ export class JoinRequestSendError extends Error {
     readonly outcome: 'retryable' | 'failed',
     readonly reason: string | undefined,
     options?: { cause?: unknown },
+    readonly failure?: RelayFailure,
   ) {
     super(`join request not delivered: ${outcome}${reason ? ` (${reason})` : ''}`, options);
     this.name = 'JoinRequestSendError';
   }
+}
+
+type Delivery = Awaited<ReturnType<JoinRequestInbox['sendInboxRumor']>>;
+
+function failedDelivery(delivery: Delivery): RelayFailure {
+  const details = delivery.failures?.flatMap(({ relay, message }) =>
+    message && delivery.relays?.includes(relay) ? [{ issue: classifyRelayReason(message), relay }] : []);
+  const detail = details?.find(f => f.issue === 'serviceUrl') ?? details?.[0];
+  if (detail) return detail;
+  const relay = delivery.relays?.[0];
+  switch (delivery.reason) {
+    case 'no-inbox-relays': return { issue: 'noInbox' };
+    case 'nip17-timed-out':
+    case 'nip65-timed-out': return { issue: 'lookup' };
+    case 'publish-refused': return { issue: 'refused', relay };
+    default: return { issue: 'unavailable', relay };
+  }
+}
+
+export function describeJoinRequestError(copy: Copy, error: unknown): string {
+  const detail = error instanceof JoinRequestSendError && error.failure;
+  return detail ? `${copy.groups.joinRequestError} ${describeRelayFailure(copy, detail)}` : copy.groups.joinRequestError;
 }
 
 interface JoinRequestSenderDeps {
@@ -84,7 +108,7 @@ export function createJoinRequestSender(deps: JoinRequestSenderDeps): JoinReques
         throw new JoinRequestSendError('failed', undefined, { cause });
       }
       if (delivery.status !== 'delivered') {
-        throw new JoinRequestSendError(delivery.status === 'retryable' ? 'retryable' : 'failed', typeof delivery.reason === 'string' ? delivery.reason : undefined);
+        throw new JoinRequestSendError(delivery.status === 'retryable' ? 'retryable' : 'failed', typeof delivery.reason === 'string' ? delivery.reason : undefined, undefined, failedDelivery(delivery));
       }
       // AC-AUTO-1: the outbound record exists ONLY for a delivered request. A write failure must not fail a send that
       // already reached the relays.

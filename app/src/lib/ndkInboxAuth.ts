@@ -8,6 +8,7 @@ interface Session {
   generation: number;
   phase: 'idle' | 'signing' | 'waiting' | 'accepted' | 'failed';
   authId?: string;
+  failure?: Error;
   recipient?: string;
   pending: WeakSet<RelaySubscription>;
   retried: WeakSet<RelaySubscription>;
@@ -30,6 +31,16 @@ function retryRequests(relay: NDKRelay, state: Session) {
     void relay.connectivity.send(JSON.stringify(['REQ', id, ...sub.executeFilters!])).catch(error =>
       relay.emit('auth:failed', error instanceof Error ? error : new Error('Inbox request retry failed')));
   }
+}
+
+// NDK exposes auth:failed on the whole relay. Also notify precisely the
+// logical reads that were waiting for this handshake, including grouped reads.
+function reportAuthFailure(relay: NDKRelay, state: Session, error: Error) {
+  state.failure = error;
+  for (const [, sub] of pendingSubscriptions(relay, state)) {
+    sub.onclosed?.('auth-failed: ' + error.message);
+  }
+  relay.emit('auth:failed', error);
 }
 
 /**
@@ -78,7 +89,7 @@ export function createInboxAuthHandler(currentSigner: () => NDKSigner | undefine
     } catch (error) {
       if (current()) {
         state.phase = 'failed';
-        relay.emit('auth:failed', error instanceof Error ? error : new Error('Inbox authentication failed'));
+        reportAuthFailure(relay, state, error instanceof Error ? error : new Error('Inbox authentication failed'));
       }
     }
   }
@@ -110,6 +121,7 @@ export function createInboxAuthHandler(currentSigner: () => NDKSigner | undefine
     if (command === 'AUTH') {
       if (!id || state.challenge === id) return;
       state.challenge = id;
+      state.failure = undefined;
       state.generation++;
       state.phase = 'idle';
       state.authId = undefined;
@@ -117,13 +129,27 @@ export function createInboxAuthHandler(currentSigner: () => NDKSigner | undefine
       if (typeof result !== 'string' || !/^(?:error:\s*)?auth-required:/i.test(result)) return;
       const sub = relay.connectivity.openSubs.get(id);
       if (!sub?.items.size || !inboxFilters(sub).length || state.retried.has(sub)) return;
+      if (state.phase === 'failed' && !state.pending.has(sub)) {
+        // A fresh read (including the user's retry) may authenticate on this
+        // connection even if an earlier read failed with the same challenge.
+        state.phase = 'idle';
+      }
       state.pending.add(sub);
+      // A new logical reader can join the same grouped subscription after
+      // the relay's refusal. Re-emit the session's diagnostic after NDK
+      // dispatches this CLOSED so the generic challenge cannot replace it.
+      const failure = state.failure;
+      if (state.phase === 'failed' && failure && inboxFilters(sub).some(f => f['#p']!.includes(state.recipient!))) {
+        queueMicrotask(() => {
+          if (sessions.get(relay) === state && state.failure === failure && sub.items.size)
+            sub.onclosed?.('auth-failed: ' + failure.message);
+        });
+      }
     } else if (command === 'OK' && state.phase === 'waiting' && state.authId === id) {
       state.phase = result === true ? 'accepted' : 'failed';
       state.authId = undefined;
-      if (result !== true) {
-        relay.emit('auth:failed', new Error(typeof frame[3] === 'string' ? frame[3] : 'Relay rejected inbox authentication'));
-      }
+      if (result === true) state.failure = undefined;
+      else reportAuthFailure(relay, state, new Error(typeof frame[3] === 'string' ? frame[3] : 'Relay rejected inbox authentication'));
     } else return;
 
     if (state.phase === 'accepted') retryRequests(relay, state);

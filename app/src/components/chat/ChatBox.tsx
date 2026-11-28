@@ -5,6 +5,7 @@ import ReactionBadgeRow from '@/src/components/chat/ReactionBadgeRow';
 import { insertAtCursor } from '@/src/lib/reactions/composeInsert';
 import {
   Box,
+  Button,
   Flex,
   Image,
   Link,
@@ -103,6 +104,8 @@ type ChatBoxProps = {
   pubkey: string;
   messages: ChatMessage[];
   loading: boolean;
+  historyError?: string;
+  onRetryHistory?: () => void;
   profileMap: Record<string, MemberProfile>;
   sendMessage: (content: string) => Promise<void>;
   sendImageMessage: (file: File, caption: string) => Promise<void>;
@@ -193,6 +196,8 @@ export default function ChatBox({
   pubkey,
   messages,
   loading,
+  historyError,
+  onRetryHistory,
   profileMap,
   sendMessage,
   sendImageMessage,
@@ -739,11 +744,17 @@ export default function ChatBox({
         py={3}
         data-testid="chat-scroll-container"
       >
+        {historyError && (
+          <Box role="alert" py={2} data-testid="chat-history-error">
+            <Text fontSize="sm">{historyError}</Text>
+            <Button mt={1} size="sm" onClick={onRetryHistory}>{copy.relayErrors.retry}</Button>
+          </Box>
+        )}
         {loading && visibleMessages.length === 0 ? (
           <Flex align="center" justify="center" py={8}>
             <Text fontSize="sm" color="textMuted">{copy.groups.chatLoading}</Text>
           </Flex>
-        ) : visibleMessages.length === 0 ? (
+        ) : !historyError && visibleMessages.length === 0 ? (
           <Flex align="center" justify="center" py={8} data-testid="chat-empty-state">
             <Text fontSize="sm" color="textMuted">{copy.groups.chatEmpty}</Text>
           </Flex>

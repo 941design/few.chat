@@ -540,3 +540,56 @@ test.describe('Group-invite welcome screen — fresh session, already-named firs
     }
   });
 });
+
+test('first-time and returning invitees see the reason their relay refused a join request', async ({ browser }) => {
+  test.setTimeout(140_000);
+  await computeTestKeypairs({ perTest: true });
+  const admin = await bootUser(browser, USER_A, { nickname: 'Admin' });
+  const group = 'Relay diagnostics group';
+  let inviteUrl: string;
+  try {
+    await createGroup(admin.page, group);
+    inviteUrl = await generateInviteLink(admin.page, group);
+  } finally {
+    await admin.context.close();
+  }
+
+  const relay = process.env.E2E_RELAY_URL ?? 'ws://localhost:7777';
+  for (const fresh of [true, false]) {
+    const { context, page } = await bootAnonymous(browser);
+    try {
+      if (!fresh) {
+        await context.addInitScript(user => {
+          localStorage.setItem('lp_nostrIdentity_v1', JSON.stringify(user));
+          localStorage.setItem('lp_userProfile_v1', JSON.stringify({ nickname: 'Returning peer', avatar: null }));
+        }, USER_B);
+      }
+      let refuse = true;
+      await context.routeWebSocket(url => url.href === new URL(relay).href, socket => {
+        const upstream = socket.connectToServer();
+        socket.onMessage(message => {
+          const [cmd, event] = JSON.parse(message.toString());
+          if (refuse && cmd === 'EVENT' && event.kind === 1059 && event.tags.some(([t, v]: string[]) => t === 'p' && v === USER_A.pubkeyHex)) {
+            const reason = fresh ? 'restricted: unsupported event kind' : 'error: relay needs serviceUrl to be configured before AUTH can work';
+            socket.send(JSON.stringify(['OK', event.id, false, reason]));
+          } else upstream.send(message);
+        });
+      });
+      const url = new URL(inviteUrl);
+      await page.goto(url.pathname + url.search);
+      if (fresh) await page.getByTestId('welcome-name-input').fill('New peer');
+      const submit = page.getByTestId(fresh ? 'welcome-primary-action' : 'invite-awaiting-request-btn');
+      await submit.click();
+      const warning = page.locator('[role="alert"][data-status="error"]').filter({ hasText: 'Failed to send join request' });
+      await expect(warning).toContainText(fresh ? 'does not support' : 'missing service URL', { timeout: 30_000 });
+      await expect(warning).toContainText(new URL(relay).host);
+      await expect(page.locator('[data-testid^="outbound-request-card-"]')).toHaveCount(0);
+      refuse = false;
+      await submit.click();
+      await expect(warning).toHaveCount(0);
+      await expect(page.getByTestId('join-request-sent').or(page.locator('[data-testid^="outbound-request-card-"]'))).toBeVisible({ timeout: 30_000 });
+    } finally {
+      await context.close();
+    }
+  }
+});

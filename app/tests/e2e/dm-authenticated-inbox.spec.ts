@@ -1,3 +1,9 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { finalizeEvent, nip04 } from 'nostr-tools';
 import { computeTestKeypairs, USER_A, USER_C } from './helpers/auth-helpers';
@@ -67,5 +73,95 @@ test('recipient reads historical and live legacy and gift-wrapped DMs after same
     }
   } finally {
     await sending.close();
+  }
+});
+
+test('inbox shows the relay diagnostic until a retry confirms empty history', async ({ context, page }) => {
+  await computeTestKeypairs({ perTest: true });
+  await seedContact(context, USER_A, USER_C);
+  let mode: 'reject-auth' | 'unsupported' | 'timeout' | 'allow' = 'reject-auth';
+  test.setTimeout(100_000);
+  let connection = 0;
+  await context.routeWebSocket(url => url.href === new URL(relay).href, socket => {
+    const upstream = socket.connectToServer();
+    const challenge = 'test-session-' + ++connection;
+    socket.onMessage(message => {
+      const [cmd, id, ...filters] = JSON.parse(message.toString());
+      if (cmd === 'AUTH' && mode === 'reject-auth') {
+        socket.send(JSON.stringify(['OK', id.id, false, 'error: relay needs serviceUrl to be configured before AUTH can work']));
+        return;
+      }
+      const inbox = cmd === 'REQ' && filters.some(f =>
+        f.kinds?.some((k: number) => k === 4 || k === 1059) && f['#p']?.includes(USER_A.pubkeyHex));
+      if (inbox && mode !== 'allow') {
+        if (mode === 'unsupported') socket.send(JSON.stringify(['CLOSED', id, 'unsupported: private inbox reads']));
+        if (mode === 'reject-auth') {
+          socket.send(JSON.stringify(['CLOSED', id, 'auth-required: inbox']));
+          socket.send(JSON.stringify(['AUTH', challenge]));
+        }
+        return;
+      }
+      upstream.send(message);
+    });
+  });
+  await page.goto('/contacts?id=' + USER_C.pubkeyHex);
+  const warning = page.getByTestId('chat-history-error');
+  const empty = page.getByTestId('chat-empty-state');
+  const retry = warning.getByRole('button');
+  await expect(warning).toContainText('missing service URL', { timeout: 30_000 });
+  await expect(warning).toContainText(new URL(relay).host);
+  await expect(empty).toHaveCount(0);
+  mode = 'unsupported';
+  await retry.click();
+  await expect(warning).toContainText('does not support', { timeout: 30_000 });
+  await expect(empty).toHaveCount(0);
+  mode = 'timeout';
+  await retry.click();
+  await expect(warning).toContainText('did not confirm', { timeout: 30_000 });
+  await expect(empty).toHaveCount(0);
+  mode = 'allow';
+  await retry.click();
+  await expect(empty).toBeVisible({ timeout: 30_000 });
+  await expect(warning).toHaveCount(0);
+});
+
+test('cached messages stay visible when the relay TLS certificate is untrusted', async ({ context, page }) => {
+  await computeTestKeypairs({ perTest: true });
+  await seedContact(context, USER_A, USER_C);
+  const dir = mkdtempSync(join(tmpdir(), 'few-relay-cert-'));
+  const key = join(dir, 'relay.key');
+  const cert = join(dir, 'relay.crt');
+  try {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+      '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+    const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) });
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+    try {
+      await page.goto('/contacts?id=' + USER_C.pubkeyHex);
+      const text = 'Saved before the certificate change';
+      // The composer renders optimistically. This hook fires after the IDB
+      // transaction commits, so a reload cannot interrupt the persisted send.
+      await page.evaluate(peer => {
+        const hooks = window.__fewTest ??= {};
+        hooks.onChatIdbWrite = ({ groupId, messageId }) => {
+          if (groupId === 'dm:' + peer) sessionStorage.setItem('test:committed-dm', messageId);
+        };
+      }, USER_C.pubkeyHex);
+      await page.getByPlaceholder('Type a message...').fill(text);
+      await page.getByRole('button', { name: 'Send message' }).click();
+      await page.waitForFunction(() => sessionStorage.getItem('test:committed-dm'));
+      const endpoint = 'wss://127.0.0.1:' + (server.address() as AddressInfo).port;
+      await page.evaluate(url => localStorage.setItem('lp_relays_v1', JSON.stringify([url])), endpoint);
+      await page.reload();
+      const warning = page.getByTestId('chat-history-error');
+      await expect(warning).toContainText(new URL(endpoint).host, { timeout: 30_000 });
+      await expect(warning).toContainText('certificate');
+      await expect(page.getByText(text, { exact: true })).toBeVisible();
+      await expect(page.getByTestId('chat-empty-state')).toHaveCount(0);
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

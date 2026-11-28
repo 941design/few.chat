@@ -23,6 +23,7 @@ import { isAllowedDmSenderComposite, isBlockedPeer, loadBlockedPeers } from '@/s
 import { loadKnownPeers } from '@/src/lib/knownPeers';
 import { createLogger } from '@/src/lib/logger';
 import { appendMessage, filterVisibleMessages, loadMessages, removeMessages, type ChatMessage } from '@/src/lib/marmot/chatPersistence';
+import { describeRelayFailure, type RelayFailure } from '@/src/lib/relayFailure';
 import { connectNdk, fetchEventsWithTimeout } from '@/src/lib/ndkClient';
 import {
   buildChatRumor,
@@ -348,7 +349,9 @@ export default function ContactChat({
   useEffect(() => { blockedPeersRef.current = loadBlockedPeers(); }, [blockedPeersRevision]);
   const threadId = useMemo(() => directConversationId(peerPubkeyHex), [peerPubkeyHex]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [historyFailure, setHistoryFailure] = useState<RelayFailure>();
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   // Story-07: DM reactions read side (S2). Map<messageId, ReactionAggregate[]>.
   const dmThread = useMemo(() => ({ kind: 'dm' as const, peerPubkeyHex }), [peerPubkeyHex]);
   // The open thread's rows only: until the thread-open seed runs, state can still hold
@@ -516,6 +519,7 @@ export default function ContactChat({
 
     async function init() {
       setLoading(true);
+      setHistoryFailure(undefined);
       try {
         const { messages: stored, refetchIds } = await loadMessages(threadId);
         if (!cancelled) {
@@ -669,10 +673,14 @@ export default function ContactChat({
         // and kind-1059 gift wraps (new inbound path — G3 fix).
         // Both fire in parallel; step 5 waits for both to settle.
         const [incoming, outgoing, giftWrapHistorical] = await Promise.all([
-          fetchEventsWithTimeout(ndk, { kinds: [DIRECT_MESSAGE_KIND], '#p': [pubkeyHex], authors: [peerPubkeyHex], limit: 200 }),
-          fetchEventsWithTimeout(ndk, { kinds: [DIRECT_MESSAGE_KIND], '#p': [peerPubkeyHex], authors: [pubkeyHex], limit: 200 }),
-          fetchEventsWithTimeout(ndk, { kinds: [GIFT_WRAP_KIND], '#p': [pubkeyHex], limit: 500 }),
+          fetchEventsWithTimeout(ndk, { kinds: [DIRECT_MESSAGE_KIND], '#p': [pubkeyHex], authors: [peerPubkeyHex], limit: 200 }, { groupable: false }),
+          fetchEventsWithTimeout(ndk, { kinds: [DIRECT_MESSAGE_KIND], '#p': [peerPubkeyHex], authors: [pubkeyHex], limit: 200 }, { groupable: false }),
+          fetchEventsWithTimeout(ndk, { kinds: [GIFT_WRAP_KIND], '#p': [pubkeyHex], limit: 500 }, { groupable: false }),
         ]);
+
+        if (cancelled) return;
+        const failures = [incoming.failure, giftWrapHistorical.failure, outgoing.failure];
+        setHistoryFailure(failures.find(f => f?.issue === 'serviceUrl') ?? failures.find(Boolean));
 
         // Historical admission needs the same roster snapshot as live traffic.
         await Promise.race([
@@ -853,6 +861,8 @@ export default function ContactChat({
           }
         }
 
+        if (cancelled) return;
+
         // --- Legacy kind-4 live subscriptions (inbound only, forever per D9a) ---
         incomingSub = ndk.subscribe({ kinds: [DIRECT_MESSAGE_KIND], '#p': [pubkeyHex], authors: [peerPubkeyHex] });
         outgoingSub = ndk.subscribe({ kinds: [DIRECT_MESSAGE_KIND], '#p': [peerPubkeyHex], authors: [pubkeyHex] });
@@ -976,6 +986,7 @@ export default function ContactChat({
         if (giftWrapSub) giftWrapSub.on?.('event', handleGiftWrapEvent);
       } catch {
         if (!cancelled) {
+          setHistoryFailure({ issue: 'incomplete' });
           const pending = pendingOwnSendsFor(pubkeyHex, threadId);
           for (const { id, message } of pending) if (message) knownMessageIdsRef.current.add(id);
           setMessages((prev) => seedThreadMessages(prev, [], threadId, pending));
@@ -992,7 +1003,7 @@ export default function ContactChat({
       outgoingSub?.stop?.();
       giftWrapSub?.stop?.();
     };
-  }, [applyInboundDeleteEditSignal, dmThread, getDmGroups, ingestEvent, peerPubkeyHex, privateKeyHex, pubkeyHex, resolveFreshOriginal, threadId, upsertMessages, whenDmGroupsReady]);
+  }, [historyAttempt, applyInboundDeleteEditSignal, dmThread, getDmGroups, ingestEvent, peerPubkeyHex, privateKeyHex, pubkeyHex, resolveFreshOriginal, threadId, upsertMessages, whenDmGroupsReady]);
 
   // Mark the thread read whenever it is open and new messages land — the user
   // is actively viewing this chat, so any incoming DM is "seen" by definition.
@@ -1333,6 +1344,8 @@ export default function ContactChat({
       profileMap={profileMap}
       messages={visibleMessages}
       loading={loading}
+      historyError={historyFailure && describeRelayFailure(copy, historyFailure)}
+      onRetryHistory={() => setHistoryAttempt(n => n + 1)}
       sendMessage={sendMessage}
       sendImageMessage={sendImageMessage}
       decryptMedia={decryptMedia}

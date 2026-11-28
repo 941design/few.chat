@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { describeJoinRequestError } from '@/src/lib/marmot/joinRequestSender';
 import {
   Box,
   Heading,
@@ -168,7 +169,7 @@ export default function JoinRequestCard({ nonce, adminNpub, groupName, startupAl
       setSent(true);
     } catch (err) {
       console.error('[JoinRequestCard] Failed to send join request:', err);
-      setError(copy.groups.joinRequestError);
+      setError(describeJoinRequestError(copy, err));
     } finally {
       setSending(false);
     }
