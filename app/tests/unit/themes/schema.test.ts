@@ -4,7 +4,6 @@ import { lightManifestFixture, darkContentSurfaceManifestFixture } from './fixtu
 
 describe('themes/schema', () => {
   it('accepts a conforming manifest (light fixture)', () => {
-    expect(() => validateManifest(lightManifestFixture)).not.toThrow();
     const parsed = validateManifest(lightManifestFixture);
     expect(parsed.id).toBe('lightfixture');
     expect(parsed.order).toBe(1);
@@ -17,6 +16,7 @@ describe('themes/schema', () => {
   it('rejects a manifest missing a required field', () => {
     const { label: _label, ...withoutLabel } = lightManifestFixture;
     expect(() => validateManifest(withoutLabel)).toThrow();
+    expect(() => validateManifest({ ...lightManifestFixture, colors: undefined })).toThrow();
   });
 
   it('rejects a manifest with a mistyped field (order as string)', () => {
@@ -45,15 +45,5 @@ describe('themes/schema', () => {
   it('safeParse reports failure without throwing, for callers that want it', () => {
     const result = ThemeManifestSchema.safeParse({ ...lightManifestFixture, order: -1 });
     expect(result.success).toBe(false);
-  });
-
-  it('does not silently return a partially-valid object on failure', () => {
-    let thrown: unknown;
-    try {
-      validateManifest({ ...lightManifestFixture, colors: undefined });
-    } catch (err) {
-      thrown = err;
-    }
-    expect(thrown).toBeDefined();
   });
 });

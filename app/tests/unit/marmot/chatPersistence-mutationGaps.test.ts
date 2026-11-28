@@ -286,23 +286,14 @@ describe('selfHealMessages — envelope detection and attachment preservation', 
 });
 
 describe('loadMessages — refetchIds and healed-marker format', () => {
-  it('group threads never report refetchIds, even for non-canonical ids', async () => {
-    seed('grp', [makeMsg('short-id')]);
-    await expect(loadMessages('grp')).resolves.toEqual({ messages: [makeMsg('short-id')], refetchIds: [] });
-  });
-
   it('an already-healed DM thread reports no refetchIds', async () => {
     lsStore.set(HEALED_MARKER_KEY, JSON.stringify(['dm:healed']));
     seed('dm:healed', [makeMsg('short-id')]);
     await expect(loadMessages('dm:healed')).resolves.toEqual({ messages: [makeMsg('short-id')], refetchIds: [] });
   });
 
-  it.each([
-    ['absent', undefined],
-    ['corrupt JSON', '{'],
-    ['non-array JSON', '{"a":1}'],
-  ])('marker %s: first load persists exactly [threadId]', async (_l, raw) => {
-    if (raw !== undefined) lsStore.set(HEALED_MARKER_KEY, raw);
+  it('replaces a non-array healed marker with the healed thread', async () => {
+    lsStore.set(HEALED_MARKER_KEY, '{"a":1}');
     await loadMessages('dm:fresh');
     expect(JSON.parse(lsStore.get(HEALED_MARKER_KEY)!)).toEqual(['dm:fresh']);
   });

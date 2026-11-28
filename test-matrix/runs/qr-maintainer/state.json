@@ -1,0 +1,100 @@
+{
+ "run": "qr-maintainer",
+ "created": "2026-11-27T10:38:55+00:00",
+ "scope": [
+  "app/src/lib/qr.ts",
+  "app/src/config/maintainer.ts"
+ ],
+ "mode": "normal",
+ "phase": "done",
+ "phases": [
+  {
+   "phase": "preconditions",
+   "entered": "2026-11-27T10:38:55+00:00"
+  },
+  {
+   "phase": "inventory",
+   "entered": "2026-11-27T10:38:55+00:00"
+  },
+  {
+   "phase": "mutants",
+   "entered": "2026-11-27T10:38:55+00:00"
+  },
+  {
+   "phase": "matrix",
+   "entered": "2026-11-27T10:38:55+00:00"
+  },
+  {
+   "phase": "analysis",
+   "entered": "2026-11-27T10:41:17+00:00"
+  },
+  {
+   "phase": "judgement",
+   "entered": "2026-11-27T10:41:42+00:00"
+  },
+  {
+   "phase": "apply",
+   "entered": "2026-11-27T10:58:10+00:00"
+  },
+  {
+   "phase": "report",
+   "entered": "2026-11-27T10:58:37+00:00"
+  },
+  {
+   "phase": "done",
+   "entered": "2026-11-27T10:58:37+00:00"
+  }
+ ],
+ "batches": [
+  {
+   "n": 1,
+   "summary": "Consolidate QR and maintainer contract suites",
+   "units": [
+    "app/tests/unit/qr.test.ts",
+    "app/tests/unit/qr.mutation-gaps.test.ts",
+    "app/tests/unit/maintainer.test.ts",
+    "app/tests/unit/maintainer.mutation-gaps.test.ts"
+   ],
+   "started": "2026-11-27T10:58:10+00:00",
+   "done": "2026-11-27T10:58:37+00:00",
+   "checkpoint": "batch-1.patch"
+  }
+ ],
+ "verdicts": [
+  {
+   "unit": "qr.test.ts",
+   "verdict": "merge",
+   "batch": 1,
+   "at": "2026-11-27T10:58:36+00:00"
+  },
+  {
+   "unit": "qr.mutation-gaps.test.ts",
+   "verdict": "move",
+   "batch": 1,
+   "at": "2026-11-27T10:58:36+00:00"
+  },
+  {
+   "unit": "maintainer.test.ts",
+   "verdict": "merge",
+   "batch": 1,
+   "at": "2026-11-27T10:58:36+00:00"
+  },
+  {
+   "unit": "maintainer.mutation-gaps.test.ts",
+   "verdict": "move",
+   "batch": 1,
+   "at": "2026-11-27T10:58:36+00:00"
+  }
+ ],
+ "notes": [
+  {
+   "at": "2026-11-27T10:38:55+00:00",
+   "text": "HEAD=3f949cde390f7bd87ddb4a2021da534d467a2054 tracked snapshot=4b5f79ab3abbc4e7c150b2ad0561b5fd3b0a684e. Existing DM batch and project changes are outside the measured test edit paths."
+  },
+  {
+   "at": "2026-11-27T10:41:42+00:00",
+   "text": "Scratch refactor verified. Waiting for the independent full-suite run to finish reading the original test files before applying the verified patch."
+  }
+ ],
+ "updated": "2026-11-27T10:58:37+00:00"
+}

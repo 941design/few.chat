@@ -42,14 +42,6 @@ describe('themes/treatments/iconSets', () => {
     expect(resolveIconId('heart', 'pixel')).toBe('pixelarticons:heart');
   });
 
-  it('every mapped icon name has all three sets defined', () => {
-    for (const entry of Object.values(ICON_SETS)) {
-      expect(entry.line).toBeTruthy();
-      expect(entry.filled).toBeTruthy();
-      expect(entry.pixel).toBeTruthy();
-    }
-  });
-
   // Guard for the two columns no registered theme renders yet: each column stays one
   // coherent icon family, so a theme switching to filled/pixel gets a consistent set.
   it('every entry defines exactly the three sets, each from its own icon family, with no id reused within a set', () => {

@@ -1,16 +1,6 @@
-/**
- * Tests for buildChatRumor extraTags extension (S2 — DM source marker).
- *
- * Property tested:
- *   For any valid extra tags, the resulting rumor always carries ["p", peerPubkeyHex]
- *   as its first tag, followed by the extra tags in order, and the rumor id is
- *   correctly computed (round-trip structural contract).
- *
- * Ensures that ordinary callers (no extraTags) are unaffected and that
- * the feedback marker tags surface on the inner rumor.
- */
-import { describe, expect, it, beforeAll } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
+import { DIRECT_MEDIA_VERSION, type RoledAttachments } from '@/src/lib/media/imageMessage';
 
 if (!globalThis.crypto?.subtle) {
   Object.defineProperty(globalThis, 'crypto', {
@@ -32,7 +22,31 @@ function makeKey() {
   return { privateKeyHex: bytesToHex(sk), pubkeyHex: getPublicKey(sk) };
 }
 
-describe('buildChatRumor — extraTags (S2)', () => {
+const sampleAttachments: RoledAttachments = {
+  full: {
+    url: 'https://example.test/full',
+    sha256: 'a'.repeat(64),
+    type: 'image/webp',
+    filename: 'cat.webp',
+    nonce: 'b'.repeat(24),
+    version: DIRECT_MEDIA_VERSION,
+  },
+  thumb: null,
+};
+
+const thumbOnlyAttachments: RoledAttachments = {
+  full: null,
+  thumb: {
+    url: 'https://example.test/thumb',
+    sha256: 'c'.repeat(64),
+    type: 'image/webp',
+    filename: 'cat.thumb.webp',
+    nonce: 'd'.repeat(24),
+    version: DIRECT_MEDIA_VERSION,
+  },
+};
+
+describe('buildChatRumor', () => {
   let sender: { privateKeyHex: string; pubkeyHex: string };
   let peer: { privateKeyHex: string; pubkeyHex: string };
 
@@ -41,104 +55,121 @@ describe('buildChatRumor — extraTags (S2)', () => {
     peer = makeKey();
   });
 
-  it('ordinary call produces only ["p", peerPubkeyHex] tag', () => {
+  it.each([
+    { name: 'omitted', extraTags: undefined },
+    { name: 'empty', extraTags: [] },
+  ])('emits only the recipient tag when extra tags are $name (AC-MARKER-3)', ({ extraTags }) => {
     const rumor = buildChatRumor({
       privateKeyHex: sender.privateKeyHex,
       peerPubkeyHex: peer.pubkeyHex,
       content: 'hello',
+      ...(extraTags === undefined ? {} : { extraTags }),
     });
     expect(rumor.tags).toEqual([['p', peer.pubkeyHex]]);
   });
 
-  it('extraTags are appended after ["p", peerPubkeyHex]', () => {
-    const extra: string[][] = [['client', 'few', '1.0.0'], ['l', 'feedback']];
+  it('appends extra tags after the recipient tag in the supplied order', () => {
+    const extraTags = [['client', 'few', '1.0.0'], ['l', 'feedback']];
     const rumor = buildChatRumor({
       privateKeyHex: sender.privateKeyHex,
       peerPubkeyHex: peer.pubkeyHex,
       content: 'feedback message',
-      extraTags: extra,
+      extraTags,
     });
-    expect(rumor.tags[0]).toEqual(['p', peer.pubkeyHex]);
-    expect(rumor.tags[1]).toEqual(['client', 'few', '1.0.0']);
-    expect(rumor.tags[2]).toEqual(['l', 'feedback']);
-    expect(rumor.tags.length).toBe(3);
+    expect(rumor.tags).toEqual([['p', peer.pubkeyHex], ...extraTags]);
   });
 
-  it('passing empty extraTags array has same result as omitting it', () => {
-    const withEmpty = buildChatRumor({
-      privateKeyHex: sender.privateKeyHex,
-      peerPubkeyHex: peer.pubkeyHex,
-      content: 'same',
-      extraTags: [],
-    });
-    const withOmitted = buildChatRumor({
-      privateKeyHex: sender.privateKeyHex,
-      peerPubkeyHex: peer.pubkeyHex,
-      content: 'same',
-    });
-    expect(withEmpty.tags).toEqual(withOmitted.tags);
+  it('uses kind 14 and records the creation time in whole Unix seconds', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_625);
+    try {
+      const rumor = buildChatRumor({
+        privateKeyHex: sender.privateKeyHex,
+        peerPubkeyHex: peer.pubkeyHex,
+        content: 'msg',
+      });
+      expect(rumor.kind).toBe(14);
+      expect(rumor.created_at).toBe(1_800_000_000);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
-  it('rumor has a valid id (non-empty string)', () => {
+  it('assigns a 64-character hexadecimal rumor ID', () => {
     const rumor = buildChatRumor({
       privateKeyHex: sender.privateKeyHex,
       peerPubkeyHex: peer.pubkeyHex,
       content: 'check id',
       extraTags: [['l', 'feedback']],
     });
-    expect(typeof rumor.id).toBe('string');
-    expect(rumor.id.length).toBe(64); // 32-byte sha256 hex
+    expect(rumor.id).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('rumor id changes when extra tags change (tags are part of the NIP-01 hash)', () => {
-    const base = buildChatRumor({
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_625);
+    try {
+      const params = {
+        privateKeyHex: sender.privateKeyHex,
+        peerPubkeyHex: peer.pubkeyHex,
+        content: 'same content',
+      };
+      const base = buildChatRumor(params);
+      const withExtra = buildChatRumor({ ...params, extraTags: [['l', 'feedback']] });
+      expect(base.id).not.toBe(withExtra.id);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('serializes a full image and its caption in an image envelope', () => {
+    const rumor = buildChatRumor({
       privateKeyHex: sender.privateKeyHex,
       peerPubkeyHex: peer.pubkeyHex,
-      content: 'same content',
+      content: 'caption here',
+      attachments: sampleAttachments,
     });
-    const withExtra = buildChatRumor({
+    const payload = JSON.parse(rumor.content);
+    expect(payload.type).toBe('image');
+    expect(payload.version).toBe(1);
+    expect(payload.caption).toBe('caption here');
+    expect(payload.attachments?.full?.filename).toBe('cat.webp');
+  });
+
+  it('serializes a thumbnail-only attachment in an image envelope', () => {
+    const rumor = buildChatRumor({
       privateKeyHex: sender.privateKeyHex,
       peerPubkeyHex: peer.pubkeyHex,
-      content: 'same content',
-      extraTags: [['l', 'feedback']],
+      content: 'thumb caption',
+      attachments: thumbOnlyAttachments,
     });
-    // Different tags → different id (NIP-01 canonical hash includes tags)
-    expect(base.id).not.toBe(withExtra.id);
+    const payload = JSON.parse(rumor.content);
+    expect(payload.type).toBe('image');
+    expect(payload.attachments?.thumb?.filename).toBe('cat.thumb.webp');
+    expect(payload.attachments?.full).toBeNull();
+  });
+
+  it('serializes text without an attachments field', () => {
+    const rumor = buildChatRumor({
+      privateKeyHex: sender.privateKeyHex,
+      peerPubkeyHex: peer.pubkeyHex,
+      content: 'just words',
+    });
+    const payload = JSON.parse(rumor.content);
+    expect(payload.type).toBe('text');
+    expect(payload.text).toBe('just words');
+    expect(payload.attachments).toBeUndefined();
   });
 });
 
 describe('feedbackMarkerTags (AC-MARKER-1)', () => {
-  it('returns a client tag and an l=feedback discriminator', () => {
-    const tags = feedbackMarkerTags();
-    // First tag is the client identifier; with no build version it is 2-element.
-    expect(tags[0][0]).toBe('client');
-    expect(tags[0][1]).toBe('few');
-    // The label discriminator is always present and exact.
-    const labelTag = tags.find((t) => t[0] === 'l');
-    expect(labelTag).toEqual(['l', 'feedback']);
-  });
+  afterEach(() => vi.unstubAllEnvs());
 
-  it('includes the build version in the client tag when NEXT_PUBLIC_BUILD_VERSION is set', () => {
-    const prev = process.env.NEXT_PUBLIC_BUILD_VERSION;
-    process.env.NEXT_PUBLIC_BUILD_VERSION = '2026.06.15-abc';
-    try {
-      const tags = feedbackMarkerTags();
-      expect(tags[0]).toEqual(['client', 'few', '2026.06.15-abc']);
-    } finally {
-      if (prev === undefined) delete process.env.NEXT_PUBLIC_BUILD_VERSION;
-      else process.env.NEXT_PUBLIC_BUILD_VERSION = prev;
-    }
-  });
-
-  it('omits the version slot when NEXT_PUBLIC_BUILD_VERSION is unset (2-element client tag)', () => {
-    const prev = process.env.NEXT_PUBLIC_BUILD_VERSION;
-    delete process.env.NEXT_PUBLIC_BUILD_VERSION;
-    try {
-      const tags = feedbackMarkerTags();
-      expect(tags[0]).toEqual(['client', 'few']);
-    } finally {
-      if (prev !== undefined) process.env.NEXT_PUBLIC_BUILD_VERSION = prev;
-    }
+  it.each([
+    { name: 'set', version: '2026.06.15-abc', clientTag: ['client', 'few', '2026.06.15-abc'] },
+    { name: 'unset', version: undefined, clientTag: ['client', 'few'] },
+    { name: 'empty', version: '', clientTag: ['client', 'few'] },
+  ])('emits the exact client and feedback tags when the build version is $name', ({ version, clientTag }) => {
+    vi.stubEnv('NEXT_PUBLIC_BUILD_VERSION', version);
+    expect(feedbackMarkerTags()).toEqual([clientTag, ['l', 'feedback']]);
   });
 
   it('a feedback rumor carries both markers on the inner rumor tags', () => {

@@ -1,0 +1,74 @@
+{
+ "run": "avatar-selection",
+ "created": "2026-11-27T11:07:17+00:00",
+ "scope": [
+  "app/src/lib/avatar.ts"
+ ],
+ "mode": "normal",
+ "phase": "done",
+ "phases": [
+  {
+   "phase": "preconditions",
+   "entered": "2026-11-27T11:07:17+00:00"
+  },
+  {
+   "phase": "inventory",
+   "entered": "2026-11-27T11:07:17+00:00"
+  },
+  {
+   "phase": "mutants",
+   "entered": "2026-11-27T11:07:17+00:00"
+  },
+  {
+   "phase": "matrix",
+   "entered": "2026-11-27T11:07:17+00:00"
+  },
+  {
+   "phase": "analysis",
+   "entered": "2026-11-27T11:07:17+00:00"
+  },
+  {
+   "phase": "judgement",
+   "entered": "2026-11-27T11:07:17+00:00"
+  },
+  {
+   "phase": "apply",
+   "entered": "2026-11-27T11:07:17+00:00"
+  },
+  {
+   "phase": "report",
+   "entered": "2026-11-27T11:07:46+00:00"
+  },
+  {
+   "phase": "done",
+   "entered": "2026-11-27T11:07:46+00:00"
+  }
+ ],
+ "batches": [
+  {
+   "n": 1,
+   "summary": "Deterministically exercise all bundled avatar selections",
+   "units": [
+    "app/tests/unit/avatar.test.ts"
+   ],
+   "started": "2026-11-27T11:07:18+00:00",
+   "done": "2026-11-27T11:07:46+00:00",
+   "checkpoint": "batch-1.patch"
+  }
+ ],
+ "verdicts": [
+  {
+   "unit": "avatar.test.ts",
+   "verdict": "strengthen",
+   "batch": 1,
+   "at": "2026-11-27T11:07:46+00:00"
+  }
+ ],
+ "notes": [
+  {
+   "at": "2026-11-27T11:07:17+00:00",
+   "text": "HEAD=3f949cde390f7bd87ddb4a2021da534d467a2054 tracked snapshot=18bb661224298f668f54409b6fd5b51ec3d3d13f."
+  }
+ ],
+ "updated": "2026-11-27T11:07:46+00:00"
+}

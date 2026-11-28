@@ -6,12 +6,10 @@ describe('membersChanged', () => {
     expect(membersChanged(['alice', 'bob'], ['alice', 'carol'])).toBe(true);
   });
 
-  it('returns false when arrays are set-equal in same order (AC-TEST-2)', () => {
-    expect(membersChanged(['alice', 'bob'], ['alice', 'bob'])).toBe(false);
-  });
-
-  it('returns false when arrays are set-equal in different order (AC-BUG-3 — order-agnostic)', () => {
-    expect(membersChanged(['alice', 'bob'], ['bob', 'alice'])).toBe(false);
+  it('returns false when the same members appear in either order (AC-TEST-2, AC-BUG-3)', () => {
+    const stored = ['alice', 'bob'];
+    expect(membersChanged(stored, ['alice', 'bob'])).toBe(false);
+    expect(membersChanged(stored, ['bob', 'alice'])).toBe(false);
   });
 
   it('returns true when current is larger than stored', () => {

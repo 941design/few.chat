@@ -1,0 +1,98 @@
+{
+ "run": "dm-construction-pilot",
+ "created": "2026-11-27T09:57:34+00:00",
+ "scope": [
+  "app/src/lib/directMessages.ts"
+ ],
+ "mode": "normal",
+ "phase": "done",
+ "phases": [
+  {
+   "phase": "preconditions",
+   "entered": "2026-11-27T09:57:34+00:00"
+  },
+  {
+   "phase": "inventory",
+   "entered": "2026-11-27T09:58:01+00:00"
+  },
+  {
+   "phase": "mutants",
+   "entered": "2026-11-27T09:58:01+00:00"
+  },
+  {
+   "phase": "matrix",
+   "entered": "2026-11-27T09:58:01+00:00"
+  },
+  {
+   "phase": "analysis",
+   "entered": "2026-11-27T10:00:31+00:00"
+  },
+  {
+   "phase": "judgement",
+   "entered": "2026-11-27T10:00:31+00:00"
+  },
+  {
+   "phase": "apply",
+   "entered": "2026-11-27T10:09:38+00:00"
+  },
+  {
+   "phase": "report",
+   "entered": "2026-11-27T10:12:28+00:00"
+  },
+  {
+   "phase": "done",
+   "entered": "2026-11-27T10:12:28+00:00"
+  }
+ ],
+ "batches": [
+  {
+   "n": 1,
+   "summary": "Consolidate the outgoing rumor constructor and feedback marker contracts",
+   "units": [
+    "app/tests/unit/directMessages/buildChatRumor.test.ts",
+    "app/tests/unit/directMessages/mutation-gaps.test.ts",
+    "app/tests/unit/directMessages/mutation-gaps-2.test.ts"
+   ],
+   "started": "2026-11-27T10:09:38+00:00",
+   "done": "2026-11-27T10:12:28+00:00",
+   "checkpoint": "batch-1.patch"
+  }
+ ],
+ "verdicts": [
+  {
+   "unit": "buildChatRumor.test.ts",
+   "verdict": "merge",
+   "batch": 1,
+   "at": "2026-11-27T10:12:28+00:00"
+  },
+  {
+   "unit": "mutation-gaps.test.ts",
+   "verdict": "move",
+   "batch": 1,
+   "at": "2026-11-27T10:12:28+00:00"
+  },
+  {
+   "unit": "mutation-gaps-2.test.ts",
+   "verdict": "move",
+   "batch": 1,
+   "at": "2026-11-27T10:12:28+00:00"
+  },
+  {
+   "unit": "dmPublishTimeout.test.ts",
+   "verdict": "keep",
+   "batch": null,
+   "at": "2026-11-27T10:12:28+00:00"
+  }
+ ],
+ "notes": [
+  {
+   "at": "2026-11-27T09:57:34+00:00",
+   "text": "HEAD=3f949cde390f7bd87ddb4a2021da534d467a2054 tracked snapshot=22cac7497ec007484e617d4513c6538544a6841a; plan-only; scoped to rumor tags, payload, timestamp and feedback marker versioning"
+  },
+  {
+   "at": "2026-11-27T10:02:00+00:00",
+   "text": "Plan-only pilot. All four scoped test files passed three replay baselines. Full Vitest run was interrupted after 155 passing files and roughly two minutes with no further file completion. Broader baseline remains unverified."
+  }
+ ],
+ "updated": "2026-11-27T10:12:28+00:00"
+}

@@ -28,27 +28,19 @@ describe('addContactByNpub', () => {
     localStorageMock.clear();
   });
 
-  it('adds a brand-new contact from a valid npub (AC-STRUCT-1)', () => {
+  it('adds a confirmed contact alongside unrelated entries (AC-STRUCT-1, AC-ADMIT-3)', () => {
+    const unrelatedPubkey = 'c'.repeat(64);
+    rememberContact(unrelatedPubkey, '2021-01-01T00:00:00.000Z');
+    const before = readStoredContacts()[unrelatedPubkey];
     const pubkeyHex = 'a'.repeat(64);
-    const npub = pubkeyToNpub(pubkeyHex);
 
-    const result = addContactByNpub(npub, null);
-
-    expect(result).toEqual({ ok: true, pubkeyHex, reactivated: false });
+    expect(addContactByNpub(pubkeyToNpub(pubkeyHex), null)).toEqual({
+      ok: true, pubkeyHex, reactivated: false,
+    });
 
     const contacts = readStoredContacts();
-    expect(contacts[pubkeyHex]).toBeDefined();
-    expect(contacts[pubkeyHex].archivedAt).toBeNull();
-  });
-
-  it('creates the new contact with pendingConfirmationSince: null — scanning a card MUST NOT produce a pending contact (AC-ADMIT-3, epic: pending-contact-confirmation)', () => {
-    const pubkeyHex = '6'.repeat(64);
-    const npub = pubkeyToNpub(pubkeyHex);
-
-    const result = addContactByNpub(npub, null);
-
-    expect(result).toEqual({ ok: true, pubkeyHex, reactivated: false });
-    expect(readStoredContacts()[pubkeyHex].pendingConfirmationSince).toBeNull();
+    expect(contacts[pubkeyHex]).toMatchObject({ archivedAt: null, pendingConfirmationSince: null });
+    expect(contacts[unrelatedPubkey]).toEqual(before);
   });
 
   it('reports blocked rather than reactivating an archived (blocked) contact, leaving archivedAt untouched (AC-CORE-5, DD-9)', () => {
@@ -59,11 +51,12 @@ describe('addContactByNpub', () => {
     rememberContact(pubkeyHex, seededAt);
     archiveContact(pubkeyHex, seededAt);
     const before = readStoredContacts()[pubkeyHex];
+    expect(loadKnownPeers().has(pubkeyHex)).toBe(false);
 
     const result = addContactByNpub(npub, null);
 
     expect(result).toEqual({ ok: false, error: 'already_exists', blocked: true, pubkeyHex });
-    expect(result).not.toEqual(expect.objectContaining({ reactivated: true }));
+    expect(loadKnownPeers().has(pubkeyHex)).toBe(false);
 
     // archivedAt is read back completely unchanged from its pre-call value —
     // no silent unblock, no lastSeenAt bump.
@@ -90,16 +83,14 @@ describe('addContactByNpub', () => {
     expect(loadKnownPeers().size).toBe(0);
   });
 
-  it('rejects a well-formed but malformed-payload npub that decodes to a non-32-byte pubkey (P2 correctness regression)', () => {
-    // nip19.decode succeeds (the bech32 checksum is valid) but the decoded
-    // payload is a 2-character string, not a 32-byte pubkey. Without the
-    // 64-hex-char validation, this would be treated as a valid contact.
-    const malformedNpub = nip19.npubEncode('aa');
+  it.each([
+    { length: 'short', hex: 'aa' },
+    { length: 'long', hex: 'ab'.repeat(33) },
+  ])('rejects a valid npub encoding a $length pubkey without writing storage (P2 regression)', ({ hex }) => {
     const before = readStoredContacts();
+    const malformedNpub = nip19.npubEncode(hex);
 
-    const result = addContactByNpub(malformedNpub, null);
-
-    expect(result).toEqual({ ok: false, error: 'invalid_npub' });
+    expect(addContactByNpub(malformedNpub, null)).toEqual({ ok: false, error: 'invalid_npub' });
     expect(readStoredContacts()).toEqual(before);
   });
 

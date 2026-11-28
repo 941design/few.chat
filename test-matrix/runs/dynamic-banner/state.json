@@ -1,0 +1,74 @@
+{
+ "run": "dynamic-banner",
+ "created": "2026-11-27T11:24:58+00:00",
+ "scope": [
+  "app/src/hooks/useDynamicBanner.ts"
+ ],
+ "mode": "normal",
+ "phase": "done",
+ "phases": [
+  {
+   "phase": "preconditions",
+   "entered": "2026-11-27T11:24:58+00:00"
+  },
+  {
+   "phase": "inventory",
+   "entered": "2026-11-27T11:24:58+00:00"
+  },
+  {
+   "phase": "mutants",
+   "entered": "2026-11-27T11:24:58+00:00"
+  },
+  {
+   "phase": "matrix",
+   "entered": "2026-11-27T11:24:58+00:00"
+  },
+  {
+   "phase": "analysis",
+   "entered": "2026-11-27T11:24:58+00:00"
+  },
+  {
+   "phase": "judgement",
+   "entered": "2026-11-27T11:24:58+00:00"
+  },
+  {
+   "phase": "apply",
+   "entered": "2026-11-27T11:24:58+00:00"
+  },
+  {
+   "phase": "report",
+   "entered": "2026-11-27T11:26:55+00:00"
+  },
+  {
+   "phase": "done",
+   "entered": "2026-11-27T11:26:55+00:00"
+  }
+ ],
+ "batches": [
+  {
+   "n": 1,
+   "summary": "Consolidate dynamic and static banner contract assertions",
+   "units": [
+    "app/tests/unit/hooks/useDynamicBanner.test.ts"
+   ],
+   "started": "2026-11-27T11:24:58+00:00",
+   "done": "2026-11-27T11:26:55+00:00",
+   "checkpoint": "batch-1.patch"
+  }
+ ],
+ "verdicts": [
+  {
+   "unit": "useDynamicBanner.test.ts",
+   "verdict": "merge",
+   "batch": 1,
+   "at": "2026-11-27T11:26:55+00:00"
+  }
+ ],
+ "notes": [
+  {
+   "at": "2026-11-27T11:24:58+00:00",
+   "text": "HEAD=3f949cde390f7bd87ddb4a2021da534d467a2054 tracked snapshot=f7d8bca0ccff0d6f2a38d44aa7726a3305244ac5."
+  }
+ ],
+ "updated": "2026-11-27T11:26:55+00:00"
+}

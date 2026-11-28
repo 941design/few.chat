@@ -148,18 +148,29 @@ describe('parseDirectPayload — lenient parser (story-01, AC-01–AC-04)', () =
   });
 
   // Image envelope — verify no regression on the happy path (AC-05)
-  it('AC-05: parseDirectPayload image envelope returns content and attachments', () => {
-    const raw = JSON.stringify({
-      type: 'image',
-      version: 1,
-      caption: 'photo caption',
-      attachments: {
-        full: { url: 'https://example.test/full', sha256: 'a'.repeat(64), type: 'image/webp', filename: 'full.webp', nonce: 'b'.repeat(24), version: DIRECT_MEDIA_VERSION },
-        thumb: null,
-      },
+  it('AC-05: a valid image envelope yields the caption and attachments', () => {
+    const attachments = {
+      full: { url: 'https://example.test/full', sha256: 'a'.repeat(64), type: 'image/webp', filename: 'full.webp', nonce: 'b'.repeat(24), version: DIRECT_MEDIA_VERSION },
+      thumb: null,
+    };
+    const raw = JSON.stringify({ type: 'image', version: 1, caption: 'photo caption', attachments });
+
+    expect(parseDirectPayload(raw)).toEqual({
+      content: JSON.stringify({ type: 'image', version: 1, caption: 'photo caption' }),
+      attachments,
     });
-    const result = parseDirectPayload(raw);
-    expect(result?.content).toContain('photo caption');
-    expect(result?.attachments?.full?.filename).toBe('full.webp');
+  });
+
+  const image = { type: 'image', version: 1, caption: 'c', attachments: { full: null, thumb: null } };
+
+  it.each([
+    { name: 'unknown image type', envelope: { ...image, type: 'img' } },
+    { name: 'unknown image version', envelope: { ...image, version: 2 } },
+    { name: 'missing image attachments', envelope: { ...image, attachments: undefined } },
+    { name: 'non-string image caption', envelope: { ...image, caption: 42 } },
+    { name: 'non-string text body', envelope: { type: 'text', text: 42 } },
+  ])('preserves the raw text for $name', ({ envelope }) => {
+    const raw = JSON.stringify(envelope);
+    expect(parseDirectPayload(raw)).toEqual({ content: raw });
   });
 });

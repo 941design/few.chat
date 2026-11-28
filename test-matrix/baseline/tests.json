@@ -1,0 +1,310 @@
+{
+  "units": [
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::image payload round-trip (closes L74-98 cluster) round-trips an image payload with FULL attachment only (no thumb)",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::image payload round-trip (closes L74-98 cluster) round-trips an image payload with THUMB attachment only (no full)",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::image payload round-trip (closes L74-98 cluster) round-trips an image payload with BOTH attachments",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::image payload round-trip (closes L74-98 cluster) round-trips a text payload (no attachments) and parses with NO attachments key",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::parseDirectPayload image branch (closes L108-116 cluster) parses a valid image envelope and surfaces caption + attachments",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::parseDirectPayload image branch (closes L108-116 cluster) rejects image envelope with wrong type (\"img\" instead of \"image\") \u2014 treats as raw",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::parseDirectPayload image branch (closes L108-116 cluster) rejects image envelope with wrong version (2 instead of 1) \u2014 treats as raw",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::parseDirectPayload image branch (closes L108-116 cluster) rejects image envelope with missing attachments object \u2014 treats as raw",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::parseDirectPayload image branch (closes L108-116 cluster) rejects image envelope with non-string caption \u2014 treats as raw",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::parseDirectPayload image branch (closes L108-116 cluster) rejects text envelope with non-string text \u2014 treats as raw",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::unwrapAndOpen rejects non-gift-wrap inputs (closes L236, L247 cluster) rejects a kind-1 event (not a gift wrap)",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::unwrapAndOpen rejects non-gift-wrap inputs (closes L236, L247 cluster) rejects a kind-13 seal fed directly (the inner kind, not the wrap kind)",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::unwrapAndOpen rejects non-gift-wrap inputs (closes L236, L247 cluster) rejects a kind-1059 wrap whose inner kind is NOT a seal (kind-13)",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::decryptDirectMedia integrity check (closes L522 \u2014 security-critical) throws when the stored sha256 does not match the decrypted plaintext",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::decryptDirectMedia integrity check (closes L522 \u2014 security-critical) succeeds when the stored sha256 matches the decrypted plaintext",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::exported kind constants GIFT_WRAP_KIND is 1059 per NIP-59",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::exported kind constants CHAT_MESSAGE_KIND is 14 per NIP-17",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps.test.ts::exported kind constants DIRECT_MESSAGE_KIND is 4 (legacy kind-4 inbound only)",
+      "file": "app/tests/unit/directMessages/mutation-gaps.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps-2.test.ts::normalizeDirectPayload (closes L88-99 no-coverage cluster) image payload: content carries the caption and the SAME attachments object",
+      "file": "app/tests/unit/directMessages/mutation-gaps-2.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps-2.test.ts::normalizeDirectPayload (closes L88-99 no-coverage cluster) text payload: returns { content: text } with NO attachments key",
+      "file": "app/tests/unit/directMessages/mutation-gaps-2.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps-2.test.ts::normalizeDirectPayload (closes L88-99 no-coverage cluster) image vs text produce structurally different results from the same caption text",
+      "file": "app/tests/unit/directMessages/mutation-gaps-2.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps-2.test.ts::decryptDirectPayload empty-decrypt guard (closes L153-154) returns null when the ciphertext decrypts to the empty string",
+      "file": "app/tests/unit/directMessages/mutation-gaps-2.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps-2.test.ts::decryptDirectPayload empty-decrypt guard (closes L153-154) returns null when the ciphertext is undecryptable garbage",
+      "file": "app/tests/unit/directMessages/mutation-gaps-2.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps-2.test.ts::unwrapAndOpen sender-binding isolation (closes L262 \u2014 Mallory forgery) rejects a forged rumor whose id is canonical but whose seal is signed by a different key",
+      "file": "app/tests/unit/directMessages/mutation-gaps-2.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps-2.test.ts::encryptDirectMedia integrity hash (closes L61 padStart / L68 sha256Hex) attachment.sha256 equals the independently-computed SHA-256 of the plaintext",
+      "file": "app/tests/unit/directMessages/mutation-gaps-2.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/mutation-gaps-2.test.ts::removeDirectReaction removal semantics (closes L435 isRemoval) publishes a wrap whose inner rumor has content \"-\" (a removal), not the emoji",
+      "file": "app/tests/unit/directMessages/mutation-gaps-2.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout shared timeout is at least the group path timeout (10 s)",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout baseline: NDK default publish rejects an ack later than 2.5 s (the bug)",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout publishWithTimeout accepts an ack arriving after 2.5 s but before the timeout",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout publishWithTimeout still fails when no relay acks within the timeout",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout publishDirectMessage keeps a send acked after 2.5 s",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout publishDirectReaction keeps a reaction acked after 2.5 s",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout every DM publish path keeps an ack later than 2.5 s publishPrebuiltRumor (ContactChat text send + reaction)",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout every DM publish path keeps an ack later than 2.5 s removeDirectReaction",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout every DM publish path keeps an ack later than 2.5 s publishDirectDelete",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/dmPublishTimeout.test.ts::DM publish ack timeout every DM publish path keeps an ack later than 2.5 s publishDirectEdit publishes both the replacement and the companion with the long timeout",
+      "file": "app/tests/unit/dmPublishTimeout.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::buildChatRumor emits only the recipient tag when extra tags are 'omitted' (AC-MARKER-3)",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": [
+        "AC-MARKER-3"
+      ]
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::buildChatRumor emits only the recipient tag when extra tags are 'empty' (AC-MARKER-3)",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": [
+        "AC-MARKER-3"
+      ]
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::buildChatRumor appends extra tags after the recipient tag in the supplied order",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::buildChatRumor uses kind 14 and records the creation time in whole Unix seconds",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::buildChatRumor assigns a 64-character hexadecimal rumor ID",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::buildChatRumor rumor id changes when extra tags change (tags are part of the NIP-01 hash)",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::buildChatRumor serializes a full image and its caption in an image envelope",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::buildChatRumor serializes a thumbnail-only attachment in an image envelope",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::buildChatRumor serializes text without an attachments field",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": []
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::feedbackMarkerTags (AC-MARKER-1) emits the exact client and feedback tags when the build version is 'set'",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": [
+        "AC-MARKER-1"
+      ]
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::feedbackMarkerTags (AC-MARKER-1) emits the exact client and feedback tags when the build version is 'unset'",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": [
+        "AC-MARKER-1"
+      ]
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::feedbackMarkerTags (AC-MARKER-1) emits the exact client and feedback tags when the build version is 'empty'",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": [
+        "AC-MARKER-1"
+      ]
+    },
+    {
+      "id": "tests/unit/directMessages/buildChatRumor.test.ts::feedbackMarkerTags (AC-MARKER-1) a feedback rumor carries both markers on the inner rumor tags",
+      "file": "app/tests/unit/directMessages/buildChatRumor.test.ts",
+      "tier": "contract",
+      "anchors": [
+        "AC-MARKER-1"
+      ]
+    }
+  ]
+}

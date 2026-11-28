@@ -11,11 +11,6 @@
  *      and never call normalizeDirectPayload. We pin its output contract
  *      for both the image and text branches.
  *
- *   2. buildPayload image branch via buildChatRumor (L74). buildChatRumor
- *      was only ever tested with text content, so the image branch
- *      (attachments present) was unexercised. We build a rumor WITH
- *      attachments and assert the serialised payload is an image envelope.
- *
  *   3. decryptDirectPayload empty-decrypt guard (L153-154). The
  *      `if (decrypted === '') return null` path had no coverage. We feed a
  *      ciphertext that decrypts to the empty string and assert null.
@@ -72,7 +67,6 @@ const { createSeal, createWrap } = await import('nostr-tools/nip59');
 const {
   normalizeDirectPayload,
   decryptDirectPayload,
-  buildChatRumor,
   encryptDirectMedia,
   removeDirectReaction,
   unwrapAndOpen,
@@ -98,18 +92,6 @@ const sampleAttachments = {
     version: DIRECT_MEDIA_VERSION,
   },
   thumb: null,
-};
-
-const thumbOnlyAttachments = {
-  full: null,
-  thumb: {
-    url: 'https://example.test/thumb',
-    sha256: 'c'.repeat(64),
-    type: 'image/webp',
-    filename: 'cat.thumb.webp',
-    nonce: 'd'.repeat(24),
-    version: DIRECT_MEDIA_VERSION,
-  },
 };
 
 // ---------------------------------------------------------------------------
@@ -151,51 +133,6 @@ describe('normalizeDirectPayload (closes L88-99 no-coverage cluster)', () => {
     expect(asText.attachments).toBeUndefined();
     // And the rendered contents differ (image content is wrapped, text is raw).
     expect(asImage.content).not.toBe(asText.content);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// 2. buildPayload image branch via buildChatRumor (closes L74)
-// ---------------------------------------------------------------------------
-
-describe('buildChatRumor payload branch (closes L74 buildPayload image/text)', () => {
-  it('with attachments → the rumor content serialises an IMAGE envelope', () => {
-    const rumor = buildChatRumor({
-      privateKeyHex: senderPrivHex,
-      peerPubkeyHex: recipientPub,
-      content: 'caption here',
-      attachments: sampleAttachments as any,
-    });
-    const payload = JSON.parse(rumor.content);
-    expect(payload.type).toBe('image');
-    expect(payload.version).toBe(1);
-    expect(payload.caption).toBe('caption here');
-    expect(payload.attachments?.full?.filename).toBe('cat.webp');
-  });
-
-  it('with THUMB-only attachments → still an IMAGE envelope (L74 `||` short-circuit)', () => {
-    const rumor = buildChatRumor({
-      privateKeyHex: senderPrivHex,
-      peerPubkeyHex: recipientPub,
-      content: 'thumb caption',
-      attachments: thumbOnlyAttachments as any,
-    });
-    const payload = JSON.parse(rumor.content);
-    expect(payload.type).toBe('image');
-    expect(payload.attachments?.thumb?.filename).toBe('cat.thumb.webp');
-    expect(payload.attachments?.full).toBeNull();
-  });
-
-  it('without attachments → the rumor content serialises a TEXT envelope', () => {
-    const rumor = buildChatRumor({
-      privateKeyHex: senderPrivHex,
-      peerPubkeyHex: recipientPub,
-      content: 'just words',
-    });
-    const payload = JSON.parse(rumor.content);
-    expect(payload.type).toBe('text');
-    expect(payload.text).toBe('just words');
-    expect(payload.attachments).toBeUndefined();
   });
 });
 

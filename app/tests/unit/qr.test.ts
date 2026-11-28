@@ -1,5 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { normaliseNpubPayload, generateQrDataUrl } from '@/src/lib/qr';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import { normaliseNpubPayload, normaliseScanPayload, canUseCameraQrScanner, generateQrDataUrl } from '@/src/lib/qr';
 import { pubkeyToNpub } from '@/src/lib/nostrKeys';
 
 const toDataURL = vi.hoisted(() => vi.fn());
@@ -42,14 +42,9 @@ describe('generateQrDataUrl', () => {
     toDataURL.mockResolvedValue('data:image/png;base64,QR');
   });
 
-  it('returns the encoder\'s data URL for the given value', async () => {
+  it('returns the encoded image using the default correction level and raster options', async () => {
     await expect(generateQrDataUrl(inviteUrl)).resolves.toBe('data:image/png;base64,QR');
-    expect(toDataURL).toHaveBeenCalledWith(inviteUrl, expect.anything());
-  });
-
-  it('defaults to ECC-M — the level short payloads (invite link, bare npub) encode at', async () => {
-    await generateQrDataUrl(inviteUrl);
-    expect(toDataURL).toHaveBeenCalledWith(inviteUrl, expect.objectContaining({ errorCorrectionLevel: 'M' }));
+    expect(toDataURL).toHaveBeenCalledWith(inviteUrl, { errorCorrectionLevel: 'M', margin: 2, width: 320 });
   });
 
   it('honours an explicit ECC-L for long payloads (contact card share URLs)', async () => {
@@ -60,13 +55,70 @@ describe('generateQrDataUrl', () => {
     );
   });
 
-  it('encodes both surfaces at the same raster options', async () => {
-    await generateQrDataUrl(inviteUrl);
-    expect(toDataURL).toHaveBeenCalledWith(inviteUrl, expect.objectContaining({ margin: 2, width: 320 }));
-  });
-
   it('propagates encoder failures so callers can surface qrGenerationError', async () => {
     toDataURL.mockRejectedValue(new Error('boom'));
     await expect(generateQrDataUrl(inviteUrl)).rejects.toThrow('boom');
+  });
+});
+
+describe('normaliseScanPayload', () => {
+  it('returns the trimmed npub when the scan value is padded', () => {
+    expect(normaliseScanPayload(`   ${sampleNpub}   `)).toBe(sampleNpub);
+  });
+
+  it('trims a padded nostr:-prefixed npub down to the bare npub', () => {
+    expect(normaliseScanPayload(`  nostr:${sampleNpub}  `)).toBe(sampleNpub);
+  });
+});
+
+describe.each([
+  ['normaliseNpubPayload', normaliseNpubPayload],
+  ['normaliseScanPayload', normaliseScanPayload],
+] as const)('%s', (_name, normalise) => {
+  it('ignores whitespace between the nostr: prefix and the npub', () => {
+    for (const whitespace of [' ', '  ', '\t', '\n', ' \t ', '\r\n  ']) {
+      expect(normalise(`nostr:${whitespace}${sampleNpub}`)).toBe(sampleNpub);
+    }
+  });
+});
+
+describe('canUseCameraQrScanner', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function setGlobals(win: unknown, nav: unknown) {
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('navigator', nav);
+  }
+
+  it('is false when window is absent (SSR/prerender)', () => {
+    setGlobals(undefined, { mediaDevices: { getUserMedia: () => {} } });
+    expect(canUseCameraQrScanner()).toBe(false);
+  });
+
+  it('is false in an insecure context even with a camera API', () => {
+    setGlobals({ isSecureContext: false }, { mediaDevices: { getUserMedia: () => {} } });
+    expect(canUseCameraQrScanner()).toBe(false);
+  });
+
+  it('is false in a secure context with no getUserMedia', () => {
+    setGlobals({ isSecureContext: true }, { mediaDevices: {} });
+    expect(canUseCameraQrScanner()).toBe(false);
+  });
+
+  it('is false (not a throw) in a secure context whose navigator has no mediaDevices at all', () => {
+    setGlobals({ isSecureContext: true }, {});
+    expect(canUseCameraQrScanner()).toBe(false);
+  });
+
+  it('is false (not a throw) when navigator is absent while window is present', () => {
+    setGlobals({ isSecureContext: true }, undefined);
+    expect(canUseCameraQrScanner()).toBe(false);
+  });
+
+  it('is true in a secure context with a getUserMedia-capable camera API', () => {
+    setGlobals({ isSecureContext: true }, { mediaDevices: { getUserMedia: () => {} } });
+    expect(canUseCameraQrScanner()).toBe(true);
   });
 });

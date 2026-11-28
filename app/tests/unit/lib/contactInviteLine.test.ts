@@ -32,13 +32,6 @@ function payloadFromShareUrl(shareUrl: string): string {
 }
 
 describe('deriveInviterName (AC-CONTACT-2 / AC-CONTACT-3)', () => {
-  it('returns the verified nickname for a signed v1 card', async () => {
-    const { pubkeyHex, signer } = makeIdentity();
-    const payload = await encodeCard(pubkeyHex, { nickname: 'Alice', createdAt: FIXED_CREATED_AT }, signer.signEvent);
-    const shareUrl = buildShareUrl(payload);
-    expect(deriveInviterName(payloadFromShareUrl(shareUrl))).toBe('Alice');
-  });
-
   it('returns the verified nickname for a signed v2 pairing card', async () => {
     const { pubkeyHex, signer } = makeIdentity();
     const encoded = await encodeCardV2(

@@ -13,20 +13,10 @@
  *      contract: when attachments are present, the payload is an image
  *      envelope; when absent, it's a text envelope.
  *
- *   2. parseDirectPayload image branch (L108-116). 11 surviving mutants on
- *      the type/version/caption/attachments guards. We round-trip a real
- *      image envelope and assert the parsed shape.
- *
  *   3. unwrapAndOpen kind guards (L236, L247) and seal pubkey/rumor pubkey
  *      bind (L262) — the Mallory forgery vector. Sealed/wrapped tests already
  *      cover the rumor-vs-seal pubkey mismatch path, but Stryker flags the
  *      L236/L247 kind-check survivors. We feed wrong-kind inputs.
- *
- *   4. buildChatRumor: extraTags branch (L303) and timestamp unit (L311).
- *      L303 `> 0` → `>= 0` survives because no test calls with an empty
- *      extraTags array (the existing AC-MARKER-1 test always passes a
- *      non-empty list). L311 `/ 1000` → `* 1000` survives because no test
- *      asserts the rumor's created_at is a unix-second value.
  *
  *   5. removeDirectReaction isRemoval flag (L454). `isRemoval: true` → `false`
  *      survives because no test asserts the published rumor content is "-".
@@ -36,15 +26,11 @@
  *      guard is the AES-GCM-plus-app-layer tamper-detection. We tamper the
  *      attachment sha256 and assert the decrypt throws.
  *
- *   7. feedbackMarkerTags (L345-350). The whole function is currently
- *      no-coverage. AC-MARKER-1 demands deterministic markers; we pin both
- *      branches (with and without NEXT_PUBLIC_BUILD_VERSION).
- *
  * Each test is anchored to a user-facing behavior, not to the implementation
  * of the branch. Tests do NOT name internal helpers like hexToBytes or
  * bytesToHex; they assert on payloads, parsed shapes, tags, and error throws.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
 import { DIRECT_MEDIA_VERSION } from '@/src/lib/media/imageMessage';
 
@@ -67,13 +53,10 @@ const { nip44 } = await import('nostr-tools');
 const {
   encryptDirectPayload,
   decryptDirectPayload,
-  parseDirectPayload,
   encryptDirectMedia,
   decryptDirectMedia,
   sealAndWrap,
   unwrapAndOpen,
-  buildChatRumor,
-  feedbackMarkerTags,
   GIFT_WRAP_KIND,
   CHAT_MESSAGE_KIND,
   DIRECT_MESSAGE_KIND,
@@ -184,88 +167,6 @@ describe('image payload round-trip (closes L74-98 cluster)', () => {
 });
 
 // --------------------------------------------------------------------------
-// 2. parseDirectPayload image branch (L108-116 cluster)
-// --------------------------------------------------------------------------
-
-describe('parseDirectPayload image branch (closes L108-116 cluster)', () => {
-  const validImageRaw = JSON.stringify({
-    type: 'image',
-    version: 1,
-    caption: 'pinned caption',
-    attachments: {
-      full: { url: 'u', sha256: 'a'.repeat(64), type: 'image/webp', filename: 'f.webp', nonce: 'b'.repeat(24), version: DIRECT_MEDIA_VERSION },
-      thumb: null,
-    },
-  });
-
-  it('parses a valid image envelope and surfaces caption + attachments', () => {
-    const result = parseDirectPayload(validImageRaw);
-    expect(result).not.toBeNull();
-    expect(result!.content).toContain('pinned caption');
-    expect(result!.attachments?.full?.filename).toBe('f.webp');
-  });
-
-  it('rejects image envelope with wrong type ("img" instead of "image") — treats as raw', () => {
-    const raw = JSON.stringify({
-      type: 'img', // not 'image'
-      version: 1,
-      caption: 'c',
-      attachments: { full: null, thumb: null },
-    });
-    const result = parseDirectPayload(raw);
-    // Lenient fallback: not an image, not text — returns { content: raw }
-    expect(result?.content).toBe(raw);
-    expect(result?.attachments).toBeUndefined();
-  });
-
-  it('rejects image envelope with wrong version (2 instead of 1) — treats as raw', () => {
-    const raw = JSON.stringify({
-      type: 'image',
-      version: 2, // not 1
-      caption: 'c',
-      attachments: { full: null, thumb: null },
-    });
-    const result = parseDirectPayload(raw);
-    expect(result?.content).toBe(raw);
-    expect(result?.attachments).toBeUndefined();
-  });
-
-  it('rejects image envelope with missing attachments object — treats as raw', () => {
-    const raw = JSON.stringify({
-      type: 'image',
-      version: 1,
-      caption: 'c',
-      // attachments missing
-    });
-    const result = parseDirectPayload(raw);
-    expect(result?.content).toBe(raw);
-    expect(result?.attachments).toBeUndefined();
-  });
-
-  it('rejects image envelope with non-string caption — treats as raw', () => {
-    const raw = JSON.stringify({
-      type: 'image',
-      version: 1,
-      caption: 42, // not a string
-      attachments: { full: null, thumb: null },
-    });
-    const result = parseDirectPayload(raw);
-    expect(result?.content).toBe(raw);
-    expect(result?.attachments).toBeUndefined();
-  });
-
-  it('rejects text envelope with non-string text — treats as raw', () => {
-    const raw = JSON.stringify({
-      type: 'text',
-      text: 42, // not a string
-    });
-    const result = parseDirectPayload(raw);
-    expect(result?.content).toBe(raw);
-    expect(result?.attachments).toBeUndefined();
-  });
-});
-
-// --------------------------------------------------------------------------
 // 3. unwrapAndOpen kind guards (L236, L247)
 // --------------------------------------------------------------------------
 
@@ -322,77 +223,6 @@ describe('unwrapAndOpen rejects non-gift-wrap inputs (closes L236, L247 cluster)
 });
 
 // --------------------------------------------------------------------------
-// 4. buildChatRumor — extraTags + timestamp (L303, L311)
-// --------------------------------------------------------------------------
-
-describe('buildChatRumor (closes L303 extraTags and L311 timestamp gaps)', () => {
-  it('omits extraTags when an empty array is passed (L303: >0 boundary)', () => {
-    // L303 mutant: `extraTags.length > 0` → `>= 0`. With an empty array,
-    // `> 0` is false but `>= 0` is true → mutant would append the empty
-    // spread (semantically same result) BUT the second mutant
-    // `→ true` always spreads even when undefined. We pin: with empty array,
-    // the tag list contains EXACTLY one tag (the ['p', peer] tag).
-    const rumor = buildChatRumor({
-      privateKeyHex: senderPrivHex,
-      peerPubkeyHex: recipientPub,
-      content: 'msg',
-      extraTags: [],
-    });
-    expect(rumor.tags.length).toBe(1);
-    expect(rumor.tags[0]).toEqual(['p', recipientPub]);
-  });
-
-  it('omits extraTags when extraTags is undefined', () => {
-    const rumor = buildChatRumor({
-      privateKeyHex: senderPrivHex,
-      peerPubkeyHex: recipientPub,
-      content: 'msg',
-    });
-    expect(rumor.tags.length).toBe(1);
-    expect(rumor.tags[0]).toEqual(['p', recipientPub]);
-  });
-
-  it('appends extraTags after the p-tag when a non-empty list is given', () => {
-    const rumor = buildChatRumor({
-      privateKeyHex: senderPrivHex,
-      peerPubkeyHex: recipientPub,
-      content: 'msg',
-      extraTags: [['l', 'feedback'], ['client', 'few']],
-    });
-    expect(rumor.tags.length).toBe(3);
-    expect(rumor.tags[0]).toEqual(['p', recipientPub]);
-    expect(rumor.tags[1]).toEqual(['l', 'feedback']);
-    expect(rumor.tags[2]).toEqual(['client', 'few']);
-  });
-
-  it('sets created_at to a current unix-SECOND value, not milliseconds (L311)', () => {
-    const before = Math.floor(Date.now() / 1000);
-    const rumor = buildChatRumor({
-      privateKeyHex: senderPrivHex,
-      peerPubkeyHex: recipientPub,
-      content: 'msg',
-    });
-    const after = Math.floor(Date.now() / 1000);
-    // Unix seconds in 2026 are ~1.78e9. Milliseconds would be ~1.78e12.
-    // L311 mutant `* 1000` → milliseconds value (≈10^12), clearly out of
-    // the `[before, after]` second-window.
-    expect(rumor.created_at).toBeGreaterThanOrEqual(before);
-    expect(rumor.created_at).toBeLessThanOrEqual(after);
-    expect(rumor.created_at).toBeLessThan(1e11); // milliseconds would be > 1e11
-  });
-
-  it('uses kind-14 (CHAT_MESSAGE_KIND) for the rumor', () => {
-    const rumor = buildChatRumor({
-      privateKeyHex: senderPrivHex,
-      peerPubkeyHex: recipientPub,
-      content: 'msg',
-    });
-    expect(rumor.kind).toBe(CHAT_MESSAGE_KIND);
-    expect(rumor.kind).toBe(14);
-  });
-});
-
-// --------------------------------------------------------------------------
 // 5. decryptDirectMedia integrity check (L522 — security-critical)
 // --------------------------------------------------------------------------
 
@@ -430,43 +260,6 @@ describe('decryptDirectMedia integrity check (closes L522 — security-critical)
       recipientPub,
     );
     expect(Array.from(result.bytes)).toEqual([5, 6, 7, 8]);
-  });
-});
-
-// --------------------------------------------------------------------------
-// 6. feedbackMarkerTags — AC-MARKER-1 (closes L345-350 no-coverage block)
-// --------------------------------------------------------------------------
-
-describe('feedbackMarkerTags (closes L345-350 no-coverage block, AC-MARKER-1)', () => {
-  const savedVer = process.env.NEXT_PUBLIC_BUILD_VERSION;
-
-  afterEach(() => {
-    if (savedVer === undefined) delete process.env.NEXT_PUBLIC_BUILD_VERSION;
-    else process.env.NEXT_PUBLIC_BUILD_VERSION = savedVer;
-  });
-
-  it('returns a 3-element client tag when NEXT_PUBLIC_BUILD_VERSION is set', () => {
-    process.env.NEXT_PUBLIC_BUILD_VERSION = '2026.06.15-abc';
-    const tags = feedbackMarkerTags();
-    expect(tags).toHaveLength(2);
-    expect(tags[0]).toEqual(['client', 'few', '2026.06.15-abc']);
-    expect(tags[1]).toEqual(['l', 'feedback']);
-  });
-
-  it('returns a 2-element client tag when NEXT_PUBLIC_BUILD_VERSION is unset', () => {
-    delete process.env.NEXT_PUBLIC_BUILD_VERSION;
-    const tags = feedbackMarkerTags();
-    expect(tags).toHaveLength(2);
-    expect(tags[0]).toEqual(['client', 'few']);
-    expect(tags[0]).toHaveLength(2);
-    expect(tags[1]).toEqual(['l', 'feedback']);
-  });
-
-  it('returns a 2-element client tag when NEXT_PUBLIC_BUILD_VERSION is the empty string (falsy)', () => {
-    process.env.NEXT_PUBLIC_BUILD_VERSION = '';
-    const tags = feedbackMarkerTags();
-    expect(tags[0]).toEqual(['client', 'few']);
-    expect(tags[0]).toHaveLength(2);
   });
 });
 

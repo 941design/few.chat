@@ -42,7 +42,7 @@ function makeNonceHex(): string {
 
 describe('base64url (RFC 4648 §5, no padding)', () => {
   it('round-trips byte buffers of every length-mod-3 remainder', () => {
-    for (const len of [0, 1, 2, 3, 4, 5, 6, 7, 16, 33, 107]) {
+    for (const len of [0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 33, 100, 107]) {
       const bytes = new Uint8Array(len);
       for (let i = 0; i < len; i++) bytes[i] = (i * 37 + 11) % 256;
       const encoded = bytesToBase64Url(bytes);
@@ -67,6 +67,7 @@ describe('base64url (RFC 4648 §5, no padding)', () => {
     // length % 4 === 1 leaves only 6 leftover bits — not enough for a byte.
     expect(base64UrlToBytes('a')).toBeNull();
     expect(base64UrlToBytes('abcde')).toBeNull();
+    expect(base64UrlToBytes('A'.repeat(9))).toBeNull();
   });
 
   it('empty input round-trips to an empty buffer', () => {
@@ -78,6 +79,7 @@ describe('base64url (RFC 4648 §5, no padding)', () => {
     // 'AC' and 'AA' both decode to the single byte 0x00, but 'AC' leaves
     // non-zero trailing bits — a non-canonical spelling that must be
     // rejected so the decoder stays injective (one payload, one spelling).
+    expect(base64UrlToBytes('AB')).toBeNull();
     expect(base64UrlToBytes('AC')).toBeNull();
     expect(Array.from(base64UrlToBytes('AA')!)).toEqual([0]);
 

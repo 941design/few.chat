@@ -1,0 +1,74 @@
+{
+ "run": "theme-schema",
+ "created": "2026-11-27T11:31:30+00:00",
+ "scope": [
+  "app/src/themes/schema.ts"
+ ],
+ "mode": "normal",
+ "phase": "done",
+ "phases": [
+  {
+   "phase": "preconditions",
+   "entered": "2026-11-27T11:31:30+00:00"
+  },
+  {
+   "phase": "inventory",
+   "entered": "2026-11-27T11:31:30+00:00"
+  },
+  {
+   "phase": "mutants",
+   "entered": "2026-11-27T11:31:30+00:00"
+  },
+  {
+   "phase": "matrix",
+   "entered": "2026-11-27T11:31:30+00:00"
+  },
+  {
+   "phase": "analysis",
+   "entered": "2026-11-27T11:31:30+00:00"
+  },
+  {
+   "phase": "judgement",
+   "entered": "2026-11-27T11:31:30+00:00"
+  },
+  {
+   "phase": "apply",
+   "entered": "2026-11-27T11:31:30+00:00"
+  },
+  {
+   "phase": "report",
+   "entered": "2026-11-27T11:32:08+00:00"
+  },
+  {
+   "phase": "done",
+   "entered": "2026-11-27T11:32:08+00:00"
+  }
+ ],
+ "batches": [
+  {
+   "n": 1,
+   "summary": "Consolidate required-field validation assertions",
+   "units": [
+    "app/tests/unit/themes/schema.test.ts"
+   ],
+   "started": "2026-11-27T11:31:30+00:00",
+   "done": "2026-11-27T11:32:08+00:00",
+   "checkpoint": "batch-1.patch"
+  }
+ ],
+ "verdicts": [
+  {
+   "unit": "schema.test.ts",
+   "verdict": "merge",
+   "batch": 1,
+   "at": "2026-11-27T11:32:08+00:00"
+  }
+ ],
+ "notes": [
+  {
+   "at": "2026-11-27T11:31:30+00:00",
+   "text": "HEAD=3f949cde390f7bd87ddb4a2021da534d467a2054 tracked snapshot=418d42224800c0226cfd2b67d895298f1290c9ab."
+  }
+ ],
+ "updated": "2026-11-27T11:32:08+00:00"
+}

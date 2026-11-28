@@ -18,35 +18,16 @@ describe('splitLinks', () => {
     ]);
   });
 
-  it('extracts http URLs', () => {
-    expect(splitLinks('go to http://foo.com now')).toEqual([
-      { type: 'text', value: 'go to ' },
-      { type: 'link', value: 'http://foo.com' },
-      { type: 'text', value: ' now' },
-    ]);
-  });
-
-  it('strips a trailing period from the URL', () => {
-    expect(splitLinks('see https://example.com.')).toEqual([
-      { type: 'text', value: 'see ' },
-      { type: 'link', value: 'https://example.com' },
-      { type: 'text', value: '.' },
-    ]);
-  });
-
-  it('strips multiple trailing punctuation characters', () => {
-    expect(splitLinks('wow https://example.com!?')).toEqual([
-      { type: 'text', value: 'wow ' },
-      { type: 'link', value: 'https://example.com' },
-      { type: 'text', value: '!?' },
-    ]);
-  });
-
-  it('strips a trailing closing paren', () => {
-    expect(splitLinks('(see https://example.com)')).toEqual([
-      { type: 'text', value: '(see ' },
-      { type: 'link', value: 'https://example.com' },
-      { type: 'text', value: ')' },
+  it.each([
+    { prefix: 'see ', suffix: '.' },
+    { prefix: 'wow ', suffix: '!?' },
+    { prefix: '(see ', suffix: ')' },
+  ])('keeps trailing punctuation $suffix outside the link', ({ prefix, suffix }) => {
+    const url = 'https://example.com';
+    expect(splitLinks(prefix + url + suffix)).toEqual([
+      { type: 'text', value: prefix },
+      { type: 'link', value: url },
+      { type: 'text', value: suffix },
     ]);
   });
 

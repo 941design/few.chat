@@ -39,16 +39,13 @@ describe('bip39 — 12-word (128-bit seed)', () => {
       expect(result).toBeNull();
     });
 
-    it('generates deterministic mnemonic for same input', async () => {
+    it('produces a stable mnemonic for the same seed and a different one for a different seed', async () => {
       const first = await mnemonicFromSeed(ZEROS_SEED);
-      const second = await mnemonicFromSeed(ZEROS_SEED);
-      expect(first).toBe(second);
-    });
-
-    it('generates different mnemonic for different input', async () => {
-      const first = await mnemonicFromSeed(ZEROS_SEED);
-      const second = await mnemonicFromSeed(TEST_SEED);
-      expect(first).not.toBe(second);
+      expect(first).not.toBeNull();
+      expect(await mnemonicFromSeed(ZEROS_SEED)).toBe(first);
+      const other = await mnemonicFromSeed(TEST_SEED);
+      expect(other).not.toBeNull();
+      expect(other).not.toBe(first);
     });
   });
 
@@ -121,16 +118,10 @@ describe('bip39 — 12-word (128-bit seed)', () => {
 });
 
 describe('bip39 — legacy 24-word (backward compat)', () => {
-  it('mnemonicFromHex returns 24 words for 64-char hex', async () => {
+  it('round-trips a legacy key through a 24-word mnemonic', async () => {
     const mnemonic = await mnemonicFromHex(LEGACY_KEY);
     expect(mnemonic).not.toBeNull();
-    expect(mnemonic!.split(' ').length).toBe(24);
-  });
-
-  it('hexFromMnemonic round-trips with mnemonicFromHex', async () => {
-    const mnemonic = await mnemonicFromHex(LEGACY_KEY);
-    expect(mnemonic).not.toBeNull();
-    const restored = await hexFromMnemonic(mnemonic!);
-    expect(restored).toBe(LEGACY_KEY.toLowerCase());
+    expect(mnemonic!.split(' ')).toHaveLength(24);
+    expect(await hexFromMnemonic(mnemonic!)).toBe(LEGACY_KEY);
   });
 });

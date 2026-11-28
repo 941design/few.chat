@@ -142,13 +142,6 @@ describe('AC-UX-2: absent treatments.dynamic.banner renders the static banner un
 });
 
 describe('AC-UX-3: on mount the background differs from the static fallback, and differs across two mounts', () => {
-  it('a generated SVG produces a backgroundImage distinct from the static fallback', () => {
-    const def = withDynamicBanner();
-    const staticDecor = computeThemeStyles(def).bannerDecorStyle!;
-    const result = resolveDynamicBannerStyle(def, SVG_A);
-    expect(result!.style.backgroundImage).not.toBe(staticDecor.style.backgroundImage);
-  });
-
   it('two distinct generated SVG strings (standing in for two separate mounts) produce two distinct backgroundImage values', () => {
     const def = withDynamicBanner();
     const mountOne = resolveDynamicBannerStyle(def, SVG_A);
@@ -160,24 +153,15 @@ describe('AC-UX-3: on mount the background differs from the static fallback, and
 });
 
 describe("AC-UX-3a: generation failure (generatedSvg: null) keeps/reverts to the static banner, never a broken/blank value", () => {
-  it('treatments.dynamic?.banner present but generatedSvg is null returns the static style unchanged', () => {
+  it('treatments.dynamic?.banner present but generatedSvg is null returns the static style and keeps the dynamic declaration', () => {
     const def = withDynamicBanner();
     const staticDecor = computeThemeStyles(def).bannerDecorStyle!;
     const result = resolveDynamicBannerStyle(def, null);
     expect(result).not.toBeNull();
+    expect(result!.hasDynamicBanner).toBe(true);
     expect(result!.boxProps).toEqual(staticDecor.boxProps);
     expect(result!.style).toEqual(staticDecor.style);
     expect(result!.style.backgroundImage).toMatch(/^url\("data:image\/svg\+xml,/);
-  });
-
-  it('hasDynamicBanner stays true (declaration-based) even while generation has failed, so a consumer keyed off it does not flicker during the fallback window', () => {
-    const def = withDynamicBanner();
-    const result = resolveDynamicBannerStyle(def, null);
-    expect(result!.hasDynamicBanner).toBe(true);
-  });
-
-  it('calling resolveDynamicBannerStyle with generatedSvg: null never throws', () => {
-    expect(() => resolveDynamicBannerStyle(withDynamicBanner(), null)).not.toThrow();
   });
 
   // Real-gap closure (mutation gate, 2026-07-06): resolveDynamicBannerStyle's
@@ -343,27 +327,11 @@ describe('AC-PERF-2: banner generation runs off the main thread via a Worker whe
 // ===========================================================================
 
 describe('AC-UX-4: static fallback renders when JS/dynamic generation is unavailable (no-JS path shows the CORRECT static image)', () => {
-  // S3's AC-UX-2 block above already proves the "absent declaration" case
-  // returns computeThemeStyles()'s own static bannerDecorStyle unchanged. That
-  // is real coverage, but it checks equality against the SUT's OWN derived
-  // value (computeThemeStyles(...).bannerDecorStyle), not against the theme
-  // manifest's raw treatments.banner source — so a bug that corrupted BOTH
-  // computeThemeStyles() and resolveDynamicBannerStyle identically would slip
-  // through. This block re-asserts that case under AC-UX-4's explicit name
-  // (per this suite's 1:1 AC-to-describe-block convention) AND adds the
-  // no-JS-specific assertion AC-UX-4 actually calls for: decoding the
-  // rendered backgroundImage all the way back and confirming it is
-  // byte-identical to the theme's OWN authored treatments.banner string — the
-  // "correct image", not merely "an unchanged value".
+  // Compare against the authored manifest so a shared encoding mistake
+  // in the style helpers cannot make both sides of the assertion agree.
   function expectedDataUriFromRawBanner(rawBannerSvg: string): string {
     return `url("data:image/svg+xml,${encodeURIComponent(rawBannerSvg.replace(/\s+/g, ' ').trim())}")`;
   }
-
-  it('re-asserts AC-UX-2\'s absent-declaration case under AC-UX-4\'s framing: resolveDynamicBannerStyle(definition, null) with no treatments.dynamic.banner declared renders the static fallback', () => {
-    const result = resolveDynamicBannerStyle(STATIC_ONLY, null);
-    expect(result).not.toBeNull();
-    expect(result!.hasDynamicBanner).toBe(false);
-  });
 
   it('the no-JS rendered image is the theme\'s OWN correct static banner — decoded straight from the manifest\'s raw treatments.banner field, independent of computeThemeStyles()\'s own derivation', () => {
     const result = resolveDynamicBannerStyle(STATIC_ONLY, null);
@@ -411,22 +379,14 @@ describe('AC-UX-5: on mount, the swapped background is a valid data-URI SVG -- p
     return decodeURIComponent(match![1]);
   }
 
-  it('the swapped backgroundImage decodes to a string that parses as SVG (starts with an <svg ...> root tag)', () => {
-    const result = resolveDynamicBannerStyle(withDynamicBanner(), SVG_A);
-    const decoded = decodeBackgroundImage(result!.style.backgroundImage);
-    expect(decoded).toMatch(/^<svg[ >]/);
-  });
-
-  it('the decoded SVG contains a viewBox attribute', () => {
-    const result = resolveDynamicBannerStyle(withDynamicBanner(), SVG_B);
-    const decoded = decodeBackgroundImage(result!.style.backgroundImage);
-    expect(decoded).toMatch(/\bviewBox="[^"]+"/);
-  });
-
-  it('the decoded SVG contains no <script> tag', () => {
-    const result = resolveDynamicBannerStyle(withDynamicBanner(), SVG_A);
-    const decoded = decodeBackgroundImage(result!.style.backgroundImage);
-    expect(decoded).not.toMatch(/<script/i);
+  it('decodes each generated fixture as an SVG with a viewBox and no script', () => {
+    for (const svg of [SVG_A, SVG_B]) {
+      const result = resolveDynamicBannerStyle(withDynamicBanner(), svg);
+      const decoded = decodeBackgroundImage(result!.style.backgroundImage);
+      expect(decoded).toMatch(/^<svg[ >]/);
+      expect(decoded).toMatch(/\bviewBox="[^"]+"/);
+      expect(decoded).not.toMatch(/<script/i);
+    }
   });
 
   it('holds for a genuinely generated SVG from the real DYNAMIC_GENERATORS.watercolor, not just the hand-authored SVG_A/SVG_B fixtures -- proving the swap path preserves a REAL generator\'s shape rather than echoing a fixture pre-built to trivially pass the regex (VQ-S6-008)', () => {

@@ -1,0 +1,75 @@
+{
+ "run": "chat-history-healing",
+ "created": "2026-11-27T11:16:20+00:00",
+ "scope": [
+  "app/src/lib/marmot/chatPersistence.ts"
+ ],
+ "mode": "normal",
+ "phase": "done",
+ "phases": [
+  {
+   "phase": "preconditions",
+   "entered": "2026-11-27T11:16:20+00:00"
+  },
+  {
+   "phase": "inventory",
+   "entered": "2026-11-27T11:16:20+00:00"
+  },
+  {
+   "phase": "mutants",
+   "entered": "2026-11-27T11:16:20+00:00"
+  },
+  {
+   "phase": "matrix",
+   "entered": "2026-11-27T11:16:20+00:00"
+  },
+  {
+   "phase": "analysis",
+   "entered": "2026-11-27T11:16:20+00:00"
+  },
+  {
+   "phase": "judgement",
+   "entered": "2026-11-27T11:16:21+00:00"
+  },
+  {
+   "phase": "apply",
+   "entered": "2026-11-27T11:16:21+00:00"
+  },
+  {
+   "phase": "report",
+   "entered": "2026-11-27T11:17:41+00:00"
+  },
+  {
+   "phase": "done",
+   "entered": "2026-11-27T11:17:41+00:00"
+  }
+ ],
+ "batches": [
+  {
+   "n": 1,
+   "summary": "Consolidate history healing and assert second-load write idempotency",
+   "units": [
+    "app/tests/unit/directMessages/selfHeal.test.ts",
+    "app/tests/unit/marmot/chatPersistence-mutationGaps.test.ts"
+   ],
+   "started": "2026-11-27T11:16:21+00:00",
+   "done": "2026-11-27T11:17:41+00:00",
+   "checkpoint": "batch-1.patch"
+  }
+ ],
+ "verdicts": [
+  {
+   "unit": "selfHeal.test.ts",
+   "verdict": "merge",
+   "batch": 1,
+   "at": "2026-11-27T11:17:41+00:00"
+  }
+ ],
+ "notes": [
+  {
+   "at": "2026-11-27T11:16:20+00:00",
+   "text": "HEAD=3f949cde390f7bd87ddb4a2021da534d467a2054 tracked snapshot=8af9eb820be5f928d3e2b7f35f9f5e308c013093. Three grouped Stryker timeouts were resolved as named kills by independent focused replay."
+  }
+ ],
+ "updated": "2026-11-27T11:17:41+00:00"
+}

@@ -1,0 +1,674 @@
+{
+  "mutants": [
+    {
+      "id": "src/lib/directMessages.ts:24e3ba0251",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "BlockStatement",
+      "start": {
+        "line": 75,
+        "column": 94
+      },
+      "end": {
+        "line": 88,
+        "column": 2
+      },
+      "replacement": "{}",
+      "status": "Killed",
+      "original": "{\n  if (attachments && (attachments.full || attachments.thumb)) {\n    return {\n      type: 'image',\n      version: 1,\n      caption: content,\n      attachments,\n    };\n  }\n  return {\n    type: 'text',\n    text: content,\n  };\n}"
+    },
+    {
+      "id": "src/lib/directMessages.ts:1dca8c904a",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ConditionalExpression",
+      "start": {
+        "line": 76,
+        "column": 7
+      },
+      "end": {
+        "line": 76,
+        "column": 61
+      },
+      "replacement": "true",
+      "status": "Killed",
+      "original": "attachments && (attachments.full || attachments.thumb)"
+    },
+    {
+      "id": "src/lib/directMessages.ts:d5642bef5b",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ConditionalExpression",
+      "start": {
+        "line": 76,
+        "column": 7
+      },
+      "end": {
+        "line": 76,
+        "column": 61
+      },
+      "replacement": "false",
+      "status": "Killed",
+      "original": "attachments && (attachments.full || attachments.thumb)"
+    },
+    {
+      "id": "src/lib/directMessages.ts:65db85a5c3",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "LogicalOperator",
+      "start": {
+        "line": 76,
+        "column": 7
+      },
+      "end": {
+        "line": 76,
+        "column": 61
+      },
+      "replacement": "attachments || attachments.full || attachments.thumb",
+      "status": "Killed",
+      "original": "attachments && (attachments.full || attachments.thumb)"
+    },
+    {
+      "id": "src/lib/directMessages.ts:d97af20fe3",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ConditionalExpression",
+      "start": {
+        "line": 76,
+        "column": 23
+      },
+      "end": {
+        "line": 76,
+        "column": 60
+      },
+      "replacement": "true",
+      "status": "Survived",
+      "original": "attachments.full || attachments.thumb"
+    },
+    {
+      "id": "src/lib/directMessages.ts:5140811301",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "LogicalOperator",
+      "start": {
+        "line": 76,
+        "column": 23
+      },
+      "end": {
+        "line": 76,
+        "column": 60
+      },
+      "replacement": "attachments.full && attachments.thumb",
+      "status": "Killed",
+      "original": "attachments.full || attachments.thumb"
+    },
+    {
+      "id": "src/lib/directMessages.ts:b2d4475ef2",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "BlockStatement",
+      "start": {
+        "line": 76,
+        "column": 63
+      },
+      "end": {
+        "line": 83,
+        "column": 4
+      },
+      "replacement": "{}",
+      "status": "Killed",
+      "original": "{\n    return {\n      type: 'image',\n      version: 1,\n      caption: content,\n      attachments,\n    };\n  }"
+    },
+    {
+      "id": "src/lib/directMessages.ts:6c2d18ea28",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ObjectLiteral",
+      "start": {
+        "line": 77,
+        "column": 12
+      },
+      "end": {
+        "line": 82,
+        "column": 6
+      },
+      "replacement": "{}",
+      "status": "Killed",
+      "original": "{\n      type: 'image',\n      version: 1,\n      caption: content,\n      attachments,\n    }"
+    },
+    {
+      "id": "src/lib/directMessages.ts:5c51e577fb",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "StringLiteral",
+      "start": {
+        "line": 78,
+        "column": 13
+      },
+      "end": {
+        "line": 78,
+        "column": 20
+      },
+      "replacement": "\"\"",
+      "status": "Killed",
+      "original": "'image'"
+    },
+    {
+      "id": "src/lib/directMessages.ts:f443ba2f80",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ObjectLiteral",
+      "start": {
+        "line": 84,
+        "column": 10
+      },
+      "end": {
+        "line": 87,
+        "column": 4
+      },
+      "replacement": "{}",
+      "status": "Killed",
+      "original": "{\n    type: 'text',\n    text: content,\n  }"
+    },
+    {
+      "id": "src/lib/directMessages.ts:4c66e3ca19",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "StringLiteral",
+      "start": {
+        "line": 85,
+        "column": 11
+      },
+      "end": {
+        "line": 85,
+        "column": 17
+      },
+      "replacement": "\"\"",
+      "status": "Killed",
+      "original": "'text'"
+    },
+    {
+      "id": "src/lib/directMessages.ts:1222275532",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ArrayDeclaration",
+      "start": {
+        "line": 354,
+        "column": 32
+      },
+      "end": {
+        "line": 354,
+        "column": 61
+      },
+      "replacement": "[]",
+      "status": "Killed",
+      "original": "[['p', params.peerPubkeyHex]]"
+    },
+    {
+      "id": "src/lib/directMessages.ts:927f79cc20",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ArrayDeclaration",
+      "start": {
+        "line": 354,
+        "column": 33
+      },
+      "end": {
+        "line": 354,
+        "column": 60
+      },
+      "replacement": "[]",
+      "status": "Killed",
+      "original": "['p', params.peerPubkeyHex]"
+    },
+    {
+      "id": "src/lib/directMessages.ts:d8fd7811c3",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "StringLiteral",
+      "start": {
+        "line": 354,
+        "column": 34
+      },
+      "end": {
+        "line": 354,
+        "column": 37
+      },
+      "replacement": "\"\"",
+      "status": "Killed",
+      "original": "'p'"
+    },
+    {
+      "id": "src/lib/directMessages.ts:b4c0a06a2d",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ConditionalExpression",
+      "start": {
+        "line": 355,
+        "column": 16
+      },
+      "end": {
+        "line": 355,
+        "column": 63
+      },
+      "replacement": "true",
+      "status": "Killed",
+      "original": "params.extraTags && params.extraTags.length > 0"
+    },
+    {
+      "id": "src/lib/directMessages.ts:24ec1fcb2c",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ConditionalExpression",
+      "start": {
+        "line": 355,
+        "column": 16
+      },
+      "end": {
+        "line": 355,
+        "column": 63
+      },
+      "replacement": "false",
+      "status": "Killed",
+      "original": "params.extraTags && params.extraTags.length > 0"
+    },
+    {
+      "id": "src/lib/directMessages.ts:d531098338",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "LogicalOperator",
+      "start": {
+        "line": 355,
+        "column": 16
+      },
+      "end": {
+        "line": 355,
+        "column": 63
+      },
+      "replacement": "params.extraTags || params.extraTags.length > 0",
+      "status": "Killed",
+      "original": "params.extraTags && params.extraTags.length > 0"
+    },
+    {
+      "id": "src/lib/directMessages.ts:391652c4fa",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ConditionalExpression",
+      "start": {
+        "line": 355,
+        "column": 36
+      },
+      "end": {
+        "line": 355,
+        "column": 63
+      },
+      "replacement": "true",
+      "status": "Survived",
+      "original": "params.extraTags.length > 0"
+    },
+    {
+      "id": "src/lib/directMessages.ts:cc36ce0c58",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "EqualityOperator",
+      "start": {
+        "line": 355,
+        "column": 36
+      },
+      "end": {
+        "line": 355,
+        "column": 63
+      },
+      "replacement": "params.extraTags.length >= 0",
+      "status": "Survived",
+      "original": "params.extraTags.length > 0"
+    },
+    {
+      "id": "src/lib/directMessages.ts:b07d1abfac",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "EqualityOperator",
+      "start": {
+        "line": 355,
+        "column": 36
+      },
+      "end": {
+        "line": 355,
+        "column": 63
+      },
+      "replacement": "params.extraTags.length <= 0",
+      "status": "Killed",
+      "original": "params.extraTags.length > 0"
+    },
+    {
+      "id": "src/lib/directMessages.ts:6bcfd8a5d1",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ArrayDeclaration",
+      "start": {
+        "line": 356,
+        "column": 7
+      },
+      "end": {
+        "line": 356,
+        "column": 41
+      },
+      "replacement": "[]",
+      "status": "Killed",
+      "original": "[...baseTags, ...params.extraTags]"
+    },
+    {
+      "id": "src/lib/directMessages.ts:6d20170974",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ObjectLiteral",
+      "start": {
+        "line": 359,
+        "column": 5
+      },
+      "end": {
+        "line": 365,
+        "column": 6
+      },
+      "replacement": "{}",
+      "status": "Killed",
+      "original": "{\n      kind: CHAT_MESSAGE_KIND,\n      content: JSON.stringify(payload),\n      tags,\n      created_at: Math.floor(Date.now() / 1000),\n      pubkey: senderPubkey,\n    }"
+    },
+    {
+      "id": "src/lib/directMessages.ts:298931ac89",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ArithmeticOperator",
+      "start": {
+        "line": 363,
+        "column": 30
+      },
+      "end": {
+        "line": 363,
+        "column": 47
+      },
+      "replacement": "Date.now() * 1000",
+      "status": "Killed",
+      "original": "Date.now() / 1000"
+    },
+    {
+      "id": "src/lib/directMessages.ts:018b5734c2",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "BlockStatement",
+      "start": {
+        "line": 398,
+        "column": 50
+      },
+      "end": {
+        "line": 404,
+        "column": 2
+      },
+      "replacement": "{}",
+      "status": "Killed",
+      "original": "{\n  const buildVersion = process.env.NEXT_PUBLIC_BUILD_VERSION;\n  const clientTag: string[] = buildVersion\n    ? ['client', 'few', buildVersion]\n    : ['client', 'few'];\n  return [clientTag, ['l', 'feedback']];\n}"
+    },
+    {
+      "id": "src/lib/directMessages.ts:319757b52e",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ArrayDeclaration",
+      "start": {
+        "line": 401,
+        "column": 7
+      },
+      "end": {
+        "line": 401,
+        "column": 38
+      },
+      "replacement": "[]",
+      "status": "Killed",
+      "original": "['client', 'few', buildVersion]"
+    },
+    {
+      "id": "src/lib/directMessages.ts:7884dc13de",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "StringLiteral",
+      "start": {
+        "line": 401,
+        "column": 8
+      },
+      "end": {
+        "line": 401,
+        "column": 16
+      },
+      "replacement": "\"\"",
+      "status": "Killed",
+      "original": "'client'"
+    },
+    {
+      "id": "src/lib/directMessages.ts:8000c94dbc",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "StringLiteral",
+      "start": {
+        "line": 401,
+        "column": 18
+      },
+      "end": {
+        "line": 401,
+        "column": 23
+      },
+      "replacement": "\"\"",
+      "status": "Killed",
+      "original": "'few'"
+    },
+    {
+      "id": "src/lib/directMessages.ts:2e1cf8e532",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ArrayDeclaration",
+      "start": {
+        "line": 402,
+        "column": 7
+      },
+      "end": {
+        "line": 402,
+        "column": 24
+      },
+      "replacement": "[]",
+      "status": "Killed",
+      "original": "['client', 'few']"
+    },
+    {
+      "id": "src/lib/directMessages.ts:7884dc13de.1",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "StringLiteral",
+      "start": {
+        "line": 402,
+        "column": 8
+      },
+      "end": {
+        "line": 402,
+        "column": 16
+      },
+      "replacement": "\"\"",
+      "status": "Killed",
+      "original": "'client'"
+    },
+    {
+      "id": "src/lib/directMessages.ts:8000c94dbc.1",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "StringLiteral",
+      "start": {
+        "line": 402,
+        "column": 18
+      },
+      "end": {
+        "line": 402,
+        "column": 23
+      },
+      "replacement": "\"\"",
+      "status": "Killed",
+      "original": "'few'"
+    },
+    {
+      "id": "src/lib/directMessages.ts:81d6983b59",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ArrayDeclaration",
+      "start": {
+        "line": 403,
+        "column": 10
+      },
+      "end": {
+        "line": 403,
+        "column": 40
+      },
+      "replacement": "[]",
+      "status": "Killed",
+      "original": "[clientTag, ['l', 'feedback']]"
+    },
+    {
+      "id": "src/lib/directMessages.ts:e2b30af1a2",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "ArrayDeclaration",
+      "start": {
+        "line": 403,
+        "column": 22
+      },
+      "end": {
+        "line": 403,
+        "column": 39
+      },
+      "replacement": "[]",
+      "status": "Killed",
+      "original": "['l', 'feedback']"
+    },
+    {
+      "id": "src/lib/directMessages.ts:78acce7e53",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "StringLiteral",
+      "start": {
+        "line": 403,
+        "column": 23
+      },
+      "end": {
+        "line": 403,
+        "column": 26
+      },
+      "replacement": "\"\"",
+      "status": "Killed",
+      "original": "'l'"
+    },
+    {
+      "id": "src/lib/directMessages.ts:b3da317e70",
+      "file": "app/src/lib/directMessages.ts",
+      "mutator": "StringLiteral",
+      "start": {
+        "line": 403,
+        "column": 28
+      },
+      "end": {
+        "line": 403,
+        "column": 38
+      },
+      "replacement": "\"\"",
+      "status": "Killed",
+      "original": "'feedback'"
+    },
+    {
+      "id": "empty-only",
+      "file": "app/src/lib/directMessages.ts",
+      "start": {
+        "line": 355,
+        "column": 36
+      },
+      "end": {
+        "line": 355,
+        "column": 63
+      },
+      "original": "params.extraTags.length > 0",
+      "replacement": "params.extraTags.length === 0"
+    },
+    {
+      "id": "append-empty",
+      "file": "app/src/lib/directMessages.ts",
+      "start": {
+        "line": 355,
+        "column": 36
+      },
+      "end": {
+        "line": 355,
+        "column": 63
+      },
+      "original": "params.extraTags.length > 0",
+      "replacement": "params.extraTags.length >= 0"
+    },
+    {
+      "id": "drop-extra",
+      "file": "app/src/lib/directMessages.ts",
+      "start": {
+        "line": 356,
+        "column": 7
+      },
+      "end": {
+        "line": 356,
+        "column": 41
+      },
+      "original": "[...baseTags, ...params.extraTags]",
+      "replacement": "baseTags"
+    },
+    {
+      "id": "reverse-tag-order",
+      "file": "app/src/lib/directMessages.ts",
+      "start": {
+        "line": 356,
+        "column": 7
+      },
+      "end": {
+        "line": 356,
+        "column": 41
+      },
+      "original": "[...baseTags, ...params.extraTags]",
+      "replacement": "[...params.extraTags, ...baseTags]"
+    },
+    {
+      "id": "milliseconds",
+      "file": "app/src/lib/directMessages.ts",
+      "start": {
+        "line": 363,
+        "column": 19
+      },
+      "end": {
+        "line": 363,
+        "column": 48
+      },
+      "original": "Math.floor(Date.now() / 1000)",
+      "replacement": "Date.now()"
+    },
+    {
+      "id": "omit-build-version",
+      "file": "app/src/lib/directMessages.ts",
+      "start": {
+        "line": 401,
+        "column": 7
+      },
+      "end": {
+        "line": 401,
+        "column": 38
+      },
+      "original": "['client', 'few', buildVersion]",
+      "replacement": "['client', 'few']"
+    },
+    {
+      "id": "include-empty-version",
+      "file": "app/src/lib/directMessages.ts",
+      "start": {
+        "line": 400,
+        "column": 3
+      },
+      "end": {
+        "line": 400,
+        "column": 43
+      },
+      "original": "const clientTag: string[] = buildVersion",
+      "replacement": "const clientTag: string[] = buildVersion !== undefined"
+    },
+    {
+      "id": "omit-label",
+      "file": "app/src/lib/directMessages.ts",
+      "start": {
+        "line": 403,
+        "column": 10
+      },
+      "end": {
+        "line": 403,
+        "column": 40
+      },
+      "original": "[clientTag, ['l', 'feedback']]",
+      "replacement": "[clientTag]"
+    },
+    {
+      "id": "blank-content",
+      "file": "app/src/lib/directMessages.ts",
+      "start": {
+        "line": 361,
+        "column": 16
+      },
+      "end": {
+        "line": 361,
+        "column": 39
+      },
+      "original": "JSON.stringify(payload)",
+      "replacement": "JSON.stringify({})"
+    }
+  ]
+}

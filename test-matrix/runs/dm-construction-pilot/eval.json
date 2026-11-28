@@ -1,0 +1,15 @@
+{
+  "run": "dm-construction-pilot",
+  "repo": "quizzl",
+  "scope": ["app/src/lib/directMessages.ts"],
+  "mode": "normal",
+  "before": {"units": 56, "kills": 39, "survivors": 4},
+  "after": {"units": 49, "kills": 39, "survivors": 4},
+  "waivers": 0,
+  "feedback": {
+    "harness_friction": [
+      "No-bail Stryker per-test coverage provides case attribution and avoids a fresh process per test file and mutation.",
+      "The broad baseline can spend multiple minutes inside the 200-run privacy property without a file result."
+    ]
+  }
+}

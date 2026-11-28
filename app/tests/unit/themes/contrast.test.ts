@@ -78,19 +78,6 @@ describe('themes/contrast: evaluateThemeContrast', () => {
     expect(result.failures.some((f) => f.textToken === 'dangerText' && f.surfaceToken === 'dangerBg')).toBe(true);
   });
 
-  it('fails loud (does not silently pass) when a color token is a named CSS color instead of hex', () => {
-    const nonHex = {
-      ...lightManifestFixture,
-      colors: { ...lightManifestFixture.colors, surfaceBg: 'rebeccapurple' },
-    };
-    const result = evaluateThemeContrast(nonHex);
-    expect(result.pass).toBe(false);
-    const failure = result.failures.find((f) => f.surfaceToken === 'surfaceBg');
-    expect(failure).toBeDefined();
-    expect(failure?.reason).toContain('surfaceBg');
-    expect(failure?.reason).toContain('rebeccapurple');
-  });
-
   it('fails loud (does not silently pass) when a color token is an rgb()-form value instead of hex', () => {
     const nonHex = {
       ...lightManifestFixture,

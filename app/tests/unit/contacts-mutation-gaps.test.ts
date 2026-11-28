@@ -12,9 +12,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { nip19 } from 'nostr-tools';
 import {
-  addContactByNpub,
   archiveContact,
   confirmContact,
   isPendingConfirmation,
@@ -26,8 +24,6 @@ import {
   eligibleGroupsForContact,
   purgeStrangerContacts,
 } from '@/src/lib/contacts';
-import { loadKnownPeers } from '@/src/lib/knownPeers';
-import { pubkeyToNpub } from '@/src/lib/nostrKeys';
 import { STORAGE_KEYS, type Group } from '@/src/types';
 
 // jsdom provides localStorage, but mirror the explicit backing-store mock the
@@ -73,66 +69,6 @@ describe('contacts — empty and non-existent input contracts', () => {
   it('eligibleGroupsForContact(groups, "") returns [] rather than every group', () => {
     const groups = [makeGroup('g1', ['x'.repeat(64)]), makeGroup('g2', ['y'.repeat(64)])];
     expect(eligibleGroupsForContact(groups, '')).toEqual([]);
-  });
-});
-
-// ── Gap 2: add-by-npub must isolate its case-insensitive match ────────────────
-describe('addContactByNpub — match isolation against unrelated contacts', () => {
-  it('adds a brand-new contact even when an unrelated contact is already stored', () => {
-    // Pre-seed an entirely different contact. A match filter that ignores the
-    // target pubkey would see this as an existing match and reject the add.
-    rememberContact('c'.repeat(64), '2021-01-01T00:00:00.000Z');
-
-    const newPubkey = 'd'.repeat(64);
-    const result = addContactByNpub(pubkeyToNpub(newPubkey), null);
-
-    expect(result).toEqual({ ok: true, pubkeyHex: newPubkey, reactivated: false });
-    expect(readStoredContacts()[newPubkey]).toBeDefined();
-  });
-});
-
-// ── Gap 3: a blocked re-add must not silently reactivate or re-seed ever-known ──
-// (epic: block-contact, DD-9 — this describe block previously pinned the OLD
-// "reactivate on re-add" behavior; that behavior was intentionally removed so
-// that re-adding a blocked contact by npub can no longer reopen the DM
-// channel. Updated here rather than left failing, since it exercises the
-// exact code path DD-9 changed.)
-describe('addContactByNpub — blocked re-add guard (epic: block-contact, DD-9)', () => {
-  it('does not register a blocked contact as an ever-known peer as a side effect of the rejected re-add', () => {
-    const pubkeyHex = 'e'.repeat(64);
-    const seededAt = '2020-01-01T00:00:00.000Z';
-    rememberContact(pubkeyHex, seededAt);
-    archiveContact(pubkeyHex, seededAt);
-    // knownPeers is derived from localStorage; the beforeEach clear left it empty,
-    // and archiving alone never seeds it either.
-    expect(loadKnownPeers().has(pubkeyHex)).toBe(false);
-
-    const result = addContactByNpub(pubkeyToNpub(pubkeyHex), null);
-
-    expect(result).toEqual({ ok: false, error: 'already_exists', blocked: true, pubkeyHex });
-    // The removed reactivate branch used to call rememberKnownPeers([pubkeyHex]);
-    // a re-add attempt on a blocked contact must NOT do so — no channel reopens,
-    // and no side-channel write leaves the peer purge-exempt behind the block.
-    expect(loadKnownPeers().has(pubkeyHex)).toBe(false);
-    // archivedAt itself is untouched — the guard this test now pins.
-    expect(readStoredContacts()[pubkeyHex].archivedAt).toBe(seededAt);
-  });
-});
-
-// ── Gap 4: pubkey validation must reject an over-long decoded payload ──────────
-describe('addContactByNpub — decoded-payload length validation', () => {
-  it('rejects an npub whose decoded payload is longer than 64 hex chars', () => {
-    // 33-byte (66 hex char) payload: nip19 encodes/decodes it fine, but it is
-    // not a 32-byte pubkey. Only a fully-anchored /^[0-9a-f]{64}$/ rejects it;
-    // dropping either anchor lets a 64-hex substring slip through.
-    const overLongHex = 'ab'.repeat(33); // 66 hex chars
-    const overLongNpub = nip19.npubEncode(overLongHex);
-    const before = readStoredContacts();
-
-    const result = addContactByNpub(overLongNpub, null);
-
-    expect(result).toEqual({ ok: false, error: 'invalid_npub' });
-    expect(readStoredContacts()).toEqual(before);
   });
 });
 

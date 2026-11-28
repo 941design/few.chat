@@ -37,7 +37,9 @@ describe('fetchPublishedBuildId', () => {
     const res = { ok: false, body: { cancel } } as unknown as Response;
     expect(await fetchPublishedBuildId({ fetchImpl: returning(() => res) })).toBeNull();
     expect(cancel).toHaveBeenCalledOnce();
-    expect(await fetchPublishedBuildId({ fetchImpl: returning(() => new Response('x', { status: 404 })) })).toBeNull();
+    for (const status of [404, 500]) {
+      expect(await fetchPublishedBuildId({ fetchImpl: returning(() => new Response('x', { status })) })).toBeNull();
+    }
   });
 
   it.each([

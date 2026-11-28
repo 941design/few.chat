@@ -70,13 +70,10 @@ describe('resolveInviterLabel', () => {
       updatedAt: new Date().toISOString(),
     });
 
-    const label = resolveInviterLabel(EMPTY_NICKNAME_PUBKEY, null);
-    expect(label).toBe(truncatePubkey(EMPTY_NICKNAME_PUBKEY));
-    expect(label).not.toBe('');
-    expect(label).not.toBe(EMPTY_NICKNAME_PUBKEY);
+    expect(resolveInviterLabel(EMPTY_NICKNAME_PUBKEY, null)).toBe('b1b2c3d4…e5f6a1b2');
   });
 
   it('falls through to the truncated pubkey for an unknown pubkey (never seeded)', () => {
-    expect(resolveInviterLabel(UNKNOWN_PUBKEY, null)).toBe(truncatePubkey(UNKNOWN_PUBKEY));
+    expect(resolveInviterLabel(UNKNOWN_PUBKEY, null)).toBe('c1b2c3d4…e5f6a1b2');
   });
 });

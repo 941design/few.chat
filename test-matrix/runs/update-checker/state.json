@@ -1,0 +1,82 @@
+{
+ "run": "update-checker",
+ "created": "2026-11-27T11:27:10+00:00",
+ "scope": [
+  "app/src/hooks/useUpdateChecker.ts",
+  "app/src/lib/publishedBuild.ts"
+ ],
+ "mode": "normal",
+ "phase": "done",
+ "phases": [
+  {
+   "phase": "preconditions",
+   "entered": "2026-11-27T11:27:10+00:00"
+  },
+  {
+   "phase": "inventory",
+   "entered": "2026-11-27T11:27:10+00:00"
+  },
+  {
+   "phase": "mutants",
+   "entered": "2026-11-27T11:27:10+00:00"
+  },
+  {
+   "phase": "matrix",
+   "entered": "2026-11-27T11:27:10+00:00"
+  },
+  {
+   "phase": "analysis",
+   "entered": "2026-11-27T11:27:10+00:00"
+  },
+  {
+   "phase": "judgement",
+   "entered": "2026-11-27T11:27:10+00:00"
+  },
+  {
+   "phase": "apply",
+   "entered": "2026-11-27T11:27:10+00:00"
+  },
+  {
+   "phase": "report",
+   "entered": "2026-11-27T11:28:35+00:00"
+  },
+  {
+   "phase": "done",
+   "entered": "2026-11-27T11:28:35+00:00"
+  }
+ ],
+ "batches": [
+  {
+   "n": 1,
+   "summary": "Replace copied fetch checks with assertions at the real helper",
+   "units": [
+    "app/tests/unit/useUpdateChecker.test.ts",
+    "app/tests/unit/publishedBuild.test.ts"
+   ],
+   "started": "2026-11-27T11:27:10+00:00",
+   "done": "2026-11-27T11:28:34+00:00",
+   "checkpoint": "batch-1.patch"
+  }
+ ],
+ "verdicts": [
+  {
+   "unit": "useUpdateChecker.test.ts",
+   "verdict": "merge",
+   "batch": 1,
+   "at": "2026-11-27T11:28:34+00:00"
+  },
+  {
+   "unit": "publishedBuild.test.ts",
+   "verdict": "strengthen",
+   "batch": 1,
+   "at": "2026-11-27T11:28:34+00:00"
+  }
+ ],
+ "notes": [
+  {
+   "at": "2026-11-27T11:27:10+00:00",
+   "text": "HEAD=3f949cde390f7bd87ddb4a2021da534d467a2054 tracked snapshot=1097d03fc9cf11d51b27a5b5c60f83746bb3ea6e."
+  }
+ ],
+ "updated": "2026-11-27T11:28:35+00:00"
+}

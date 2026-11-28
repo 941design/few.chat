@@ -8,7 +8,6 @@ import {
   encodeCardV2,
   decodeCard,
   bytesToBase64Url,
-  base64UrlToBytes,
 } from '@/src/lib/contactCard';
 
 /** A deterministic, valid 16-byte pairing nonce (32 hex chars). */
@@ -54,59 +53,6 @@ describe('encodeCard — createdAt accepts the inclusive uint32 boundary (mutati
     if ('error' in decoded) throw new Error('unreachable');
     expect(decoded.profile).toBeDefined();
     expect(decoded.profile!.createdAt).toBe(createdAt);
-  });
-});
-
-/**
- * base64url is the on-the-wire spelling of every card. The decoder is the
- * codec's trust boundary: it MUST be injective (no two distinct strings decode
- * to the same bytes) and MUST reject non-canonical spellings — otherwise a
- * card link could be minted in multiple equivalent forms, or a decoder could
- * accept trailing garbage. The existing suite round-trips real cards but never
- * pins the decoder's behaviour on adversarial raw strings, leaving the length
- * guard and the canonical-remainder guard alive.
- */
-describe('base64url codec — round-trip + canonical/injective decoding (mutation gate)', () => {
-  it.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 33, 100])(
-    'round-trips an arbitrary %i-byte buffer through encode → decode unchanged',
-    (len) => {
-      const bytes = new Uint8Array(len);
-      for (let i = 0; i < len; i++) bytes[i] = (i * 53 + 11) % 256;
-      const decoded = base64UrlToBytes(bytesToBase64Url(bytes));
-      expect(decoded).not.toBeNull();
-      expect(Array.from(decoded!)).toEqual(Array.from(bytes));
-    },
-  );
-
-  it('decodes the empty string to an empty byte array (not null)', () => {
-    const out = base64UrlToBytes('');
-    expect(out).not.toBeNull();
-    expect(out!.length).toBe(0);
-  });
-
-  it.each([
-    ['a single trailing char', 'A'],
-    ['5 chars (length % 4 === 1)', 'AAAAA'],
-    ['9 chars (length % 4 === 1)', 'A'.repeat(9)],
-  ])('rejects a string whose length %% 4 === 1 as un-decodable (%s)', (_label, s) => {
-    // A base64 group never leaves exactly 6 leftover bits — a single trailing
-    // char cannot reconstruct a byte, so such a string is not a valid encoding.
-    expect(base64UrlToBytes(s)).toBeNull();
-  });
-
-  it('accepts a canonically-encoded value (zero trailing bits) as valid, not null', () => {
-    // 'AA' encodes the single byte 0x00: two 6-bit groups, the low 4 bits of
-    // the second group are zero — a canonical 1-byte encoding.
-    const out = base64UrlToBytes('AA');
-    expect(out).not.toBeNull();
-    expect(Array.from(out!)).toEqual([0]);
-  });
-
-  it('rejects a non-canonically-encoded string whose final char carries non-zero low bits', () => {
-    // 'AB' would decode byte 0x00 but leaves non-zero leftover bits (B = 1):
-    // a non-canonical spelling of the same 1-byte payload. Accepting it would
-    // make the decoder non-injective (two strings → same bytes).
-    expect(base64UrlToBytes('AB')).toBeNull();
   });
 });
 

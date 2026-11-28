@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import manifest from '@/src/data/avatarManifest.json';
 import { pickRandomAvatar, ensureAvatar } from '@/src/lib/avatar';
 import type { UserProfile } from '@/src/types';
@@ -6,10 +6,17 @@ import type { UserProfile } from '@/src/types';
 const manifestUrls = new Set(manifest.items.map((item) => item.imageUrl));
 
 describe('pickRandomAvatar', () => {
-  it('always returns an avatar whose imageUrl comes from the manifest', () => {
-    for (let i = 0; i < 50; i += 1) {
-      const avatar = pickRandomAvatar();
-      expect(manifestUrls.has(avatar.imageUrl)).toBe(true);
+  it('can select every image in the bundled manifest', () => {
+    const random = vi.spyOn(Math, 'random');
+    try {
+      const selected = new Set<string>();
+      for (let index = 0; index < manifest.items.length; index += 1) {
+        random.mockReturnValue((index + 0.5) / manifest.items.length);
+        selected.add(pickRandomAvatar().imageUrl);
+      }
+      expect(selected).toEqual(manifestUrls);
+    } finally {
+      random.mockRestore();
     }
   });
 });

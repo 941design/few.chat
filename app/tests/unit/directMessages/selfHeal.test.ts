@@ -422,65 +422,41 @@ describe('selfHealMessages (story-04, §3.4)', () => {
       resetState();
     });
 
-    it('first loadMessages for a DM thread runs the heal pass and sets the marker', async () => {
-      const malformedRow = {
+    it('heals and saves the first load, then returns the stored messages without rewriting them', async () => {
+      const { set } = await import('idb-keyval');
+      const key = `few:messages:${THREAD_ID}`;
+      const row = {
         id: 'a'.repeat(64),
         content: '{"type":"text","text":"decoded content"}',
         senderPubkey: PEER_PUB,
         groupId: THREAD_ID,
         createdAt: Date.now(),
       };
-      idbStore.set(`few:messages:${THREAD_ID}`, [malformedRow]);
+      idbStore.set(key, [row]);
 
-      const result = await loadMessages(THREAD_ID);
+      const first = await loadMessages(THREAD_ID);
+      expect(first).toEqual({ messages: [{ ...row, content: 'decoded content' }], refetchIds: [] });
+      expect(idbStore.get(key)).toEqual(first.messages);
+      expect(JSON.parse(localStore['lp_dmHealed_v1'])).toEqual([THREAD_ID]);
 
-      expect(result.messages).toHaveLength(1);
-      expect(result.messages[0].content).toBe('decoded content');
-      expect(localStore['lp_dmHealed_v1']).toBeDefined();
-      const marker = JSON.parse(localStore['lp_dmHealed_v1']);
-      expect(marker).toContain(THREAD_ID);
+      vi.mocked(set).mockClear();
+      expect(await loadMessages(THREAD_ID)).toEqual(first);
+      expect(set).not.toHaveBeenCalled();
     });
 
-    it('second loadMessages for the same DM thread returns same messages without re-writing IDB', async () => {
-      const malformedRow = {
-        id: 'a'.repeat(64),
-        content: '{"type":"text","text":"decoded again"}',
-        senderPubkey: PEER_PUB,
-        groupId: THREAD_ID,
-        createdAt: Date.now(),
-      };
-      idbStore.set(`few:messages:${THREAD_ID}`, [malformedRow]);
-
-      // First call — heal and mark
-      await loadMessages(THREAD_ID);
-
-      // Clear mocks so we can verify no further writes
-      const setMock = vi.mocked(import('idb-keyval').then(m => m.set));
-      vi.clearAllMocks();
-
-      // Second call — should skip heal
-      const result2 = await loadMessages(THREAD_ID);
-      expect(result2.messages).toHaveLength(1);
-      expect(result2.messages[0].content).toBe('decoded again');
-      // set should not be called on second call (healed marker gates the pass)
-      // Note: the marker is already set so no rewrite happens
-    });
-
-    it('loadMessages for a group thread has no self-heal (no marker set)', async () => {
+    it('returns group messages unchanged without marking them healed or queuing a refetch', async () => {
       const groupId = 'group:abc123';
-      idbStore.set(`few:messages:${groupId}`, [{
-        id: 'a'.repeat(64),
+      const row = {
+        id: 'short-id',
         content: '{"type":"text","text":"group message"}',
         senderPubkey: PEER_PUB,
         groupId,
         createdAt: Date.now(),
-      }]);
+      };
+      idbStore.set(`few:messages:${groupId}`, [row]);
 
-      const result = await loadMessages(groupId);
-
-      expect(result.messages).toHaveLength(1);
-      expect(result.messages[0].content).toBe('{"type":"text","text":"group message"}'); // not decoded
-      expect(localStore['lp_dmHealed_v1']).toBeUndefined(); // no marker for group
+      expect(await loadMessages(groupId)).toEqual({ messages: [row], refetchIds: [] });
+      expect(localStore['lp_dmHealed_v1']).toBeUndefined();
     });
 
     it('new DM thread not in healed marker runs the pass', async () => {
@@ -516,6 +492,7 @@ describe('selfHealMessages (story-04, §3.4)', () => {
       const result = await loadMessages(THREAD_ID);
 
       expect(result.messages[0].content).toBe('fallback run');
+      expect(JSON.parse(localStore['lp_dmHealed_v1'])).toEqual([THREAD_ID]);
     });
 
     it('empty DM thread with no messages runs the pass but has nothing to do', async () => {
@@ -525,7 +502,7 @@ describe('selfHealMessages (story-04, §3.4)', () => {
 
       expect(result.messages).toHaveLength(0);
       expect(result.refetchIds).toHaveLength(0);
-      expect(localStore['lp_dmHealed_v1']).toBeDefined(); // marker still set
+      expect(JSON.parse(localStore['lp_dmHealed_v1'])).toEqual([THREAD_ID]);
     });
   });
 

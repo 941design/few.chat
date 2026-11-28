@@ -50,35 +50,18 @@ describe('performBlockContact', () => {
       }),
     };
 
-    const result = await performBlockContact(PEER, deps);
+    const pending = performBlockContact(PEER, deps);
 
     expect(callOrder).toEqual([
       `archiveContact:${PEER}`,
       'notifyBlockedPeersChanged',
       `wipeSinglePeerHistory:${PEER}`,
     ]);
+    const result = await pending;
     expect(deps.archiveContact).toHaveBeenCalledTimes(1);
     expect(deps.notifyBlockedPeersChanged).toHaveBeenCalledTimes(1);
     expect(deps.wipeSinglePeerHistory).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ threadCleared: true, countersCleared: true });
-  });
-
-  it('AC-VIEW-14: archiveContact and notifyBlockedPeersChanged both complete (synchronously) BEFORE wipeSinglePeerHistory is ever invoked — the gate is live before the wipe begins, not merely before it resolves', async () => {
-    let gateLiveBeforeWipeCalled = false;
-    const deps: BlockContactDeps = {
-      archiveContact: vi.fn(),
-      notifyBlockedPeersChanged: vi.fn(),
-      wipeSinglePeerHistory: vi.fn(async (): Promise<HistoryWipeResult> => {
-        // By the time this is called, both prior deps must already have run.
-        gateLiveBeforeWipeCalled =
-          (deps.archiveContact as any).mock.calls.length === 1 &&
-          (deps.notifyBlockedPeersChanged as any).mock.calls.length === 1;
-        return { threadCleared: true, countersCleared: true };
-      }),
-    };
-
-    await performBlockContact(PEER, deps);
-    expect(gateLiveBeforeWipeCalled).toBe(true);
   });
 
   it('propagates wipeSinglePeerHistory partial-failure results without throwing (AC-WIPE-5) — the block still "took" per archiveContact/notifyBlockedPeersChanged having already run', async () => {
@@ -97,7 +80,7 @@ describe('performBlockContact', () => {
 });
 
 describe('performUnblockContact', () => {
-  it('AC-UNBLOCK-4: calls unarchiveContact then notifyBlockedPeersChanged synchronously, with no confirmation step of any kind (no async gap, no modal-related call)', () => {
+  it('unarchives the contact and notifies once in synchronous order (AC-UNBLOCK-2, AC-UNBLOCK-3, AC-UNBLOCK-4, VQ-S1-024)', () => {
     const callOrder: string[] = [];
     const deps: UnblockContactDeps = {
       unarchiveContact: vi.fn((peer: string) => { callOrder.push(`unarchiveContact:${peer}`); }),
@@ -107,31 +90,7 @@ describe('performUnblockContact', () => {
     performUnblockContact(PEER, deps);
 
     expect(callOrder).toEqual([`unarchiveContact:${PEER}`, 'notifyBlockedPeersChanged']);
-  });
-
-  it('AC-UNBLOCK-2: bumps the block revision (notifyBlockedPeersChanged) exactly once — omitting this call is the exact AC-UNBLOCK-3 silent-failure mode a prior review flagged (VQ-S1-024)', () => {
-    const deps: UnblockContactDeps = {
-      unarchiveContact: vi.fn(),
-      notifyBlockedPeersChanged: vi.fn(),
-    };
-
-    performUnblockContact(PEER, deps);
-
-    expect(deps.notifyBlockedPeersChanged).toHaveBeenCalledTimes(1);
-  });
-
-  it('AC-UNBLOCK-2: touches only its two injected deps — no history read/write of any kind, so no code path here can resurrect a deleted thread', () => {
-    // performUnblockContact's own module never imports loadMessages/appendMessage/
-    // chatPersistence at all — verified structurally below (source assertion) —
-    // but also assert behaviorally that calling it produces exactly the two
-    // expected side effects and nothing else observable through the deps bag.
-    const unarchiveContact = vi.fn();
-    const notifyBlockedPeersChanged = vi.fn();
-    performUnblockContact(PEER, { unarchiveContact, notifyBlockedPeersChanged });
-    expect(unarchiveContact.mock.calls).toEqual([[PEER]]);
-    expect(notifyBlockedPeersChanged.mock.calls).toEqual([[]]);
-  });
-});
+  });});
 
 describe('AC-PRIV-1/2/3 (unit-level structural proof — full e2e proof lives in dm-block-contact.spec.ts)', () => {
   it('blockContactAction.ts never imports any Nostr-publish-capable module (ndkClient, NDKEvent, directMessages)', () => {
