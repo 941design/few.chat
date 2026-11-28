@@ -71,7 +71,12 @@ const ENV_RELAYS = typeof process !== 'undefined' && process.env.NEXT_PUBLIC_REL
   ? process.env.NEXT_PUBLIC_RELAYS.split(',').map(r => r.trim()).filter(Boolean)
   : null;
 
-export const DEFAULT_RELAYS: readonly string[] = ENV_RELAYS ?? [
+const lanRelay = process.env.NEXT_PUBLIC_LAN_RELAY_PROXY === '1'
+  && typeof window !== 'undefined' && window.location.protocol === 'https:'
+  ? [`wss://${window.location.host}/nostr-relay`]
+  : null;
+
+export const DEFAULT_RELAYS: readonly string[] = lanRelay ?? ENV_RELAYS ?? [
   'wss://relay.damus.io',
   'wss://nos.lol',
 ];

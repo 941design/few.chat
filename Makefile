@@ -200,3 +200,26 @@ deploy: build deploy-check ## Deploy the app to production (Cloudflare Pages →
 		--project-name=$(FEW_PROJECT) --branch=main --commit-dirty=true
 	@echo ""
 	@echo "Deployment complete!"
+
+PRESENTER_DIR := $(CURDIR)/.agents/skills/present-local-app/scripts
+LAN_APP_PORT ?= 3000
+PRESENT_HOST_PORT ?= auto
+SIMULATOR_RELAY := Markus-MBP4.fritz.box:7777
+
+.PHONY: simulator-app simulator simulator-lan lan present
+
+simulator-app: ## Start the VM app with the Mac development relay
+	cd $(APP_DIR) && NEXT_PUBLIC_LAN_RELAY_PROXY=1 NEXT_PUBLIC_RELAYS="ws://$(SIMULATOR_RELAY)" npm run dev -- --hostname 127.0.0.1 --port "$(LAN_APP_PORT)"
+
+simulator: ## Start desktop and three phone simulators in the VM
+	cd $(APP_DIR) && PRESENT_SESSION_FILE="$(CURDIR)/.present-session" node "$(PRESENTER_DIR)/present.cjs" --multi-device "http://127.0.0.1:$(LAN_APP_PORT)/"
+
+simulator-lan: ## Start the VM simulators at the Mac HTTPS LAN address
+	@test -s .lan-session || { echo 'Run make lan on the Mac first.' >&2; exit 1; }
+	@$(MAKE) simulator PRESENT_ORIGIN_FILE="$(CURDIR)/.lan-session"
+
+lan: ## Publish the VM app and its relay over HTTPS from the Mac
+	@LAN_RELAY_UPSTREAM="$(SIMULATOR_RELAY)" bash "$(PRESENTER_DIR)/lan-on-mac.sh"
+
+present: ## Open the VM simulator viewer on the Mac
+	@bash "$(PRESENTER_DIR)/open-on-mac.sh" --session .present-session "$(PRESENT_HOST_PORT)"

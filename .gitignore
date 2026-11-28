@@ -33,3 +33,8 @@ app/screenshots-out/
 .playwright-mcp/
 *~
 .mcp.json
+
+.lan-session
+.lan-session.*
+.present-session
+.present-session.*
