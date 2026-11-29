@@ -50,6 +50,25 @@ it.each(['unapproved hint', 'lost lease'])('withholds the signature for %s', asy
   expect(failures).toHaveBeenCalledWith(url, expect.objectContaining({ message: expect.stringContaining('approved relay') }));
 });
 
+it('withholds a pending AUTH when the verified relay list changes during signing', async () => {
+  let advertised = [url];
+  const failures = vi.fn();
+  const signEvent: typeof signer.signEvent = async template => {
+    const event = await signer.signEvent(template);
+    advertised = ['wss://replacement.example'];
+    return event;
+  };
+  client = createClientTransport({
+    relays: [], inbox: {
+      pubkey, signer: { ...signer, signEvent }, isActive: () => true,
+      resolvedInboxRelays: () => advertised, onFailure: failures,
+    },
+  });
+  await client.transport.requestWithDeadline([url], ownInbox, { timeoutMs: 1500 });
+  expect(relay.receivedAuthEvents).toHaveLength(0);
+  expect(failures).toHaveBeenCalledWith(url, expect.objectContaining({ message: expect.stringContaining('changed during authentication') }));
+});
+
 it('keeps delivering from a healthy relay while another inbox relay is offline', async () => {
   const secondary = new FakeRelay({ requireAuth: true });
   let stopped = false;

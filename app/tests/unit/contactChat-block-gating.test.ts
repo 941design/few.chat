@@ -137,7 +137,9 @@ describe('ContactChat.tsx — block-set wiring (source assertions)', () => {
   });
 
   it('the main init subscription effect dependency array does NOT include blockedPeersRevision or blockedPeersRef (no resubscribe on block change)', () => {
-    const dependencies = SOURCE.match(/\},\s*\[applyInboundDeleteEditSignal,([^\]]*)\]\);/)?.[1];
+    const subscriptionEffect = SOURCE.split(/^\s*useEffect\s*\(/m).find(effect =>
+      /incomingSub\s*=\s*ndk\.subscribe\(/.test(effect));
+    const dependencies = subscriptionEffect?.match(/\},\s*\[([^\]]*)\]\);/)?.[1];
     expect(dependencies).toContain('getDmGroups');
     expect(dependencies).toContain('whenDmGroupsReady');
     expect(dependencies).not.toMatch(/blockedPeersRevision|blockedPeersRef/);

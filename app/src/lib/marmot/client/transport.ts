@@ -83,6 +83,8 @@ interface InboxAuthentication {
   pubkey: string;
   signer: Signer;
   isActive: () => boolean;
+  /** Current inbox routes from the account's verified NIP-17 list or NIP-65 fallback. */
+  resolvedInboxRelays?: () => readonly string[] | undefined;
   onFailure?: (relay: string, error: Error) => void;
 }
 
@@ -102,19 +104,29 @@ export function createClientTransport(input: {
   // Keep group traffic and anonymous gift-wrap publishing on the original pool.
   // Reconnects allocate a fresh AbstractRelay; a delayed challenge cannot cross sockets.
   const inboxPool = inbox && new InboxPool({ enableReconnect: false });
-  const approved = new Set(inbox ? input.relays.map(url => normalizeURL(url)) : []);
+  const defaults = new Set(inbox ? input.relays.map(url => normalizeURL(url)) : []);
   const accountIsActive = () => !closed && inbox?.isActive();
+  function approvedRelay(url: string): boolean {
+    const target = normalizeURL(url);
+    if (defaults.has(target)) return true;
+    const advertised = inbox?.resolvedInboxRelays?.() ?? [];
+    return advertised.some(relay => {
+      try { return normalizeURL(relay) === target; } catch { return false; }
+    });
+  }
   const privateTransport = inbox && inboxPool && createSimplePoolNetwork({
     pool: inboxPool, defaultRelays: [...input.relays], onAuthFailed: inbox.onFailure, autoReconnect: true,
     authSigner: {
       ...inbox.signer,
       async signEvent(template) {
         const url = template.tags.find(([tag]) => tag === 'relay')?.[1];
-        if (!accountIsActive() || template.kind !== 22242 || !url || !approved.has(normalizeURL(url))) {
+        if (!accountIsActive() || template.kind !== 22242 || !url || !approvedRelay(url)) {
           throw new Error('Inbox authentication requires an active account and an approved relay');
         }
         const event = await inbox.signer.signEvent(template);
-        if (!accountIsActive() || event.pubkey !== inbox.pubkey) throw new Error('Inbox account changed during authentication');
+        if (!accountIsActive() || event.pubkey !== inbox.pubkey || !approvedRelay(url)) {
+          throw new Error('Inbox account or relay changed during authentication');
+        }
         return event;
       },
     },

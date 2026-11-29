@@ -7,7 +7,7 @@ export async function requireInboxAuthentication(context: BrowserContext, relayU
   const sockets = new Set<WebSocketRoute>();
   let online = true;
   const trace = {
-    denied: 0, authenticated: 0, retried: 0, giftWrapHistory: 0,
+    publishedWraps: 0, identifiedPublishSockets: new Set<WebSocketRoute>(), denied: 0, authenticated: 0, retried: 0, giftWrapHistory: 0,
     setOnline(value: boolean) {
       online = value;
       if (!value) for (const socket of sockets) socket.close({ code: 1001, reason: 'Relay offline' });
@@ -21,18 +21,28 @@ export async function requireInboxAuthentication(context: BrowserContext, relayU
     const challenge = randomUUID();
     const rejected = new Set<string>();
     let authenticated = false;
+    let publishedWrap = false;
     client.onMessage(message => {
       const [cmd, id, ...filters] = JSON.parse(message.toString());
       if (cmd === 'AUTH') {
         authenticated = id.kind === 22242 && id.pubkey === recipient && verifyEvent(id)
           && id.tags.some(([tag, value]: string[]) => tag === 'challenge' && value === challenge)
           && id.tags.some(([tag, value]: string[]) => tag === 'relay' && new URL(value).href === new URL(relayUrl).href);
-        if (authenticated) trace.authenticated++;
+        if (authenticated) {
+          trace.authenticated++;
+          if (publishedWrap) trace.identifiedPublishSockets.add(client);
+        }
         client.send(JSON.stringify(['OK', id.id, authenticated, authenticated ? '' : 'invalid: auth']));
         return;
       }
+      if (cmd === 'EVENT' && id.kind === 1059) {
+        publishedWrap = true;
+        trace.publishedWraps++;
+        if (authenticated) trace.identifiedPublishSockets.add(client);
+      }
       const protectedRequest = cmd === 'REQ' && filters.some((filter: Filter) =>
-        filter.kinds?.some(k => k === 4 || k === 1059) && filter['#p']?.includes(recipient));
+        (filter.kinds?.some(k => k === 4 || k === 1059 || k === 21059) && filter['#p']?.includes(recipient))
+        || (filter.kinds?.includes(4) && filter.authors?.includes(recipient)));
       if (protectedRequest && !authenticated) {
         trace.denied++;
         rejected.add(JSON.stringify(filters));

@@ -407,8 +407,7 @@ describe('AC-WATCH-2 — dedicated subscription + strict unwrap, isolation', () 
   });
 
   it('opens its own dedicated GIFT_WRAP_KIND subscription filtered on "#p" only (never an "authors" filter — gift-wrap outer keys are ephemeral)', () => {
-    expect(WATCHER_SOURCE).toMatch(/ndk\.subscribe\(\s*\{\s*kinds:\s*\[GIFT_WRAP_KIND\]/);
-    expect(WATCHER_SOURCE).toMatch(/'#p':\s*\[ownPubkeyHex\]/);
+    expect(WATCHER_SOURCE).toMatch(/inbox\.subscribe\(\s*\{\s*kinds:\s*\[GIFT_WRAP_KIND\],\s*'#p':\s*\[ownPubkeyHex\]\s*\}\)/);
     expect(WATCHER_SOURCE).not.toMatch(/authors:\s*\[/);
   });
 

@@ -12,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRelay } from '@941design/nostr-events/transport/contract/conformance';
 import { createMemoryStorage, createMemoryPersistence } from '@941design/marmot/storage/memory';
 import { createMarmotClient as libCreateMarmotClient, createMemoryHistoryBackend } from '@941design/marmot';
+import { wrap } from '@941design/nostr-events/gift-wrap';
+import { createPrivateKeySigner } from '@941design/nostr-events/signer/private-key';
 import { SimplePool } from 'nostr-tools/pool';
 import { getEventHash } from 'nostr-tools/pure';
 import { createPrivateKeySigner as createAppSigner } from '@/src/lib/marmot/signerAdapter';
@@ -23,6 +25,7 @@ import {
   type BootstrapInput,
 } from '@/src/lib/marmot/client';
 import { openAccountStores } from '@/src/lib/marmot/client/storage';
+import { APP_INBOX_KINDS } from '@/src/lib/marmot/kinds';
 import { FOREIGN_INBOX_RELAY_LIST_PREFIX } from '@/src/lib/marmot/client/inboxRelayOwnership';
 import { createClientTransport, type ClientPool } from '@/src/lib/marmot/client/transport';
 import { buildGroupRumor, createGroupRumorSender, createOwnRowTracker } from '@/src/lib/marmot/send';
@@ -455,6 +458,32 @@ it.each([
     await c.stop();
   }
 }, 20_000);
+
+it.each([10050, 10002])('recovers a stored join request from the protected inbox in its own signed kind-%i list', async kind => {
+  const inbox = new FakeRelay({ requireAuth: true });
+  const address = await inbox.start();
+  try {
+    const input = baseInput(SECRET_A);
+    const pubkey = await input.eventSigner.getPublicKey();
+    const at = Math.floor(Date.now() / 1000);
+    const tags = kind === 10050 ? [['relay', address]] : [['r', address, 'read']];
+    relay.publish(await input.eventSigner.signEvent({ kind, tags, content: '', created_at: at }));
+    const sender = createPrivateKeySigner(new Uint8Array(32).fill(2));
+    const draft = {
+      kind: APP_INBOX_KINDS.joinRequest, pubkey: await sender.getPublicKey(), created_at: at, tags: [], content: 'protected inbox',
+    };
+    inbox.publish(await wrap({ senderSigner: sender, recipientPubkey: pubkey, rumor: { ...draft, id: getEventHash(draft) } }));
+
+    const received: string[] = [];
+    input.inboxHandlers.joinRequest = rumor => { received.push(rumor.content); };
+    await boot(input);
+    await expect.poll(() => received, { timeout: 5000 }).toEqual(['protected inbox']);
+    expect(inbox.receivedAuthEvents.map(event => event.pubkey)).toContain(pubkey);
+  } finally {
+    for (const account of opened.splice(0)) await account.teardown();
+    await inbox.stop();
+  }
+}, 15_000);
 
 it('receives on foreign inbox C after migrating A to B and reloading without querying A', async () => {
   const b = new FakeRelay();

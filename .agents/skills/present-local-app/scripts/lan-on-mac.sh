@@ -49,7 +49,8 @@ tunnel=$!
 relay_route=
 if [[ -n ${LAN_RELAY_UPSTREAM:-} ]]; then
   [[ $LAN_RELAY_UPSTREAM =~ ^[a-zA-Z0-9.-]+:[0-9]+$ ]] || { echo 'Invalid relay host:port' >&2; exit 1; }
-  relay_route="handle /nostr-relay {
+  relay_route="@nostr_relay path /nostr-relay /nostr-relay/
+  handle @nostr_relay {
     rewrite * /
     reverse_proxy $LAN_RELAY_UPSTREAM
   }"

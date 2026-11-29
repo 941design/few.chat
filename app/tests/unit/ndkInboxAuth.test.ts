@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { NDKPrivateKeySigner, type NDKRelay, type NDKSigner } from '@nostr-dev-kit/ndk';
+import { NDKPrivateKeySigner, type NDKFilter, type NDKRelay, type NDKSigner } from '@nostr-dev-kit/ndk';
 import { verifyEvent } from 'nostr-tools';
 import { createInboxAuthHandler } from '@/src/lib/ndkInboxAuth';
 
@@ -10,7 +10,7 @@ async function harness() {
   const url = 'wss://relay.example/';
   const filters = [{ kinds: [4, 1059], '#p': [recipient] }];
   const openSubs = new Map();
-  function subscribe(id: string, requested = filters) {
+  function subscribe(id: string, requested: NDKFilter[] = filters) {
     const sub = { onclosed: vi.fn(), items: new Map([['client', {}]]), executeFilters: requested };
     openSubs.set(id, sub);
     return sub;
@@ -49,6 +49,45 @@ describe('NIP-42 inbox subscription recovery', () => {
     h.receive('OK', event.id, true, '');
     h.closed('live');
     expect(h.sent.slice(1)).toEqual([['REQ', 'live', ...h.filters]]);
+  });
+
+  it('resumes sent legacy history and incoming calls after authenticating the reader', async () => {
+    const h = await harness();
+    const outgoing = [{ kinds: [4], authors: [h.recipient], '#p': ['peer'] }];
+    const incomingCall: NDKFilter[] = [{ kinds: [21059 as import('@nostr-dev-kit/ndk').NDKKind], '#p': [h.recipient] }];
+    h.subscribe('sent', outgoing);
+    h.subscribe('call', incomingCall);
+    h.subscribe('other', [{ kinds: [1059], authors: [h.recipient], '#p': ['peer'] }]);
+    h.closed('sent');
+    h.closed('call');
+    h.closed('other');
+    h.receive('AUTH', 'challenge');
+    const event = await h.auth();
+    h.receive('OK', event.id, true);
+    expect(h.sent.slice(1)).toEqual([['REQ', 'sent', ...outgoing], ['REQ', 'call', ...incomingCall]]);
+  });
+
+  it('recovers from a missing AUTH acknowledgment and ignores the expired acknowledgment', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = await harness();
+      const first = h.subscribe('history');
+      h.closed('history');
+      h.receive('AUTH', 'challenge');
+      const stale = await h.auth();
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(first.onclosed).toHaveBeenCalledWith(expect.stringContaining('Timed out'));
+      first.items.clear();
+      h.subscribe('retry');
+      h.closed('retry');
+      await vi.waitFor(() => expect(h.sent).toHaveLength(2));
+      h.receive('OK', stale.id, true);
+      expect(h.sent).toHaveLength(2);
+      h.receive('OK', h.sent[1][1].id, true);
+      expect(h.sent[2]).toEqual(['REQ', 'retry', ...h.filters]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('can sign for a later eligible request after cancellation during signing', async () => {

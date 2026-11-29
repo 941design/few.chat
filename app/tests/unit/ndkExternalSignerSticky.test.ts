@@ -142,6 +142,26 @@ describe('singleton basics', () => {
     expect(await signerPubkey(ndk)).toBe(a.pk);
   });
 
+  it('retires authenticated sockets on signer or relay changes and keeps the publisher separate', async () => {
+    const { sk } = newKey();
+    const publisher = await client.connectNdk(sk);
+    const reader = await client.connectInboxNdk(sk);
+    expect(reader).not.toBe(publisher);
+    expect(await client.connectInboxNdk(sk)).toBe(reader);
+    const oldPool = (reader as NDK).pool;
+    const oldRelays = [...oldPool.relays.keys()];
+    expect(oldRelays.length).toBeGreaterThan(0);
+    client.applyNdkSigner(new NDKPrivateKeySigner(sk));
+    expect(oldPool.relays.size).toBe(0);
+
+    const second = await client.connectInboxNdk(sk);
+    expect(second).not.toBe(reader);
+    vi.spyOn(publisher.pool, 'relayUrls', 'set').mockImplementation(() => {});
+    client.applyRelayChangesToPool([...DEFAULT_RELAYS], ['wss://replacement.example']);
+    expect((second as NDK).pool.relays.size).toBe(0);
+    expect(client.getNdk()).toBe(publisher);
+  });
+
   it('is created with the default relays', () => {
     expect(client.getNdk()!.explicitRelayUrls).toEqual([...DEFAULT_RELAYS]);
   });

@@ -15,6 +15,7 @@
  * outgoing calls without creating a duplicate subscription.
  */
 
+import { connectInboxNdk, connectNdk, useInboxRevision } from '@/src/lib/ndkClient';
 import { useEffect, useRef } from 'react';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { useMarmot } from '@/src/context/MarmotContext';
@@ -46,6 +47,7 @@ export function getCallManager(): CallManager | null {
 
 export function IncomingCallWatcher() {
   const { hydrated, pubkeyHex, privateKeyHex } = useNostrIdentity();
+  const inboxRevision = useInboxRevision();
   const { activeGroups: groups, getLiveMemberPubkeys, sendGroupNotice, knownPeersRevision, blockedPeersRevision } = useMarmot();
 
   // Live ref keeps the group roster current without tearing down the subscription
@@ -86,17 +88,20 @@ export function IncomingCallWatcher() {
 
     void (async () => {
       try {
-        const ndkModule = await import('@/src/lib/ndkClient');
         const signalingModule = await import('@/src/lib/calls/callSignaling');
         const managerModule = await import('@/src/lib/calls/callManager');
         const signerModule = await import('@/src/lib/marmot/signerAdapter');
+        if (cancelled) return;
 
         // Await the relay connection here rather than assuming another watcher
         // (e.g. the DM notifications watcher) has already connected NDK. Without
         // this, the call-signaling subscription is race-dependent: if it mounts
         // first, the gift-wrap filter is registered before any relay socket is
         // open and early offers can be missed.
-        const ndk = await ndkModule.connectNdk(privateKeyHex);
+        const [inbox, ndk] = await Promise.all([
+          connectInboxNdk(privateKeyHex),
+          connectNdk(privateKeyHex),
+        ]);
         if (cancelled || !ndk) return;
 
         // Build an EventSigner from the local private key (or use the NIP-46/07 override)
@@ -120,7 +125,7 @@ export function IncomingCallWatcher() {
         activeCallManager = manager;
 
         unsubscribe = signalingModule.subscribeCallSignaling({
-          ndk,
+          ndk: inbox,
           pubkeyHex,
           privateKeyHex,
           isAuthorized: async (senderPubkey: string, _callId: string) => {
@@ -164,7 +169,7 @@ export function IncomingCallWatcher() {
         }
       }
     };
-  }, [hydrated, pubkeyHex, privateKeyHex]); // groups intentionally omitted — live ref handles updates
+  }, [inboxRevision, hydrated, pubkeyHex, privateKeyHex]); // groups intentionally omitted — live ref handles updates
 
   return null;
 }

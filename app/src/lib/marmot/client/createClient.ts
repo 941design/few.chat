@@ -398,11 +398,17 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     let activeInboxRelays: Set<string> | undefined;
     let inboxFallbackRelays: readonly string[] | undefined;
 
+    const resolvedInboxRelays = () => {
+      const latest = observeInboxRelayList([]);
+      const advertised = latest ? parseDmRelayList10050(latest).relay : [];
+      return advertised.length ? advertised : inboxFallbackRelays;
+    };
+
     // 3. client
     transport = seams.createTransport?.(input.relays) ?? createClientTransport({
       relays: input.relays,
       inbox: {
-        pubkey, signer: accountSigner.signer, isActive,
+        pubkey, signer: accountSigner.signer, isActive, resolvedInboxRelays,
         onFailure: (relay, error) => {
           if (isActive()) reportError('inboxAuthentication', new Error(`${relay}: ${error.message}`, { cause: error }));
         },
@@ -620,9 +626,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     let refreshPending = false;
     const refreshInboxIfMoved = async (isActive: () => boolean) => {
       if (!isActive()) return false;
-      const latest = observeInboxRelayList([]);
-      const advertised = latest ? parseDmRelayList10050(latest).relay : [];
-      const nextRelays = advertised.length ? advertised : inboxFallbackRelays;
+      const nextRelays = resolvedInboxRelays();
       const current = activeInboxRelays;
       if (!refreshPending && (!current || !nextRelays ||
           (current.size === nextRelays.length && nextRelays.every((relay) => current.has(relay))))) {

@@ -24,7 +24,7 @@ import { loadKnownPeers } from '@/src/lib/knownPeers';
 import { createLogger } from '@/src/lib/logger';
 import { appendMessage, filterVisibleMessages, loadMessages, removeMessages, type ChatMessage } from '@/src/lib/marmot/chatPersistence';
 import { describeRelayFailure, type RelayFailure } from '@/src/lib/relayFailure';
-import { connectNdk, fetchEventsWithTimeout } from '@/src/lib/ndkClient';
+import { connectInboxNdk, connectNdk, fetchEventsWithTimeout, useInboxRevision } from '@/src/lib/ndkClient';
 import {
   buildChatRumor,
   decryptDirectMedia,
@@ -332,6 +332,7 @@ export default function ContactChat({
   // INDEPENDENTLY (text markers, onReact, allowImageAttachments — which also
   // drives ChatBox's paste/drop guards — and allowMessageActions); keep them
   // as separate explicit checks so every path stays individually auditable.
+  const inboxRevision = useInboxRevision();
   const isFeedback = source === 'feedback';
   const { groups, getDmGroups, whenDmGroupsReady, knownPeersRevision, blockedPeersRevision } = useMarmot();
   // Ref for ever-known peers — refreshed whenever groups change (which is also
@@ -522,18 +523,17 @@ export default function ContactChat({
       setHistoryFailure(undefined);
       try {
         const { messages: stored, refetchIds } = await loadMessages(threadId);
-        if (!cancelled) {
-          for (const msg of stored) knownMessageIdsRef.current.add(msg.id);
-          // S4 gate-remediation (finding 3a): filter tombstoned rows out of the very
-          // first render — an unfiltered raw loadMessages() seed rendered a deleted
-          // message for the whole session until some later signal happened to touch
-          // this thread. Merged, not replaced: a send made before this read resolves
-          // is not in storage until the relay acks, and a blind replace erased it.
-          // Restored pending sends must pass the reaction gate like the sender's own rows.
-          const pending = pendingOwnSendsFor(pubkeyHex, threadId);
-          for (const { id, message } of pending) if (message) knownMessageIdsRef.current.add(id);
-          setMessages((prev) => seedThreadMessages(prev, stored, threadId, pending));
-        }
+        if (cancelled) return;
+        for (const msg of stored) knownMessageIdsRef.current.add(msg.id);
+        // S4 gate-remediation (finding 3a): filter tombstoned rows out of the very
+        // first render — an unfiltered raw loadMessages() seed rendered a deleted
+        // message for the whole session until some later signal happened to touch
+        // this thread. Merged, not replaced: a send made before this read resolves
+        // is not in storage until the relay acks, and a blind replace erased it.
+        // Restored pending sends must pass the reaction gate like the sender's own rows.
+        const pending = pendingOwnSendsFor(pubkeyHex, threadId);
+        for (const { id, message } of pending) if (message) knownMessageIdsRef.current.add(id);
+        setMessages((prev) => seedThreadMessages(prev, stored, threadId, pending));
 
         // S4 ledger obligation: the pending-buffer/delete-marker TTL sweep
         // (messageEdits/api.ts) is lazy — it only runs when applyDeleteEditSignal or
@@ -589,11 +589,12 @@ export default function ContactChat({
           console.info('[dm:self-heal] non-canonical ids enqueued for refetch:', refetchIds);
           void (async () => {
             try {
-              const ndk = await connectNdk(privateKeyHex);
-              const results = await fetchEventsWithTimeout(ndk, {
-                kinds: [DIRECT_MESSAGE_KIND, GIFT_WRAP_KIND],
-                ids: refetchIds,
-              });
+              const ndk = await connectInboxNdk(privateKeyHex);
+              if (cancelled) return;
+              const results = await fetchEventsWithTimeout(ndk, [
+                { kinds: [DIRECT_MESSAGE_KIND, GIFT_WRAP_KIND], ids: refetchIds, '#p': [pubkeyHex] },
+                { kinds: [DIRECT_MESSAGE_KIND], ids: refetchIds, authors: [pubkeyHex], '#p': [peerPubkeyHex] },
+              ]);
               // Track malformed-id → canonical-message pairs so we can drop the
               // malformed row when the canonical id differs (always true for
               // gift-wrap refetches: outer wrap id ≠ inner rumor id).
@@ -667,7 +668,8 @@ export default function ContactChat({
           })();
         }
 
-        const ndk = await connectNdk(privateKeyHex);
+        const ndk = await connectInboxNdk(privateKeyHex);
+        if (cancelled) return;
 
         // Fetch historical kind-4 messages (legacy inbound path — D9a)
         // and kind-1059 gift wraps (new inbound path — G3 fix).
@@ -1003,7 +1005,7 @@ export default function ContactChat({
       outgoingSub?.stop?.();
       giftWrapSub?.stop?.();
     };
-  }, [historyAttempt, applyInboundDeleteEditSignal, dmThread, getDmGroups, ingestEvent, peerPubkeyHex, privateKeyHex, pubkeyHex, resolveFreshOriginal, threadId, upsertMessages, whenDmGroupsReady]);
+  }, [inboxRevision, historyAttempt, applyInboundDeleteEditSignal, dmThread, getDmGroups, ingestEvent, peerPubkeyHex, privateKeyHex, pubkeyHex, resolveFreshOriginal, threadId, upsertMessages, whenDmGroupsReady]);
 
   // Mark the thread read whenever it is open and new messages land — the user
   // is actively viewing this chat, so any incoming DM is "seen" by definition.

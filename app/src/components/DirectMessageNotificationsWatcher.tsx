@@ -1,3 +1,4 @@
+import { connectInboxNdk, connectNdk, useInboxRevision } from '@/src/lib/ndkClient';
 import { useEffect, useRef } from 'react';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { initDirectMessageCounts, initPendingContactCounts } from '@/src/lib/unreadStore';
@@ -30,6 +31,7 @@ export function buildInitDirectMessagePeerList(
 
 export default function DirectMessageNotificationsWatcher() {
   const { hydrated, pubkeyHex, privateKeyHex } = useNostrIdentity();
+  const inboxRevision = useInboxRevision();
   const { groups, getDmGroups, whenDmGroupsReady, knownPeersRevision, blockedPeersRevision, notifyContactsChanged } = useMarmot();
 
   // Live ref to the contacts change-signal so the long-lived subscription
@@ -75,9 +77,9 @@ export default function DirectMessageNotificationsWatcher() {
         // new event (epic: pending-contact-notification, AC-LIFE-2). Derives its
         // own key list from readStoredContacts(), so no peer list is passed.
         await initPendingContactCounts();
+        if (cancelled) return;
 
-        const { connectNdk } = await import('@/src/lib/ndkClient');
-        const ndk = await connectNdk(privateKeyHex);
+        const [inbox, ndk] = await Promise.all([connectInboxNdk(privateKeyHex), connectNdk(privateKeyHex)]);
         if (cancelled) return;
 
         const { subscribeDirectMessageNotifications } = await import(
@@ -89,6 +91,7 @@ export default function DirectMessageNotificationsWatcher() {
         ]);
         if (cancelled) return;
         unsubscribe = subscribeDirectMessageNotifications({
+          inbox,
           ndk,
           ownPubkeyHex: ownPubkey,
           privateKeyHex,
@@ -110,7 +113,7 @@ export default function DirectMessageNotificationsWatcher() {
       cancelled = true;
       unsubscribe?.();
     };
-  }, [hydrated, pubkeyHex, privateKeyHex, getDmGroups, whenDmGroupsReady]);
+  }, [hydrated, pubkeyHex, privateKeyHex, getDmGroups, whenDmGroupsReady, inboxRevision]);
 
   return null;
 }

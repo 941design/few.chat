@@ -100,6 +100,7 @@ async function retainPendingInboundDm(
  */
 export function subscribeDirectMessageNotifications(params: {
   ndk: NDK;
+  inbox?: Pick<NDK, 'subscribe'>;
   ownPubkeyHex: string;
   privateKeyHex: string;
   isAllowedSender: (peer: string) => boolean;
@@ -112,7 +113,7 @@ export function subscribeDirectMessageNotifications(params: {
    */
   onContactChanged?: () => void;
 }): () => void {
-  const { ndk, ownPubkeyHex, privateKeyHex, isAllowedSender, onContactChanged } = params;
+  const { ndk, inbox = ndk, ownPubkeyHex, privateKeyHex, isAllowedSender, onContactChanged } = params;
   const ownLower = ownPubkeyHex.toLowerCase();
 
   // kind-4 dedup key: event id (the outer event is the DM itself)
@@ -122,7 +123,7 @@ export function subscribeDirectMessageNotifications(params: {
   const seenRumorIds = new Set<string>();
 
   // ── kind-4 handler ──────────────────────────────────────────────────────────
-  const kind4Sub = ndk.subscribe({
+  const kind4Sub = inbox.subscribe({
     kinds: [DIRECT_MESSAGE_KIND],
     '#p': [ownPubkeyHex],
   });
@@ -176,7 +177,7 @@ export function subscribeDirectMessageNotifications(params: {
   kind4Sub.on?.('event', kind4Handler);
 
   // ── kind-1059 handler ────────────────────────────────────────────────────────
-  const kind1059Sub = ndk.subscribe({
+  const kind1059Sub = inbox.subscribe({
     kinds: [GIFT_WRAP_KIND],
     '#p': [ownPubkeyHex],
   });

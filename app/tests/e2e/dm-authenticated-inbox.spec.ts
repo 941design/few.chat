@@ -67,6 +67,12 @@ test('recipient reads historical and live legacy and gift-wrapped DMs after same
     expect(trace.denied).toBeGreaterThan(0);
     expect(trace.authenticated).toBeGreaterThan(0);
     expect(trace.retried).toBeGreaterThan(0);
+    const sentBefore = trace.publishedWraps;
+    await recipient.getByPlaceholder('Type a message...').fill('Reply from authenticated reader');
+    await recipient.getByRole('button', { name: 'Send message' }).click();
+    await expect(sender.getByText('Reply from authenticated reader', { exact: true })).toBeVisible({ timeout: 30_000 });
+    expect(trace.publishedWraps).toBeGreaterThan(sentBefore);
+    expect(trace.identifiedPublishSockets.size).toBe(0);
     await sendBoth(sender, 'while online');
     for (const content of ['Legacy while online', 'Gift wrap while online']) {
       await expect(recipient.getByText(content, { exact: true })).toBeVisible({ timeout: 30_000 });

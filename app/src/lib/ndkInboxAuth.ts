@@ -8,6 +8,7 @@ interface Session {
   generation: number;
   phase: 'idle' | 'signing' | 'waiting' | 'accepted' | 'failed';
   authId?: string;
+  ackTimer?: ReturnType<typeof setTimeout>;
   failure?: Error;
   recipient?: string;
   pending: WeakSet<RelaySubscription>;
@@ -16,13 +17,18 @@ interface Session {
 }
 
 function inboxFilters(sub: RelaySubscription) {
-  return sub.executeFilters?.filter(f => f.kinds?.some(k => k === 4 || k === 1059) && f['#p']?.length) ?? [];
+  return sub.executeFilters?.filter(f => f.kinds?.some((kind: number) => kind === 4 || kind === 1059 || kind === 21059) && f['#p']?.length) ?? [];
+}
+
+function isAccountRead(sub: RelaySubscription, pubkey?: string) {
+  return !!pubkey && inboxFilters(sub).some(filter => filter['#p']!.includes(pubkey)
+    || (filter.kinds?.includes(4) && filter.authors?.includes(pubkey)));
 }
 
 function pendingSubscriptions(relay: NDKRelay, state: Session) {
   return [...relay.connectivity.openSubs].filter(([, sub]) =>
     sub.items.size && state.pending.has(sub) && !state.retried.has(sub)
-    && inboxFilters(sub).some(f => f['#p']!.includes(state.recipient!)));
+    && isAccountRead(sub, state.recipient));
 }
 
 function retryRequests(relay: NDKRelay, state: Session) {
@@ -85,6 +91,15 @@ export function createInboxAuthHandler(currentSigner: () => NDKSigner | undefine
       }
       state.authId = event.id;
       state.phase = 'waiting';
+      // An open socket can lose the AUTH reply. Release the handshake before
+      // the history deadline so a subsequent read may use the same challenge.
+      state.ackTimer = setTimeout(() => {
+        if (!current() || state.phase !== 'waiting' || state.authId !== event.id) return;
+        state.generation++;
+        state.authId = undefined;
+        state.phase = 'failed';
+        reportAuthFailure(relay, state, new Error('Timed out waiting for relay authentication'));
+      }, 4_000);
       await relay.connectivity.send(JSON.stringify(['AUTH', event.rawEvent()]));
     } catch (error) {
       if (current()) {
@@ -96,6 +111,7 @@ export function createInboxAuthHandler(currentSigner: () => NDKSigner | undefine
 
   return function observe(message: string, relay: NDKRelay, direction?: 'recv' | 'send') {
     if (!direction) {
+      clearTimeout(sessions.get(relay)?.ackTimer);
       sessions.delete(relay);
       challenges.delete(relay);
       return;
@@ -112,6 +128,7 @@ export function createInboxAuthHandler(currentSigner: () => NDKSigner | undefine
     if (!signer) return;
     let state = sessions.get(relay);
     if (!state || state.signer !== signer) {
+      clearTimeout(state?.ackTimer);
       state = {
         signer, challenge: command === 'AUTH' ? undefined : challenges.get(relay), generation: 0,
         phase: 'idle', pending: new WeakSet(), retried: new WeakSet(), attempts: new WeakMap(),
@@ -120,6 +137,7 @@ export function createInboxAuthHandler(currentSigner: () => NDKSigner | undefine
     }
     if (command === 'AUTH') {
       if (!id || state.challenge === id) return;
+      clearTimeout(state.ackTimer);
       state.challenge = id;
       state.failure = undefined;
       state.generation++;
@@ -139,13 +157,14 @@ export function createInboxAuthHandler(currentSigner: () => NDKSigner | undefine
       // the relay's refusal. Re-emit the session's diagnostic after NDK
       // dispatches this CLOSED so the generic challenge cannot replace it.
       const failure = state.failure;
-      if (state.phase === 'failed' && failure && inboxFilters(sub).some(f => f['#p']!.includes(state.recipient!))) {
+      if (state.phase === 'failed' && failure && isAccountRead(sub, state.recipient)) {
         queueMicrotask(() => {
           if (sessions.get(relay) === state && state.failure === failure && sub.items.size)
             sub.onclosed?.('auth-failed: ' + failure.message);
         });
       }
     } else if (command === 'OK' && state.phase === 'waiting' && state.authId === id) {
+      clearTimeout(state.ackTimer);
       state.phase = result === true ? 'accepted' : 'failed';
       state.authId = undefined;
       if (result === true) state.failure = undefined;

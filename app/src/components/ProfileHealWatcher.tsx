@@ -68,6 +68,7 @@
  * function's doc.
  */
 
+import { connectInboxNdk, connectNdk, useInboxRevision } from '@/src/lib/ndkClient';
 import { useEffect, useRef } from 'react';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { useMarmot } from '@/src/context/MarmotContext';
@@ -354,6 +355,7 @@ export async function applyInboundReachabilitySignal(
 
 export default function ProfileHealWatcher() {
   const { hydrated, pubkeyHex, privateKeyHex } = useNostrIdentity();
+  const inboxRevision = useInboxRevision();
   const { activeGroups: groups, knownPeersRevision, notifyContactsChanged } = useMarmot();
   const { profile } = useProfile();
 
@@ -463,12 +465,11 @@ export default function ProfileHealWatcher() {
 
     void (async () => {
       try {
-        const { connectNdk } = await import('@/src/lib/ndkClient');
-        const ndk = await connectNdk(ownPrivateKeyHex);
+        const [inbox, ndk] = await Promise.all([connectInboxNdk(ownPrivateKeyHex), connectNdk(ownPrivateKeyHex)]);
         if (cancelled) return;
 
         // Filter by recipient. Gift-wrap authors are ephemeral keys.
-        const sub = ndk.subscribe({ kinds: [GIFT_WRAP_KIND], '#p': [ownPubkeyHex] });
+        const sub = inbox.subscribe({ kinds: [GIFT_WRAP_KIND], '#p': [ownPubkeyHex] });
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const handler = async (event: any) => {
@@ -547,7 +548,7 @@ export default function ProfileHealWatcher() {
       pendingTimeouts.clear();
       unsubscribe?.();
     };
-  }, [hydrated, pubkeyHex, privateKeyHex]);
+  }, [inboxRevision, hydrated, pubkeyHex, privateKeyHex]);
 
   return null;
 }

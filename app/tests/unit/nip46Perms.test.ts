@@ -4,9 +4,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { STORAGE_KEYS } from '@/src/types';
 import { permissions } from '@941design/marmot';
+import { createPrivateKeySigner } from '@941design/nostr-events/signer/private-key';
+import { createSimplePoolNetwork } from '@941design/nostr-events/transport/simple-pool';
+import { createClientTransport } from '@/src/lib/marmot/client/transport';
 import { BLOSSOM_AUTH_KIND } from '@/src/lib/media/blossomClient';
 import {
   CALL_ANSWER_KIND,
@@ -26,6 +29,8 @@ import {
   requestVerifiedNip46Account,
   saveNip46Session,
 } from '@/src/lib/nip46Perms';
+
+vi.mock('@941design/nostr-events/transport/simple-pool', { spy: true });
 
 const libPerms = permissions.toNip46Perms().split(',');
 const APP_KINDS = [0, 20602, 30078, 10050, 24242, 25050, 25051, 25052, 25053, 25054, 25055];
@@ -91,8 +96,8 @@ describe('AC-SIGN-3 requested permissions', () => {
       return /^\d+$/.test(m[1]) ? Number(m[1]) : constantValue(m[1], own);
     };
 
-    // Drafts that arrive as a parameter: kind constants are guarded by the constants test above.
-    const UNRESOLVED_SITES = new Set(['lib/calls/callSignaling.ts:innerDraft']);
+    // Parameter drafts are covered by the call kind and inbox signer checks in this suite.
+    const UNRESOLVED_SITES = new Set(['lib/calls/callSignaling.ts:innerDraft', 'lib/marmot/client/transport.ts:template']);
     // Kind 30051 is still signed by MarmotContext today; it is not requested and is removed by S16 (AC-REL-3).
     const ALLOW_UNREQUESTED = new Set([30051]);
 
@@ -129,6 +134,32 @@ describe('AC-SIGN-3 requested permissions', () => {
     for (const { site, kind } of found) {
       if (kind === undefined || ALLOW_UNREQUESTED.has(kind)) continue;
       expect(requested.has(kind), `${site} signs kind ${kind}, which is not requested`).toBe(true);
+    }
+  });
+
+  it('the inbox signer delegates relay AUTH and rejects other kinds before invoking the account signer', async () => {
+    const factory = vi.mocked(createSimplePoolNetwork);
+    factory.mockClear();
+    const signer = createPrivateKeySigner(generateSecretKey());
+    const signEvent = vi.fn(signer.signEvent.bind(signer));
+    const url = 'wss://inbox.example';
+    const transport = createClientTransport({
+      relays: [url],
+      inbox: { pubkey: await signer.getPublicKey(), signer: { ...signer, signEvent }, isActive: () => true },
+    });
+    try {
+      const authSigner = factory.mock.calls.find(([opts]) => opts?.authSigner)?.[0]?.authSigner;
+      expect(authSigner).toBeDefined();
+      const template = { kind: 22242, tags: [['relay', url], ['challenge', 'test']], content: '', created_at: 1 };
+      expect(buildNip46Permissions()).toContain('sign_event:22242');
+      for (const kind of [0, 1059, 22241, 22243]) {
+        await expect(authSigner!.signEvent({ ...template, kind })).rejects.toThrow();
+      }
+      expect(signEvent).not.toHaveBeenCalled();
+      await expect(authSigner!.signEvent(template)).resolves.toMatchObject({ kind: 22242 });
+      expect(signEvent).toHaveBeenCalledOnce();
+    } finally {
+      transport.closePool();
     }
   });
 

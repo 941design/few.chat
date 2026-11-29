@@ -3,12 +3,17 @@
  * Initialized lazily — safe to import in SSR but only connects on client.
  */
 
+import { useSyncExternalStore } from 'react';
 import NDK, { normalizeRelayUrl, tryNormalizeRelayUrl, NDKPrivateKeySigner, type NDKEvent, type NDKRelay, type NDKSigner } from '@nostr-dev-kit/ndk';
 import { getEffectiveRelays } from './relay';
 import { classifyRelayReason, type RelayFailure } from './relayFailure';
 import { createInboxAuthHandler } from './ndkInboxAuth';
 
 let ndkInstance: NDK | null = null;
+let inboxNdk: NDK | undefined;
+
+/** Only subscriptions and their configured targets are exposed on the authenticated pool. */
+export type InboxReader = Pick<NDK, 'subscribe' | 'explicitRelayUrls'>;
 
 /** Track the private key currently bound to ndkInstance.signer. */
 let signerPrivateKeyHex: string | null = null;
@@ -24,6 +29,7 @@ let externalSigner: NDKSigner | null = null;
 function applySigner(ndk: NDK, privateKeyHex: string): void {
   if (externalSigner) return;
   if (signerPrivateKeyHex === privateKeyHex && ndk.signer) return;
+  closeInbox();
   ndk.signer = new NDKPrivateKeySigner(privateKeyHex);
   signerPrivateKeyHex = privateKeyHex;
 }
@@ -40,12 +46,6 @@ export function getNdk(privateKeyHex?: string): NDK | null {
   if (!ndkInstance) {
     ndkInstance = new NDK({
       explicitRelayUrls: [...getEffectiveRelays()],
-      netDebug: createInboxAuthHandler(
-        () => externalSigner ?? (signerPrivateKeyHex ? ndkInstance?.signer : undefined),
-        url => getEffectiveRelays().some(configured => {
-          try { return normalizeRelayUrl(configured) === url; } catch { return false; }
-        }),
-      ),
     });
     if (externalSigner) ndkInstance.signer = externalSigner;
   }
@@ -67,6 +67,48 @@ export async function connectNdk(privateKeyHex: string): Promise<NDK> {
   const ndk = getNdk(privateKeyHex)!;
   await ndk.connect(2500);
   return ndk;
+}
+
+/** Inbox AUTH identifies this socket. Keep every publish on the general-purpose pool. */
+export async function connectInboxNdk(privateKeyHex: string): Promise<InboxReader> {
+  const publicNdk = getNdk(privateKeyHex)!;
+  if (!inboxNdk) {
+    const reader: NDK = new NDK({
+      explicitRelayUrls: [...getEffectiveRelays()],
+      enableOutboxModel: false,
+      netDebug: createInboxAuthHandler(
+        () => reader === inboxNdk ? publicNdk.signer : undefined,
+        url => getEffectiveRelays().some(configured => {
+          try { return normalizeRelayUrl(configured) === url; } catch { return false; }
+        }),
+      ),
+    });
+    inboxNdk = reader;
+  }
+  const reader = inboxNdk;
+  await reader.connect(2500);
+  if (reader !== inboxNdk) throw new Error('Inbox account changed during connection');
+  return reader;
+}
+
+// Mounted readers must resubscribe when an account or relay change replaces their sockets.
+let inboxRevision = 0;
+const inboxListeners = new Set<() => void>();
+function subscribeInboxRevision(listener: () => void) {
+  inboxListeners.add(listener);
+  return () => { inboxListeners.delete(listener); };
+}
+export function useInboxRevision() {
+  return useSyncExternalStore(subscribeInboxRevision, () => inboxRevision, () => 0);
+}
+
+function closeInbox() {
+  const reader = inboxNdk;
+  if (!reader) return;
+  inboxNdk = undefined;
+  for (const url of reader.pool.relays.keys()) reader.pool.removeRelay(url);
+  inboxRevision++;
+  for (const notify of inboxListeners) notify();
 }
 
 /**
@@ -102,7 +144,7 @@ export type FetchResult = {
  * result from an incomplete fetch.
  */
 export function fetchEventsWithTimeout(
-  ndk: NDK,
+  ndk: InboxReader,
   filter: Parameters<NDK['fetchEvents']>[0],
   opts?: Parameters<NDK['fetchEvents']>[1],
   relaySet?: Parameters<NDK['fetchEvents']>[2],
@@ -163,25 +205,17 @@ export function applyRelayChangesToPool(
   previousUrls: string[],
   nextUrls: string[],
 ): void {
+  const prevSet = new Set(previousUrls);
+  const nextSet = new Set(nextUrls);
+  // NDK's explicitRelayUrls setter replaces its pool entries. Dispose the old
+  // authenticated pool and let each mounted watcher subscribe to the new one.
+  if (prevSet.size !== nextSet.size || [...prevSet].some(url => !nextSet.has(url))) closeInbox();
   const ndk = ndkInstance;
   if (!ndk) return;
 
-  const prevSet = new Set(previousUrls);
-  const nextSet = new Set(nextUrls);
-
-  for (const url of nextUrls) {
-    if (!prevSet.has(url)) {
-      const relay = ndk.pool.getRelay(url, true);
-      ndk.pool.addRelay(relay, true);
-    }
-  }
-
   for (const url of previousUrls) {
-    if (!nextSet.has(url)) {
-      ndk.pool.removeRelay(url);
-    }
+    if (!nextSet.has(url)) ndk.pool.removeRelay(tryNormalizeRelayUrl(url) ?? url);
   }
-
   ndk.explicitRelayUrls = nextUrls;
 }
 
@@ -192,6 +226,7 @@ export function applyRelayChangesToPool(
  * releaseNdkExternalSigner; if NDK is not initialised yet, it is applied on creation.
  */
 export function applyNdkSigner(signer: NDKSigner): void {
+  if (signer !== externalSigner) closeInbox();
   externalSigner = signer;
   signerPrivateKeyHex = null;
   if (ndkInstance) ndkInstance.signer = signer;
@@ -202,6 +237,7 @@ export function applyNdkSigner(signer: NDKSigner): void {
  * With a key, binds it immediately; with null, the next getNdk/connectNdk(key) binds.
  */
 export function releaseNdkExternalSigner(privateKeyHex: string | null): void {
+  closeInbox();
   externalSigner = null;
   signerPrivateKeyHex = null;
   if (privateKeyHex && ndkInstance) applySigner(ndkInstance, privateKeyHex);
@@ -220,6 +256,7 @@ export function getNdkInstance(): NDK | null {
 
 /** Reset the NDK singleton (for testing). */
 export function _resetNdkSingleton(): void {
+  closeInbox();
   ndkInstance = null;
   signerPrivateKeyHex = null;
   externalSigner = null;

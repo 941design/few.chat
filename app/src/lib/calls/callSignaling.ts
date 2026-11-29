@@ -357,7 +357,7 @@ function parseInnerEvent(
  * @returns An unsubscribe function.
  */
 export function subscribeCallSignaling(
-  params: CallSignalingParams & { ndk: NDK },
+  params: CallSignalingParams & { ndk: Pick<NDK, 'subscribe'> },
 ): () => void {
   const { ndk, pubkeyHex, privateKeyHex, isAuthorized, onEvent } = params;
 
