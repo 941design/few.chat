@@ -50,7 +50,7 @@ type RequiredKey = {
 
 const REQUIRED_KEYS: RequiredKey[] = [
   // S3 — profile nickname cap
-  { section: 'settings', key: 'nicknameLimit', kind: 'fn', sampleArg: 32 },
+  { section: 'settings', key: 'nicknameLimit', kind: 'string' },
 
   // S4 — add-contact card wiring
   { section: 'groups', key: 'qrStartingCamera', kind: 'string' },

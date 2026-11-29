@@ -60,7 +60,7 @@ export type Copy = {
     pageTitle: string;
     heading: string;
     nicknameHeading: string;
-    nicknameLimit: (max: number) => string;
+    nicknameLimit: string;
     avatarHeading: string;
     changeAvatar: string;
     avatarModalTitle: string;
@@ -750,7 +750,7 @@ const copy: Record<LanguageCode, Copy> = {
       pageTitle: 'Settings',
       heading: 'Settings',
       nicknameHeading: 'Name',
-      nicknameLimit: (max: number) => `Name reached the ${max}-character limit (accented letters and emoji count for more).`,
+      nicknameLimit: 'The name is too long.',
       avatarHeading: 'Avatar',
       changeAvatar: 'Change Avatar',
       avatarModalTitle: 'Choose Your Avatar',
@@ -1385,7 +1385,7 @@ const copy: Record<LanguageCode, Copy> = {
       pageTitle: 'Einstellungen',
       heading: 'Einstellungen',
       nicknameHeading: 'Name',
-      nicknameLimit: (max: number) => `Der Name hat die Grenze von ${max} Zeichen erreicht (Umlaute und Emojis zählen mehr).`,
+      nicknameLimit: 'Der Name ist zu lang.',
       avatarHeading: 'Avatar',
       changeAvatar: 'Avatar ändern',
       avatarModalTitle: 'Wähle deinen Avatar',

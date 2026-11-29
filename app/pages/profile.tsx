@@ -437,18 +437,9 @@ function OwnProfileSection() {
                 bg="surfaceBg"
                 data-testid="profile-nickname-input"
               />
-              <HStack justify="flex-end" mt={2}>
-                <Text
-                  fontSize="xs"
-                  color={nicknameCapped ? 'red.400' : 'textMuted'}
-                  data-testid="profile-nickname-bytecount"
-                >
-                  {utf8ByteLength(profile.nickname)}/{NICKNAME_MAX_BYTES}
-                </Text>
-              </HStack>
-              {nicknameCapped && (
-                <Text fontSize="xs" color="red.400" mt={1} data-testid="profile-nickname-limit">
-                  {copy.settings.nicknameLimit(NICKNAME_MAX_BYTES)}
+              {(nicknameCapped || utf8ByteLength(profile.nickname) >= NICKNAME_MAX_BYTES) && (
+                <Text role="status" fontSize="xs" color="red.400" mt={1} data-testid="profile-nickname-limit">
+                  {copy.settings.nicknameLimit}
                 </Text>
               )}
             </Box>

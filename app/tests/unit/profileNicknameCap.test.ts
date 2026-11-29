@@ -61,17 +61,8 @@ describe('capNickname — 32-UTF-8-byte boundary', () => {
 });
 
 describe('nicknameLimit i18n copy', () => {
-  it('is a translated function in both languages, referencing the limit', () => {
-    const en = getCopy('en').settings.nicknameLimit;
-    const de = getCopy('de').settings.nicknameLimit;
-    expect(typeof en).toBe('function');
-    expect(typeof de).toBe('function');
-    const enMsg = en(NICKNAME_MAX_BYTES);
-    const deMsg = de(NICKNAME_MAX_BYTES);
-    expect(enMsg).toContain(String(NICKNAME_MAX_BYTES));
-    expect(deMsg).toContain(String(NICKNAME_MAX_BYTES));
-    expect(enMsg.length).toBeGreaterThan(0);
-    // German copy is a distinct translation, not the English string.
-    expect(deMsg).not.toBe(enMsg);
+  it('describes the problem in plain language', () => {
+    expect(getCopy('en').settings.nicknameLimit).toBe('The name is too long.');
+    expect(getCopy('de').settings.nicknameLimit).toBe('Der Name ist zu lang.');
   });
 });

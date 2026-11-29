@@ -127,7 +127,7 @@ export const FLOWS: Flow[] = [
           'The nickname is capped to a 32-UTF-8-byte budget so it always fits a contact card.',
         ],
         route: '/profile',
-        waitFor: 'profile-nickname-bytecount',
+        waitFor: 'profile-nickname-input',
       },
       {
         id: 'settings',
