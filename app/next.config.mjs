@@ -69,4 +69,21 @@ const nextConfig = {
   },
 };
 
-export default nextConfig;
+export default function config(phase) {
+  if (phase !== 'phase-development-server' || process.env.NEXT_PUBLIC_LAN_RELAY_PROXY !== '1') {
+    return nextConfig;
+  }
+
+  // Resolve the simulator relay inside the VM for both direct and LAN browsers.
+  const relay = new URL(process.env.NEXT_PUBLIC_RELAYS);
+  relay.protocol = relay.protocol === 'wss:' ? 'https:' : 'http:';
+  return {
+    ...nextConfig,
+    output: undefined,
+    skipTrailingSlashRedirect: true,
+    async rewrites() {
+      // Relay clients normalize the trailing slash differently on WebSocket upgrades.
+      return [{ source: '/simulator-relay{/}?', destination: relay.href }];
+    },
+  };
+}

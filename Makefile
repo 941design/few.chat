@@ -204,6 +204,7 @@ deploy: build deploy-check ## Deploy the app to production (Cloudflare Pages →
 PRESENTER_DIR := $(CURDIR)/.agents/skills/present-local-app/scripts
 LAN_APP_PORT ?= 3000
 PRESENT_HOST_PORT ?= auto
+PRESENT_ORIGIN_FILE ?= $(wildcard $(CURDIR)/.lan-session)
 SIMULATOR_RELAY := Markus-MBP4.fritz.box:7777
 
 .PHONY: simulator-app simulator simulator-lan lan present
@@ -219,7 +220,11 @@ simulator-lan: ## Start the VM simulators at the Mac HTTPS LAN address
 	@$(MAKE) simulator PRESENT_ORIGIN_FILE="$(CURDIR)/.lan-session"
 
 lan: ## Publish the VM app and its relay over HTTPS from the Mac
-	@LAN_RELAY_UPSTREAM="$(SIMULATOR_RELAY)" bash "$(PRESENTER_DIR)/lan-on-mac.sh"
+	@bash "$(PRESENTER_DIR)/lan-on-mac.sh"
+
+.PHONY: test-lan-relay
+test-lan-relay: ## Verify group delivery through the running Mac LAN gateway and VM simulator
+	cd $(APP_DIR) && LAN_SESSION_FILE="$(CURDIR)/.lan-session" npx playwright test --config playwright.local.config.ts lan-relay-join
 
 present: ## Open the VM simulator viewer on the Mac
 	@bash "$(PRESENTER_DIR)/open-on-mac.sh" --session .present-session "$(PRESENT_HOST_PORT)"
