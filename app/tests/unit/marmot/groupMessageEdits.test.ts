@@ -649,6 +649,15 @@ describe('AC-DEL-4 (group half): the delete/edit signal is an author-signed inne
 // ─── reconcileMessagesWithStorage: group render-substitution fix ────────────
 
 describe('reconcileMessagesWithStorage (S5): render-substitution fix for the group re-read path', () => {
+  it('shows a newly recovered outgoing row while preserving a later edit and a stored deletion', () => {
+    const pending = ['recovered', 'edited', 'deleted'].map(id => makeGroupTarget({ id, content: 'original' }));
+    const edited = { ...pending[1], content: 'updated' };
+    const deleted = { ...pending[2], tombstoned: true };
+    const view = reconcileMessagesWithStorage([edited], [deleted], pending);
+    expect(view).toHaveLength(2);
+    expect(view).toEqual(expect.arrayContaining([edited, pending[0]]));
+  });
+
   it('a re-delivered original of a TOMBSTONED message does not render (storage truth wins over stale rendered copy)', () => {
     const rendered: ChatMessageFixture[] = [makeGroupTarget({ id: 'm1', content: 'original text' })];
     const stored: ChatMessageFixture[] = [

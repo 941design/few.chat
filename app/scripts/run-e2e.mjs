@@ -105,7 +105,9 @@ if (isGroups) {
 const port = await getFreePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
-const serverEnv = { ...process.env };
+// An explicit empty value preserves the public defaults in fast settings tests
+// even when Next loads the interactive .env.development file.
+const serverEnv = { ...process.env, NEXT_PUBLIC_RELAYS: process.env.NEXT_PUBLIC_RELAYS ?? "" };
 if (isGroups) {
   serverEnv.NEXT_PUBLIC_RELAYS = `ws://localhost:${RELAY_PORT}`;
   serverEnv.NEXT_PUBLIC_BLOSSOM_BASE_URL = blossomOrigin;

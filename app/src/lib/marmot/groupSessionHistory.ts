@@ -1,7 +1,7 @@
-import type { MarmotClientEvents, MarmotGroup, PendingIntent } from '@941design/marmot';
+import type { MarmotClientEvents, MarmotGroup, PendingIntent, PublicationOutcome } from '@941design/marmot';
 import { writeContactEntry } from '@/src/lib/contactCache';
 import { rememberKnownPeer } from '@/src/lib/knownPeers';
-import { pendingOwnSendsRecoveryPort, pendingOwnSendsStatusPort } from '@/src/lib/pendingOwnSends';
+import { pendingOwnSendsRecoveryPort, pendingOwnSendsStatusPort, registerPendingOwnSend } from '@/src/lib/pendingOwnSends';
 import { incrementUnread, markAsRead, recomputeUnread } from '@/src/lib/unreadStore';
 import * as edits from '@/src/lib/messageEdits/api';
 import * as reactions from '@/src/lib/reactions/api';
@@ -22,8 +22,9 @@ import * as polls from './pollPersistence';
 import { handleIncomingProfileRequest, notifyProfileObserved } from './profileRequestRunner';
 import { recordRequestAnswered, recordRequestEmitted } from './profileRequestStorage';
 import { PROFILE_RUMOR_KIND } from './profileSync';
-import { isDeclinePublicationRef } from './publicationRefs';
-import { createGroupRumorSender, createOwnRowTracker, type GroupRumorSender, type OwnRowTracker } from './send';
+import { isDeclinePublicationRef, isOrdinaryPublicationRef } from './publicationRefs';
+import { forgetText, interruptedTexts, rememberText } from './send/interruptedText';
+import { buildGroupRumor, createGroupRumorSender, createOwnRowTracker, type GroupRumorSender, type OwnRowTracker } from './send';
 
 interface GroupSessionHistoryDeps {
   pubkey: string;
@@ -110,6 +111,39 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
     });
   }, groupId);
 
+  const restoreTextRow = (group: MarmotGroup, text: ReturnType<typeof interruptedTexts>[number]) => {
+    const { id, content, createdAt, operationRef } = text;
+    const rumor = buildGroupRumor(pubkey, chat.CHAT_MESSAGE_KIND, content, [], createdAt);
+    if (rumor.id !== id) return;
+    const prepared = sender.prepare(group, rumor.kind, content, [], { createdAt, operationRef, userText: true });
+    registerPendingOwnSend(pubkey, { groupId: group.id, id, content, senderPubkey: pubkey, createdAt: createdAt * 1000 });
+    deps.onChatChanged();
+    return prepared;
+  };
+
+  // A terminal record can be the only durable evidence of a send while its history echo
+  // is still being written. Drop its browser marker before allowing Marmot to prune it.
+  const acknowledge = async (group: MarmotGroup, outcomes: readonly Pick<PublicationOutcome, 'operationRef' | 'intentId' | 'outcome'>[]) => {
+    if (!outcomes.length || !publicationActive()) return;
+    const byRef = new Map(outcomes.map(event => [event.operationRef, event]));
+    const retain = new Set<string>();
+    for (const text of interruptedTexts(pubkey, group.id, true)) {
+      if (!text.operationRef) continue;
+      const event = byRef.get(text.operationRef);
+      if (!event) continue;
+      // A cold browser has no tracker row on which to report a terminal failure.
+      if (event.outcome !== 'confirmed' && !deps.isGroupDeprecated?.(group.id)) {
+        if (tracker.statusOf(group.id, text.id) === undefined && restoreTextRow(group, text)) {
+          tracker.bindOperationRef(group.id, text.id, text.operationRef);
+        }
+        tracker.onIntentFailed({ ...event, groupId: group.id });
+      }
+      if (!forgetText(pubkey, group.id, text.id, text.operationRef)) retain.add(event.intentId);
+    }
+    const ids = outcomes.map(event => event.intentId).filter(id => !retain.has(id));
+    if (ids.length) await group.acknowledgePublicationOutcomes(ids);
+  };
+
   const onPublication: GroupSessionHistory['onPublication'] = (event) => {
     if (!publicationActive() || isDeclinePublicationRef(event.operationRef)) return;
     if (event.outcome === 'held') {
@@ -121,12 +155,54 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
     if (event.outcome === 'relay-accepted') return;
     if (event.outcome === 'confirmed') tracker.onPublicationConfirmed(event.groupId, event.operationRef);
     else tracker.onIntentFailed(event);
+    const terminal = { intentId: event.intentId, operationRef: event.operationRef, outcome: event.outcome };
     // Confirmation of the optimistic row still comes from its persisted history echo.
     enqueue(async () => {
       const group = await groupOf(event.groupId);
-      if (group && publicationActive()) await group.acknowledgePublicationOutcomes([event.intentId]);
+      if (group) await acknowledge(group, [terminal]);
     }, event.groupId);
   };
+  const recoverInterruptedText = async (
+    group: MarmotGroup, text: ReturnType<typeof interruptedTexts>[number],
+    pending?: { intentId: string; operationRef?: string },
+  ) => {
+    const { id, operationRef } = text;
+    const groupId = group.id;
+    // An explicit retry may re-send a failed row which is already present in local history.
+    const stored = !text.retry && await chat.hasMessage(groupId, id, pubkey);
+    if (!publicationActive()) return;
+    const status = tracker.statusOf(groupId, id);
+    if (pending) {
+      if (!stored && status === undefined && restoreTextRow(group, text)) {
+        if (pending.operationRef) tracker.bindOperationRef(groupId, id, pending.operationRef);
+        tracker.bindIntent(groupId, id, pending.intentId);
+      }
+      // Legacy markers only have a rumor id. Upgrade the marker once the SDK identifies its attempt.
+      if (!operationRef && pending.operationRef && status === undefined) {
+        rememberText(pubkey, groupId, id, text.content, text.createdAt, pending.operationRef, text.retry);
+      }
+      // Keep the body until the terminal outcome so a cold reload can still show a retryable failure.
+      return;
+    }
+    if (stored || status === 'confirmed' || status === 'failed') {
+      forgetText(pubkey, groupId, id, operationRef);
+      return;
+    }
+    if (status !== undefined) return; // The live send still owns this marker.
+    const prepared = restoreTextRow(group, text);
+    if (!prepared) return;
+    if (!isOrdinaryPublicationRef(operationRef)) {
+      // Older markers cannot be correlated with a terminal SDK outcome. Offer explicit retry.
+      tracker.sendRejected(groupId, id);
+      forgetText(pubkey, groupId, id, operationRef);
+      return;
+    }
+    // A queued SDK send can wait for another commit. Keep the account FIFO available
+    // while it settles. The tracker owns a failed row and exposes an explicit retry.
+    const settled = () => { if (publicationActive()) forgetText(pubkey, groupId, id, operationRef); };
+    void prepared.send().then(settled, settled);
+  };
+
   const recoverGroupPublications = (groupId: string, retry: boolean) => enqueue(async () => {
     if (!publicationActive()) return;
     try {
@@ -136,9 +212,11 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
       if (!publicationActive()) return;
       tracker.reconcileRestoredSends(groupId);
       if (!publicationActive()) return;
+      const texts = interruptedTexts(pubkey, groupId);
+      const pendingByRumor = new Map<string, PendingIntent>();
       let pendingByRef: Map<string, string> | undefined;
       let pendingFailure: { error: unknown } | undefined;
-      if (tracker.hasRestoredUnsettledSends(groupId)) {
+      if (texts.length || tracker.hasRestoredUnsettledSends(groupId)) {
         try {
           // The SDK reads pending and queued stores separately. A queue promotion can slip between
           // those reads, so collect a second view before reading terminal outcomes.
@@ -147,9 +225,9 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
           const second = await group.pendingIntents();
           pendingByRef = new Map();
           for (const intent of [...first, ...second]) {
-            if (intent.kind === 'application' && intent.operationRef !== undefined) {
-              pendingByRef.set(intent.operationRef, intent.intentId);
-            }
+            if (intent.kind !== 'application') continue;
+            if (intent.operationRef !== undefined) pendingByRef.set(intent.operationRef, intent.intentId);
+            if (intent.rumorId) pendingByRumor.set(intent.rumorId, intent);
           }
         } catch (error) {
           pendingFailure = { error };
@@ -165,11 +243,23 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
         else tracker.onIntentFailed({ ...event, groupId });
       }
       if (pendingByRef && publicationActive()) tracker.reconcileRestoredSends(groupId, pendingByRef);
-      if (ordinary.length && publicationActive()) await group.acknowledgePublicationOutcomes(ordinary.map(({ intentId }) => intentId));
+      await acknowledge(group, ordinary);
       if (pendingFailure) throw pendingFailure.error;
+
+      const terminalRefs = new Set(ordinary.map(event => event.operationRef));
+      for (const text of texts) {
+        const { id, operationRef } = text;
+        if (!publicationActive() || deps.isGroupDeprecated?.(groupId)) return;
+        if (operationRef && terminalRefs.has(operationRef)) continue;
+        const intentId = operationRef && pendingByRef?.get(operationRef);
+        const legacy = operationRef ? undefined : pendingByRumor.get(id);
+        await recoverInterruptedText(group, text, intentId ? { intentId, operationRef } : legacy);
+      }
     } catch (error) {
       if (!publicationActive()) return;
-      if (retry && tracker.hasRestoredUnsettledSends(groupId)) recoverGroupPublications(groupId, false);
+      if (retry && (tracker.hasRestoredUnsettledSends(groupId) || interruptedTexts(pubkey, groupId).length)) {
+        recoverGroupPublications(groupId, false);
+      }
       throw error;
     }
   }, groupId);

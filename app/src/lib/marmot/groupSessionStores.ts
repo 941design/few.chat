@@ -12,11 +12,13 @@ import { clearAllOutboundJoinRequests } from './outboundJoinRequests';
 import { clearAllInviteLinks, clearInviteLinksForGroup } from './inviteLinkStorage';
 import { clearAllGroupReactions, clearReactionsForGroup, purgeHeldReactionsForGroup } from '../reactions/api';
 import { clearGroupMessageEditsState, clearMessageEditsStateForThread } from '../messageEdits/api';
+import { forgetAccountTexts } from './send/interruptedText';
 
 /** Call only after the account's history backend and group writers are disposed. */
 export async function clearAllGroupData(pubkey: string): Promise<void> {
   if (typeof pubkey !== 'string' || !/^[0-9a-f]{64}$/i.test(pubkey)) throw new TypeError('clearAllGroupData: invalid pubkey');
   const account = pubkey.toLowerCase();
+  forgetAccountTexts(account);
   const overlay = await loadAllGroups();
   // An unclaimed legacy row that does not belong to this account is another local account's group (AC-DEP-2/13):
   // the wholesale clear would destroy it, and an owned row sharing its id must not clear its id-keyed history.

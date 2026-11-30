@@ -345,7 +345,7 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
         }
       }
 
-      await attempt('forget-tracker', () => deps.tracker.forgetGroup(groupId));
+      const sendsForgotten = await attempt('forget-tracker', () => deps.tracker.forgetGroup(groupId));
 
       // Library step. Its failure aborts before anything app-side is deleted.
       if (group !== undefined) {
@@ -375,7 +375,7 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
       const ownershipChecked = await attempt('other-owner', async () => {
         otherOwner = await deps.hasOtherOwner?.(groupId) ?? false;
       });
-      const results = [sinkPurged, ownershipChecked];
+      const results = [sendsForgotten, sinkPurged, ownershipChecked];
       const { clearSponsorDirectInvites } = deps;
       if (ownershipChecked && !otherOwner) results.push(
         await attempt('messages', () => deps.clearMessages(groupId)),

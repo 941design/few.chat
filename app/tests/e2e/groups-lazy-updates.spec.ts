@@ -1,8 +1,9 @@
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
+import { waitForHistoryDispatch } from './helpers/session-cutover';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
-import { inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
+import { createGroupAndInvite, inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
 
@@ -75,6 +76,24 @@ async function inviteAndJoin(
 
   // Wait for profile exchange to complete
   await inviteePage.waitForTimeout(10_000);
+}
+
+async function observeGroupPublish(page: Page) {
+  const network = await page.context().newCDPSession(page);
+  await network.send('Network.enable');
+  const sent = new Set<string>();
+  let acknowledged = false;
+  network.on('Network.webSocketFrameSent', ({ response }) => {
+    if (!response.payloadData.startsWith('["EVENT",')) return;
+    const [, event] = JSON.parse(response.payloadData);
+    if (event.kind === 445) sent.add(event.id);
+  });
+  network.on('Network.webSocketFrameReceived', ({ response }) => {
+    if (!response.payloadData.startsWith('["OK",')) return;
+    const [, id, ok] = JSON.parse(response.payloadData);
+    if (ok && sent.has(id)) acknowledged = true;
+  });
+  return { sent, acknowledged: () => acknowledged, detach: () => network.detach() };
 }
 
 async function openGroupDetail(page: Page, groupName: string): Promise<void> {
@@ -205,5 +224,182 @@ test.describe.serial('Live chat message delivery', () => {
     await expect(
       pgB.locator('[data-testid^="msg-"]').filter({ hasText: 'Hey Bob, from Alice!' }),
     ).toBeVisible({ timeout: 30_000 });
+  });
+});
+
+test.describe('Group delivery across sessions', () => {
+  test.describe.configure({ timeout: 180_000 });
+  let ctxA: BrowserContext;
+  let ctxB: BrowserContext;
+  let pgA: Page;
+  let pgB: Page;
+  const GROUP_NAME = 'Delivery regression';
+
+  test.beforeEach(async ({ browser }) => {
+    await computeTestKeypairs({ perTest: true });
+    ({ context: ctxA, page: pgA } = await bootUserWithProfile(browser, USER_A, 'Alice'));
+    ({ context: ctxB, page: pgB } = await bootUserWithProfile(browser, USER_B, 'Bob'));
+    await createGroupAndInvite(pgA, USER_B.npub, pgB, GROUP_NAME);
+    await openGroupDetail(pgA, GROUP_NAME);
+    await openGroupDetail(pgB, GROUP_NAME);
+  });
+
+  test.afterEach(async () => {
+    await ctxA?.close();
+    await ctxB?.close();
+  });
+
+  test('a recipient returning after the sender leaves can read the group message behind the unread badge', async () => {
+    const groupId = new URL(pgB.url()).searchParams.get('id');
+    if (!groupId) throw new Error('Missing group id on the recipient detail page');
+    const message = 'Sent while Bob was away';
+
+    // Leaving the app closes its relay subscriptions but preserves the identity and MLS state.
+    await pgB.goto('about:blank');
+    const publish = await observeGroupPublish(pgA);
+    await pgA.getByTestId('chat-input').fill(message);
+    await pgA.getByTestId('chat-send-btn').click();
+    const sentRow = pgA.locator('[data-testid^="msg-"]').filter({ has: pgA.getByText(message, { exact: true }) });
+    await expect(sentRow).toBeVisible();
+    const rowId = await sentRow.getAttribute('data-testid');
+    if (!rowId) throw new Error('Sent message is missing its row id');
+    await expect.poll(publish.acknowledged, { timeout: 30_000 }).toBe(true);
+    await waitForHistoryDispatch(pgA, USER_A.pubkeyHex, groupId, rowId.slice('msg-'.length));
+    await publish.detach();
+    await pgA.goto('about:blank');
+
+    await pgB.goto('/groups/');
+    await Promise.all([
+      expect.soft(pgB.getByTestId('groups-nav-badge')).toHaveText('1', { timeout: 30_000 }),
+      expect.soft(pgB.getByTestId(`group-unread-badge-${groupId}`)).toHaveText('1', { timeout: 30_000 }),
+    ]);
+    await pgB.getByRole('link', { name: GROUP_NAME }).click();
+    await expect(pgB.getByTestId(rowId).getByText(message, { exact: true })).toBeVisible({ timeout: 30_000 });
+  });
+
+  test('four alternating group messages each raise one unread and can be opened', async () => {
+    const groupUrl = pgB.url();
+    const groupId = new URL(groupUrl).searchParams.get('id');
+    for (let round = 0; round < 4; round++) {
+      const [sender, recipient] = round % 2 === 0 ? [pgA, pgB] : [pgB, pgA];
+      const message = `Round trip ${round + 1}`;
+      await recipient.goto('/groups/');
+      const card = recipient.getByTestId(`group-card-${groupId}`);
+      const unread = card.getByTestId(`group-unread-badge-${groupId}`);
+      const nav = recipient.getByTestId('groups-nav-badge').filter({ visible: true });
+      await expect(card).toBeVisible();
+      await expect(unread).toHaveCount(0);
+      await sender.getByTestId('chat-input').fill(message);
+      await sender.getByTestId('chat-send-btn').click();
+      await expect(unread).toHaveText('1');
+      await expect(nav).toHaveText('1');
+      await card.getByRole('link').click();
+      await expect(recipient.getByTestId('chat-scroll-container').getByText(message, { exact: true })).toBeVisible();
+      await expect(nav).toHaveCount(0);
+    }
+  });
+
+  test('an interrupted Send recovers when the sender returns and the recipient can open the notified message', async () => {
+    const groupUrl = pgA.url();
+    const groupId = new URL(groupUrl).searchParams.get('id');
+    if (!groupId) throw new Error('Missing group id on sender detail page');
+    const message = 'Sender closed immediately';
+    const prefix = `few:group-send:${USER_A.pubkeyHex}:${groupId}:`;
+    await pgB.goto('about:blank');
+    await pgA.getByTestId('chat-input').fill(message);
+    const send = pgA.getByTestId('chat-send-btn');
+    await expect(send).toBeEnabled();
+
+    // Freeze the real click handler immediately after the synchronous journal write.
+    // The handler cannot reach Marmot before we close this page.
+    const debuggerSession = await ctxA.newCDPSession(pgA);
+    await debuggerSession.send('Debugger.enable');
+    await pgA.evaluate(({ prefix, message }) => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        setItem.call(this, key, value);
+        if (this === localStorage && key.startsWith(prefix) && JSON.parse(value).content === message) {
+          debugger;
+        }
+      };
+    }, { prefix, message });
+    const paused = new Promise<void>(resolve => debuggerSession.once('Debugger.paused', () => resolve()));
+    await send.evaluate((button: HTMLButtonElement) => { setTimeout(() => button.click(), 0); });
+    await paused;
+    await pgA.close();
+    const records = (await ctxA.storageState()).origins.flatMap(origin => origin.localStorage)
+      .filter(entry => entry.name.startsWith(prefix) && JSON.parse(entry.value).content === message);
+    expect(records).toHaveLength(1);
+    const rumorId = records[0].name.slice(prefix.length);
+    await pgB.goto('/groups/');
+    const card = pgB.getByTestId(`group-card-${groupId}`);
+    await expect(card).toBeVisible();
+
+    // No delivery is possible while both the only publisher and its unsent
+    // intent are offline. Reopen the same account before requiring recovery.
+    pgA = await ctxA.newPage();
+    await pgA.goto('/groups/');
+    await expect(pgA.getByTestId(`group-card-${groupId}`)).toBeVisible();
+    const deliveryTimeout = { timeout: 30_000 };
+    await Promise.all([
+      expect.soft(pgB.getByTestId('groups-nav-badge')).toHaveText('1', deliveryTimeout),
+      expect.soft(card.getByTestId(`group-unread-badge-${groupId}`)).toHaveText('1', deliveryTimeout),
+    ]);
+    await card.getByRole('link').click();
+    const received = pgB.getByTestId('chat-scroll-container').getByText(message, { exact: true });
+    await expect(received).toBeVisible(deliveryTimeout);
+    await pgB.reload();
+    await expect(received).toHaveCount(1, deliveryTimeout);
+    // History keys by encrypted event ID. Two publications of the same rumor
+    // produce two carrier rows even when the chat UI deduplicates the text.
+    await waitForHistoryDispatch(pgA, USER_A.pubkeyHex, groupId, rumorId);
+    await waitForHistoryDispatch(pgB, USER_B.pubkeyHex, groupId, rumorId);
+  });
+
+  test('a sender reopens and delivers a group frame interrupted before the relay receives it', async () => {
+    const groupUrl = pgA.url();
+    const groupId = new URL(groupUrl).searchParams.get('id');
+    if (!groupId) throw new Error('Missing group id on sender detail page');
+    const relay = new URL(process.env.E2E_RELAY_URL ?? 'ws://localhost:7777');
+    const message = 'Interrupted after encryption and before relay acceptance';
+    let interrupt = false;
+    const dropped = new Set<string>();
+    await pgA.routeWebSocket(url => url.href === relay.href, socket => {
+      const upstream = socket.connectToServer();
+      socket.onMessage(frame => {
+        const [command, event] = JSON.parse(frame.toString());
+        if (interrupt && command === 'EVENT' && event.kind === 445) {
+          dropped.add(event.id);
+          return;
+        }
+        upstream.send(frame);
+      });
+    });
+    // The route applies only to new sockets on this tab. Its replacement uses normal networking.
+    await pgA.reload();
+    await pgB.goto('about:blank');
+    await pgA.getByTestId('chat-input').fill(message);
+    interrupt = true;
+    await pgA.getByTestId('chat-send-btn').click();
+    const senderRow = pgA.locator('[data-testid^="msg-"]').filter({ has: pgA.getByText(message, { exact: true }) });
+    const rowId = await senderRow.getAttribute('data-testid');
+    if (!rowId) throw new Error('Missing interrupted message row');
+    const rumorId = rowId.slice('msg-'.length);
+    await expect.poll(async () => {
+      const envelopeId = await pgA.evaluate(({ groupId, rumorId }) => {
+        type Session = { pendingEnvelopeId(groupId: string, rumorId: string): Promise<string | undefined> };
+        return (window as Window & { __fewTest?: { marmotSession?: Session } })
+          .__fewTest?.marmotSession?.pendingEnvelopeId(groupId, rumorId);
+      }, { groupId, rumorId });
+      return !!envelopeId && dropped.has(envelopeId);
+    }, { timeout: 30_000 }).toBe(true);
+    await pgA.close();
+
+    pgA = await ctxA.newPage();
+    await pgA.goto(groupUrl);
+    await pgB.goto(groupUrl);
+    await expect(pgB.getByTestId('chat-scroll-container').getByText(message, { exact: true }))
+      .toBeVisible({ timeout: 60_000 });
+    await waitForHistoryDispatch(pgB, USER_B.pubkeyHex, groupId, rumorId);
   });
 });

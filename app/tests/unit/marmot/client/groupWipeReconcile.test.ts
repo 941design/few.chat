@@ -8,6 +8,8 @@ import { loadAllGroups, loadGroup, saveGroup } from '@/src/lib/marmot/groupStora
 import { createSponsorDeclineMarkerStore } from '@/src/lib/marmot/pendingDirectInviteStorage';
 import { createJoinRequestStore } from '@/src/lib/marmot/joinRequestStorage';
 import { createInviteLinkStore } from '@/src/lib/marmot/inviteLinkStorage';
+import { interruptedTexts, rememberText } from '@/src/lib/marmot/send/interruptedText';
+import { installLocalStorage } from '../handlers/realApp';
 
 async function oweNotice(sponsor: string, groupId: string, ref: string) {
   const store = createSponsorDeclineMarkerStore(sponsor);
@@ -20,6 +22,22 @@ async function oweNotice(sponsor: string, groupId: string, ref: string) {
 }
 
 describe('group storage wipe', () => {
+  it('removes the account’s interrupted sends even when the group overlay is gone', async () => {
+    const account = 'ef'.repeat(32);
+    const other = 'ab'.repeat(32);
+    installLocalStorage();
+    try {
+      rememberText(account, 'orphan', 'first', 'unfinished', 100);
+      rememberText(account, 'orphan', 'second', 'another', 101);
+      rememberText(other, 'orphan', 'first', 'keep', 102);
+      await clearAllGroupData(account);
+      expect(interruptedTexts(account, 'orphan')).toEqual([]);
+      expect(interruptedTexts(other, 'orphan')).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('removes orphaned group data while preserving DM namespaces and other accounts', async () => {
     const dm = 'dm:peer';
     const account = 'ab'.repeat(32);

@@ -3,7 +3,7 @@ import type { CleanupReference, MarmotGroup, PublicationOutcome } from '@941desi
 import { finalizeEvent } from 'nostr-tools/pure';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createGroupSessionHistory, type GroupSessionHistory } from '@/src/lib/marmot/groupSessionHistory';
-import { loadMessages } from '@/src/lib/marmot/chatPersistence';
+import { appendMessage, loadMessages } from '@/src/lib/marmot/chatPersistence';
 import { loadMemberProfiles } from '@/src/lib/marmot/groupStorage';
 import { createSponsorDeclineMarkerStore } from '@/src/lib/marmot/pendingDirectInviteStorage';
 import { getPoll, loadVotes, loadPendingCloseAnnouncements, queuePendingCloseAnnouncement } from '@/src/lib/marmot/pollPersistence';
@@ -12,7 +12,9 @@ import { loadReactions, prepareOwnReaction } from '@/src/lib/reactions/api';
 import * as edits from '@/src/lib/messageEdits/api';
 import * as dispatcher from '@/src/lib/marmot/handlers/groupRumorDispatch';
 import { HISTORY_SETTLE_TIMEOUT_MS } from '@/src/lib/marmot/history';
-import { OWN_SEND_CONFIRM_TIMEOUT_MS } from '@/src/lib/marmot/send';
+import { newOrdinaryPublicationRef } from '@/src/lib/marmot/publicationRefs';
+import { rememberText, interruptedTexts } from '@/src/lib/marmot/send/interruptedText';
+import { buildGroupRumor, OWN_SEND_CONFIRM_TIMEOUT_MS } from '@/src/lib/marmot/send';
 import { _resetPendingOwnSends, ownRowStatusOf, pendingOwnSendsFor, registerPendingOwnSend } from '@/src/lib/pendingOwnSends';
 import { makeTag } from '../../media/groupMediaFixtures';
 import { BOB, ev, historyEntry, installLocalStorage, nextGroupId, SELF, unreadOf } from './realApp';
@@ -71,6 +73,201 @@ function make(groupId = nextGroupId(), pubkey = SELF) {
     pendingIntents, publicationOutcomes, acknowledgePublicationOutcomes, onLegacyPublications, loseLease: () => { lease = false; },
   };
 }
+
+function journal(groupId: string, content: string, createdAt: number) {
+  const rumor = buildGroupRumor(SELF, 9, content, [], createdAt);
+  const operationRef = newOrdinaryPublicationRef();
+  rememberText(SELF, groupId, rumor.id, content, createdAt, operationRef);
+  return { rumor, operationRef };
+}
+
+it('resumes the original operation once and catches a promotion missed by the first SDK read', async () => {
+  const { groupId, recoverPublications, jobs, pendingIntents, send } = make();
+  const interrupted = journal(groupId, 'before handoff', 101);
+  const recorded = journal(groupId, 'after handoff', 102);
+  rememberText(BOB, groupId, recorded.rumor.id, 'another account', 102);
+  pendingIntents.mockResolvedValueOnce([]).mockResolvedValue([{
+    intentId: 'recorded', kind: 'application', state: 'pending-confirm', operationRef: recorded.operationRef, handoffs: 1,
+  }]);
+
+  recoverPublications(groupId);
+  recoverPublications(groupId);
+  for (const job of jobs.splice(0)) await job();
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'application', ...interrupted });
+  expect(interruptedTexts(SELF, groupId).map(text => text.id)).toEqual([recorded.rumor.id]);
+  expect(interruptedTexts(BOB, groupId)).toHaveLength(1);
+});
+
+it.each(['live', 'recovered'] as const)('clears the matching journal before acknowledging a %s terminal outcome without a history row', async (arrival) => {
+  const session = make();
+  const { groupId } = session;
+  const { operationRef } = journal(groupId, 'confirmation before history', 103);
+  const outcome = { groupId, operationRef, intentId: 'terminal', outcome: 'confirmed' as const, handoffs: 1, at: 1 };
+  session.acknowledgePublicationOutcomes.mockImplementation(async () => {
+    expect(interruptedTexts(SELF, groupId)).toEqual([]);
+    session.publicationOutcomes.mockResolvedValue([]);
+  });
+  if (arrival === 'live') session.onPublication(outcome);
+  else session.publicationOutcomes.mockResolvedValue([outcome]);
+  session.recoverPublications(groupId);
+  for (const job of session.jobs.splice(0)) await job();
+  expect(session.send).not.toHaveBeenCalled();
+  expect(session.acknowledgePublicationOutcomes).toHaveBeenCalledExactlyOnceWith(['terminal']);
+  await session.dispose();
+  const restart = make(groupId);
+  restart.recoverPublications(groupId);
+  for (const job of restart.jobs.splice(0)) await job();
+  expect(restart.send).not.toHaveBeenCalled();
+});
+
+it.each(['live after hydration', 'cold restart', 'live before hydration'] as const)('keeps SDK-owned text retryable after failure (%s)', async (arrival) => {
+  let session = make();
+  const { groupId } = session;
+  const { rumor, operationRef } = journal(groupId, 'SDK-owned text', 107);
+  const intentId = 'queued';
+  const failed = { groupId, intentId, operationRef, outcome: 'failed' as const, handoffs: 0, at: 1 };
+  if (arrival !== 'live before hydration') {
+    session.pendingIntents.mockResolvedValue([{ intentId, operationRef, state: 'queued', kind: 'application' }]);
+    session.recoverPublications(groupId);
+    for (const job of session.jobs.splice(0)) await job();
+    expect(ownRowStatusOf(SELF, rumor.id)).toBe('sending');
+    expect(session.send).not.toHaveBeenCalled();
+  }
+  if (arrival === 'cold restart') {
+    await session.dispose();
+    _resetPendingOwnSends();
+    session = make(groupId);
+    session.publicationOutcomes.mockResolvedValue([failed]);
+    session.recoverPublications(groupId);
+  } else {
+    session.onPublication(failed);
+  }
+  for (const job of session.jobs.splice(0)) await job();
+  expect(ownRowStatusOf(SELF, rumor.id)).toBe('failed');
+  expect(pendingOwnSendsFor(SELF, groupId).map(row => row.id)).toEqual([rumor.id]);
+  expect(interruptedTexts(SELF, groupId)).toEqual([]);
+  expect(session.send).not.toHaveBeenCalled();
+  await session.sender.retry(session.group, rumor.id);
+  expect(session.send).toHaveBeenCalledExactlyOnceWith({ type: 'application', rumor, operationRef: expect.any(String) });
+});
+
+it('allows the next queued job to run while an SDK replay waits, and keeps a rejection available for explicit retry', async () => {
+  const session = make();
+  const { groupId } = session;
+  const { rumor } = journal(groupId, 'queued replay', 104);
+  let reject!: (reason: Error) => void;
+  session.send.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  session.recoverPublications(groupId);
+  for (const job of session.jobs.splice(0)) await job();
+  // A following job in the same account queue still runs while the SDK promise is unresolved.
+  const ran = vi.fn(async () => {});
+  session.jobs.push(ran);
+  for (const job of session.jobs.splice(0)) await job();
+  expect(ran).toHaveBeenCalledOnce();
+  expect(session.send).toHaveBeenCalledOnce();
+  expect(interruptedTexts(SELF, groupId)).toHaveLength(1);
+  reject(new Error('relay refused'));
+  await vi.waitFor(() => expect(interruptedTexts(SELF, groupId)).toEqual([]));
+  expect(ownRowStatusOf(SELF, rumor.id)).toBe('failed');
+  await session.dispose();
+  _resetPendingOwnSends();
+  const restart = make(groupId);
+  restart.recoverPublications(groupId);
+  for (const job of restart.jobs.splice(0)) await job();
+  expect(restart.send).not.toHaveBeenCalled();
+});
+
+it('recovers an interrupted explicit retry under its new operation even when the original row and intent still exist', async () => {
+  const first = make();
+  const { groupId } = first;
+  const prepared = first.sender.prepare(first.group, 9, 'retry across close', [], { userText: true });
+  const { rumor } = prepared;
+  const message = { id: rumor.id, content: rumor.content, senderPubkey: SELF, groupId, createdAt: rumor.created_at * 1000 };
+  registerPendingOwnSend(SELF, message);
+  await prepared.send();
+  await appendMessage(groupId, message);
+  first.tracker.sendRejected(groupId, rumor.id);
+  await first.dispose(); // The visible row and its retry classification transfer to the next tracker.
+
+  const replacement = make(groupId);
+  let finish!: () => void;
+  replacement.send.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  const inFlight = replacement.sender.retry(replacement.group, rumor.id);
+  const [marker] = interruptedTexts(SELF, groupId);
+  expect(marker).toMatchObject({ id: rumor.id, operationRef: expect.any(String), retry: true });
+  expect(marker.operationRef).not.toBe(prepared.operationRef);
+  expect(replacement.send).toHaveBeenCalledExactlyOnceWith({ type: 'application', rumor, operationRef: marker.operationRef });
+  await replacement.dispose();
+  _resetPendingOwnSends(); // The browser was closed before the retry reached the SDK journal.
+  const reopened = make(groupId);
+  reopened.pendingIntents.mockResolvedValue([{ intentId: 'original', operationRef: prepared.operationRef,
+    rumorId: rumor.id, kind: 'application', state: 'pending-confirm' }]);
+  reopened.recoverPublications(groupId);
+  for (const job of reopened.jobs.splice(0)) await job();
+  expect(reopened.send).toHaveBeenCalledExactlyOnceWith({ type: 'application', rumor, operationRef: marker.operationRef });
+  finish();
+  await inFlight;
+});
+
+it('keeps a newer retry marker when an earlier send settles late and excludes non-composer rumors', async () => {
+  const session = make();
+  const { groupId, group, sender, tracker, send } = session;
+  const prepared = sender.prepare(group, 9, 'text', [], { userText: true });
+  tracker.sendRejected(groupId, prepared.id);
+  let finishOlder!: () => void;
+  let finishNewer!: () => void;
+  send.mockImplementationOnce(() => new Promise<void>(resolve => { finishOlder = resolve; }));
+  const older = sender.retry(group, prepared.id);
+  tracker.sendRejected(groupId, prepared.id);
+  send.mockImplementationOnce(() => new Promise<void>(resolve => { finishNewer = resolve; }));
+  const newer = sender.retry(group, prepared.id);
+  const [marker] = interruptedTexts(SELF, groupId);
+  finishOlder();
+  await older;
+  expect(interruptedTexts(SELF, groupId)).toEqual([marker]);
+  finishNewer();
+  await newer;
+  expect(interruptedTexts(SELF, groupId)).toEqual([]);
+
+  for (const tags of [[], [['imeta', 'url test']], [['e', prepared.id, '', 'edit']]]) {
+    const other = sender.prepare(group, 9, 'helper-generated', tags);
+    tracker.sendRejected(groupId, other.id);
+    send.mockImplementationOnce(async () => { expect(interruptedTexts(SELF, groupId)).toEqual([]); });
+    await sender.retry(group, other.id);
+  }
+});
+
+it('leaves SDK terminal evidence in place when browser journal cleanup fails', async () => {
+  const session = make();
+  const { operationRef, rumor } = journal(session.groupId, 'marker still present', 105);
+  const outcome = { operationRef, intentId: 'revoked', outcome: 'revoked' as const, handoffs: 0, at: 1 };
+  session.publicationOutcomes.mockResolvedValue([outcome]);
+  const remove = vi.spyOn(localStorage, 'removeItem').mockImplementation(() => { throw new Error('denied'); });
+  session.recoverPublications(session.groupId);
+  for (const job of session.jobs.splice(0)) await job();
+  expect(session.acknowledgePublicationOutcomes).not.toHaveBeenCalled();
+  expect(session.send).not.toHaveBeenCalled();
+  expect(ownRowStatusOf(SELF, rumor.id)).toBe('failed');
+  remove.mockRestore();
+  session.recoverPublications(session.groupId);
+  for (const job of session.jobs.splice(0)) await job();
+  expect(session.acknowledgePublicationOutcomes).toHaveBeenCalledExactlyOnceWith(['revoked']);
+  expect(session.send).not.toHaveBeenCalled();
+});
+
+it('leaves an ambiguous legacy marker available for explicit retry', async () => {
+  const session = make();
+  const rumor = buildGroupRumor(SELF, 9, 'unknown previous operation', [], 106);
+  rememberText(SELF, session.groupId, rumor.id, rumor.content, rumor.created_at);
+  session.recoverPublications(session.groupId);
+  for (const job of session.jobs.splice(0)) await job();
+  expect(session.send).not.toHaveBeenCalled();
+  expect(ownRowStatusOf(SELF, rumor.id)).toBe('failed');
+  expect(session.onChatChanged).toHaveBeenCalledOnce();
+  expect(pendingOwnSendsFor(SELF, session.groupId).map(row => row.id)).toEqual([rumor.id]);
+  await session.sender.retry(session.group, rumor.id);
+  expect(session.send).toHaveBeenCalledExactlyOnceWith({ type: 'application', rumor, operationRef: expect.any(String) });
+});
 
 it.each(['live', 'recovered'] as const)('correlates a %s terminal outcome before the SDK intent ID is bound', async (arrival) => {
   const { sender, group, groupId, send, jobs, onPublication, recoverPublications, publicationOutcomes } = make();
@@ -325,6 +522,22 @@ it('keeps an explicitly queued rejection sending across a rebuild until a termin
   await replacement.history.append({ ...historyEntry(groupId, { eventId: 'queued echo', account: SELF }), rumor: prepared.rumor });
   await vi.advanceTimersByTimeAsync(2 * OWN_SEND_CONFIRM_TIMEOUT_MS);
   expect(replacement.tracker.statusOf(groupId, prepared.id)).toBe('confirmed');
+});
+
+it('settles restored rows from Marmot when browser storage denies access and defers acknowledgement', async () => {
+  const session = await restoreSendBeforeSdkReply();
+  const { groupId, operationRef, prepared } = session;
+  localStorage.setItem('unrelated', 'value');
+  const scan = vi.spyOn(localStorage, 'key').mockImplementation(() => { throw new Error('storage unavailable'); });
+  session.publicationOutcomes.mockResolvedValue([{ intentId: 'terminal', operationRef, outcome: 'failed', handoffs: 0, at: 1 }]);
+  session.recoverPublications(groupId);
+  await expect(session.jobs.shift()!()).rejects.toThrow('storage unavailable');
+  expect(ownRowStatusOf(SELF, prepared.id)).toBe('failed');
+  expect(session.acknowledgePublicationOutcomes).not.toHaveBeenCalled();
+  scan.mockRestore();
+  session.recoverPublications(groupId);
+  for (const job of session.jobs.splice(0)) await job();
+  expect(session.acknowledgePublicationOutcomes).toHaveBeenCalledExactlyOnceWith(['terminal']);
 });
 
 it.each(['pending', 'failed', 'confirmed'] as const)('reconciles exact %s evidence for an interrupted SDK reply', async (result) => {

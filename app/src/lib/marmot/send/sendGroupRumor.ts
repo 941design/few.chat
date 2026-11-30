@@ -34,6 +34,7 @@ import { getEventHash } from 'nostr-tools/pure';
 import type { CleanupReference } from '@941design/marmot';
 import type { Rumor } from '@941design/nostr-events/event';
 import { hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
+import { forgetGroupTexts, forgetText, rememberText } from './interruptedText';
 import { newOrdinaryPublicationRef } from '../publicationRefs';
 import { assertGroupNotDeprecated, type DeprecatedGroupPredicate } from '../deprecatedGroupGuard';
 import type { OwnRowTracker } from './ownRowTracker';
@@ -64,6 +65,7 @@ interface PreparedGroupRumor {
   /** `getEventHash(rumor)`: the id of the optimistic row. */
   readonly id: string;
   readonly rumor: Rumor;
+  readonly operationRef?: string;
   /** Sends the rumor: `group.send` is called once however often this is called (later calls return the first promise). */
   send: () => Promise<SendGroupRumorResult>;
 }
@@ -94,7 +96,7 @@ interface SendRumorOptions {
 
 export interface GroupRumorSender {
   /** Builds the canonical rumor and registers the optimistic row with the tracker. Does not send. */
-  prepare: (group: SendableGroup, kind: number, content: string, tags: string[][], options?: { createdAt?: number }) => PreparedGroupRumor;
+  prepare: (group: SendableGroup, kind: number, content: string, tags: string[][], options?: { createdAt?: number; operationRef?: string; userText?: boolean }) => PreparedGroupRumor;
   /** Builds and sends a canonical rumor. The notice coordinator owns conditioned-send recovery. */
   sendGroupRumor: (group: SendableGroup, kind: number, content: string, tags: string[][], options?: SendRumorOptions) => Promise<SendGroupRumorResult>;
   /**
@@ -175,11 +177,11 @@ export function createGroupRumorSender(options: GroupRumorSenderOptions): GroupR
     }
   };
   /** Sends `rumor` once and reports into the tracker. Shared by `prepare().send()` and `retry`. */
-  const dispatch = async (group: SendableGroup, rumor: Rumor): Promise<SendGroupRumorResult> => {
+  const newOperationRef = () => options.guardApplicationPublications ? newOrdinaryPublicationRef() : undefined;
+  const dispatch = async (group: SendableGroup, rumor: Rumor, operationRef: string | undefined): Promise<SendGroupRumorResult> => {
     // Results of THIS attempt only: a retry bumps the row's generation, and an older attempt that settles
     // late (a first send rejecting after a branch switch + retry) must not touch the retried row.
     const attempt = tracker.attemptOf(group.id, rumor.id);
-    const operationRef = options.guardApplicationPublications ? newOrdinaryPublicationRef() : undefined;
     if (operationRef !== undefined) tracker.bindOperationRef(group.id, rumor.id, operationRef, attempt);
     // Only the unguarded path needs a snapshot from before send.
     const before = operationRef === undefined ? applicationIntents(group) : undefined;
@@ -239,13 +241,15 @@ export function createGroupRumorSender(options: GroupRumorSenderOptions): GroupR
       if (options?.createdAt !== undefined) throw new Error('sendGroupRumor: rumor with fixed timestamp is already tracked');
       rumor = buildGroupRumor(ownPubkey, kind, content, tags, ++createdAt);
     }
-    tracker.register(group.id, rumor.id, { rumor, signal: isSignalRumor(rumor) });
+    tracker.register(group.id, rumor.id, { rumor, signal: isSignalRumor(rumor), userText: options?.userText });
+    const operationRef = options?.operationRef ?? newOperationRef();
     let started: Promise<SendGroupRumorResult> | undefined;
     return {
       id: rumor.id,
       rumor,
+      operationRef,
       send() {
-        started ??= dispatch(group, rumor);
+        started ??= dispatch(group, rumor, operationRef);
         return started;
       },
     };
@@ -261,13 +265,23 @@ export function createGroupRumorSender(options: GroupRumorSenderOptions): GroupR
     },
     retry: async (group, rumorId) => {
       assertGroup(group);
+      assertLease?.();
       const rumor = tracker.retry(group.id, rumorId);
       if (!rumor) throw new Error(`sendGroupRumor.retry: row ${rumorId} is not failed or is unknown`);
-      return dispatch(group, rumor);
+      const operationRef = newOperationRef();
+      if (!operationRef || !tracker.isUserText(group.id, rumorId)) return dispatch(group, rumor, operationRef);
+      const attempt = tracker.attemptOf(group.id, rumorId);
+      rememberText(ownPubkey, group.id, rumorId, rumor.content, rumor.created_at, operationRef, true);
+      try {
+        return await dispatch(group, rumor, operationRef);
+      } finally {
+        if (tracker.attemptOf(group.id, rumorId) === attempt) forgetText(ownPubkey, group.id, rumorId, operationRef);
+      }
     },
     forgetGroup: (groupId) => {
       claimed.delete(groupId);
       tracker.forgetGroup(groupId);
+      forgetGroupTexts(ownPubkey, groupId);
     },
   };
 }

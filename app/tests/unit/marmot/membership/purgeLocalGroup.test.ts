@@ -128,6 +128,15 @@ describe('purgeLocalGroup order and completeness', () => {
 });
 
 describe('failure handling', () => {
+  it('retains the overlay until interrupted sends can be removed', async () => {
+    const forgetGroup = vi.fn().mockImplementationOnce(() => { throw new Error('Browser storage unavailable'); });
+    const { purger, trace } = fixture({ tracker: { forgetGroup } });
+    await expect(purger.purgeLocalGroup(G)).rejects.toBeInstanceOf(PurgeError);
+    expect(trace).not.toContain('removeOverlay');
+    await purger.purgeLocalGroup(G);
+    expect(trace).toContain('removeOverlay');
+  });
+
   it('an abandon() failure ABORTS before any app-side deletion: the group stays intact (overlay kept) and PurgeError names the step', async () => {
     const boom = new Error('store closed');
     const { purger, trace } = fixture({}, { abandon: async () => Promise.reject(boom) });

@@ -76,6 +76,7 @@ export interface OwnRowAttempt {
   groupId: string;
   rumor: Rumor;
   signal: boolean;
+  userText?: boolean;
   status: 'sending' | 'failed';
   attempt: number;
   operationRef?: string;
@@ -95,6 +96,8 @@ export const OWN_SEND_CONFIRM_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_CONFIRMED = 500;
 
 interface RegisterOptions {
+  /** Only text from the chat composer (and its recovery journal) uses text retry recovery. */
+  userText?: boolean;
   /** The stored rumor of the row: what `retry` hands back. Also carried over a recompute while `sending` when `signal`. */
   rumor?: Rumor;
   /** The rumor is an optimistic own SIGNAL (vote, edit, delete, reaction): `pendingSignals` returns it while `sending`. Default FALSE: a plain row is never carried over a recompute unless the caller says so. */
@@ -103,6 +106,7 @@ interface RegisterOptions {
 
 export interface OwnRowTracker {
   /** An optimistic own row exists now (status `sending`). Call BEFORE `group.send`. Re-registering a known row is a no-op. */
+  isUserText: (groupId: string, rumorId: string) => boolean;
   register: (groupId: string, rumorId: string, options?: RegisterOptions) => void;
   /**
    * The send generation of a row: 0 at `register`, +1 on every `retry`; undefined for an unknown row. The sender
@@ -167,6 +171,7 @@ interface Row {
   /** The stored rumor (retry); `signal` says whether `pendingSignals` carries it while sending. */
   rumor: Rumor | undefined;
   signal: boolean;
+  userText?: boolean;
   /** Send generation: bumped by `retry` (see `OwnRowTracker.attemptOf`). */
   attempt: number;
   /** Library intents carrying the current send of the row. */
@@ -302,12 +307,14 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
   }
 
   return {
+    isUserText: (groupId, rumorId) => rows.get(keyOf(groupId, rumorId))?.userText === true,
+
     register(groupId, rumorId, opts) {
       if (disposed) return;
       const key = keyOf(groupId, rumorId);
       if (rows.has(key)) return;
       rows.set(key, {
-        groupId, rumorId, status: 'sending', rumor: opts?.rumor, signal: opts?.signal ?? false, attempt: 0, intentIds: new Set(), carriers: new Set(), timer: undefined,
+        groupId, rumorId, status: 'sending', rumor: opts?.rumor, userText: opts?.userText, signal: opts?.signal ?? false, attempt: 0, intentIds: new Set(), carriers: new Set(), timer: undefined,
       });
     },
 
@@ -455,7 +462,7 @@ export function createOwnRowTracker(options: OwnRowTrackerOptions): OwnRowTracke
       for (const row of rows.values()) {
         if (options.recovery && row.rumor && row.status !== 'confirmed') {
           options.recovery.retain({
-            groupId: row.groupId, rumor: row.rumor, signal: row.signal, status: row.status, attempt: row.attempt,
+            groupId: row.groupId, rumor: row.rumor, signal: row.signal, userText: row.userText, status: row.status, attempt: row.attempt,
             operationRef: row.operationRef, intentIds: [...row.intentIds], confirmationDeadline: row.confirmationDeadline,
             waitingForSync: row.waitingForSync, publicationConfirmed: row.publicationConfirmed,
             queuedAfterRejection: row.queuedAfterRejection,

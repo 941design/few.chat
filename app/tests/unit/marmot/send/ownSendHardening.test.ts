@@ -355,4 +355,16 @@ describe('6: memory bounds', () => {
     expect(reports.filter(([g]) => g === G)).toEqual([[G, b.id, 'confirmed']]); // a's clock was cleared, nothing failed
     expect(tracker.statusOf(OTHER, c.id)).toBe('failed'); // the other group's clock still runs
   });
+
+  it('releases tracked sends even when the browser refuses journal cleanup', () => {
+    const s = sender();
+    const row = s.prepare(libGroup({ id: G }).group, 9, 'in flight', []);
+    vi.stubGlobal('localStorage', { get length() { throw new Error('Storage denied'); } });
+    try {
+      expect(() => s.forgetGroup(G)).toThrow('Storage denied');
+      expect(tracker.statusOf(G, row.id)).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

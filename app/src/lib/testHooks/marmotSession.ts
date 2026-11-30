@@ -35,6 +35,12 @@ export function installMarmotSessionTestHook(account: AccountClient): () => void
       const groups = await account.handle.client.groups.list();
       return account.handle.leaseHeld() ? groups.map(({ id }) => id) : null;
     },
+    async pendingEnvelopeId(groupId: string, rumorId: string) {
+      if (!account.handle.leaseHeld()) return;
+      const group = await account.handle.client.groups.get(groupId);
+      const intents = await group?.pendingIntents();
+      return intents?.find(intent => intent.rumorId === rumorId)?.eventId;
+    },
     observeOwnRowStatus(groupId: string, observe: (event: OwnRowStatusChanged) => void) {
       return subscribeOwnRowStatus(account.handle.pubkey, groupId, observe);
     },

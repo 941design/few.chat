@@ -205,12 +205,18 @@ PRESENTER_DIR := $(CURDIR)/.agents/skills/present-local-app/scripts
 LAN_APP_PORT ?= 3000
 PRESENT_HOST_PORT ?= auto
 PRESENT_ORIGIN_FILE ?= $(wildcard $(CURDIR)/.lan-session)
-SIMULATOR_RELAY := Markus-MBP4.fritz.box:7777
 
 .PHONY: simulator-app simulator simulator-lan lan present
 
+# Preserve the optional relay override (URL, or legacy host:port).
+ifneq ($(strip $(SIMULATOR_RELAY)),)
+simulator_relay_url := $(if $(findstring ://,$(SIMULATOR_RELAY)),$(SIMULATOR_RELAY),ws://$(SIMULATOR_RELAY))
+simulator-app: export NEXT_PUBLIC_RELAYS := $(simulator_relay_url)
+# HTTPS LAN browsers reach plaintext relays through the same-origin gateway.
+simulator-app: export NEXT_PUBLIC_LAN_RELAY_PROXY := $(if $(filter ws://%,$(simulator_relay_url)),1,0)
+endif
 simulator-app: ## Start the VM app with the Mac development relay
-	cd $(APP_DIR) && NEXT_PUBLIC_LAN_RELAY_PROXY=1 NEXT_PUBLIC_RELAYS="ws://$(SIMULATOR_RELAY)" npm run dev -- --hostname 127.0.0.1 --port "$(LAN_APP_PORT)"
+	cd $(APP_DIR) && npm run dev -- --hostname 127.0.0.1 --port "$(LAN_APP_PORT)"
 
 simulator: ## Start desktop and three phone simulators in the VM
 	cd $(APP_DIR) && PRESENT_SESSION_FILE="$(CURDIR)/.present-session" node "$(PRESENTER_DIR)/present.cjs" --multi-device "http://127.0.0.1:$(LAN_APP_PORT)/"

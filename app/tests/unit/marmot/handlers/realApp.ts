@@ -38,6 +38,8 @@ export const ALICE = 'dd'.repeat(32);
 export function installLocalStorage(): Map<string, string> {
   const map = new Map<string, string>();
   vi.stubGlobal('localStorage', {
+    get length() { return map.size; },
+    key: (index: number) => [...map.keys()][index] ?? null,
     getItem: (k: string) => map.get(k) ?? null,
     setItem: (k: string, v: string) => void map.set(k, v),
     removeItem: (k: string) => void map.delete(k),

@@ -3,6 +3,7 @@ import type {
   Settings,
   UserProfile,
 } from '@/src/types';
+import { INTERRUPTED_TEXT_PREFIX } from './marmot/send/interruptedText';
 import { suspendBackups } from '@/src/lib/backup/suspension';
 import { STORAGE_KEYS } from '@/src/types';
 import { DEFAULT_THEME_NAME, normalizeThemeName } from '@/src/lib/theme';
@@ -144,10 +145,10 @@ export async function resetAllData(deps: ResetAllDataDeps = {}): Promise<void> {
   // snapshot the half-wiped storage under the old key.
   suspendBackups();
   if (!isStorageAvailable()) return;
-  const relayKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
+  const scopedKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
     .filter((key): key is string => !!key &&
-      (key.startsWith('lp_marmotInboxDiscovery:') || key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX)));
-  for (const key of [...Object.values(STORAGE_KEYS), ...relayKeys]) {
+      (key.startsWith(INTERRUPTED_TEXT_PREFIX) || key.startsWith('lp_marmotInboxDiscovery:') || key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX)));
+  for (const key of [...Object.values(STORAGE_KEYS), ...scopedKeys]) {
     try {
       localStorage.removeItem(key);
     } catch {

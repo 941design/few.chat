@@ -11,6 +11,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { rememberText, forgetText } from '@/src/lib/marmot/send/interruptedText';
 import type { ChatMessage } from '@/src/lib/marmot/chatPersistence';
 import type { AuthenticatedSender } from '@/src/lib/marmot/handlers/types';
 import {
@@ -79,12 +80,15 @@ const ownSender = (pubkey: string): AuthenticatedSender => ({ pubkey, authentici
  * Exported and pure so it is testable directly, without mounting React (this
  * repo's hooks-via-pure-function-extraction convention).
  */
-export function reconcileMessagesWithStorage(prev: ChatMessage[], stored: ChatMessage[]): ChatMessage[] {
+export function reconcileMessagesWithStorage(prev: ChatMessage[], stored: ChatMessage[], pending: ChatMessage[] = []): ChatMessage[] {
   const storedById = new Map(stored.map((m) => [m.id, m] as const));
   const merged = prev.map((m) => storedById.get(m.id) ?? m);
   const mergedIds = new Set(merged.map((m) => m.id));
   const newFromStore = stored.filter((m) => !mergedIds.has(m.id));
-  return filterVisibleMessages([...merged, ...newFromStore]).sort((a, b) => a.createdAt - b.createdAt);
+  // Recovery can register an outgoing row after the view has mounted. An already
+  // rendered edit or a stored tombstone takes precedence over its original text.
+  const recovered = pending.filter((m) => !mergedIds.has(m.id) && !storedById.has(m.id));
+  return filterVisibleMessages([...merged, ...newFromStore, ...recovered]).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /**
@@ -361,7 +365,7 @@ export async function performGroupSendMessage(
   // chatHandler keys by rumor.id). Otherwise sender and receiver carry
   // different ids for the same message and reactions / bubble lookups
   // diverge across pages — see AC-AR-21.
-  const prepared = groupSender.prepare(group, CHAT_MESSAGE_KIND, content, []);
+  const prepared = groupSender.prepare(group, CHAT_MESSAGE_KIND, content, [], { userText: true });
   const rumor = prepared.rumor;
   const optimistic: ChatMessage = {
     id: rumor.id,
@@ -371,11 +375,13 @@ export async function performGroupSendMessage(
     createdAt: rumor.created_at * 1000,
   };
 
+  rememberText(pubkey, groupId, rumor.id, content, rumor.created_at, prepared.operationRef);
   registerPendingOwnSend(pubkey, optimistic);
   setMessages((prev) => [...prev, optimistic]);
 
   try {
     await prepared.send();
+    forgetText(pubkey, groupId, rumor.id, prepared.operationRef);
     // S5 gate-remediation (finding 4): resolve-after-append calling
     // convention (messageEdits/api.ts module doc comment) — a same-
     // account other-device delete/edit for this SAME rumor id arriving
@@ -388,7 +394,8 @@ export async function performGroupSendMessage(
         console.error('[chat-store] Failed to persist sent message:', err);
       });
   } catch (err) {
-    // The tracker retains the failed row for an explicit, stable-id retry.
+    // A completed failure stays with the explicit retry UI. Only interrupted calls need replay.
+    forgetText(pubkey, groupId, rumor.id, prepared.operationRef);
     return;
   }
 }
@@ -797,15 +804,19 @@ export function ChatStoreProvider({
   // while ChatStoreContext may or may not have received the MarmotGroup event.
   useEffect(() => {
     if (!groupId || chatVersion === undefined || chatVersion === 0) return;
+    let active = true;
     loadMessages(groupId).then(({ messages: stored }) => {
+      if (!active) return;
       // S5: reconcileMessagesWithStorage substitutes storage's row for any id
       // already rendered (so a since-tombstoned/edited row's storage truth
       // wins over a stale rendered copy) and filters tombstoned rows out —
       // see that function's doc comment for why the PRE-S5 "only ever add
       // new ids" behavior meant a group edit/delete never visibly updated.
-      setMessages((prev) => reconcileMessagesWithStorage(prev, stored));
+      const pending = seedGroupMessages(groupId, group, pubkey);
+      setMessages((prev) => reconcileMessagesWithStorage(prev, stored, pending));
     }).catch(() => {});
-  }, [groupId, chatVersion]);
+    return () => { active = false; };
+  }, [groupId, group, pubkey, chatVersion]);
 
   const sendMessage = useCallback(
     async (content: string) => {

@@ -8,7 +8,10 @@ import { ChatStoreProvider, useChatStore } from '@/src/context/ChatStoreContext'
 import { PollStoreProvider, usePollStore } from '@/src/context/PollStoreContext';
 import { useMarmot } from '@/src/context/MarmotContext';
 import type { Poll } from '@/src/lib/marmot/pollPersistence';
+import { loadMessages } from '@/src/lib/marmot/chatPersistence';
+import { interruptedTexts } from '@/src/lib/marmot/send/interruptedText';
 import { createGroupRumorSender, createOwnRowTracker, type SendableGroup } from '@/src/lib/marmot/send';
+import { installLocalStorage } from '../handlers/realApp';
 import { _resetPendingOwnSends } from '@/src/lib/pendingOwnSends';
 
 vi.mock('@/src/context/MarmotContext', () => ({ useMarmot: vi.fn() }));
@@ -22,7 +25,7 @@ const pubkey = getPublicKey(Buffer.from(privateKeyHex, 'hex'));
 
 function setup(id: string) {
   const tracker = createOwnRowTracker({ ports: { setStatus: () => {} } });
-  const groupSender = createGroupRumorSender({ ownPubkey: pubkey, tracker });
+  const groupSender = createGroupRumorSender({ ownPubkey: pubkey, tracker, guardApplicationPublications: true });
   vi.mocked(useMarmot).mockReturnValue({ groupSender } as ReturnType<typeof useMarmot>);
   const send = vi.fn<SendableGroup['send']>().mockResolvedValue(undefined);
   const group = { id, send, pendingIntents: async () => [] } as unknown as MarmotGroup;
@@ -42,21 +45,30 @@ function readProvider<T>(render: (child: React.ReactElement) => React.ReactEleme
 afterEach(() => {
   vi.mocked(useState).mockReset();
   _resetPendingOwnSends();
+  vi.unstubAllGlobals();
 });
 
 describe('AC-SEND-3 provider producers', () => {
   it('sends chat and reactions through the group application sender', async () => {
+    installLocalStorage();
     const { tracker, send, props } = setup('producer-chat');
     try {
       const chat = readProvider(
         (child) => createElement(ChatStoreProvider, { ...props, privateKeyHex, children: child }),
         useChatStore,
       );
+      let journalAtDispatch: ReturnType<typeof interruptedTexts> = [];
+      send.mockImplementationOnce(async () => { journalAtDispatch = interruptedTexts(pubkey, props.groupId); });
       await chat.sendMessage('Hello group');
+      expect(interruptedTexts(pubkey, props.groupId)).toEqual([]);
       expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         type: 'application', rumor: expect.objectContaining({ kind: 9, content: 'Hello group' }),
       }));
-      const [{ rumor }] = send.mock.calls[0];
+      const [{ rumor, operationRef }] = send.mock.calls[0];
+      expect(operationRef).toEqual(expect.any(String));
+      expect(journalAtDispatch).toEqual([{
+        id: rumor.id, content: rumor.content, createdAt: rumor.created_at, operationRef,
+      }]);
       send.mockClear();
 
       await chat.sendReaction('👍', {
@@ -68,6 +80,47 @@ describe('AC-SEND-3 provider producers', () => {
           kind: 7, content: '👍', tags: [['e', rumor.id], ['k', '9']],
         }),
       }));
+    } finally {
+      tracker.dispose();
+    }
+  });
+
+  it('records the new text operation before an explicit chat Retry reaches the SDK', async () => {
+    installLocalStorage();
+    const { tracker, send, props } = setup('composer-text-retry');
+    try {
+      const chat = readProvider(child => createElement(ChatStoreProvider, { ...props, privateKeyHex, children: child }), useChatStore);
+      send.mockRejectedValueOnce(new Error('failed'));
+      await chat.sendMessage('Please retry this');
+      const [{ rumor, operationRef: original }] = send.mock.calls[0];
+      send.mockImplementationOnce(async intent => {
+        expect(intent.operationRef).not.toBe(original);
+        expect(interruptedTexts(pubkey, props.groupId)).toEqual([{
+          id: rumor.id, content: rumor.content, createdAt: rumor.created_at, operationRef: intent.operationRef, retry: true,
+        }]);
+      });
+      await chat.retryMessage(rumor.id);
+      expect(interruptedTexts(pubkey, props.groupId)).toEqual([]);
+    } finally {
+      tracker.dispose();
+    }
+  });
+
+  it.each(['setItem', 'removeItem'] as const)('still publishes and persists the chat row when localStorage.%s throws', async (method) => {
+    installLocalStorage();
+    vi.spyOn(localStorage, method).mockImplementation(() => {
+      throw new DOMException('Storage unavailable', method === 'setItem' ? 'QuotaExceededError' : 'SecurityError');
+    });
+    const { tracker, send, props } = setup(`storage-denied-${method}`);
+    try {
+      const chat = readProvider(
+        (child) => createElement(ChatStoreProvider, { ...props, privateKeyHex, children: child }),
+        useChatStore,
+      );
+      await chat.sendMessage('Still deliver this');
+      expect(send).toHaveBeenCalledTimes(1);
+      const [{ rumor }] = send.mock.calls[0];
+      await expect.poll(async () => (await loadMessages(props.groupId)).messages.map(row => row.id)).toEqual([rumor.id]);
     } finally {
       tracker.dispose();
     }

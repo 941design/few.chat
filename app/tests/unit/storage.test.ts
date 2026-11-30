@@ -178,12 +178,14 @@ describe('resetAllData', () => {
     store['lp_marmotInboxDiscovery:bob'] = 'malformed';
     store[FOREIGN_INBOX_RELAY_LIST_PREFIX + 'alice'] = 'list';
     store[FOREIGN_INBOX_RELAY_LIST_PREFIX + 'bob'] = 'list';
+    store['few:group-send:alice:group:message'] = 'unfinished message';
     store['unrelated-origin-setting'] = 'keep';
 
     await resetAllData();
 
     expect(Object.keys(store).filter((key) => key.startsWith('lp_marmotInboxDiscovery:'))).toEqual([]);
     expect(Object.keys(store).filter((key) => key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX))).toEqual([]);
+    expect(store['few:group-send:alice:group:message']).toBeUndefined();
     expect(store['unrelated-origin-setting']).toBe('keep');
   });
 });

@@ -346,7 +346,7 @@ describe('construction is loud (required port, valid options)', () => {
   it('the tracker exposes no way to resend: there is no send port', () => {
     expect(Object.keys(tracker).sort()).toEqual(
       [
-        'attemptOf', 'bindIntent', 'bindOperationRef', 'dispose', 'forget', 'forgetGroup', 'hasRestoredUnsettledSends',
+        'attemptOf', 'bindIntent', 'bindOperationRef', 'dispose', 'forget', 'forgetGroup', 'hasRestoredUnsettledSends', 'isUserText',
         'onGroupBranchSwitched', 'onIntentFailed', 'onOwnEcho', 'onOwnWithdrawn', 'onPublicationConfirmed',
         'pendingSignals', 'reconcileRestoredSends', 'register', 'resumeConfirmationSync',
         'retry', 'sendRejected', 'sendResolved', 'statusOf', 'waitForConfirmationSync',
