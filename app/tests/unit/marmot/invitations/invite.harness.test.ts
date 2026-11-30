@@ -92,6 +92,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
 function recording(peer: Peer, g: MarmotGroup) {
   return {
     id: g.id,
+    protocolProfile: g.protocolProfile,
     synced: () => g.synced(),
     leaves: (pk: string) => g.leaves(pk),
     ingest: g.ingest.bind(g),
@@ -231,7 +232,7 @@ describe('AC-KP-1 (harness): invalid-options on the newest candidate falls throu
 
     const real = relay.storedEvents.find((e) => e.kind === KEY_PACKAGE_KIND && e.pubkey === bob.pubkey);
     expect(real).toBeDefined();
-    const junk = finalizeEvent({ kind: KEY_PACKAGE_KIND, created_at: real!.created_at + 1000, tags: [['d', 'junk-slot']], content: 'not-a-key-package' }, bytes(SECRET_B)) as NostrEvent;
+    const junk = finalizeEvent({ ...real!, created_at: real!.created_at + 1000, tags: real!.tags.filter(tag => tag[0] !== 'd') }, bytes(SECRET_B)) as NostrEvent;
     const publisher = createClientTransport({ relays: [url] });
     closers.push(() => publisher.closePool());
     await publisher.transport.publish([url], junk);

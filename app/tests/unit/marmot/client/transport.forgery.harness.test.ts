@@ -7,7 +7,7 @@
  * The valid control event proves the path is live (a test that only asserts
  * "nothing arrived" would pass against a dead subscription).
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRelay } from '@941design/nostr-events/transport/contract/conformance';
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure';
 import type { NostrEvent } from '@941design/nostr-events/event';
@@ -79,3 +79,17 @@ describe.each(KINDS)('%s from a relay', (_label, kind, tags) => {
     expect(res.events[0].content).toBe('genuine');
   });
 });
+
+it('signals a group history gap when a dropped public connection returns', async () => {
+  transport = createClientTransport({ relays: [relayUrl] });
+  const complete = vi.fn();
+  const listening = new Promise<void>(resolve => relay.once('subscribed', () => resolve()));
+  const sub = transport.transport.subscription([relayUrl], { kinds: [445] }).subscribe({ complete });
+  try {
+    await listening;
+    relay.dropAllConnections();
+    await expect.poll(() => complete.mock.calls.length, { timeout: 8_000 }).toBe(1);
+  } finally {
+    sub.unsubscribe();
+  }
+}, 10_000);

@@ -26,12 +26,12 @@ export type ClientPool = Pick<
 export interface ClientTransport {
   transport: TransportContract;
   pool: ClientPool;
+  onPublicRelayRecovered?: (relays: readonly string[], listener: () => void, signal: AbortSignal) => void;
   /** Closes all public and inbox connections. Idempotent. */
   closePool: () => void;
 }
 
-/** strfry may prefix CLOSED with ERROR and send its challenge after the refusal. */
-class InboxPool extends SimplePool {
+class ReconnectingPool extends SimplePool {
   private prepared = new WeakSet<Awaited<ReturnType<SimplePool['ensureRelay']>>>();
 
   private readonly unavailable = new Set<string>();
@@ -56,11 +56,16 @@ class InboxPool extends SimplePool {
       onclose?.();
       this.unavailable.add(url);
     };
-    const prepare = relay.prepareSubscription.bind(relay);
-    relay.prepareSubscription = (filters, params) => prepare(filters, {
-      ...params,
-      onclose: reason => params.onclose?.(reason.replace(/^ERROR: (auth-required:)/i, '$1')),
-    });
+    this.prepare(relay);
+    return relay;
+  }
+
+  protected prepare(_relay: Awaited<ReturnType<SimplePool['ensureRelay']>>) {}
+}
+
+/** strfry can send its AUTH challenge after the refusal. */
+class InboxPool extends ReconnectingPool {
+  protected override prepare(relay: Awaited<ReturnType<SimplePool['ensureRelay']>>) {
     const authenticate = relay.auth.bind(relay);
     relay.auth = async sign => {
       const deadline = Date.now() + 3000;
@@ -75,7 +80,6 @@ class InboxPool extends SimplePool {
         }
       }
     };
-    return relay;
   }
 }
 
@@ -94,9 +98,9 @@ export function createClientTransport(input: {
   /** Pool seam; defaults to a fresh `new SimplePool()`. */
   createPool?: () => ClientPool;
 }): ClientTransport {
-  const pool = input.createPool?.() ?? new SimplePool();
+  const pool = input.createPool?.() ?? new ReconnectingPool({ enableReconnect: false });
   // The adapter's parameter type is the full SimplePool; it only calls the members in ClientPool.
-  const network = createSimplePoolNetwork({ pool: pool as SimplePool, defaultRelays: [...input.relays] });
+  const network = createSimplePoolNetwork({ pool: pool as SimplePool, defaultRelays: [...input.relays], autoReconnect: true });
   const publicTransport = network.asTransportContract();
   let closed = false;
   const inbox = input.inbox;
@@ -144,7 +148,10 @@ export function createClientTransport(input: {
       subscription(relays, filters) {
         const network = forRead(filters);
         const source = network.subscription(relays, filters);
-        if (!inboxPool || network !== privateTransport) return source;
+        const reads = Array.isArray(filters) ? filters : [filters];
+        const groupHistory = reads.some(filter => filter.kinds?.includes(445));
+        const reconnecting = network === privateTransport ? inboxPool : groupHistory && pool;
+        if (!(reconnecting instanceof ReconnectingPool)) return source;
         return {
           subscribe(observer) {
             const targets = (relays.length ? relays : input.relays).map(url => normalizeURL(url));
@@ -156,7 +163,7 @@ export function createClientTransport(input: {
             };
             const end = () => { unsubscribe(); observer.complete?.(); };
             for (const target of targets) {
-              inboxPool.recovered.addEventListener(target, end, { signal: listeners.signal });
+              reconnecting.recovered.addEventListener(target, end, { signal: listeners.signal });
             }
             return { unsubscribe };
           },
@@ -165,6 +172,11 @@ export function createClientTransport(input: {
       requestWithDeadline: (relays, filters, options) => forRead(filters).requestWithDeadline(relays, filters, options),
     },
     pool,
+    onPublicRelayRecovered(relays, listener, signal) {
+      if (pool instanceof ReconnectingPool) {
+        for (const url of relays) pool.recovered.addEventListener(normalizeURL(url), listener, { signal });
+      }
+    },
     closePool() {
       if (closed) return;
       closed = true;

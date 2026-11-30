@@ -37,7 +37,7 @@ import { GroupOpError, type GroupOpOptions, type GroupOpQueue } from '../send';
 import type { KeyPackageLookup } from './keyPackageLookup';
 
 /** The slice of `MarmotGroup` an invite uses. */
-export type InviteGroup = Pick<MarmotGroup, 'id' | 'synced' | 'invite' | 'leaves'> & { ingest?: MarmotGroup['ingest'] };
+export type InviteGroup = Pick<MarmotGroup, 'id' | 'synced' | 'invite' | 'leaves'> & Partial<Pick<MarmotGroup, 'ingest' | 'protocolProfile'>>;
 
 /** An accepted invite: the Welcome outcome of the one invitee and the key package that carried it. */
 export interface InviteOutcome {
@@ -89,11 +89,13 @@ interface KeyPackageInviterDeps {
    * Pre-filter of the looked-up candidates (AC-REC-5): a candidate it rejects is never offered to `group.invite`. A
    * throwing predicate rejects the candidate (fail closed). Default: every candidate is offered.
    */
-  isUsableCandidate?: (event: NostrEvent) => boolean;
+  isUsableCandidate?: (event: NostrEvent, profile?: MarmotGroup['protocolProfile']) => boolean;
 }
 
 /** `invalid-options` reasons that are the verdict on ONE key package event (library `validateInvitees`). */
-const CANDIDATE_REJECTION_REASONS: ReadonlySet<unknown> = new Set(['verifier', 'invalid-keypackage', 'ineligible']);
+const CANDIDATE_REJECTION_REASONS: ReadonlySet<unknown> = new Set([
+  'verifier', 'invalid-keypackage', 'ineligible', 'keypackage-profile-mismatch', 'keypackage-missing-components',
+]);
 
 /**
  * A rejection of THIS candidate: `invalid-options` whose `details.reason` is on the allowlist (and, when the
@@ -130,10 +132,10 @@ export function createKeyPackageInviter(deps: KeyPackageInviterDeps): KeyPackage
   if (!deps.lookup || typeof deps.lookup.lookup !== 'function') throw new TypeError('createKeyPackageInviter: required dependency "lookup.lookup" is missing');
   if (!deps.queue || typeof deps.queue.runCommit !== 'function') throw new TypeError('createKeyPackageInviter: required dependency "queue.runCommit" is missing');
   const { lookup, queue } = deps;
-  const usable = (event: NostrEvent): boolean => {
+  const usable = (event: NostrEvent, profile?: MarmotGroup['protocolProfile']): boolean => {
     if (!deps.isUsableCandidate) return true;
     try {
-      return deps.isUsableCandidate(event) === true;
+      return deps.isUsableCandidate(event, profile) === true;
     } catch {
       return false;
     }
@@ -150,7 +152,7 @@ export function createKeyPackageInviter(deps: KeyPackageInviterDeps): KeyPackage
       if (group.leaves(pubkey).length > 0) return { error: 'already-member' };
       let found: Awaited<ReturnType<KeyPackageLookup['lookup']>>;
       try {
-        found = await lookup.lookup(pubkey, { signal: opts.signal });
+        found = await lookup.lookup(pubkey, { signal: opts.signal, profile: group.protocolProfile });
       } catch (error) {
         if (opts.signal?.aborted && !(error instanceof TypeError)) throw abortedError();
         throw error;
@@ -158,7 +160,7 @@ export function createKeyPackageInviter(deps: KeyPackageInviterDeps): KeyPackage
       if (!found.ok) return { error: 'no usable key package', reason: found.reason, attempts: 0 };
 
       const queueOptions: GroupOpOptions = { signal: opts.signal, syncTimeoutMs: opts.syncTimeoutMs };
-      const candidates = (found.candidates as readonly NostrEvent[]).filter(usable);
+      const candidates = (found.candidates as readonly NostrEvent[]).filter(event => usable(event, group.protocolProfile));
       if (candidates.length === 0) return { error: 'no usable key package', reason: 'unsupported-format', attempts: 0 };
       let attempts = 0;
       for (const candidate of candidates) {

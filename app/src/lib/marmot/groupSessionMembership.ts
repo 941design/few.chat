@@ -521,7 +521,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   };
   const createGroup = async (name: string, options?: Parameters<typeof client.groups.create>[1], link?: RecreationLink) => {
     assertLease();
-    const group = await client.groups.create(name, options);
+    const group = await client.groups.create(name, { accountDevices: true, ...options });
     try {
       await syncOverlay(group, undefined, link);
     } catch (error) {

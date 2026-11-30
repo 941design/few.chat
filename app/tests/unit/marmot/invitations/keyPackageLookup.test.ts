@@ -380,8 +380,8 @@ describe('AC-KP-1 single-candidate invite', () => {
     expect(res).toMatchObject({ keyPackageEventId: c2.id, attempts: 2 });
   });
 
-  it('only per-candidate reasons fall through: verifier, invalid-keypackage, ineligible (with this event\'s id, or none)', async () => {
-    for (const reason of ['verifier', 'invalid-keypackage', 'ineligible']) {
+  it('tries the next key package when the SDK rejects this candidate', async () => {
+    for (const reason of ['verifier', 'invalid-keypackage', 'ineligible', 'keypackage-profile-mismatch', 'keypackage-missing-components']) {
       const { group, calls } = fakeGroup((events) => (events[0].id === c1.id ? new MarmotError('invalid-options', 'x', { details: { reason, eventId: c1.id } }) : delivered()));
       const res = await inviterOver([c1, c2]).inviteByPubkey(group, INVITEE);
       expect(calls, reason).toHaveLength(2);

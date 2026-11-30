@@ -24,7 +24,7 @@
  *                 background) and ends on abort
  *   9. inbox      `await client.inbox.start()` (after groups and after the sweep settles:
  *                 removals that settled offline are announced on first group load)
- *  10. kp         key-package ensure (count 0 -> create last-resort, else none)
+ *  10. kp         ensure an invitation key package for each group profile
  *  11. 10050      the initial inbox-relay-list ensure, after (10)
  *
  * Abort: `input.signal` is checked after every await; on abort the contract-order
@@ -68,6 +68,7 @@ import { declinePublicationCandidateId, isDeclinePublicationRef, isOrdinaryPubli
 import { createClientTransport, type ClientTransport } from './transport';
 import { openAccountStores, type OpenStoresResult } from './storage';
 import { createJobQueue, INBOX_CALLBACK, type ClientJobQueue, type JobQueue } from './fifo';
+import { groupPeerRecovery } from './peerRecovery';
 import { ensureKeyPackage, type KeyPackageEnsureOutcome } from './keyPackageEnsure';
 import { createTeardown } from './lifecycle';
 import {
@@ -129,6 +130,7 @@ export type BootstrapStep =
   | 'groups.list'
   | 'groupNotifications'
   | 'inboxAuthentication'
+  | 'peerRecovery'
   | 'historySweep'
   | 'inbox.start'
   | 'keyPackageEnsure'
@@ -501,7 +503,8 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     // Per-group notification listeners. Attachment is tracked by handle identity: the library builds a new
     // runtime + handle when a group id is rejoined after an abandon/purge, and that handle needs its own listener.
     const attachedHandles = new WeakSet<MarmotGroup>();
-    const attachGroup = (group: MarmotGroup) => {
+    const joinedGroups = new Set<string>();
+    const attachGroup = (group: MarmotGroup, restored = false) => {
       if (tornDown || attachedHandles.has(group)) return;
       attachedHandles.add(group);
       unsubscribers.push(
@@ -513,18 +516,24 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
           }
         }),
       );
-      const onAvailability = input.onGroupAvailability;
-      if (onAvailability) {
-        const id = group.id;
-        unsubscribers.push(group.observeAvailability((observation) => {
-          if (observation.type !== 'availability' || !isActive()) return;
-          try {
-            onAvailability(id, observation.availability);
-          } catch (error) {
-            reportError('listener', error);
-          }
-        }));
-      }
+      const joined = joinedGroups.delete(group.id);
+      const recover = groupPeerRecovery(
+        liveClient.recovery, group, input.relays, restored || joined, isActive,
+        error => reportError('peerRecovery', error), transport?.onPublicRelayRecovered,
+      );
+      const unsubscribe = group.observeAvailability(observation => {
+        recover(observation.type === 'availability' ? observation.availability : undefined);
+        if (observation.type !== 'availability' || !isActive()) return;
+        try {
+          input.onGroupAvailability?.(group.id, observation.availability);
+        } catch (error) {
+          reportError('listener', error);
+        }
+      });
+      unsubscribers.push(() => {
+        unsubscribe();
+        recover();
+      });
     };
 
     input.onAccountOpened?.(handle, transport.transport, attachGroup);
@@ -549,6 +558,9 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     for (const name of ['groupCreated', 'groupJoined'] as const) {
       unsubscribers.push(
         liveClient.on(name, (payload) => {
+          // The SDK emits this before accept resolves. The app or the queued
+          // structural listener can be first to attach a delayed Welcome.
+          if (name === 'groupJoined') joinedGroups.add(payload.groupId);
           if (name === 'groupJoined' && 'invitationId' in payload) {
             try {
               input.clientEvents.groupJoined?.(payload);
@@ -587,7 +599,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     if (aborted()) return await abortNow();
 
     // 7. per-group notification listeners
-    for (const group of groups) attachGroup(group);
+    for (const group of groups) attachGroup(group, true);
     await input.afterGroupsListed?.(groups);
     if (aborted()) return await abortNow();
 

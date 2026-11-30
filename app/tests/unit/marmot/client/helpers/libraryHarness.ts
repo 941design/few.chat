@@ -1,3 +1,4 @@
+import { keyPackageProfile } from '@/src/lib/marmot/client/keyPackageEnsure';
 import { getEventHash } from 'nostr-tools/pure';
 import type {
   GroupNotification,
@@ -193,6 +194,7 @@ export function createGroupLibraryHook(seams?: {
           reject(new Error(`no key package observed for ${pubkey}`));
         }, opts?.timeoutMs ?? 20_000);
         const stop = client.keyPackages.observe(pubkey, (event) => {
+          if (keyPackageProfile(event) !== 'current') return;
           clearTimeout(timer);
           queueMicrotask(stop);
           resolve(event);

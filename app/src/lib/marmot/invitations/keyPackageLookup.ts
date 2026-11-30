@@ -22,8 +22,8 @@
  *
  * Every relay-supplied event is re-checked before it is a candidate: relays may send anything under a
  * subscription id and the transport does not re-apply the filter. Cheap checks (kind, author, id format,
- * duplicate id) run first; the signature is verified newest-first and only until `MAX_KEY_PACKAGE_CANDIDATES`
- * events verified, so a flood of junk costs neither a verification each nor an unbounded candidate list.
+ * duplicate id) run first. Group-specific lookups scan a larger window for the matching
+ * profile. At most `MAX_KEY_PACKAGE_CANDIDATES` candidates reach the inviter.
  * `group.invite` re-validates the key package itself.
  *
  * `keyPackages.observe` is deliberately not used (a live subscription cannot report "none found").
@@ -35,6 +35,8 @@ import type { NostrEvent } from '@941design/nostr-events/event';
 import type { TransportContract } from '@941design/nostr-events/transport/contract';
 import { parseDmRelayList10050, parseRelayList10002 } from '@941design/nostr-events/parsers';
 import { verifyEvent as verifyNostrEvent } from 'nostr-tools/pure';
+import type { MarmotGroup } from '@941design/marmot';
+import { keyPackageProfile } from '../client/keyPackageEnsure';
 import { normaliseAdvertisedRelayUrl, normaliseRelayUrl } from './relayUrlPolicy';
 
 export { normaliseAdvertisedRelayUrl, normaliseRelayUrl };
@@ -48,8 +50,9 @@ export const MAX_ADVERTISED_RELAYS = 3;
 /** Deadline of each of the two requests (relay discovery, key packages). */
 const KEY_PACKAGE_LOOKUP_TIMEOUT_MS = 8_000;
 
-/** Candidates kept (newest first) and the `limit` of the key-package filter: a hostile relay cannot make the invite walk an unbounded list. */
+/** Candidates offered to the group, newest first: a hostile relay cannot make the invite walk an unbounded list. */
 export const MAX_KEY_PACKAGE_CANDIDATES = 6;
+const MAX_PROFILE_SCAN = 64;
 /** Largest delay `setTimeout` honours; a longer `timeoutMs` would fire at once. */
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -61,7 +64,7 @@ type KeyPackageLookupResult =
   | { ok: false; reason: 'none-found' | 'timed-out'; relays: string[] };
 
 export interface KeyPackageLookup {
-  lookup: (pubkey: string, opts?: { signal?: AbortSignal }) => Promise<KeyPackageLookupResult>;
+  lookup: (pubkey: string, opts?: { signal?: AbortSignal; profile?: MarmotGroup['protocolProfile'] }) => Promise<KeyPackageLookupResult>;
 }
 
 interface KeyPackageLookupDeps {
@@ -125,7 +128,7 @@ export function createKeyPackageLookup(deps: KeyPackageLookupDeps): KeyPackageLo
 
   /**
    * Up to `max` verified events of the invitee, newest first (AC-KP-3 order): plausibility and de-duplication
-   * before any signature check, then verification in order until `max` passed.
+   * before signature verification, then verification in order until `max` passed.
    */
   const verifiedNewest = (events: readonly NostrEvent[], kind: number, pubkey: string, max: number): NostrEvent[] => {
     const byId = new Map<string, NostrEvent>();
@@ -175,12 +178,18 @@ export function createKeyPackageLookup(deps: KeyPackageLookupDeps): KeyPackageLo
       if (typeof pubkey !== 'string' || !HEX64.test(pubkey)) throw new TypeError('keyPackageLookup.lookup: pubkey must be a 64-char lower-case hex string');
       const advertised = await advertisedRelays(pubkey, opts.signal);
       const relays = [...new Set([...advertised, ...defaults])];
+      // Both invitation profiles share kind 30443 and have no filterable NIP-01
+      // profile tag. Inspect a bounded larger window for group-specific lookup.
+      const scanLimit = opts.profile ? MAX_PROFILE_SCAN : MAX_KEY_PACKAGE_CANDIDATES;
       const res = await transport.requestWithDeadline(
         relays,
-        { kinds: [KEY_PACKAGE_KIND], authors: [pubkey], limit: MAX_KEY_PACKAGE_CANDIDATES },
+        { kinds: [KEY_PACKAGE_KIND], authors: [pubkey], limit: scanLimit },
         { timeoutMs, signal: opts.signal },
       );
-      const candidates = verifiedNewest(Array.isArray(res?.events) ? res.events : [], KEY_PACKAGE_KIND, pubkey, MAX_KEY_PACKAGE_CANDIDATES);
+      const verified = verifiedNewest(Array.isArray(res?.events) ? res.events : [], KEY_PACKAGE_KIND, pubkey, scanLimit);
+      const matching = opts.profile ? verified.filter(event => keyPackageProfile(event) === opts.profile) : verified;
+      // Preserve the unsupported-format verdict when slots exist only in another form.
+      const candidates = (matching.length ? matching : verified).slice(0, MAX_KEY_PACKAGE_CANDIDATES);
       if (candidates.length === 0) return { ok: false, reason: res?.timedOut ? 'timed-out' : 'none-found', relays };
       return { ok: true, candidates, relays };
     },

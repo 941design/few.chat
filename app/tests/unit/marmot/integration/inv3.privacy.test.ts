@@ -128,13 +128,18 @@ async function decryptWrap(wrapEvent: NostrEvent): Promise<Array<{ to: Name; rum
  *  - a decrypted rumor carrying the legacy id that is not the former member's kind-21064 context.
  * `formerMembers` are the pubkeys that were members of the deprecated group (the invitees allowed to learn the id).
  */
-async function findLeaks(published: readonly NostrEvent[], formerMembers: readonly Name[], ownKeyPackagesOf: readonly string[] = []): Promise<string[]> {
+async function findLeaks(published: readonly NostrEvent[], formerMembers: readonly Name[], ownKeyPackagesOf: readonly string[] = [], allowRecovery = false): Promise<string[]> {
   const leaks: string[] = [];
   for (const event of published) {
     // An invitee's own client republishes its own key package after a Welcome arrived (`ownKeyPackagesOf`): public by
     // design, never profile data. Everything else must be a gift wrap or a group message.
     const ownKeyPackage = event.kind === 30443 && ownKeyPackagesOf.includes(event.pubkey);
-    if (event.kind !== 1059 && event.kind !== 445 && !ownKeyPackage) leaks.push(`kind ${event.kind} published`);
+    const recoveryTags = event.kind === 4463 ? ['g', 'h'] : event.kind === 4464 ? ['h', 'e', 'p'] : [];
+    const recovery = allowRecovery && recoveryTags.length > 0 && recoveryTags.length === event.tags.length &&
+      event.tags.every(([key, value, ...extra], index) =>
+        key === recoveryTags[index] && /^[0-9a-f]{64}$/.test(value) && extra.length === 0) &&
+      ![ALICE, BOB, CAROL].includes(event.pubkey);
+    if (event.kind !== 1059 && event.kind !== 445 && !ownKeyPackage && !recovery) leaks.push(`kind ${event.kind} published`);
     const clear = JSON.stringify(event);
     if (clear.includes(SOURCE) || clear.includes('legacyGroupId')) leaks.push(`legacy id in the clear in kind ${event.kind}`);
     if (event.kind === 1059) {
@@ -236,7 +241,7 @@ describe('AC-INV-3: the recording transport over recreate, invite and delete', (
     expect(bob.ingested.concat(carol.ingested).filter(leaksIn)).toEqual([]);
     expect(sentToGroup.filter((entry) => leaksIn(entry.args))).toEqual([]);
     expect(alice.pubkey).toBe(ALICE);
-    expect(await findLeaks(attempts.slice(baseline).filter((e) => e.kind !== 30443 || [BOB, CAROL].includes(e.pubkey)), ['bob'], [BOB, CAROL])).toEqual([]);
+    expect(await findLeaks(attempts.slice(baseline).filter((e) => e.kind !== 30443 || [BOB, CAROL].includes(e.pubkey)), ['bob'], [BOB, CAROL], true)).toEqual([]);
 
     // Flow 3: the local delete of the deprecated group publishes nothing.
     const before = attempts.length;
@@ -248,7 +253,7 @@ describe('AC-INV-3: the recording transport over recreate, invite and delete', (
     expect(attempts.slice(before)).toEqual([]);
     // And the delete left the new group (and the link target) alone.
     expect(await loadGroup(result.groupId, ALICE)).toMatchObject({ recreatedFrom: SOURCE });
-    expect(await findLeaks(attempts.slice(baseline), ['bob'], [BOB, CAROL])).toEqual([]);
+    expect(await findLeaks(attempts.slice(baseline), ['bob'], [BOB, CAROL], true)).toEqual([]);
   }, 180_000);
 
   describe('controls: the assertion fails where it must', () => {

@@ -21,6 +21,7 @@
  *            Queued sends wait for the library callback, including sink writes
  *            that occur after the app's history handler finishes.
  */
+import { keyPackageProfile } from '@/src/lib/marmot/client/keyPackageEnsure';
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeRelay } from '@941design/nostr-events/transport/contract/conformance';
@@ -268,6 +269,7 @@ async function inviteInto(inviter: Peer, invitee: Peer, g: MarmotGroup) {
   const kp = await new Promise<import('@941design/nostr-events/event').NostrEvent>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('no key package observed')), 20_000);
     const stop = inviter.account.handle.client.keyPackages.observe(invitee.pubkey, (event) => {
+      if (keyPackageProfile(event) !== 'current') return;
       clearTimeout(timer);
       queueMicrotask(stop);
       resolve(event);

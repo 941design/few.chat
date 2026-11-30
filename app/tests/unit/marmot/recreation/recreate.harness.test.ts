@@ -143,6 +143,9 @@ describe('recreating a deprecated group over real clients', () => {
 
     const before = r1.relay.storedEvents.length;
     const result = await session.recreate(SOURCE);
+    const successor = await alice.account.handle.client.groups.get(result.groupId);
+    expect(successor?.protocolProfile).toBe('current');
+    expect(successor?.requiresAccountDevices).toBe(true);
 
     // AC-REC-2: name, admin, pre-selection.
     const fresh = (await loadGroup(result.groupId, ALICE))!;

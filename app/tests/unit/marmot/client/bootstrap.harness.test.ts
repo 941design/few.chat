@@ -8,6 +8,8 @@
  * pool (a spy over a real SimplePool) and teardown destroys it exactly once,
  * after client.dispose().
  */
+import { createKeyPackageLookup } from '@/src/lib/marmot/invitations/keyPackageLookup';
+import { keyPackageProfile } from '@/src/lib/marmot/client/keyPackageEnsure';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRelay } from '@941design/nostr-events/transport/contract/conformance';
 import { createMemoryStorage, createMemoryPersistence } from '@941design/marmot/storage/memory';
@@ -81,26 +83,75 @@ async function boot(input: BootstrapInput): Promise<AccountClient> {
 }
 
 describe('bootstrap against real library clients (AC-BOOT-2, AC-TRANS-1)', () => {
-  it('creates exactly one kind-30443 key package (no kind 443) and calls the 10050 port once', async () => {
+  it('publishes a last-resort key package for each group profile and calls the 10050 port once', async () => {
     const calls: string[] = [];
     const account = await boot(baseInput(SECRET_A, undefined, calls));
     expect(account.ensure).toEqual({ keyPackage: 'created', inboxRelayList: 'ok' });
     expect(calls.filter((c) => c === '10050')).toHaveLength(1);
 
     const kps = relay.storedEvents.filter((e) => e.kind === 30443);
-    expect(kps).toHaveLength(1);
+    expect(kps.map(keyPackageProfile).sort()).toEqual(['current', 'legacy']);
     expect(kps[0].pubkey).toBe(account.handle.pubkey);
     expect(relay.storedEvents.filter((e) => e.kind === 443)).toHaveLength(0);
   });
 
-  it('does not create a second key package when one exists (restart over the same stores)', async () => {
+  it('reuses both existing key packages (restart over the same stores)', async () => {
     const persistence = createMemoryPersistence();
     const first = await boot(baseInput(SECRET_A, persistence));
     await first.teardown();
     opened.length = 0;
     const second = await boot(baseInput(SECRET_A, persistence));
     expect(second.ensure.keyPackage).toBe('present');
-    expect(relay.storedEvents.filter((e) => e.kind === 30443)).toHaveLength(1);
+    expect(relay.storedEvents.filter((e) => e.kind === 30443)).toHaveLength(2);
+  });
+
+  it('lets a Legacy group admin invite a fresh account', async () => {
+    const legacyInput = baseInput(SECRET_A);
+    // The public constructor now creates only Current groups. Seed a real
+    // Legacy group using the SDK's own profile fixture seam.
+    const { createMarmotClientWith } = await import('../../../../node_modules/@941design/marmot/dist/client/create-client.js');
+    legacyInput.seams!.createMarmotClient = options => createMarmotClientWith(options, { protocolProfileForTest: 'legacy' });
+    const alice = await boot(legacyInput);
+    const bob = await boot(baseInput(SECRET_B));
+    const group = await alice.handle.client.groups.create('Legacy');
+    expect(group.protocolProfile).toBe('legacy');
+    const slots = await bob.handle.client.keyPackages.list();
+    const current = slots.find(slot => keyPackageProfile(slot) === 'current')!;
+    // Several newer Current slots must not crowd the Legacy slot out of lookup.
+    for (let i = 0; i < 7; i++) {
+      const event = await bob.handle.client.signer.signEvent({
+        kind: current.kind, created_at: current.created_at + i + 1, content: current.content,
+        tags: current.tags.map(tag => tag[0] === 'd' ? ['d', `current-${i}`] : tag),
+      });
+      relay.publish(event);
+    }
+    const lookup = createKeyPackageLookup({ transport: alice.transport, defaultRelays: [relayUrl] });
+    const found = await lookup.lookup(bob.handle.pubkey, { profile: group.protocolProfile });
+    if (!found.ok) throw new Error(found.reason);
+    expect(found.candidates.map(keyPackageProfile)).toEqual(['legacy']);
+    await group.synced();
+    expect(await group.invite([found.candidates[0]]))
+      .toMatchObject([{ status: 'delivered' }]);
+    await expect.poll(async () => (await bob.handle.client.invitations.pending()).length).toBe(1);
+    const invite = (await bob.handle.client.invitations.pending())[0];
+    expect((await bob.handle.client.invitations.accept(invite.id)).members()).toContain(bob.handle.pubkey);
+  });
+
+  it('adds a Current key package alongside a persisted Legacy slot on upgrade', async () => {
+    const persistence = createMemoryPersistence();
+    const old = baseInput(SECRET_A, persistence);
+    old.seams!.ensureKeyPackage = async client => {
+      await client.keyPackages.create({ lastResort: true, profile: 'legacy' });
+      return 'created';
+    };
+    const first = await boot(old);
+    const [legacy] = await first.handle.client.keyPackages.list();
+    await first.teardown();
+    const second = await boot(baseInput(SECRET_A, persistence));
+    expect(second.ensure.keyPackage).toBe('created');
+    const slots = await second.handle.client.keyPackages.list();
+    expect(slots).toHaveLength(2);
+    expect(slots.map(slot => slot.id)).toContain(legacy.id);
   });
 
   it('exposes a live handle: leaseHeld flips to false after teardown and the client throws disposed', async () => {
@@ -263,6 +314,7 @@ describe('structural attach against the real library (groupCreated / groupJoined
     return new Promise<import('@941design/nostr-events/event').NostrEvent>((resolve, reject) => {
       const timer = setTimeout(() => { stop(); reject(new Error('no key package observed')); }, 15_000);
       const stop = from.handle.client.keyPackages.observe(pubkey, (event) => {
+        if (keyPackageProfile(event) !== 'current') return;
         clearTimeout(timer);
         queueMicrotask(stop);
         resolve(event);
@@ -274,6 +326,68 @@ describe('structural attach against the real library (groupCreated / groupJoined
     const rumor = { pubkey: account.handle.pubkey, created_at: Math.floor(Date.now() / 1000), kind: 9, tags: [] as string[][], content };
     await group.send({ type: 'application', rumor: { ...rumor, id: getEventHash(rumor) } });
   }
+
+  it('recovers a commit made after the Welcome was sent and before it was accepted', async () => {
+    const a = await boot(baseInput(SECRET_A));
+    const b = await boot(baseInput(SECRET_B));
+    const group = await a.handle.client.groups.create('Before');
+    await group.synced();
+    await group.invite([await keyPackageOf(a, b.handle.pubkey)]);
+    await expect.poll(async () => (await b.handle.client.invitations.pending()).length).toBe(1);
+    await group.rename('After');
+    for (let i = relay.storedEvents.length - 1; i >= 0; i--) {
+      if (relay.storedEvents[i].kind === 445) relay.storedEvents.splice(i, 1);
+    }
+    const [welcome] = await b.handle.client.invitations.pending();
+    const joined = await b.handle.client.invitations.accept(welcome.id);
+    b.attachGroup(joined);
+    await expect.poll(() => joined.name, { timeout: 15_000 }).toBe('After');
+    expect(relay.storedEvents.some(e => e.kind === 4464)).toBe(true);
+  }, 30_000);
+
+  it.each([false, true])('recovers a missed rename through a peer (group history stalled: %s)', async stalled => {
+    const persistence = createMemoryPersistence();
+    const a = await boot(baseInput(SECRET_A));
+    const b = await boot(baseInput(SECRET_B, persistence));
+    const group = await a.handle.client.groups.create('Before');
+    await group.synced();
+    await group.invite([await keyPackageOf(a, b.handle.pubkey)]);
+    await expect.poll(async () => (await b.handle.client.invitations.pending()).length).toBe(1);
+    const joined = await b.handle.client.invitations.accept((await b.handle.client.invitations.pending())[0].id);
+    await joined.synced();
+    await b.teardown();
+    await group.rename('After');
+    await expect.poll(() => group.name).toBe('After');
+    for (let i = relay.storedEvents.length - 1; i >= 0; i--) {
+      if (relay.storedEvents[i].kind === 445) relay.storedEvents.splice(i, 1);
+    }
+    const input = baseInput(SECRET_B, persistence);
+    let historyStarted = false;
+    let releaseHistory!: () => void;
+    const gate = new Promise<void>(resolve => { releaseHistory = resolve; });
+    if (stalled) {
+      input.seams!.createTransport = relays => {
+        const base = createClientTransport({ relays });
+        const network = base.transport;
+        return { ...base, transport: { ...network, async requestWithDeadline(targets, filters, opts) {
+          if ([filters].flat().some(f => f.kinds?.includes(445))) {
+            historyStarted = true;
+            await gate;
+          }
+          return network.requestWithDeadline(targets, filters, opts);
+        } } };
+      };
+    }
+    try {
+      const returning = await boot(input);
+      const restored = await returning.handle.client.groups.get(group.id);
+      await expect.poll(() => restored?.name, { timeout: 15_000 }).toBe('After');
+      expect(relay.storedEvents.some(e => e.kind === 4464)).toBe(true);
+      if (stalled) expect(historyStarted).toBe(true);
+    } finally {
+      releaseHistory();
+    }
+  }, 30_000);
 
   it('create -> join -> abandon -> rejoin the same group id: the notification listener is attached to every handle without any attachGroup call', async () => {
     const seenA: string[] = [];
@@ -324,7 +438,7 @@ it('disposes the old client and rotates each key-package slot onto new relays on
     const old = await boot({ ...baseInput(SECRET_A, persistence), inboxRelayList });
     await old.handle.client.keyPackages.create();
     const original = await old.handle.client.keyPackages.list();
-    expect(original).toHaveLength(2);
+    expect(original).toHaveLength(3);
 
     const transitions: string[] = [];
     const input = baseInput(SECRET_A, persistence);
@@ -355,7 +469,7 @@ it('disposes the old client and rotates each key-package slot onto new relays on
     expect(transitions).toEqual(['disposed', 'created']);
 
     const replacements = await next.bootstrap.account.handle.client.keyPackages.list();
-    expect(replacements).toHaveLength(2);
+    expect(replacements).toHaveLength(3);
     expect(replacements.every(({ id }) => !original.some((oldEvent) => oldEvent.id === id))).toBe(true);
     expect([...new Set(other.storedEvents.filter((event) => event.kind === 30443).map(({ id }) => id))].sort())
       .toEqual(replacements.map(({ id }) => id).sort());
@@ -741,7 +855,7 @@ it('bootstraps an empty key-package store on B despite an obsolete NIP-65 write 
     expect(result.bootstrap.account.ensure.keyPackage).toBe('created');
     expect(result.rotationErrors).toEqual([]);
     expect(b.storedEvents.some((event) => event.kind === 30443)).toBe(true);
-    expect(await result.bootstrap.account.handle.client.keyPackages.list()).toHaveLength(1);
+    expect(await result.bootstrap.account.handle.client.keyPackages.list()).toHaveLength(2);
   } finally {
     for (const account of opened.splice(0)) await account.teardown();
     await b.stop();

@@ -42,6 +42,9 @@ vi.mock('@941design/marmot', async (original) => ({
   ...await original<typeof import('@941design/marmot')>(),
   createMarmotClient: ports.createClient,
 }));
+vi.mock('@/src/lib/marmot/client/keyPackageEnsure', () => ({
+  ensureKeyPackage: async () => 'present',
+}));
 vi.mock('@/src/lib/marmot/client/storage', () => ({ openAccountStores: ports.openStores }));
 vi.mock('@/src/lib/marmot/client/transport', () => ({
   createClientTransport: () => ({

@@ -15,9 +15,9 @@ const pkg = JSON.parse(readFileSync(join(APP_ROOT, 'package.json'), 'utf8'));
 
 describe('AC-DEP-1: exact dependency pins', () => {
   it.each([
-    ['@941design/marmot', '0.2.0-alpha.6'],
-    ['@941design/marmot-engine', '0.2.0-alpha.0'],
-    ['@941design/nostr-events', '0.2.0-alpha.1'],
+    ['@941design/marmot', '0.2.0-alpha.8'],
+    ['@941design/marmot-engine', '0.2.0-alpha.1'],
+    ['@941design/nostr-events', '0.2.0-alpha.2'],
     ['nostr-tools', '2.23.3'],
   ])('%s is pinned to exactly %s (no range operator)', (name, version) => {
     expect(pkg.dependencies[name]).toBe(version);
@@ -36,10 +36,11 @@ describe('AC-DEP-3: next.config.mjs swc-loader include', () => {
   async function loaderRule() {
     const mod = await import(join(APP_ROOT, 'next.config.mjs'));
     const config = { module: { rules: [] as Array<Record<string, unknown>> } };
-    mod.default.webpack(config);
+    const production = mod.default('phase-production-build');
+    production.webpack(config);
     const rule = config.module.rules.find((r) => Array.isArray(r.include));
     if (!rule) throw new Error('swc-loader rule with an include list not found');
-    return { rule, include: rule.include as RegExp[], swcMinify: mod.default.swcMinify as boolean };
+    return { rule, include: rule.include as RegExp[], swcMinify: production.swcMinify as boolean };
   }
   const included = (include: RegExp[], p: string) => include.some((re) => re.test(p));
 

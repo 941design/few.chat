@@ -21,7 +21,7 @@ import { APP_INBOX_KINDS } from '@/src/lib/marmot/kinds';
 
 const PUBKEY_SECRET = '55'.repeat(32);
 
-function makeRig(opts: { keyPackageCount?: number; groups?: Array<{ id: string; initialAvailability?: unknown }>; failStep?: string; sweep?: () => Promise<unknown> } = {}) {
+function makeRig(opts: { groups?: Array<{ id: string; initialAvailability?: unknown }>; failStep?: string; sweep?: () => Promise<unknown> } = {}) {
   const log: string[] = [];
   const listeners = new Map<string, (p: unknown) => void>();
   const groupListeners = new Map<string, (n: unknown) => void>();
@@ -34,6 +34,7 @@ function makeRig(opts: { keyPackageCount?: number; groups?: Array<{ id: string; 
 
   const makeGroup = (g: { id: string; initialAvailability?: unknown }) => ({
     id: g.id,
+    relays: [],
     onNotification: (l: (n: unknown) => void) => {
       log.push(`group.onNotification:${g.id}`);
       groupListeners.set(g.id, l);
@@ -67,7 +68,7 @@ function makeRig(opts: { keyPackageCount?: number; groups?: Array<{ id: string; 
     },
     inbox: { start: async () => { log.push('inbox.start'); if (opts.failStep === 'inbox.start') throw new Error('inbox boom'); } },
     keyPackages: {
-      count: async () => { log.push('keyPackages.count'); return opts.keyPackageCount ?? 0; },
+      list: async () => { log.push('keyPackages.list'); return []; },
       create: async (o: unknown) => { log.push(`keyPackages.create:${JSON.stringify(o)}`); return {}; },
     },
     dispose: () => log.push('client.dispose'),
@@ -141,8 +142,9 @@ describe('startup order (AC-BOOT-1)', () => {
       'history.sweep',
       'history.sweep.settled',
       'inbox.start',
-      'keyPackages.count',
-      'keyPackages.create:{"lastResort":true}',
+      'keyPackages.list',
+      'keyPackages.create:{"lastResort":true,"profile":"current"}',
+      'keyPackages.create:{"lastResort":true,"profile":"legacy"}',
       'inboxRelayList.ensure:wss://relay.example',
     ]);
     expect([APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext]).toEqual([21059, 21064]);
@@ -284,25 +286,22 @@ describe('startup order (AC-BOOT-1)', () => {
   });
 
   it('the 10050 ensure is called exactly once, after the key-package ensure', async () => {
-    const rig = makeRig({ keyPackageCount: 2 });
+    const rig = makeRig();
     await bootstrapAccountClient(rig.input);
     expect(rig.log.filter((l) => l.startsWith('inboxRelayList.ensure'))).toHaveLength(1);
-    expect(rig.log.indexOf('inboxRelayList.ensure:wss://relay.example')).toBeGreaterThan(rig.log.indexOf('keyPackages.count'));
+    expect(rig.log.indexOf('inboxRelayList.ensure:wss://relay.example')).toBeGreaterThan(rig.log.indexOf('keyPackages.list'));
   });
 });
 
 describe('key-package ensure (AC-BOOT-2)', () => {
-  it('count 0 -> create({lastResort:true}) exactly once', async () => {
-    const rig = makeRig({ keyPackageCount: 0 });
+  it('creates one last-resort invitation slot per profile', async () => {
+    const rig = makeRig();
     const r = await bootstrapAccountClient(rig.input);
-    expect(rig.log.filter((l) => l.startsWith('keyPackages.create'))).toEqual(['keyPackages.create:{"lastResort":true}']);
+    expect(rig.log.filter((l) => l.startsWith('keyPackages.create'))).toEqual([
+      'keyPackages.create:{"lastResort":true,"profile":"current"}',
+      'keyPackages.create:{"lastResort":true,"profile":"legacy"}',
+    ]);
     expect(r.status === 'ready' && r.account.ensure.keyPackage).toBe('created');
-  });
-  it('count > 0 -> never creates', async () => {
-    const rig = makeRig({ keyPackageCount: 1 });
-    const r = await bootstrapAccountClient(rig.input);
-    expect(rig.log.some((l) => l.startsWith('keyPackages.create'))).toBe(false);
-    expect(r.status === 'ready' && r.account.ensure.keyPackage).toBe('present');
   });
   it('an ensure failure is reported, non-fatal, and the 10050 step still runs once', async () => {
     const rig = makeRig({ failStep: '10050' });
@@ -385,6 +384,33 @@ describe('listeners (AC-BOOT-4)', () => {
     }
   });
 
+  it('continues a partial peer replay, stops serving on lease end and discards late responder setup', async () => {
+    const available = { fence: { state: 'clear' }, sync: 'synced', membership: 'member', writable: true };
+    const rig = makeRig({ groups: [{ id: 'returning', initialAvailability: available }] });
+    const stop = vi.fn();
+    let finishSetup!: (stop: () => void) => void;
+    const respond = vi.fn().mockResolvedValueOnce(stop)
+      .mockImplementationOnce(() => new Promise(resolve => { finishSetup = resolve; }));
+    const request = vi.fn()
+      .mockResolvedValueOnce({ recovered: 2, moreAvailable: true, timedOut: false })
+      .mockResolvedValueOnce({ recovered: 1, moreAvailable: false, timedOut: false });
+    Object.assign(rig.fakeClient, { recovery: { respond, request } });
+    const result = await bootstrapAccountClient(rig.input);
+    if (result.status !== 'ready') throw new Error('expected ready client');
+    expect(request.mock.calls).toEqual(Array(2).fill([{ groupId: 'returning', relays: ['wss://relay.example/'] }]));
+    const notify = rig.availabilityListeners.get('returning')!;
+    notify({ type: 'availability', availability: { ...available, writable: false, sync: 'syncing' } });
+    expect(stop).toHaveBeenCalledOnce();
+    notify({ type: 'availability', availability: available });
+    await Promise.resolve();
+    notify({ type: 'ended', reason: 'no-lease' });
+    const stopLate = vi.fn();
+    finishSetup(stopLate);
+    await result.account.teardown();
+    expect(stopLate).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it('forwards initial and live fence availability from group handles and unsubscribes at teardown', async () => {
     const fenced = { fence: { state: 'fenced', cause: 'invalid-stored-evidence' }, sync: 'syncing', membership: 'member', writable: false };
     const rig = makeRig({ groups: [{ id: 'g1', initialAvailability: fenced }] });
@@ -427,7 +453,7 @@ describe('listeners (AC-BOOT-4)', () => {
     const rig = makeRig();
     const r = await bootstrapAccountClient(rig.input);
     if (r.status !== 'ready') throw new Error('unexpected');
-    const g = { id: 'late', onNotification: () => { rig.log.push('late.attach'); return () => undefined; } } as never;
+    const g = { ...rig.makeGroup({ id: 'late' }), onNotification: () => { rig.log.push('late.attach'); return () => undefined; } } as never;
     r.account.attachGroup(g);
     r.account.attachGroup(g);
     expect(rig.log.filter((l) => l === 'late.attach')).toHaveLength(1);
@@ -619,8 +645,8 @@ describe('abort mid-flight (signal)', () => {
   });
 
   const stepCases: Array<[string, (rig: Rig, abort: () => void) => void, string[]]> = [
-    ['groups.list', (rig, abort) => { rig.fakeClient.groups.list = async () => { abort(); return [rig.makeGroup({ id: 'g1' })] as never; }; }, ['group.onNotification:g1', 'inbox.start', 'keyPackages.count', 'inboxRelayList.ensure:wss://relay.example']],
-    ['inbox.start', (rig, abort) => { rig.fakeClient.inbox.start = async () => { abort(); }; }, ['keyPackages.count', 'inboxRelayList.ensure:wss://relay.example']],
+    ['groups.list', (rig, abort) => { rig.fakeClient.groups.list = async () => { abort(); return [rig.makeGroup({ id: 'g1' })] as never; }; }, ['group.onNotification:g1', 'inbox.start', 'keyPackages.list', 'inboxRelayList.ensure:wss://relay.example']],
+    ['inbox.start', (rig, abort) => { rig.fakeClient.inbox.start = async () => { abort(); }; }, ['keyPackages.list', 'inboxRelayList.ensure:wss://relay.example']],
     ['keyPackageEnsure', (rig, abort) => { rig.input.seams!.ensureKeyPackage = async () => { abort(); return 'present'; }; }, ['inboxRelayList.ensure:wss://relay.example']],
     ['inboxRelayListEnsure', (rig, abort) => { rig.input.inboxRelayList = { ensure: async () => { abort(); } }; }, []],
   ];

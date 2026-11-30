@@ -1,3 +1,4 @@
+import { canonicalRelayUrl } from './relayUrl';
 import { isNostrEvent, safeVerifyEvent, type NostrEvent } from '@941design/nostr-events/event';
 import type { TransportContract } from '@941design/nostr-events/transport/contract';
 
@@ -63,24 +64,12 @@ export function createInboxRelayOwnership(pubkey: string, isActive: () => boolea
   };
 }
 
-function relayUrl(value: unknown): string | undefined {
-  if (typeof value !== 'string' || !/^wss?:\/\//.test(value.trim())) return undefined;
-  try {
-    const url = new URL(value);
-    if ((url.protocol === 'ws:' || url.protocol === 'wss:') && !url.username && !url.password && !url.hash) {
-      return url.href;
-    }
-  } catch {
-    // Ignore malformed entries without losing other valid legacy relays.
-  }
-}
-
 /** A persisted attempt marker suppresses automatic probing even across reloads. */
 export function createLegacyInboxDiscovery(
   pubkey: string, currentRelays: readonly string[], previousRelays: readonly string[] = [],
 ) {
   const key = LEGACY_DISCOVERY_PREFIX + pubkey;
-  const current = new Set(currentRelays.map(relayUrl));
+  const current = new Set(currentRelays.map(canonicalRelayUrl));
   let attempted = false;
   let storedSources: unknown;
   try {
@@ -97,7 +86,7 @@ export function createLegacyInboxDiscovery(
   const sourceUrls = new Map<string, string>();
   const stored = Array.isArray(storedSources) ? storedSources : [];
   for (const source of [...stored, ...previousRelays]) {
-    const url = relayUrl(source);
+    const url = canonicalRelayUrl(source);
     if (url && typeof source === 'string') sourceUrls.set(url, source.trim());
   }
   let sources = [...sourceUrls.values()];

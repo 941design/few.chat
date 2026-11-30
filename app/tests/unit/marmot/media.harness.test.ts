@@ -11,6 +11,7 @@
  *  AC-MEDIA-2  after Bob "reloads" (fresh service + fresh group handle over the same IndexedDB) the image is served
  *              from the decrypted cache with no decryptMedia and no download.
  */
+import { keyPackageProfile } from '@/src/lib/marmot/client/keyPackageEnsure';
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeRelay } from '@941design/nostr-events/transport/contract/conformance';
@@ -121,6 +122,7 @@ async function pairedGroup(a: Peer, b: Peer): Promise<string> {
   const kp = await new Promise<NostrEvent>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('no key package observed')), 20_000);
     const stop = a.account.handle.client.keyPackages.observe(b.pubkey, (event) => {
+      if (keyPackageProfile(event) !== 'current') return;
       clearTimeout(timer);
       queueMicrotask(stop);
       resolve(event);

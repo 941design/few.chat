@@ -10,13 +10,16 @@
  *
  * Pure: no network, no storage, no clock.
  */
-import { getKeyPackage, marmotRequiredCapabilitiesExtension } from '@941design/marmot-engine/core';
+import { getKeyPackage, leafProofForm, marmotRequiredCapabilitiesExtensionForProfile } from '@941design/marmot-engine/core';
+import type { MarmotGroup } from '@941design/marmot';
 import type { NostrEvent } from '@941design/nostr-events/event';
 
-export function isCurrentKeyPackageEvent(event: NostrEvent): boolean {
+export function isCurrentKeyPackageEvent(event: NostrEvent, profile?: MarmotGroup['protocolProfile']): boolean {
   try {
     const { leafNode } = getKeyPackage(event);
-    const required = marmotRequiredCapabilitiesExtension().extensionData;
+    const form = leafProofForm(leafNode);
+    if (form === 'both' || (profile && form !== profile)) return false;
+    const required = marmotRequiredCapabilitiesExtensionForProfile(form === 'current' ? 'current' : 'legacy').extensionData;
     const extensions: readonly unknown[] = leafNode.capabilities.extensions;
     const proposals: readonly unknown[] = leafNode.capabilities.proposals;
     return (required.extensionTypes ?? []).every((type) => extensions.includes(type)) &&
