@@ -207,6 +207,7 @@ export type Copy = {
     inviteLinkCopy: string;
     inviteLinkCopied: string;
     inviteLinkCopyError: string;
+    inviteLinkSaveError: string;
     inviteLinkLabelField: string;
     inviteLinkLabelPlaceholder: string;
     joinRequestHeading: string;
@@ -956,6 +957,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLinkCopy: 'Copy Link',
       inviteLinkCopied: 'Link copied to clipboard',
       inviteLinkCopyError: 'Failed to copy link',
+      inviteLinkSaveError: 'Could not save the invitation link. Please close this dialog and try again.',
       inviteLinkLabelField: 'Label (optional)',
       inviteLinkLabelPlaceholder: 'e.g. Sent to class chat',
       joinRequestHeading: "You've been invited to join a group",
@@ -1591,6 +1593,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLinkCopy: 'Link kopieren',
       inviteLinkCopied: 'Link in Zwischenablage kopiert',
       inviteLinkCopyError: 'Link konnte nicht kopiert werden',
+      inviteLinkSaveError: 'Der Einladungslink konnte nicht gespeichert werden. Bitte schließe diesen Dialog und versuche es erneut.',
       inviteLinkLabelField: 'Bezeichnung (optional)',
       inviteLinkLabelPlaceholder: 'z. B. An Klassen-Chat gesendet',
       joinRequestHeading: 'Du wurdest zu einer Gruppe eingeladen',

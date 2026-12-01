@@ -182,6 +182,14 @@ export async function saveInviteLink(link: InviteLink): Promise<void> {
   await set(link.nonce, link, inviteLinkStore);
 }
 
+export async function createInviteLinkIfAbsent(link: InviteLink): Promise<void> {
+  await withNonceLock(link.nonce, async () => {
+    if (!await get<InviteLink>(link.nonce, inviteLinkStore)) {
+      await set(link.nonce, link, inviteLinkStore);
+    }
+  });
+}
+
 export async function getInviteLink(nonce: string): Promise<InviteLink | undefined> {
   return get<InviteLink>(nonce, inviteLinkStore);
 }
@@ -203,6 +211,14 @@ export async function updateInviteLinkMuted(nonce: string, muted: boolean): Prom
     const link = await get<InviteLink>(nonce, inviteLinkStore);
     if (!link) return;
     await set(nonce, { ...link, muted }, inviteLinkStore);
+  });
+}
+
+export async function updateInviteLinkLabel(nonce: string, label: string | undefined): Promise<void> {
+  await withNonceLock(nonce, async () => {
+    const link = await get<InviteLink>(nonce, inviteLinkStore);
+    if (!link) return;
+    await set(nonce, { ...link, label }, inviteLinkStore);
   });
 }
 

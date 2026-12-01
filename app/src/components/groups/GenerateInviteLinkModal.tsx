@@ -23,7 +23,7 @@ import {
 import { useCopy } from '@/src/context/LanguageContext';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { generateNonce, buildInviteUrl } from '@/src/lib/marmot/inviteLinkGeneration';
-import { saveInviteLink, buildNewInviteLink } from '@/src/lib/marmot/inviteLinkStorage';
+import { createInviteLinkIfAbsent, buildNewInviteLink, updateInviteLinkLabel } from '@/src/lib/marmot/inviteLinkStorage';
 import { generateQrDataUrl } from '@/src/lib/qr';
 
 type GenerateInviteLinkModalProps = {
@@ -44,7 +44,8 @@ export default function GenerateInviteLinkModal({
   const copy = useCopy();
   const { npub } = useNostrIdentity();
   const [label, setLabel] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [savedNonce, setSavedNonce] = useState('');
+  const [saveError, setSaveError] = useState(false);
   // Transient label shown on the Copy button itself after a copy attempt —
   // replaces the former floating toast. Auto-reverts to 'idle' after 2s.
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
@@ -59,13 +60,30 @@ export default function GenerateInviteLinkModal({
     return buildInviteUrl({ nonce, adminNpub: npub, groupName });
   }, [nonce, npub, groupName]);
 
+  const ready = !!nonce && savedNonce === nonce;
+
+  // The link must exist before either its URL or QR can be shared: incoming
+  // requests resolve the nonce against this device's stored invitations.
+  useEffect(() => {
+    if (!isOpen || !nonce || !npub || !ownerPubkey) return;
+    let cancelled = false;
+    setSaveError(false);
+    void createInviteLinkIfAbsent(buildNewInviteLink({ nonce, groupId, ownerPubkey, createdAt: Date.now() }))
+      .then(() => { if (!cancelled) setSavedNonce(nonce); })
+      .catch((error) => {
+        console.error('[GenerateInviteLinkModal] Failed to save invitation:', error);
+        if (!cancelled) setSaveError(true);
+      });
+    return () => { cancelled = true; };
+  }, [isOpen, nonce, npub, ownerPubkey, groupId]);
+
   // Render the invite link as a QR so it can be handed over in person by
   // scanning, without routing it through a messenger — the same affordance the
   // contact card gets in NpubQrModal. The URL stays visible below the QR: it
   // is what the Copy button puts on the clipboard, and it is the only usable
   // form of the link when QR generation fails.
   useEffect(() => {
-    if (!isOpen || !inviteUrl) {
+    if (!isOpen || !inviteUrl || !ready) {
       setQrDataUrl(null);
       setLoadingQr(false);
       setQrError(null);
@@ -96,19 +114,10 @@ export default function GenerateInviteLinkModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, inviteUrl, copy.groups.qrGenerationError]);
+  }, [isOpen, inviteUrl, ready, copy.groups.qrGenerationError]);
 
-  async function persistLink() {
-    if (!ownerPubkey) throw new Error('Group account is not ready');
-    await saveInviteLink(
-      buildNewInviteLink({
-        nonce,
-        groupId,
-        ownerPubkey,
-        createdAt: Date.now(),
-        label: label.trim() || undefined,
-      })
-    );
+  async function persistLabel() {
+    if (ready) await updateInviteLinkLabel(nonce, label.trim() || undefined);
   }
 
   // Revert the button's transient copied/error label back to its resting state
@@ -121,9 +130,8 @@ export default function GenerateInviteLinkModal({
 
   async function handleCopy() {
     try {
+      await persistLabel();
       await navigator.clipboard.writeText(inviteUrl);
-      await persistLink();
-      setCopied(true);
       setCopyFeedback('copied');
     } catch {
       setCopyFeedback('error');
@@ -131,11 +139,10 @@ export default function GenerateInviteLinkModal({
   }
 
   async function handleClose() {
-    if (!copied && nonce) {
-      await persistLink();
+    try { await persistLabel(); } catch (error) {
+      console.error('[GenerateInviteLinkModal] Failed to save label:', error);
     }
     setLabel('');
-    setCopied(false);
     setCopyFeedback('idle');
     onClose();
   }
@@ -173,7 +180,14 @@ export default function GenerateInviteLinkModal({
               </Alert>
             )}
 
-            {inviteUrl && (
+            {saveError && (
+              <Alert status="error" borderRadius="md">
+                <AlertIcon />
+                <AlertDescription>{copy.groups.inviteLinkSaveError}</AlertDescription>
+              </Alert>
+            )}
+
+            {inviteUrl && ready && (
               <Box
                 minH="240px"
                 borderRadius="lg"
@@ -199,7 +213,7 @@ export default function GenerateInviteLinkModal({
               </Box>
             )}
 
-            <Text
+            {ready && <Text
               fontSize="xs"
               wordBreak="break-all"
               p={2}
@@ -208,7 +222,7 @@ export default function GenerateInviteLinkModal({
               data-testid="invite-link-url"
             >
               {inviteUrl}
-            </Text>
+            </Text>}
           </VStack>
         </ModalBody>
         <ModalFooter>
@@ -221,7 +235,7 @@ export default function GenerateInviteLinkModal({
           </Button>
           <Button
             onClick={() => void handleCopy()}
-            isDisabled={!inviteUrl}
+            isDisabled={!ready || !inviteUrl}
             data-testid="invite-link-copy-btn"
           >
             {copyFeedback === 'copied'

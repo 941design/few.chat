@@ -15,6 +15,8 @@ vi.mock('idb-keyval', () => ({
 const {
   createInviteLinkStore,
   saveInviteLink,
+  createInviteLinkIfAbsent,
+  updateInviteLinkLabel,
   loadInviteLinks,
   getInviteLink,
   updateInviteLinkMuted,
@@ -74,6 +76,16 @@ describe('inviteLinkStorage', () => {
       const result = await getInviteLink(link.nonce);
       expect(result).toEqual(link);
     });
+  });
+
+  it('keeps existing invitation state when creation is repeated and a label is saved', async () => {
+    const original = makeLink({ usageCount: 2, muted: true });
+    await createInviteLinkIfAbsent(original);
+    await Promise.all([
+      createInviteLinkIfAbsent(makeLink()),
+      updateInviteLinkLabel(original.nonce, 'Dinner'),
+    ]);
+    expect(await getInviteLink(original.nonce)).toEqual({ ...original, label: 'Dinner' });
   });
 
   describe('loadInviteLinks', () => {
