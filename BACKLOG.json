@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updated_at": "2026-11-24T08:21:04Z",
+  "updated_at": "2026-12-01T14:28:14Z",
   "epics": [
     {
       "path": "specs/epic-cancel-pending-invitations/",
@@ -265,6 +265,11 @@
       "path": "specs/epic-marmot-library-adoption/",
       "status": "IN_PROGRESS",
       "next_action": "created 2026-11-17"
+    },
+    {
+      "path": "specs/epic-marmot-migration-robustness/",
+      "status": "DONE",
+      "next_action": "implemented 2026-11-25; deploy pending — ships in ONE deploy with epic-marmot-library-adoption via make deploy"
     }
   ],
   "findings": [
@@ -497,21 +502,6 @@
       "kind": "spec-gap"
     },
     {
-      "slug": "marmot-incompatible-wipe-legacy-ownerless-data",
-      "scope": "quizzl",
-      "anchor": {
-        "path": "app/src/lib/marmot/groupSessionStores.ts",
-        "line": 17
-      },
-      "text": "Define account wipe handling for ownerless legacy group data",
-      "created_at": "2026-11-24",
-      "motivation": "AC-WIPE-1 calls for empty local group stores after an incompatible-account wipe. Deleting ambiguous shared-group rows can also remove data another local account uses.",
-      "behavior": "The SDK wipe and app clear precede reinitialization. Owner-scoped join requests, outbound consent and invite links clear in tests. Some legacy rows in shared groups carry no ownership metadata and remain ambiguous during a single-account wipe.",
-      "approach": "Choose a policy for ownerless rows in multi-account stores, such as preserving ambiguous rows or deleting them when ownership can be established. Document the scope of the wipe and verify the chosen policy against real IndexedDB legacy fixtures.",
-      "success_signal": "Two-account IndexedDB tests assert exact cleared and retained records, ordered wipe and reinitialization, and no second wipe on repeat incompatibility.",
-      "kind": "spec-gap"
-    },
-    {
       "slug": "marmot-context-api-consumer-audit-scope",
       "scope": "quizzl",
       "anchor": {
@@ -538,6 +528,137 @@
       "behavior": "After confirming soft leave, getByText(GROUP_NAME) may match both the group heading and the Next.js route announcer. A clean-relay combined run reproduced the strict-mode error after 16 passes, although all seven post-leave cases passed in isolation.",
       "approach": "Reconcile the locator change with AC-TEST-4's retained-test constraint. Target the actual group UI while preserving the title and disappearance assertion. Recheck the combined run and the full canonical command.",
       "success_signal": "The retained assertion fails if the group stays visible and ignores the route announcement. The canonical make test exits zero without an invalid browser run."
+    },
+    {
+      "slug": "pin-content-hash-rotheric-visuals-legacy",
+      "scope": "any",
+      "anchor": {
+        "path": "scripts/legacy-fixture/visualsLock.mjs"
+      },
+      "text": "Pin a content hash of @rotheric/visuals in the legacy fixture capture",
+      "created_at": "2026-11-24",
+      "motivation": "The capture script only compares lockfile pins for the copied private package, so a drifted hand-installed copy would be copied silently into a recapture (S2 VQ-S2-020, accepted with caveat by the Decider).",
+      "behavior": "capture.mjs refuses only when the main and legacy lockfiles pin different @rotheric/visuals commits; the installed bytes are checked only for version 0.1.2.",
+      "approach": "Record a content hash of the known-good installed package and verify it before copying; do it the next time capture.mjs changes or is re-run (then redo the recorded comparison).",
+      "success_signal": "a recapture with a modified installed @rotheric/visuals refuses before copying"
+    },
+    {
+      "slug": "incompatible-wipe-clearing-failure-blocks",
+      "scope": "any",
+      "anchor": {
+        "path": "app/src/lib/marmot/deprecation/incompatibleWipePlan.ts"
+      },
+      "text": "Incompatible wipe stays blocked while one group's AC-DEP-8 clearing keeps failing",
+      "created_at": "2026-11-24",
+      "motivation": "A persistent IDB failure in one group's invite-link/join-request/direct-invite store makes deprecateAccountRows reject, so every page load burns its wipe attempt and the account stays unsupported:store-incompatible indefinitely.",
+      "behavior": "Fail-safe by design (S8 decision): clearing precedes marking and any failure blocks the library wipe.",
+      "approach": "In the incompatible path, mark the row even when its clearing failed, keep reporting the failure, and retry the clearing at the next claim/startup; only a marking failure blocks the wipe."
+    },
+    {
+      "slug": "legacy-group-stores-stay-disk-after",
+      "scope": "any",
+      "anchor": {
+        "path": "app/src/lib/marmot/deprecation/claimLegacyGroups.ts"
+      },
+      "text": "Legacy group stores stay on disk after every group is claimed",
+      "created_at": "2026-11-25",
+      "motivation": "The 9eef568 stores (few-groups-state and siblings) are only read once to claim and decode admins; keeping them forever costs storage and keeps an old format alive.",
+      "behavior": "After all legacy rows are claimed or dropped, the legacy IndexedDB stores are never deleted.",
+      "approach": "Once no bare row of any account remains and every deferral is resolved, delete the legacy stores; never while a deferral or another account's bare row is pending.",
+      "success_signal": "A fully claimed device has no legacy group stores left"
+    },
+    {
+      "slug": "stale-tab-can-bring-back-legacy",
+      "scope": "any",
+      "anchor": {
+        "path": "app/src/lib/marmot/deprecation/deleteDeprecatedGroup.ts"
+      },
+      "text": "A stale tab can bring back a legacy group deleted in another tab",
+      "created_at": "2026-11-25",
+      "motivation": "Deleting deprecated history is a manual, final choice; it should stay deleted.",
+      "behavior": "A tab still running the old build or holding the bare row can re-write it after deleteDeprecatedGroup ran elsewhere, so the group reappears on next claim.",
+      "approach": "Leave a per-account tombstone for deleted deprecated ids that the claim honours.",
+      "success_signal": "A deleted deprecated group never reappears, whatever other tabs do"
+    },
+    {
+      "slug": "legacy-group-shared-by-two-local",
+      "scope": "any",
+      "anchor": {
+        "path": "app/src/lib/marmot/deprecation/claimLegacyGroups.ts"
+      },
+      "text": "A legacy group shared by two local accounts is claimed only by the first",
+      "created_at": "2026-11-25",
+      "motivation": "Accepted owner decision (first account only) leaves the second account without the deprecated history of that group.",
+      "behavior": "The bare legacy row is claimed by whichever account starts first; the other account never sees the group.",
+      "approach": "If users ask: copy the claimed row for each account whose pubkey is in the legacy roster.",
+      "success_signal": "Both local accounts see the deprecated group"
+    },
+    {
+      "slug": "stopping-between-library-create-first-overlay",
+      "scope": "any",
+      "anchor": {
+        "path": "app/src/lib/marmot/membership/recreateGroup.ts",
+        "line": 137
+      },
+      "text": "Stopping between library create and the first overlay write leaves an unlinked recreated group",
+      "created_at": "2026-11-25",
+      "motivation": "Recreation should either fully link to its source or be visibly retryable.",
+      "behavior": "If the tab closes after the library created the group but before the first overlay write, the new group has no recreatedFrom link and the source shows no successor.",
+      "approach": "Write a recreation intent before create and complete or roll it forward on next start.",
+      "success_signal": "An interrupted recreation always ends linked or retryable"
+    },
+    {
+      "slug": "review-ids-vq-remain-about-18",
+      "scope": "any",
+      "anchor": {
+        "path": "app/src"
+      },
+      "text": "Review ids (VQ-…) remain in about 18 source files",
+      "created_at": "2026-11-25",
+      "motivation": "Review ids in code comments are meaningless to readers and rot.",
+      "behavior": "Files such as shareCard.ts, contactCard.ts and dmProfile/* still cite VQ- ids.",
+      "approach": "Replace each with the rule it stands for, or delete it.",
+      "success_signal": "grep -r VQ- app/src is empty"
+    },
+    {
+      "slug": "leave-rename-e2e-checks-use-getbytext",
+      "scope": "any",
+      "anchor": {
+        "path": "app/tests/e2e/groups-admin.spec.ts",
+        "line": 333
+      },
+      "text": "Leave/rename e2e checks use getByText on a group name that Next's route announcer also holds",
+      "created_at": "2026-11-25",
+      "motivation": "A not.toBeVisible on getByText(name) fails at once with a strict-mode violation whenever the detail heading and the route announcer both still hold the name; two such checks already failed deterministically once leave got slightly slower.",
+      "behavior": "groups-admin.spec.ts:333/409, groups-abandon-last-member.spec.ts:118/125 and groups-rename.spec.ts:161/173 still assert absence via getByText(name).",
+      "approach": "Assert on group-detail-page / the group card testid instead, as done in groups-lifecycle and groups-poll-after-leave.",
+      "success_signal": "grep for getByText(GROUP_NAME)).not.toBeVisible in tests/e2e is empty"
+    },
+    {
+      "slug": "member-admitted-announcement-c-flakes-under",
+      "scope": "any",
+      "anchor": {
+        "path": "app/tests/e2e/groups-member-admitted-announcement.spec.ts",
+        "line": 201
+      },
+      "text": "member-admitted announcement on C flakes under full-gate load",
+      "created_at": "2026-11-25",
+      "motivation": "One failure in the 2026-11-25 full gate (gate 6) breaks the green-gate requirement for the joint Marmot deploy.",
+      "behavior": "In a full run, C's announcement showed the admitter as a truncated npub instead of AdmitAdmin after 30 s; the spec passed in four earlier full gates and twice in isolation.",
+      "approach": "Check how C learns A's profile before the announcement renders; poll for the admitter name with a longer timeout or wait for A's profile to reach C first, if the product path is sound."
+    },
+    {
+      "slug": "promoted-admin-misses-link-join-request",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/lib/marmot/joinRequestHandler.ts"
+      },
+      "text": "Promoted admin does not see a group link join request",
+      "created_at": "2026-12-01",
+      "motivation": "Any group admin needs to see and approve pending requests; otherwise a live invitation can stall.",
+      "behavior": "In the December 1, 2026 production three-phone demo, Aspen created Mushroom Lovers, invited Brooke, and promoted her to admin; Brooke verified her Admin badge. Coral requested to join via Aspen’s invite link. Aspen saw Coral’s pending request, but Brooke did not within 20 seconds or after reloading and waiting another 10 seconds. The cause and reproducibility remain unverified.",
+      "approach": "Reproduce with a creator, a subsequently promoted admin, and a fresh link requester; investigate request delivery and persistence for all admins.",
+      "success_signal": "Both creator and promoted admin see the pending request, including after reload, and either can approve it."
     }
   ],
   "archive": [
