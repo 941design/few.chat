@@ -6,7 +6,8 @@
 const labels=SESSION_LABELS, count=labels.length, main=document.querySelector('main'), mode=document.querySelector('select');
 if(count===4){
   mode.add(new Option('Three mobiles','1,2,3'));
-  mode.add(new Option('Desktop + mobile','0,1'));
+  mode.add(new Option('Desktop + mobile 1','0,1'));
+  mode.add(new Option('Desktop + mobile 2','0,2'));
 }else if(count===2){
   mode.add(new Option('Split screen','0,1'));
 }

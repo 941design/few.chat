@@ -204,7 +204,9 @@ deploy: build deploy-check ## Deploy the app to production (Cloudflare Pages →
 PRESENTER_DIR := $(CURDIR)/.agents/skills/present-local-app/scripts
 LAN_APP_PORT ?= 3000
 PRESENT_HOST_PORT ?= auto
-PRESENT_ORIGIN_FILE ?= $(wildcard $(CURDIR)/.lan-session)
+PRESENT_SESSION_FILE ?= $(CURDIR)/.present-session
+LAN_HOSTNAME ?= few.local
+MACBOOK_RELAY ?= wss://markus-mbp4.fritz.box
 
 .PHONY: simulator-app simulator simulator-lan lan present
 
@@ -218,12 +220,21 @@ endif
 simulator-app: ## Start the VM app with the Mac development relay
 	cd $(APP_DIR) && npm run dev -- --hostname 127.0.0.1 --port "$(LAN_APP_PORT)"
 
-simulator: ## Start desktop and three phone simulators in the VM
-	cd $(APP_DIR) && PRESENT_SESSION_FILE="$(CURDIR)/.present-session" node "$(PRESENTER_DIR)/present.cjs" --multi-device "http://127.0.0.1:$(LAN_APP_PORT)/"
+# Empty NEXT_PUBLIC_RELAYS selects the app's production defaults and takes
+# precedence over app/.env.development when Next starts.
+.PHONY: simulator-app-public simulator-app-mac
+simulator-app-public: ## Serve the local checkout with the production relay set
+	cd $(APP_DIR) && NEXT_PUBLIC_RELAYS='' NEXT_PUBLIC_LAN_RELAY_PROXY=0 npm run dev -- --hostname 127.0.0.1 --port "$(LAN_APP_PORT)"
 
-simulator-lan: ## Start the VM simulators at the Mac HTTPS LAN address
-	@test -s .lan-session || { echo 'Run make lan on the Mac first.' >&2; exit 1; }
-	@$(MAKE) simulator PRESENT_ORIGIN_FILE="$(CURDIR)/.lan-session"
+simulator-app-mac: ## Serve the local checkout with the MacBook Pro's WSS relay
+	cd $(APP_DIR) && NEXT_PUBLIC_RELAYS="$(MACBOOK_RELAY)" NEXT_PUBLIC_LAN_RELAY_PROXY=0 npm run dev -- --hostname 127.0.0.1 --port "$(LAN_APP_PORT)"
+
+simulator: ## Open few.chat in the simulator using its deployed production configuration
+	cd $(APP_DIR) && PRESENT_ORIGIN_FILE='' PRESENT_SESSION_FILE="$(PRESENT_SESSION_FILE)" node "$(PRESENTER_DIR)/present.cjs" --multi-device https://few.chat/
+
+simulator-lan: ## Open the named local deployment published by make lan
+	@test -s .lan-session || { echo "Start make lan on the Mac first." >&2; exit 1; }
+	cd $(APP_DIR) && PRESENT_EXPECT_HOST="$(LAN_HOSTNAME)" PRESENT_ORIGIN_FILE="$(CURDIR)/.lan-session" PRESENT_SESSION_FILE="$(PRESENT_SESSION_FILE)" node "$(PRESENTER_DIR)/present.cjs" --multi-device "https://$(LAN_HOSTNAME)/"
 
 lan: ## Publish the VM app and its relay over HTTPS from the Mac
 	@bash "$(PRESENTER_DIR)/lan-on-mac.sh"

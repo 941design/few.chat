@@ -23,7 +23,7 @@ async function launch(profile, url, mobile, certificatePin, gatewayIp) {
   });
   await context.addInitScript(() => {
     const cursor = document.createElement('div');
-    cursor.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid white;background:#176ad8aa;border-radius:50%;width:16px;height:16px;transform:translate(-50%,-50%);display:none';
+    cursor.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;box-sizing:border-box;border:3px solid white;background:#075bd4dd;box-shadow:0 0 0 3px #102f65,0 2px 8px #0009;border-radius:50%;width:28px;height:28px;transform:translate(-50%,-50%);display:none';
     function mark(x, y) {
       if (!cursor.isConnected) document.documentElement.append(cursor);
       Object.assign(cursor.style, {left: x + 'px', top: y + 'px', display: 'block'});
@@ -31,7 +31,7 @@ async function launch(profile, url, mobile, certificatePin, gatewayIp) {
     addEventListener('mousemove', e => mark(e.clientX, e.clientY), true);
     addEventListener('pointerdown', e => {
       mark(e.clientX, e.clientY);
-      cursor.animate([{scale:'2.8'}, {scale:'1'}], {duration:550});
+      cursor.animate([{scale:'1.8'}, {scale:'1'}], {duration:800});
     }, true);
   });
   const page = context.pages()[0];

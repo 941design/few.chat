@@ -19,6 +19,9 @@ async function main() {
     if (new URL(origin).origin !== origin || !origin.startsWith('https://') || !/^[A-Za-z0-9+/]{43}=$/.test(pin)) {
       throw new Error('Expected an HTTPS origin and a SHA-256 certificate public-key pin in ' + originFile);
     }
+    if (process.env.PRESENT_EXPECT_HOST && new URL(origin).hostname !== process.env.PRESENT_EXPECT_HOST.toLowerCase()) {
+      throw new Error('Run make lan and make simulator-lan with the same LAN_HOSTNAME');
+    }
     if (ip && net.isIPv4(ip) && new URL(origin).hostname.endsWith('.local')) gatewayIp = ip;
     appOrigin = origin;
     certificatePin = pin;
@@ -43,7 +46,7 @@ async function main() {
   }
   const split = multiDevice ? '1,2,3' : sessions.map((_, i) => i).join(',');
   const layouts = new Set([split, ...sessions.map((_, i) => String(i))]);
-  if (multiDevice) layouts.add('0,1');
+  if (multiDevice) { layouts.add('0,1'); layouts.add('0,2'); }
   let layout = {value: split, revision: 0};
   function setLayout(value) {
     if (!layouts.has(value)) throw new Error('Available layouts: ' + [...layouts].join(' | '));

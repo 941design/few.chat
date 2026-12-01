@@ -97,6 +97,10 @@ if [[ -n $name ]]; then
     fi
     sleep .25
   done
+  if [[ $origin != "https://$name:$gateway_port" ]]; then
+    echo "Named gateway https://$name:$gateway_port did not resolve on the Mac" >&2
+    exit 1
+  fi
 fi
 pin=$(openssl x509 -in "$tmp/cert.pem" -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
 printf '%s\n%s\n%s\n' "$origin" "$pin" "$ip" > "$tmp/session"
