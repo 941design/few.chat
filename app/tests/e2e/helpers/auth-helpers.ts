@@ -50,6 +50,8 @@ const BASE = {
   A: { seedHex: 'aa'.repeat(16), privateKeyHex: 'bceef655b5a034911f1c3718ce056531b45ef03b4c7b1f15629e867294011a7d' },
   B: { seedHex: 'bb'.repeat(16), privateKeyHex: 'cbecda1c7d37d4c0aa5466243bb4a0018c31bf06d74fa7338290dd3068db4fed' },
   C: { seedHex: 'cc'.repeat(16), privateKeyHex: 'd595a3162141a506924be60c2c75b1cd3c28ef4d4b7f4418705677270e54aedf' },
+  // Fourth identity for specs needing more than three users (e.g. three admins + a requester).
+  D: { seedHex: 'dd'.repeat(16), privateKeyHex: '2022a166ffc35b0cd2ead0d288c2d97822945719de7a7660882a4271d0dd9e09' },
 } as const;
 
 export const USER_A = {
@@ -69,6 +71,13 @@ export const USER_B = {
 export const USER_C = {
   seedHex: BASE.C.seedHex,
   privateKeyHex: BASE.C.privateKeyHex,
+  pubkeyHex: '',
+  npub: '',
+};
+
+export const USER_D = {
+  seedHex: BASE.D.seedHex,
+  privateKeyHex: BASE.D.privateKeyHex,
   pubkeyHex: '',
   npub: '',
 };
@@ -123,6 +132,7 @@ export async function computeTestKeypairs(options?: { perTest?: boolean }): Prom
     [USER_A, BASE.A],
     [USER_B, BASE.B],
     [USER_C, BASE.C],
+    [USER_D, BASE.D],
   ];
 
   for (const [user, base] of users) {
