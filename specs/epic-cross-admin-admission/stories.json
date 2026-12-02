@@ -519,7 +519,7 @@
       "complexity": "high",
       "mock_dependencies": [],
       "introduces_mocks": [],
-      "status": "in_progress",
+      "status": "done",
       "creates_seam": false,
       "lighter_path": false,
       "is_integration_story": true,

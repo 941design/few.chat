@@ -1,0 +1,162 @@
+{
+  "story_id": "S13",
+  "status": "done",
+  "remediation_rounds": 0,
+  "files_created": [
+    "app/tests/unit/marmot/invitations/autoAcceptProofHarness.ts",
+    "app/tests/unit/marmot/invitations/crossCutting.proofVsWelcome.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/crossCuttingWorld.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/realSessionPeer.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/realAdmissionWorld.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.recvPrecedesKey.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.tombstoneResurrection.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.parkingAdminChange.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.handoverMerge.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.handoverStorm.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.concurrentApproval.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.adminChannelNoGroupSend.harness.test.ts",
+    "app/tests/unit/marmot/outboundJoinRequests.joinedMarker.test.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/src/lib/marmot/invitations/autoAccept.ts",
+    "app/src/lib/marmot/linkAdmission/admissionStateWipe.ts",
+    "app/src/lib/marmot/outboundJoinRequests.ts",
+    "app/tests/unit/marmot/groupSessionMembership.test.ts",
+    "app/tests/unit/marmot/invitations/autoAccept.admissionProof.test.ts",
+    "app/tests/unit/marmot/linkAdmission/tombstonesParking.boundary.test.ts"
+  ],
+  "implementation_summary": "Seven order-sensitive guarantees verified over the REAL producers. AC-XINV-4: real approver issuer + real inbound handler + real outbound IDB + real consent matcher, 80 generated arrival orders (shared harness extracted from the S7 test, which now imports it). AC-XINV-3: real createHandoverBuilder payloads re-split by the real packHandover, shuffled and repeated into a real session; oracle = SEC-9 union computed from the spec; live-vs-stub uses one shared past expiresAt, listed per the lead decision. AC-XINV-2 / AC-XINV-1 / AC-RECV-5: the real createGroupSessionMembership over fake-indexeddb (library client and per-key relay transport doubled), generated orderings/sequences with an independent model, listed-but-leafless admin Z in every roster. Handover storm: measured 5 wraps per 500-tombstone answer, K askers = K*5, repeat ask inside the answer interval adds 0, answering writes nothing, session start = N-1 request wraps and a second start 0; documented, no code change. AC-ADM-9 and AC-CHAN-3: three REAL accounts (real library clients, one FakeRelay, real session composition root wired as MarmotContext wires it) with a hold-transport that stages the same-epoch fork; CHAN-3 runs create/forward/deny/approve/promote(handover)/sync/delete, asserts zero group.send (groupSendSpy.wrap on the real handles), delivery + receipt of every admin message, and relay-level kind-445 deltas (0 for every non-commit flow, exactly 1 for the Add and for the promotion commit). Each property file carries an injected-bug test proving the property fails on a deliberate violation. DEFECT FOUND AND FIXED (AC-ADM-9): see defects.",
+  "defects": [
+    {
+      "id": "S13-D1",
+      "ac": "AC-ADM-9",
+      "severity": "high",
+      "found_by": "crossCutting.concurrentApproval.harness.test.ts (staged same-epoch race; ~1/3 of runs, 5 of 8 before the fix)",
+      "what": "When two admins approve one request at once the requester receives one Welcome per admin. The first join consumes the outbound record, so the second Welcome stays a manual invitation and the library only decides between the two same-epoch branches when it is accepted. A requester that joined the branch the members' rule ranks LOWER stayed split from both admins: same epoch number, no message in either direction, no error, an unexplained invitation card for a group it is already in.",
+      "fix": "autoAccept.ts: new optional dep heldGroupAdmins; a pending Welcome of a group the account already holds, sponsored by an ACTIVE admin of it (not blocked, no outbound record bound), is accepted so the library keeps the held branch or rebases onto the Welcome's by the members' own rule. groupSessionMembership.ts: wires heldGroupAdmins to the live group's activeAdmins(); acceptCommittedInvitation treats the library's not-joined/kept-out answer for a HELD group as a decision (it used to throw 'Invitation did not join the group', which surfaced as an error on the requester). HARDENING (Fable decider, accepted with narrowing): the auto-accept additionally requires an unexpired persisted joined-via-request marker {groupId, expiresAt = sentAt + OUTBOUND_JOIN_REQUEST_TTL_MS} written by consumeOutboundJoinRequestClaim in the same IndexedDB transaction as the delete (outboundJoinRequests.ts, key no request reader can match), checked before the accept and inside the verify callback; deleted on group leave/purge and account/full wipe (admissionStateWipe fan-out), expired markers pruned at each correlation.",
+      "regression_tests": [
+        "autoAccept.admissionProof.test.ts: 'a competing Welcome of a HELD group' (accepted for an active admin of a held group; refused without the port, group not held, sponsor not an active admin, sponsor blocked, other group; the consent path with a record is unchanged)",
+        "groupSessionMembership.test.ts: kept-out of a held group resolves, kept-out of a group not held still rejects (fails with the allowance removed)",
+        "crossCutting.concurrentApproval.harness.test.ts: staged race and 12 generated interleavings (fail without the wiring: 4 of 5 staged runs)",
+        "autoAccept.admissionProof.test.ts: no marker / marker port absent / marker for another group -> stays pending (fail when the gate is removed: 3 tests, revert probe restored byte-identical)",
+        "outboundJoinRequests.joinedMarker.test.ts: same-transaction write, restart survival (module reload), expiry + prune, no group no marker, leave/account/full wipe"
+      ],
+      "needs_owner_confirmation": "Decided (Fable decider): accepted ONLY within the consumed join request's 7-day lifetime, via the marker."
+    }
+  ],
+  "tests": {
+    "baseline": 9355,
+    "final": 9413,
+    "files_baseline": 456,
+    "files_final": 465
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [
+    {
+      "what": "acceptCommittedInvitation no longer reports the library's kept-out answer for an already-held group as 'Invitation did not join the group'",
+      "why": "it is the library's decision between two branches, not a failed join; it surfaced a spurious error on the requester after a concurrent approval",
+      "files": [
+        "app/src/lib/marmot/groupSessionMembership.ts"
+      ],
+      "test": "app/tests/unit/marmot/groupSessionMembership.test.ts"
+    }
+  ],
+  "runtime_notes": {
+    "crossCutting.concurrentApproval.harness (real clients, 4 tests)": "~15 s",
+    "crossCutting.tombstoneResurrection.property (60 runs + named + sabotage)": "~11 s",
+    "crossCutting.recvPrecedesKey.property (30 runs + all 24 orders x2 + sabotage)": "~11 s",
+    "crossCutting.proofVsWelcome.property": "~3.2 s",
+    "crossCutting.handoverMerge.property (60 runs)": "~1.8 s",
+    "crossCutting.adminChannelNoGroupSend.harness (9 tests)": "~1.1 s",
+    "crossCutting.parkingAdminChange.property": "~0.5 s",
+    "crossCutting.handoverStorm": "~0.3 s",
+    "make test-unit": "766 s",
+    "crossCutting.handoverMerge.property (4 tests, 60 runs)": "~2.6 s",
+    "crossCutting.concurrentApproval.harness": "~25 s (all 24 interleavings)",
+    "crossCutting.tombstoneResurrection.property": "~11.3 s",
+    "crossCutting.recvPrecedesKey.property": "~10.8 s",
+    "crossCutting.adminChannelNoGroupSend.harness": "~1.0 s",
+    "outboundJoinRequests.joinedMarker": "~0.01 s"
+  },
+  "defaults_chosen": [
+    "AC-XINV-1 pinned as 'no NEW row after the tombstone applied...' \u2014 the AC text was amended by the lead to this reading (VQ-S13-016 resolved).",
+    "A relay delivers a newly stored event to every open subscription; the AC-RECV-5 generator therefore always emits live when a subscription is open (an earlier 'stored but not delivered' flag modelled nothing real).",
+    "The shared S7 auto-accept harness was extracted to invitations/autoAcceptProofHarness.ts rather than duplicated; the S7 test imports it unchanged in behaviour (33 tests green before and after).",
+    "Handover storm: an 'unchanged since the last answer' skip was rejected because the sync exists for an asker that lost its state; the per-(group, asker) 30 s answer limiter is the bound. Measured M=5 wraps per full answer.",
+    "Real-client harness limits: link store and pending-request store are device-global, so B's replicated copy of a nonce is delivered and decided but not stored beside A's; evidence for B is delivery status, handler receipt and account-scoped tombstones."
+  ],
+  "retrospective": {
+    "skipped": false,
+    "harder_than_needed": "Every property iteration shares module-global IndexedDB stores while beforeEach runs once per test, so the first property runs failed on leftover rows from the previous iteration until reset moved inside the iteration. Separately, `pgrep -f`/`pkill -f` patterns inside waiting loops matched the loop's own command line, so two 'wait for vitest' loops never ended (known tooling trap); the unit suite takes ~12 min so a baseline plus a final run dominates wall time.",
+    "surprised_by": "A real same-epoch race leaves the requester on the losing branch about a third of the time with no error and no signal, because the second Welcome is only decided when accepted; no earlier story's tests could see it because they all stop at 'R joined'.",
+    "scope": "project_specific",
+    "outcome": "merged",
+    "commits_made": [],
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "final_outcome": "accepted",
+  "modules_touched": [
+    "requester-auto-accept (invitations/autoAccept.ts)",
+    "admission-outcomes composition (groupSessionMembership.ts)"
+  ],
+  "caveats": [
+    "No commit made (lead owns commits).",
+    "Behaviour docs (docs/behavior) not updated: the requester-side convergence after a concurrent approval belongs to S6's documentation story.",
+    "Mutation testing and e2e not run (instructed).",
+    "AC-FLOW-5 e2e should be re-run once: it is the conformance oracle for the S13-D1 fix.",
+    "handoverMerge property now has two injected violations (lost message; store that overwrites on insert and re-dates stubs).",
+    "Final make test-unit: 465 files, 9402 passed + 1 failed: tombstonesParking.boundary.test.ts forbade admissionStateWipe.ts importing outboundJoinRequests (the marker wipe). The allow-list was extended by that one module and the file re-run green (5/5) plus tsc and exports check clean; the 12-minute suite was not repeated (one full run per instruction).",
+    "Review round 2 addressed (4 findings). The 24-interleaving real-client file is the slowest S13 file at ~25 s.",
+    "AC-ADM-9 uses exhaustive enumeration of all 24 interleavings instead of fast-check sampling (stronger, deterministic).",
+    "AC-XINV-2 runs at the session harness with roster-change promotion, not at the FakeRelay real-client harness.",
+    "The kept-out branch of acceptCommittedInvitation is covered only by the unit test: the library never answered kept-out in the real-client runs (it ranks/rebases instead).",
+    "concurrentApproval's stored-row check is device-global (one shared pending-request store); only the visible-row check is per admin.",
+    "XINV-1 keeps the default replaying relay (its backfill event is explicit); RECV-5 is the backfill-only relay property.",
+    "Closed 2026-12-02 after Stage-1 (Opus), Stage-2 (Fable), 3 hardening rounds and two examiner batches (17 PASS / 6 PARTIAL closed in round 3). Final make test-unit: 465 files, 9413 passed, 1 skipped. Owner confirmation pending: competing-Welcome auto-accept (spec.md accepted risks)."
+  ],
+  "completed_at": "2026-12-02T15:17:24Z",
+  "decider_verdict": "Fable decider ACCEPTED the competing-Welcome auto-accept only with the marker narrowing (implemented). VQ-S13-016 resolved by the lead (AC-XINV-1 amended).",
+  "review_round_2": {
+    "reviewer": "Fable Stage-2",
+    "findings": [
+      {
+        "sev": 3,
+        "what": "correlate() skipped a competing Welcome visited before the consented one and never revisited it; retry-timer consume never re-correlated",
+        "fix": "autoAccept.ts: consumedSincePass flag set after a successful consume; correlate() and reconcileOnly() end with one reschedule (terminates: a pass that consumes nothing does not reschedule) Narrowed after a full run: the reschedule happens only when a pass skipped a competing Welcome (skippedCompeting set) and a claim was then consumed, because existing autoAccept.test.ts cases pin that a repair-only pass (retry timer) starts no pending work and that one job suffices when nothing was skipped.",
+        "test": "autoAccept.admissionProof.test.ts 'competing Welcome listed BEFORE the consented one' (real marker store); reschedule revert probe fails it, restored byte-identical"
+      },
+      {
+        "sev": 3,
+        "what": "ADM-9 sampled 12 of 24 interleavings; Welcome order and proof timing not generated",
+        "fix": "crossCutting.concurrentApproval.harness enumerates all 24 interleavings (25 s file); proofVsWelcome file gains the requester-side race: all 24 orders of {proof1, proof2, Welcome1, Welcome2} x 4 proof subsets through the real issuer/handler/matcher/marker, plus an injected-bug test (no marker)"
+      },
+      {
+        "sev": 3,
+        "what": "kept-out branch returned the library handle, which attachGroup could swap in",
+        "fix": "groupSessionMembership.ts returns live.get(group.id) in the kept-out branch; test: library returns a different handle object -> held handle returned, never attached (fails on revert). The library's outcome `detail` is free text, so tolerance stays status+reason+held-group; documented in code"
+      },
+      {
+        "sev": 2,
+        "what": "markers counted toward OUTBOUND_JOIN_REQUEST_CAP",
+        "fix": "outboundJoinRequests.ts counts only non-marker rows when at the cap; test: 40 markers + 255 sends still accept a send, the 256th evicts the oldest SEND never a marker"
+      }
+    ],
+    "final_run": "make test-unit: 465 files, 9407 passed, 1 skipped, exit 0 (769 s), tombstonesParking.boundary included"
+  },
+  "review_round_3": {
+    "source": "examiner probes (s13exam1, s13exam2)",
+    "closed": [
+      "1 marker atomicity: outboundJoinRequests.joinedMarker.test.ts injects a throw on the marker put and asserts the delete rolled back (record kept, no marker), then both happen without the fault; probe (marker in a later transaction) fails it",
+      "2 verify-callback re-check: autoAccept.admissionProof.test.ts flips demoted / group-left / marker-wiped / blocked between the pre-check and the accept -> stays pending; probe removing the in-callback re-check fails 5 tests",
+      "3 duplicate clause: RECV-5 and XINV-1 generators now publish a RESEND (same requester and link, different event id); probe removing the duplicate check fails both properties",
+      "4 backfill: the RECV-5 relay no longer replays on subscribe (createFakeNets replayOnSubscribe:false), so only the real backfill finds a request published before the key; probe disabling the backfill fails 2 tests",
+      "5 architecture: seam declared as lead note N-S13 in architecture.md (wipe -> outbound direction, boundary allow-list names that one module); not inverted",
+      "kept-out test moved out of the AC-STATE-4 describe into its own describe block"
+    ],
+    "final_run": "make test-unit: 465 files, 9413 passed, 1 skipped, exit 0 (836 s)"
+  }
+}

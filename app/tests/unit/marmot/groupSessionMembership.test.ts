@@ -807,3 +807,27 @@ describe('revival of deprecated groups the library lists again (AC-STATE-4)', ()
     }
   });
 });
+
+describe('competing Welcome of a held group (AC-ADM-9)', () => {
+  it('accepting a competing Welcome of a HELD group that the library keeps out is a decision, not an error; for a group not held it still is an error (AC-ADM-9)', async () => {
+    const { session, deps, group, invitations, jobs } = setup();
+    const sponsor = 'cd'.repeat(32);
+    const welcome = (id: string) => ({ id, groupId: group.id, sponsorAccount: sponsor, sponsors: [sponsor], keyPackageRef: `kp-${id}`, receivedAt: Date.now() });
+    const list = [welcome('i1'), welcome('i2')];
+    (invitations.pending as ReturnType<typeof vi.fn>).mockImplementation(async () => list as never);
+    invitations.outcome.mockImplementation(async (id: string) => id === 'i1' ? { status: 'joined', groupId: group.id, via: 'adoption' } : { status: 'not-joined', reason: 'kept-out', groupId: group.id });
+    try {
+      // not held yet: a kept-out answer is still a failed accept
+      await expect(session.accept('i2')).rejects.toThrow('Invitation did not join the group');
+      await session.accept('i1'); // joins: the session now holds the group
+      const losing = { ...group, marker: 'library-returned-other-handle' };
+      (invitations as { accept: unknown }).accept = async () => losing;
+      const attached = (deps.attachGroup as ReturnType<typeof vi.fn>).mock.calls.length;
+      await expect(session.accept('i2')).resolves.toBe(group); // the HELD handle, never the one the library returned
+      expect((deps.attachGroup as ReturnType<typeof vi.fn>).mock.calls.slice(attached).every(([g]) => g !== losing)).toBe(true);
+      expect((deps.onError as ReturnType<typeof vi.fn>).mock.calls.filter(([e]) => String(e).includes('did not join'))).toEqual([]);
+    } finally {
+      await session.dispose(); jobs.dispose();
+    }
+  });
+});

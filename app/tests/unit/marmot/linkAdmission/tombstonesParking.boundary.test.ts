@@ -34,7 +34,7 @@ describe('tombstones-parking boundaries', () => {
   it('imports no other epic module (no inbound handler, receive path, join-request core or UI)', () => {
     for (const file of FILES) {
       for (const imp of importsOf(file)) {
-        expect(imp.from, `${file}`).toMatch(/^(idb-keyval|\.\/(adminChannel|tombstoneIdbPort|tombstoneStore|parkingIdbPort|parkingStore|linkKeySeenIdbPort)|\.\.\/inviteLinkStorage)$/);
+        expect(imp.from, `${file}`).toMatch(/^(idb-keyval|\.\/(adminChannel|tombstoneIdbPort|tombstoneStore|parkingIdbPort|parkingStore|linkKeySeenIdbPort)|\.\.\/inviteLinkStorage|\.\.\/outboundJoinRequests)$/); // the wipe fan-out also drops the joined-via-request markers
       }
     }
   });

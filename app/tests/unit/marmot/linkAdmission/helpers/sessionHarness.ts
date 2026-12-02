@@ -41,6 +41,8 @@ export function setup(opts: {
   failTo?: ReadonlySet<string>;
   /** Awaited inside every inbox send before it completes: holds the "network" until its promise settles. */
   holdSends?: () => Promise<void>;
+  /** Options of the doubled per-link-key relay (e.g. `replayOnSubscribe: false` so only the real backfill finds stored requests). */
+  linkKeyRelay?: Parameters<typeof createFakeNets>[0];
 } = {}) {
   const own = opts.own ?? A;
   const jobs = createJobQueue();
@@ -67,7 +69,7 @@ export function setup(opts: {
   const published: Array<{ relays: string[]; kind: number }> = [];
   const sender = createGroupRumorSender({ ownPubkey: own, tracker: createOwnRowTracker({ ports: { setStatus: () => undefined, forget: () => undefined } }), guardApplicationPublications: true });
   /** The per-link-key relay transports the session opened (inert fakes: no socket is ever created). */
-  const linkKeyNets = createFakeNets();
+  const linkKeyNets = createFakeNets(opts.linkKeyRelay);
   /** The relay-recovery listeners the session registered; the transport's EventTarget drops one when its signal aborts. */
   const relayListeners: Array<{ listener: () => void; signal: AbortSignal }> = [];
   const deps = {

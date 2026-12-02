@@ -1,0 +1,15 @@
+{
+  "story_id": "S13",
+  "baseline": {
+    "tests": {
+      "status": "PASS",
+      "files": 456,
+      "passed": 9355,
+      "skipped": 1,
+      "command": "make test-unit",
+      "duration_s": 722
+    },
+    "lint": "NO_LINT",
+    "typecheck": "clean"
+  }
+}

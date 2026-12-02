@@ -85,6 +85,8 @@ export function createFakeNets(options: {
   ignoreUntil?: ReadonlySet<string>;
   /** Awaited inside every `requestWithDeadline`, after the call is recorded (page index per transport): lets a test hold a page in flight. */
   beforeRequest?: (net: FakeNet, index: number) => Promise<void> | void;
+  /** False: a new subscription does NOT replay stored events (only live `emit`s and `requestWithDeadline` backfill see the store), so the backfill path is the only way to a request published earlier. Default true. */
+  replayOnSubscribe?: boolean;
 } = {}) {
   const store = options.store ?? [];
   const cap = options.cap ?? 500;
@@ -126,7 +128,7 @@ export function createFakeNets(options: {
             subscribe(observer) {
               observers.add(observer);
               // A relay replays what it stores (newest first, capped) on a new REQ, then streams.
-              queueMicrotask(() => { for (const f of list) for (const e of serveRelays(relays, f)) if (observers.has(observer)) observer.next?.(e); });
+              if (options.replayOnSubscribe !== false) queueMicrotask(() => { for (const f of list) for (const e of serveRelays(relays, f)) if (observers.has(observer)) observer.next?.(e); });
               return { unsubscribe: () => { net.unsubscribed += 1; observers.delete(observer); } };
             },
           };

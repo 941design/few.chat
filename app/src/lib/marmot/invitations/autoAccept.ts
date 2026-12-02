@@ -11,6 +11,15 @@
  * handler before this module reads them, and the consent check runs synchronously over the very row the claim
  * transaction decides on, so a proof cannot be missed by a race; `evaluate()` re-runs the correlation when one arrives
  * after its Welcome.
+ *
+ * Competing Welcome of a held group (cross-admin admission, S13 AC-ADM-9): when two admins approve one request at once, the
+ * requester receives two Welcomes for the same group, one per same-epoch branch. The first is consented to by the outbound
+ * record, which that join consumes; the second then stays a manual invitation, and the library only decides between the
+ * branches when it is accepted. A requester that joined on the branch the members' rule ranks LOWER therefore stays split
+ * from every member until someone clicks. So a pending Welcome for a group this account ALREADY holds, sponsored by an active
+ * admin of that held group, and only while the group was joined through a consumed outbound request (`joinedViaRequest`, a persisted
+ * marker that lives as long as that request), is accepted too (`heldGroupAdmins`): the library then keeps the held branch or rebases onto the
+ * Welcome's, by the members' own rule. It never joins a group the account does not hold, and it needs no outbound record.
  */
 import type { InvitationOutcome, PendingInvitation } from '@941design/marmot';
 import { sanitizeContextName } from './inviteContext';
@@ -75,6 +84,19 @@ interface AutoAcceptDeps {
   /** The sponsor-claimed name of an invitation's group (a validated invite context), or `undefined` when none is held yet. Sync, no client call. */
   groupNameOf: (invitation: Pick<PendingInvitation, 'id' | 'groupId' | 'sponsorAccount'>) => string | undefined;
   onError?: (error: unknown) => void;
+  /**
+   * The ACTIVE admins (lowercase hex) of a group this account holds in the live session, or `undefined` when the group is not
+   * held. Optional: without it no competing Welcome is accepted automatically (the pre-S13 behaviour).
+   */
+  heldGroupAdmins?: (groupId: string) => readonly string[] | undefined;
+  /**
+   * Whether an unexpired joined-via-request marker exists for the group: this account joined it through a consumed outbound
+   * join request (marker lifetime = that request's own 7-day lifetime). REQUIRED for the competing-Welcome path: without
+   * it nothing is accepted, so a group joined any other way (an ordinary invitation) never auto-accepts a later Welcome.
+   */
+  joinedViaRequest?: (groupId: string) => Promise<boolean>;
+  /** Drops expired markers (run when a correlation starts). Optional; failures are reported only. */
+  pruneJoinedMarkers?: () => Promise<unknown>;
 }
 
 interface AutoAccept {
@@ -124,6 +146,10 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
 
   let disposed = false;
   let queued = false;
+  /** A claim was consumed since the last pass: a competing Welcome skipped earlier (no marker yet) is re-evaluated by one more pass. */
+  let consumedSincePass = false;
+  /** Pending Welcomes a pass left alone because the competing-Welcome gate (held group, marker) did not hold yet. */
+  const skippedCompeting = new Set<string>();
   let running: Promise<void> = Promise.resolve();
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let retryStep = 0;
@@ -307,6 +333,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
       assertLease();
       try {
         await outbound.consume(accountPubkey, record, id);
+        consumedSincePass = true;
         return;
       } catch (e) {
         onError(e);
@@ -430,12 +457,15 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
     } catch (e) {
       scheduleRetry();
       onError(e);
+    } finally {
+      rescheduleAfterConsume();
     }
   }
 
   async function correlate(): Promise<void> {
     try {
       assertLease();
+      try { await deps.pruneJoinedMarkers?.(); } catch (e) { onError(e); }
       const bindings = await loadBindings();
       const skipPending = await reconcileBound(bindings, true);
       if (disposed) return;
@@ -447,6 +477,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
         try {
           assertLease();
           const record = await resolveRecord(invitation, bindings);
+          if (!record && !disposed && bindings.get(id) === undefined) { await acceptCompeting(invitation); continue; }
           if (!record || disposed) continue;
           await attemptJoin(record, id, groupId, (verify) => actions.accept(id, verify),
             (acquired) => authorizeJoin(invitation, record, acquired), false, lower(invitation.sponsorAccount));
@@ -457,6 +488,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
     } catch (e) {
       onError(e);
     } finally {
+      rescheduleAfterConsume();
       if (!disposed) {
         try {
           view.scheduleRefresh();
@@ -465,6 +497,36 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
         }
       }
     }
+  }
+
+  /** A pending Welcome of a held group from one of its active admins: accepted so the library decides between the branches. */
+  async function acceptCompeting(invitation: PendingInvitation): Promise<void> {
+    if (!deps.heldGroupAdmins || !deps.joinedViaRequest) return;
+    const admitted = (current: Pick<PendingInvitation, 'groupId' | 'sponsorAccount' | 'sponsors'>): boolean => {
+      const admins = deps.heldGroupAdmins?.(current.groupId);
+      const sponsor = lower(current.sponsorAccount);
+      return !!admins && admins.some((a) => lower(a) === sponsor) && !isBlockedSponsor(sponsor) && !current.sponsors.some(isBlockedSponsor);
+    };
+    if (!admitted(invitation) || !(await deps.joinedViaRequest(invitation.groupId))) { skippedCompeting.add(invitation.id); return; }
+    await deps.purge.whenPurged(invitation.groupId);
+    if (disposed) return;
+    assertLease();
+    await actions.accept(invitation.id, async () => {
+      if (disposed) return false;
+      assertLease();
+      const current = (await view.refresh()).find((item) => item.id === invitation.id);
+      return !!current && current.groupId === invitation.groupId && lower(current.sponsorAccount) === lower(invitation.sponsorAccount) && admitted(current) && await deps.joinedViaRequest!(current.groupId);
+    });
+  }
+
+  /** One more pass after a consume that a skipped competing Welcome was waiting for; terminates (the skip set is cleared, a pass that consumes nothing does not reschedule). */
+  function rescheduleAfterConsume(): void {
+    if (!consumedSincePass) return;
+    consumedSincePass = false;
+    // Only when something was actually left waiting for this consume (a pass that only repairs claims starts no pending work).
+    if (skippedCompeting.size === 0) return;
+    skippedCompeting.clear();
+    if (!disposed) schedule();
   }
 
   const schedule = () => {

@@ -7,130 +7,34 @@
  * Each binding of AC-JOIN-2 is attacked on its own: with exactly one binding wrong, the Welcome must stay pending, with
  * zero accepts and the outbound record untouched. The same Welcome with every binding right must join exactly once.
  */
-import 'fake-indexeddb/auto';
-import { set } from 'idb-keyval';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fc from 'fast-check';
 import type { InvitationOutcome, PendingInvitation } from '@941design/marmot';
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
-import { bytesToHex } from 'nostr-tools/utils';
-import { createAutoAccept } from '@/src/lib/marmot/invitations/autoAccept';
-import { createDenyLayer, createInvitationActions, createPendingInvitationView } from '@/src/lib/marmot/invitations';
 import {
   addAdmissionProofToOutboundJoinRequest,
-  associateOutboundJoinRequestGroup,
   claimOutboundJoinRequest,
   clearAllOutboundJoinRequests,
-  consumeOutboundJoinRequestClaim,
-  createOutboundJoinRequestStore,
   loadBoundOutboundJoinRequests,
   loadOutboundJoinRequest,
-  loadUnexpiredLinkedOutboundJoinRequests,
-  loadUnexpiredOutboundJoinRequestsForAdmin,
   OUTBOUND_JOIN_REQUEST_TTL_MS,
   releaseOutboundJoinRequestClaim,
-  type OutboundJoinRequestConsent,
 } from '@/src/lib/marmot/outboundJoinRequests';
-import { signAdmissionProof, verifyAdmissionProof, type AdmissionProof } from '@/src/lib/marmot/linkAdmission/admissionProof';
+import { createAutoAccept } from '@/src/lib/marmot/invitations/autoAccept';
 import { noPurge } from './noPurge';
+import { verifyAdmissionProof, type AdmissionProof } from '@/src/lib/marmot/linkAdmission/admissionProof';
+import {
+  ACCOUNT, ADMIN, CO_ADMIN, GROUP, LINK_PRIVATE, LINK_PUBLIC, NONCE, OTHER_ACCOUNT, THIRD, WRONG_PRIVATE,
+  SENT_AT, disposeAutoAccepts, evaluate, inv, proof, row, seed, setup,
+} from './autoAcceptProofHarness';
 
-const ACCOUNT = 'b2'.repeat(32);
-const OTHER_ACCOUNT = 'b3'.repeat(32);
-const ADMIN = 'd4'.repeat(32); // the URL's admin=
-const CO_ADMIN = 'a1'.repeat(32); // the approver / Welcome sponsor
-const THIRD = 'c5'.repeat(32);
-const GROUP = 'cd'.repeat(32);
-const NONCE = '0123456789abcdef0123456789abcdef';
-const SENT_AT = Date.now() - 10_000;
-const sk = generateSecretKey();
-const LINK_PRIVATE = bytesToHex(sk);
-const LINK_PUBLIC = getPublicKey(sk);
-const WRONG_PRIVATE = bytesToHex(generateSecretKey());
-
-const proof = (over: Partial<Parameters<typeof signAdmissionProof>[0]> = {}): AdmissionProof =>
-  signAdmissionProof({ privateKey: LINK_PRIVATE, nonce: NONCE, requester: ACCOUNT, approver: CO_ADMIN, groupId: GROUP, ...over });
-
-const row = (over: Partial<OutboundJoinRequestConsent> = {}): OutboundJoinRequestConsent => ({
-  nonce: NONCE, accountPubkey: ACCOUNT, adminPubkeyHex: ADMIN, linkPubkey: LINK_PUBLIC, groupName: 'Club', sentAt: SENT_AT, ...over,
-});
-/** Writes a row exactly as given (including proofs of any quality), the way a stored row looks after the handler or a hostile write. */
-const seed = (record: Omit<OutboundJoinRequestConsent, 'admissionProofs'> & { admissionProofs?: unknown[] }) =>
-  set([record.accountPubkey, record.nonce], record, createOutboundJoinRequestStore());
-
-const inv = (id: string, sponsor: string, over: Partial<PendingInvitation> = {}): PendingInvitation => ({
-  id, groupId: GROUP, sponsorAccount: sponsor, sponsors: [sponsor], keyPackageRef: `kp-${id}`, receivedAt: SENT_AT + 1000, ...over,
-});
-
-const disposeAfterTest: Array<() => void> = [];
 beforeEach(async () => {
   await clearAllOutboundJoinRequests();
 });
 afterEach(() => {
-  for (const dispose of disposeAfterTest.splice(0)) dispose();
+  disposeAutoAccepts();
   vi.useRealTimers();
 });
-
-function setup(opts: { list?: PendingInvitation[]; names?: Record<string, string>; blocked?: string[]; now?: () => number; outcomes?: Map<string, InvitationOutcome> } = {}) {
-  let list = [...(opts.list ?? [])];
-  const jobs: Array<() => Promise<void>> = [];
-  const accepts: string[] = [];
-  const errors: unknown[] = [];
-  const outcomes = opts.outcomes ?? new Map<string, InvitationOutcome>();
-  const invitations = {
-    outcome: vi.fn(async (id: string): Promise<InvitationOutcome> => outcomes.get(id) ?? { status: list.some((i) => i.id === id) ? 'pending' : 'unknown' }),
-    pending: async () => [...list],
-    decline: async () => undefined,
-    accept: vi.fn(async (id: string) => {
-      accepts.push(id);
-      const groupId = list.find((i) => i.id === id)?.groupId ?? GROUP;
-      outcomes.set(id, { status: 'joined', groupId, via: 'adoption' });
-      list = list.filter((i) => i.id !== id);
-      return { id } as never;
-    }),
-  };
-  const blocked = new Set(opts.blocked ?? []);
-  const enqueue = (job: () => Promise<void>) => void jobs.push(job);
-  const view = createPendingInvitationView({
-    invitations, denyLayer: createDenyLayer({ loadBlockedPeers: () => blocked }), enqueue, isTrustedSponsor: () => false, now: Date.now, onError: (e) => void errors.push(e),
-  });
-  const actions = createInvitationActions({ invitations, view, attachGroup: () => undefined, purge: noPurge, onError: (e) => void errors.push(e) });
-  const auto = createAutoAccept({
-    accountPubkey: ACCOUNT,
-    assertLease: () => undefined,
-    now: opts.now,
-    view,
-    actions: {
-      ...actions,
-      resume: (id, groupId, beforeJoin) => noPurge.withGroupLock(groupId, async () => { if (await beforeJoin()) await invitations.accept(id); }),
-      attachJoined: async () => undefined,
-    },
-    invitations,
-    isBlockedSponsor: (sponsor) => blocked.has(sponsor),
-    enqueue,
-    outbound: {
-      loadBound: loadBoundOutboundJoinRequests,
-      loadUnexpiredForAdmin: loadUnexpiredOutboundJoinRequestsForAdmin,
-      loadUnexpiredLinked: loadUnexpiredLinkedOutboundJoinRequests,
-      claim: claimOutboundJoinRequest,
-      associateGroup: associateOutboundJoinRequestGroup,
-      releaseClaim: releaseOutboundJoinRequestClaim,
-      consume: consumeOutboundJoinRequestClaim,
-    },
-    groupNameOf: (i) => opts.names?.[i.groupId] ?? 'Club',
-    purge: noPurge,
-    onError: (e) => void errors.push(e),
-  });
-  disposeAfterTest.push(auto.dispose);
-  const runJobs = async () => { while (jobs.length) await jobs.shift()!(); };
-  const addInvitation = (i: PendingInvitation) => { list = [...list, i]; };
-  return { auto, view, accepts, errors, jobs, runJobs, invitations, addInvitation };
-}
-
-/** Evaluates once and reports whether the Welcome was accepted, leaving the record state to the caller. */
-async function evaluate(t: ReturnType<typeof setup>) {
-  t.auto.onInboxDisposition({ kind: 'pending' });
-  await t.runJobs();
-}
 
 describe('AC-JOIN-2: a Welcome from a sponsor other than admin= is accepted iff a valid proof binds it', () => {
   it('every binding right: accepted exactly once, the record claimed and consumed', async () => {
@@ -314,6 +218,86 @@ describe('AC-JOIN-3: arrival order does not matter', () => {
       },
     ), { numRuns: 15 });
   }, 60_000);
+});
+
+describe('a competing Welcome of a HELD group (AC-ADM-9: two admins approved one request at once)', () => {
+  it('a pending Welcome for a group the account already holds, from an active admin of it, is accepted without any outbound record', async () => {
+    const t = setup({ list: [inv('i2', CO_ADMIN)], heldAdmins: { [GROUP]: [CO_ADMIN.toUpperCase(), THIRD] }, joinedGroups: new Set([GROUP]) });
+    await evaluate(t);
+    expect(t.accepts).toEqual(['i2']);
+    expect(t.errors).toEqual([]);
+  });
+
+  it.each<[string, Parameters<typeof setup>[0]]>([
+    ['without the held-group port (the earlier behaviour)', { list: [inv('i2', CO_ADMIN)] }],
+    ['held group + active-admin sponsor but NO joined-via-request marker (the group was joined another way, or the marker expired)', { list: [inv('i2', CO_ADMIN)], heldAdmins: { [GROUP]: [CO_ADMIN] }, joinedGroups: new Set() }],
+    ['the marker port is absent (the gate cannot be skipped)', { list: [inv('i2', CO_ADMIN)], heldAdmins: { [GROUP]: [CO_ADMIN] } }],
+    ['the marker is for another group', { list: [inv('i2', CO_ADMIN)], heldAdmins: { [GROUP]: [CO_ADMIN] }, joinedGroups: new Set(['ee'.repeat(32)]) }],
+    ['the group is not held (a first Welcome is never auto-accepted without consent)', { list: [inv('i2', CO_ADMIN)], heldAdmins: {}, joinedGroups: new Set([GROUP]) }],
+    ['the sponsor is a member but not an active admin of the held group', { list: [inv('i2', CO_ADMIN)], heldAdmins: { [GROUP]: [THIRD] }, joinedGroups: new Set([GROUP]) }],
+    ['the sponsor is blocked', { list: [inv('i2', CO_ADMIN)], heldAdmins: { [GROUP]: [CO_ADMIN] }, joinedGroups: new Set([GROUP]), blocked: [CO_ADMIN] }],
+    ['the Welcome is for another group', { list: [inv('i2', CO_ADMIN, { groupId: 'ee'.repeat(32) })], heldAdmins: { [GROUP]: [CO_ADMIN] }, joinedGroups: new Set([GROUP, 'ee'.repeat(32)]), names: { ['ee'.repeat(32)]: 'Club' } }],
+  ])('is NOT accepted: %s', async (_name, opts) => {
+    const t = setup(opts);
+    await evaluate(t);
+    expect(t.accepts).toEqual([]);
+    expect((await t.invitations.pending()).map((i) => i.id)).toEqual(['i2']);
+  });
+
+  it('a Welcome with an outbound record still takes the consent path (record claimed and consumed), not this one', async () => {
+    await seed({ ...row(), admissionProofs: [proof()] });
+    const t = setup({ list: [inv('i1', CO_ADMIN)], heldAdmins: { [GROUP]: [CO_ADMIN] } });
+    await evaluate(t);
+    expect(t.accepts).toEqual(['i1']);
+    expect(await loadOutboundJoinRequest(ACCOUNT, NONCE)).toBeUndefined();
+  });
+});
+
+describe('the verify callback re-checks the competing-Welcome gate (state changes between the pre-check and the accept)', () => {
+  /** Each port answers "yes" to the pre-check (call 1) and `after` from the verify (call 2 on). */
+  function flipping(change: 'demoted' | 'group-left' | 'marker-wiped' | 'blocked') {
+    const blocked = new Set<string>();
+    let adminCalls = 0;
+    let joinedCalls = 0;
+    const t = setup({
+      list: [inv('i2', CO_ADMIN)], blockedSet: blocked,
+      heldAdminsFn: () => {
+        adminCalls += 1;
+        if (adminCalls === 1) return [CO_ADMIN];
+        if (change === 'demoted') return [THIRD];
+        if (change === 'group-left') return undefined;
+        if (change === 'blocked') blocked.add(CO_ADMIN);
+        return [CO_ADMIN];
+      },
+      joinedFn: () => { joinedCalls += 1; return joinedCalls === 1 || change !== 'marker-wiped'; },
+    });
+    return { t, blocked };
+  }
+
+  it.each(['demoted', 'group-left', 'marker-wiped', 'blocked'] as const)('%s between the pre-check and the accept: the Welcome stays pending, nothing is accepted', async (change) => {
+    const { t } = flipping(change);
+    await evaluate(t);
+    expect(t.accepts).toEqual([]);
+    expect((await t.invitations.pending()).map((i) => i.id)).toEqual(['i2']);
+  });
+
+  it('with no change between the two checks the same setup accepts (the flip is what blocks it)', async () => {
+    let n = 0;
+    const t = setup({ list: [inv('i2', CO_ADMIN)], heldAdminsFn: () => { n += 1; return [CO_ADMIN]; }, joinedFn: () => true });
+    await evaluate(t);
+    expect(t.accepts).toEqual(['i2']);
+    expect(n).toBeGreaterThanOrEqual(2); // pre-check and verify both asked
+  });
+});
+
+describe('a competing Welcome listed BEFORE the consented one (pass order)', () => {
+  it('Y (older, so visited first; no proof, no record of its own) is skipped while the group is not yet joined, then accepted by the pass the consume schedules', async () => {
+    await seed({ ...row(), admissionProofs: [proof()] });
+    const t = setup({ list: [inv('y', THIRD, { receivedAt: SENT_AT + 1 }), inv('x', CO_ADMIN)], heldAdmins: { [GROUP]: [CO_ADMIN, THIRD] }, realMarkers: true });
+    await evaluate(t);
+    expect(t.accepts).toEqual(['x', 'y']);
+    expect(t.errors).toEqual([]);
+  });
 });
 
 describe('a resumed claim uses the sponsor of the Welcome that acquired it (claimedSponsor)', () => {

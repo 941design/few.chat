@@ -1,0 +1,40 @@
+{
+  "module_name": "cross-cutting-property-integration",
+  "purpose": "Integration story: verifies the assembled order-sensitive composition (AC-RECV-5, AC-ADM-9, AC-XINV-1..4, AC-CHAN-3) against the REAL producers of S3, S4, S5, S7-S12. Owns no module, no data and no public API; it only adds test-side generators, oracles and real-client harnesses.",
+  "public_api": [],
+  "private_files": [
+    "app/tests/unit/marmot/invitations/autoAcceptProofHarness.ts",
+    "app/tests/unit/marmot/invitations/crossCutting.proofVsWelcome.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/crossCuttingWorld.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/realSessionPeer.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/realAdmissionWorld.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.recvPrecedesKey.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.tombstoneResurrection.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.parkingAdminChange.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.handoverMerge.property.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.handoverStorm.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.concurrentApproval.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/crossCutting.adminChannelNoGroupSend.harness.test.ts"
+  ],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "admin-channel-inbound",
+    "link-key-receive",
+    "join-request-core",
+    "link-records",
+    "tombstones-parking",
+    "admission-outcomes",
+    "admission-proof",
+    "link-admission-service",
+    "handover-sync"
+  ],
+  "dependencies_forbidden": [],
+  "external_ports": [],
+  "events_emitted": [],
+  "events_consumed": [],
+  "test_targets": [
+    "AC-RECV-5", "AC-ADM-9", "AC-XINV-1", "AC-XINV-2", "AC-XINV-3", "AC-XINV-4", "AC-CHAN-3"
+  ],
+  "seam": { "cross_story": false, "consumed_by": [] },
+  "notes": "Integration story (is_integration_story: true): the spanned modules are exercised as their real, already-built producers, no stubs or mocks, no mocks-registry entry. The only doubles are the ones the S3/S8/S12 harnesses already use: the library inbox/group handle (session-level properties), the per-link-key relay transport (relay-shaped store), and the library invitation list (proof property)."
+}

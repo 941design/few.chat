@@ -87,6 +87,46 @@
       "category": "SPEC",
       "ac_id": "AC-CHAN-3",
       "question": "AC-CHAN-3 (co-owned with S2): across every admin-channel flow (create, delete, resolve, handover, sync, forward) run through the real assembled composition, does a groupSendSpy wrapping the real library group record zero group (MLS application) sends while each flow's admin-channel message is delivered? Show a test whose assertion fails if any flow sends via the group."
+    },
+    {
+      "question_id": "VQ-S13-014",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-9 defect found by the property (concurrent approval, same-epoch fork): the requester received one Welcome per approving admin; the first joined and consumed the outbound record, the second stayed a manual invitation, and in ~1/3 of staged races the requester had joined the branch the members' rule ranks LOWER and stayed split from both admins (same epoch number, no message in either direction). Is the fix confined to the requester auto-accept (autoAccept.ts `heldGroupAdmins`: accept a pending Welcome of an already-held group sponsored by an ACTIVE admin of it, library decides keep/rebase) plus `acceptCommittedInvitation` treating the library's `kept-out` answer for a HELD group as a decision rather than 'Invitation did not join the group'? Does autoAccept.admissionProof.test.ts pin every refusal (no port, group not held, sponsor not an active admin, sponsor blocked, other group) and does groupSessionMembership.test.ts pin the kept-out handling and its refusal for a group not held? Owner confirmation of the consent policy (auto-accepting a competing Welcome from an active admin of a held group) is pending.",
+      "resolved": true,
+      "resolution": "Fable decider ACCEPTED the competing-Welcome auto-accept with a narrowing: a persisted per-account joined-via-request marker {groupId, expiresAt=sentAt+7d} written in the same IDB transaction as the claim consume, checked before and inside the accept verify, cleared on leave/purge/account wipe, pruned when expired. Implemented; negative, expiry, restart and wipe tests added."
+    },
+    {
+      "question_id": "VQ-S13-015",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "Harness limits that bound what AC-ADM-9 / AC-CHAN-3 prove: the link store and the pending-request store are device-global (one account per device in production), so in the single-process three-account world B's replicated copy of a nonce is delivered and decided (conflict) but not stored beside A's, and a pending row is one row for both admins. Is every claim in the S13 evidence limited accordingly (delivery by library status plus recipient handler receipt; tombstones, which are account-scoped, as the observable effect)?"
+    },
+    {
+      "question_id": "VQ-S13-016",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "AC-XINV-1 reading: a pending row that already exists when the deletion tombstone arrives is kept (AC-ADM-10, AC-ADM-8); the property pins 'no NEW row after the tombstone applied, no live record for a deleted nonce, no revival by link-created, denial consumes, approval hides'. Is that the intended reading of 'MUST show no pending row for a request whose (groupId, nonce) is covered by a deletion tombstone'? (Lead/owner to confirm or amend the AC wording.)",
+      "resolved": true,
+      "resolution": "Resolved by the lead 2026-12-02: AC-XINV-1 amended to the pinned reading (no NEW row after the tombstone; existing rows kept per AC-ADM-10/AC-ADM-8)."
+    },
+    {
+      "question_id": "VQ-S13-017",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "Marker gate hardening: does autoAccept.admissionProof.test.ts fail (3 tests) when the marker gate is removed (revert probe, restored byte-identical), and does outboundJoinRequests.joinedMarker.test.ts pin same-transaction write, restart survival, expiry/prune, no-group-no-marker and the leave/account/full wipe fan-out?"
+    },
+    {
+      "question_id": "VQ-S13-018",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "Round-2 hardening: is the competing Welcome re-evaluated after a consume (pass-order test with revert probe), does the kept-out branch hand back the held group handle (test with a different library handle), do markers stay out of the send cap, and are all 24 ADM-9 interleavings plus the requester-side Welcome-order x proof-timing space enumerated?"
+    },
+    {
+      "question_id": "VQ-S13-019",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "Round-3 examiner gaps: is the marker write pinned as atomic (fault between delete and put), the verify-callback re-check pinned for demotion, group left, marker wiped and blocked, the duplicate clause failable by a resend, and RECV-5 failing when the backfill is disabled (relay without replay on subscribe)? Each new test has a revert probe that fails it."
     }
   ]
 }

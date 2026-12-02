@@ -118,6 +118,71 @@ export function isOutboundJoinRequestExpired(record: Pick<OutboundJoinRequestRec
   return now - record.sentAt >= OUTBOUND_JOIN_REQUEST_TTL_MS;
 }
 
+// ---------------------------------------------------------------------------
+// Joined-via-request marker (S13, AC-ADM-9 competing Welcome)
+//
+// When a request's claim is consumed (the join completed), the same transaction leaves a per-account marker
+// `{ groupId, expiresAt = sentAt + TTL }` in this store under a key no request can have (`[account, '\u0000joined:' + groupId]`,
+// no `nonce` on the value, so every record reader rejects it). It is what lets the requester recognise a LATER Welcome of
+// that group (the second approver's) as part of the same admission, for the lifetime of the consumed request only.
+// ---------------------------------------------------------------------------
+
+const markerKey = (accountPubkey: string, groupId: string): [string, string] => [accountPubkey, `\u0000joined:${groupId}`];
+
+interface JoinedGroupMarker { joinedGroupMarker: true; accountPubkey: string; groupId: string; expiresAt: number }
+
+const isJoinedGroupMarker = (value: unknown): value is JoinedGroupMarker =>
+  !!value && typeof value === 'object' && (value as { joinedGroupMarker?: unknown }).joinedGroupMarker === true;
+
+/** True while an unexpired marker of `(account, groupId)` exists; an expired one is deleted on the way. A read failure rejects. */
+export async function hasJoinedGroupMarker(accountPubkey: string, groupId: string, now = Date.now()): Promise<boolean> {
+  if (!accountPubkey || !groupId) return false;
+  const key = markerKey(accountPubkey, groupId);
+  const found = await get<unknown>(key, outboundJoinRequestStore);
+  if (!isJoinedGroupMarker(found) || found.accountPubkey !== accountPubkey || found.groupId !== groupId) return false;
+  if (now < found.expiresAt) return true;
+  await outboundJoinRequestStore('readwrite', (store) => { store.delete(key); return promisifyRequest(store.transaction); }).catch(() => undefined);
+  return false;
+}
+
+/** Group leave / purge: the account's marker of the group goes with it. */
+export async function deleteJoinedGroupMarker(accountPubkey: string, groupId: string): Promise<void> {
+  const key = markerKey(accountPubkey, groupId);
+  await outboundJoinRequestStore('readwrite', (store) => { store.delete(key); return promisifyRequest(store.transaction); });
+}
+
+/** Account wipe (one account) or full wipe (none): every marker goes; requests are untouched. */
+export async function clearJoinedGroupMarkers(accountPubkey?: string): Promise<void> {
+  await outboundJoinRequestStore('readwrite', (store) => {
+    const scan = store.openCursor();
+    scan.onsuccess = () => {
+      const cursor = scan.result;
+      if (!cursor) return;
+      const value = cursor.value as unknown;
+      if (isJoinedGroupMarker(value) && (accountPubkey === undefined || value.accountPubkey === accountPubkey)) store.delete(cursor.primaryKey);
+      cursor.continue();
+    };
+    return promisifyRequest(store.transaction);
+  });
+}
+
+/** Drops every expired marker of every local account; resolves the count. */
+export async function pruneJoinedGroupMarkers(now = Date.now()): Promise<number> {
+  let removed = 0;
+  await outboundJoinRequestStore('readwrite', (store) => {
+    const scan = store.openCursor();
+    scan.onsuccess = () => {
+      const cursor = scan.result;
+      if (!cursor) return;
+      const value = cursor.value as unknown;
+      if (isJoinedGroupMarker(value) && now >= value.expiresAt) { store.delete(cursor.primaryKey); removed++; }
+      cursor.continue();
+    };
+    return promisifyRequest(store.transaction);
+  });
+  return removed;
+}
+
 /** A pre-upgrade binding can already have joined while its exact group is being recovered. */
 export function hasUnresolvedOutboundJoinClaim(record: OutboundJoinRequestRecord): boolean {
   return record.claimedInvitationId !== undefined && record.claimedGroupId === undefined;
@@ -279,10 +344,14 @@ export async function saveOutboundJoinRequest(record: OutboundJoinRequestRecord)
           }
           const scan = store.openCursor();
           let oldest: { key: IDBValidKey; sentAt: number } | undefined;
+          let requests = 0; // joined-group markers are not sends: they never count toward the cap
           scan.onsuccess = () => {
             const cursor = scan.result;
             if (!cursor) {
-              if (oldest) {
+              if (requests < OUTBOUND_JOIN_REQUEST_CAP) {
+                store.put(send, key);
+                saved = true;
+              } else if (oldest) {
                 store.delete(oldest.key);
                 store.put(send, key);
                 saved = true;
@@ -290,7 +359,8 @@ export async function saveOutboundJoinRequest(record: OutboundJoinRequestRecord)
               return;
             }
             const candidate = cursor.value as StoredOutboundJoinRequestConsent;
-            if (candidate.claimedInvitationId === undefined && (!oldest || candidate.sentAt <= oldest.sentAt)) {
+            if (!isJoinedGroupMarker(candidate)) requests += 1;
+            if (!isJoinedGroupMarker(candidate) && candidate.claimedInvitationId === undefined && (!oldest || candidate.sentAt <= oldest.sentAt)) {
               oldest = { key: cursor.primaryKey, sentAt: candidate.sentAt };
             }
             cursor.continue();
@@ -315,7 +385,7 @@ function refreshSnapshotAfterMutation(options: {
   const refresh = snapshotRefresh.then(async () => {
     try {
       const persisted = await entries<IDBValidKey, StoredOutboundJoinRequestConsent>(outboundJoinRequestStore);
-      _recomputeSnapshot(persisted.map(([, { claimToken: _token, admissionProofs: _proofs, ...record }]) => record));
+      _recomputeSnapshot(persisted.filter(([, value]) => !isJoinedGroupMarker(value)).map(([, { claimToken: _token, admissionProofs: _proofs, ...record }]) => record));
     } catch {
       options.onReadFailure?.();
     } finally {
@@ -587,6 +657,11 @@ export async function consumeOutboundJoinRequestClaim(
   const deleted = await changeOutboundJoinRequest<boolean>(accountPubkey, expected, false, (store, current, key) => {
     if (current.claimedInvitationId !== invitationId) return false;
     store.delete(key);
+    // Same transaction: the joined group is remembered for the consumed request's own lifetime.
+    if (typeof current.claimedGroupId === 'string' && current.claimedGroupId.length > 0) {
+      const marker: JoinedGroupMarker = { joinedGroupMarker: true, accountPubkey, groupId: current.claimedGroupId, expiresAt: current.sentAt + OUTBOUND_JOIN_REQUEST_TTL_MS };
+      store.put(marker, markerKey(accountPubkey, current.claimedGroupId));
+    }
     return true;
   }, { invitationId });
   if (deleted) await refreshSnapshotAfterMutation({ onReadFailure: () => removeDeletedFromSnapshot(expected) });

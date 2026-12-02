@@ -57,6 +57,8 @@ import {
   claimOutboundJoinRequest,
   releaseOutboundJoinRequestClaim,
   consumeOutboundJoinRequestClaim,
+  hasJoinedGroupMarker,
+  pruneJoinedGroupMarkers,
   type OutboundJoinRequestRecord,
 } from './outboundJoinRequests';
 
@@ -272,8 +274,13 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     const group = await client.invitations.accept(id);
     const result = await client.invitations.outcome(id);
     assertLease();
-    if (result.status !== 'joined' || result.groupId !== group.id) throw new Error('Invitation did not join the group');
-    return group;
+    // A competing Welcome of a group this session already holds (the second Welcome of a concurrent approval, AC-ADM-9) can be
+    // decided "kept out": the library ranked the held branch higher and left it in place. That is a decision, not a failure.
+    const keptOutOfHeldGroup = result.status === 'not-joined' && result.reason === 'kept-out' && result.groupId === group.id && live.get(group.id) !== undefined;
+    if ((result.status !== 'joined' || result.groupId !== group.id) && !keptOutOfHeldGroup) throw new Error('Invitation did not join the group');
+    // Kept out: the handle the library returned is not the held branch's, so hand back the HELD one; attachGroup can never swap
+    // in the losing branch. (`detail` carries the library's stored reason but is free text, so tolerance is by status+reason only.)
+    return keptOutOfHeldGroup ? live.get(group.id)! : group;
   };
   const actions = withInviteContextCleanup({
     actions: createInvitationActions({
@@ -335,7 +342,12 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       releaseClaim: guarded(releaseOutboundJoinRequestClaim),
       consume: guarded(consumeOutboundJoinRequestClaim),
     },
-    groupNameOf: (invitation) => contexts.snapshot().find((c) => c.groupId === invitation.groupId && c.sender === invitation.sponsorAccount.toLowerCase() && c.matched)?.name, onError: report });
+    groupNameOf: (invitation) => contexts.snapshot().find((c) => c.groupId === invitation.groupId && c.sender === invitation.sponsorAccount.toLowerCase() && c.matched)?.name,
+    // A second Welcome of a concurrent approval (AC-ADM-9): the held group's own active admins may move this account onto the winning branch.
+    heldGroupAdmins: (groupId) => { try { return live.get(groupId)?.activeAdmins().map((admin) => admin.toLowerCase()); } catch { return undefined; } },
+    joinedViaRequest: (groupId) => hasJoinedGroupMarker(pubkey, groupId),
+    pruneJoinedMarkers: () => pruneJoinedGroupMarkers(),
+    onError: report });
   // A correlated Welcome can be adopted before it needs a manual card. Read
   // the pending view after correlation on the same queue.
   let invitationPublicationRevision = 0;
