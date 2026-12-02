@@ -1,0 +1,28 @@
+{
+  "ac": "AC-CHAN-7",
+  "finding": "dm-plane-skipped-kinds-dispatchdmgiftwrap-have",
+  "files_created": [
+    "app/src/lib/dmPlaneRumor.ts",
+    "app/tests/unit/dmPlaneUnwrapPartition.sourceScan.test.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/directMessages.ts",
+    "app/src/lib/directMessageNotifications.ts",
+    "app/src/components/contacts/ContactChat.tsx",
+    "app/src/components/ProfileHealWatcher.tsx",
+    "app/tests/unit/directMessages.dmPlaneDispatch.test.ts",
+    "app/tests/unit/components/ProfileHealWatcher.test.ts",
+    "specs/epic-cross-admin-admission/architecture.md"
+  ],
+  "tests": {
+    "helper_unit": "directMessages.dmPlaneDispatch.test.ts: null for every DM_PLANE_SKIPPED_KINDS kind (incl. 21065, 21066); 14, 7, 5, 21060, 21061, 21062 pass through; throw-on-failure kept",
+    "partition_guard": "dmPlaneUnwrapPartition.sourceScan.test.ts: only directMessages.ts, pairing/pairingAck.ts, marmot/linkAdmission/linkKeyReceive.ts call unwrapAndOpen( (exclude from Stryker scratch includes)",
+    "full_unit": "make test-unit (after helper moved to dmPlaneRumor.ts): 467 files passed, 9434 tests passed, 1 skipped"
+  },
+  "probe_evidence": {
+    "probe": "app/src/lib/dmPlaneRumor.ts changed to return rumor unconditionally",
+    "result": "8 failures in directMessages.dmPlaneDispatch.test.ts (every skipped kind)",
+    "restore": "cmp against pre-probe copy: byte-identical; 8 related suites pass (150 passed, 1 skipped) after restore"
+  },
+  "notes": "dispatchDmGiftWrap deleted (no other consumer). openDmPlaneRumor lives in app/src/lib/dmPlaneRumor.ts (lead decision) so existing unwrapAndOpen mocks intercept naturally; the five directMessageNotifications*.test.ts files are unchanged from HEAD (no reimplemented helper in mocks). directMessages.ts no longer defines the helper."
+}

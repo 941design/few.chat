@@ -39,9 +39,9 @@ import {
   publishPrebuiltRumor,
   sendDirectImageMessage,
   shouldIngestRumor,
-  unwrapAndOpen,
   CHAT_MESSAGE_KIND,
 } from '@/src/lib/directMessages';
+import { openDmPlaneRumor } from '@/src/lib/dmPlaneRumor';
 import type { ChatMediaAttachment } from '@/src/lib/media/imageMessage';
 import { markDirectMessagesRead } from '@/src/lib/unreadStore';
 import { setActiveView, clearActiveView } from '@/src/lib/activeViewStore';
@@ -611,7 +611,8 @@ export default function ContactChat({
                 };
                 if (evt.kind === GIFT_WRAP_KIND) {
                   try {
-                    const rumor = await unwrapAndOpen(rawEvt as any, privateKeyHex);
+                    const rumor = await openDmPlaneRumor(rawEvt as any, privateKeyHex);
+                    if (!rumor) continue;
                     if (!shouldIngestRumor(rumor, peerPubkeyHex)) continue;
                     if (rumor.kind !== CHAT_MESSAGE_KIND) continue;
                     const parsed = parseDirectPayload(rumor.content);
@@ -750,7 +751,7 @@ export default function ContactChat({
         // so that reactions are always processed before their removals.
         const giftWrapMessages: ChatMessage[] = [];
 
-        type UnwrappedRumor = Awaited<ReturnType<typeof unwrapAndOpen>>;
+        type UnwrappedRumor = NonNullable<Awaited<ReturnType<typeof openDmPlaneRumor>>>;
         const unwrapHistoricalEvent = async (evt: NDKEvent): Promise<{ rumor: UnwrappedRumor; evt: NDKEvent } | null> => {
           try {
             const rawEvt = {
@@ -762,7 +763,8 @@ export default function ContactChat({
               id: evt.id,
               sig: (evt as any).sig ?? '',
             };
-            const rumor = await unwrapAndOpen(rawEvt as any, privateKeyHex);
+            const rumor = await openDmPlaneRumor(rawEvt as any, privateKeyHex);
+            if (!rumor) return null;
             return { rumor, evt };
           } catch {
             // Silently ignore gift wraps we can't decrypt (other-conversation traffic).
@@ -905,7 +907,8 @@ export default function ContactChat({
                 id: evt.id,
                 sig: (evt as any).sig ?? '',
               };
-              const rumor = await unwrapAndOpen(rawEvt as any, privateKeyHex);
+              const rumor = await openDmPlaneRumor(rawEvt as any, privateKeyHex);
+              if (!rumor) return;
 
               // Thread isolation: gift wraps for selfPubkey arrive from any sender.
               // The legacy kind-4 path is filtered by authors: [peerPubkeyHex], but

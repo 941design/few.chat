@@ -82,5 +82,429 @@
   ],
   "ownership_ledger_path": "ownership-ledger.json",
   "reviewer_agent_id": "a307fa63ba7d21894",
-  "ship_together_note": "S1 routes new-link join requests to the link pubkey; S3 (link-key receive), S5 (sync answers + request-forwarded; S10 dispatches to S5 ports that are no-ops until then, and authenticated messages are acked, so they would be lost), S10 (real admin-channel inbound handler) and S12 (service wiring/sending) must ship in the same commit; S10 must land before or with S12. Never commit/deploy the epic partially."
+  "ship_together_note": "S1 routes new-link join requests to the link pubkey; S3 (link-key receive), S5 (sync answers + request-forwarded; S10 dispatches to S5 ports that are no-ops until then, and authenticated messages are acked, so they would be lost), S10 (real admin-channel inbound handler) and S12 (service wiring/sending) must ship in the same commit; S10 must land before or with S12. Never commit/deploy the epic partially.",
+  "ac_closure": [
+    {
+      "ac_id": "AC-KEY-1",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/createMakerLink.test.ts::'AC-KEY-1: fresh key per link, URL carries key= beside join, name and admin'; unit/marmot/linkAdmission/linkKey.test.ts::'AC-KEY-1: keypair per link'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-KEY-2",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKey.test.ts::'AC-KEY-2: the link-key kind-10050' + 'publish waits for a relay ack, retries the same event, fails visibly otherwise'; unit/marmot/linkAdmission/createMakerLink.test.ts::'AC-KEY-2: reachable before shown; fail visibly with no record and no URL'; unit/marmot/joinRequestSender.linkKey.harness.test.ts::'link-key 10050 through the real transport'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-KEY-3",
+      "status": "met",
+      "evidence": "unit/marmot/joinRequestSender.inbox.test.ts::'AC-KEY-3: a valid key= addresses the request to the link; a malformed one falls back to admin='; unit/lib/inviteLinkKeyParams.test.ts::'scan -> destination keeps key= -> the request is sent to the link key and the record stores it' (+ resolveInviteLinkKey); unit/marmot/joinRequestSender.linkKey.harness.test.ts::'requester send over the real library inbox'. WEAK: page->banner/card prop hops covered by source scan only",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-KEY-4",
+      "status": "met",
+      "evidence": "unit/marmot/linkRecords.test.ts::'AC-KEY-4: maker record fields persist across reload', 'is visible to the unreadStore owner scope on the co-admin'; unit/marmot/linkAdmission/createMakerLink.test.ts::'AC-KEY-4: ... survives reload'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-KEY-5",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKey.test.ts::'AC-KEY-5: after the first ack nothing is published again', 'AC-KEY-5: deletion request on link deletion'; unit/marmot/linkAdmission/linkAdmissionService.test.ts::'sends link-deleted ... and publishes the NIP-09 deletion of the link 10050'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-CHAN-1",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannel.contract.test.ts (describe.each v1 transport + double)::'send delivers exactly one message to each current admin except the sender...', 'sendTo refuses a non-admin recipient', 'computes recipients from the admin list at each call', property",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-CHAN-2",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannel.sourceScan.test.ts::'AC-CHAN-2: admission code depends only on the AdminChannel interface' (structural AC: source scan mandated); unit/marmot/linkAdmission/adminChannel.contract.test.ts runs the same contract against v1 transport (mocked relay) and in-memory double",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-CHAN-3",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/crossCutting.adminChannelNoGroupSend.harness.test.ts::create/forward/resolve/handover/sync/delete + 'every real group handle recorded zero group sends' + deliberate-violation control; unit/marmot/linkAdmission/adminChannel.noGroupSend.test.ts",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-CHAN-4",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkAdmissionService.composition.test.ts::'sends link-created (full record incl. the private key) to the other admin; the receiver stores it, local fields are not replicated, and expiry notifications stay with the maker'; unit/marmot/linkAdmission/linkAdmissionService.test.ts::'never replicates usageCount, label, muted, expiryNotified...'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-CHAN-5",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannelInbound.test.ts::'AC-CHAN-5: six types, explicit groupId, anything else ignored without error' ('ignores a well-formed message of an unknown type...', 'drops a known type without an explicit groupId'); contract it.each(ADMIN_MESSAGE_TYPES)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-CHAN-7",
+      "status": "met",
+      "evidence": "unit/marmot/kinds.test.ts::'AC-CHAN-7 admin-channel kind' (21065/21066 registered, collision check); unit/directMessages.dmPlaneDispatch.test.ts::'uses the reserved library kinds ... admin channel (AC-CHAN-7)'; unit/directMessageNotifications.test.ts::'AC-CHAN-7: an admin-channel (21065) gift wrap ... raises no bell'. NOTE open finding dm-plane-skipped-kinds-dispatchdmgiftwrap-have: skip set has no production consumer (AC met literally; readers protected by own allowlists) | remediated 2026-12-02: DM-plane readers open wraps only via openDmPlaneRumor (dmPlaneRumor.ts); dmPlaneDispatch + dmPlaneUnwrapPartition.sourceScan tests; finding dm-plane-skipped-kinds-dispatchdmgiftwrap-have resolved done",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-CHAN-6",
+      "status": "met",
+      "evidence": "unit/marmot/linkRecords.test.ts::'AC-KEY-4 ... persist across reload'; unit/marmot/linkAdmission/tombstoneStore.test.ts::'survives a reload ...'; unit/marmot/linkAdmission/stateExcludedFromBackup.test.ts::'keys stay exactly {version, createdAt, settings, userProfile}...'; unit/backup/backupPayloadWhitelist.test.ts::'a stored link record with a private key does not appear in the payload'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-1",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannelInbound.test.ts::'AC-SEC-1: only a current admin of groupId, received by an admin of groupId, is applied'; unit/marmot/linkAdmission/adminChannelInbound.harness.test.ts::'AC-SEC-1 / AC-SEC-3: ... through the real inbox'; unit/marmot/linkAdmission/linkAdmissionService.composition.test.ts::'a listed admin who holds no leaf is no admin'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-2",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannelInbound.test.ts::'AC-SEC-2: link-created is insert-only' ('rejects a same-nonce message bound to a different group and leaves the stored record byte-identical', '... different link key ...')",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-3",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannelInbound.test.ts::'AC-SEC-3: maker == seal author and the 24 h expiry clamp'; unit/marmot/linkAdmission/adminChannelInbound.harness.test.ts::'AC-SEC-3: a link whose maker is not the real author ... is rejected'; unit/marmot/linkRecords.test.ts::'property: replicated expiresAt <= min(createdAt, receivedAt) + 24h'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-4",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannelInbound.test.ts::'AC-SEC-4: link-deleted and request-resolved are scoped by groupId'; unit/marmot/linkAdmission/adminChannelInbound.harness.test.ts::'AC-SEC-4 / AC-ADM-7 ...'; unit/marmot/linkAdmission/tombstoneStore.test.ts",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-5",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannelInbound.test.ts::'AC-SEC-5 (parking decision): park only for a member receiver and a member author', '1000 messages from a non-member leave a member's parked link-handover in place', fail-closed 'handler resolves' cases; unit/marmot/linkAdmission/parkingStore.test.ts::limits 200/20/24h, per-author eviction, '1 000 messages from a non-member do not evict...', 'invalid input resolves, never rejects'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-6",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKeyReceive.test.ts::it.each(['seal-signature','seal-pubkey','rumor-id'])('rejects a wrap with a %s defect before any hand-off (AC-SEC-6)')",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-7",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKeyReceive.test.ts::'rejects a request whose nonce belongs to ANOTHER link than the key that decrypted it (AC-SEC-7)'; unit/marmot/linkAdmission/linkKeyReceive.session.test.ts::'... an unrelated key's nonce is rejected'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-8",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKeyReceive.commitAuthorization.test.ts::'RECEIVE side: a receiving client rejects a non-admin commit that carries an Add' (accepted from admin, rejected from non-admin link-key holder; demoted admin; property) + SEND side",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-9",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannelInbound.test.ts::'AC-SEC-9: link-handover merge' ('applies a live link made by someone else...', 'a deletion tombstone drops a live same-nonce, same-group record'), 'AC-SEC-9 merge algebra (property)'; unit/marmot/linkAdmission/handover.session.test.ts::'AC-HAND-1 + AC-SEC-9: 500 tombstones...'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-SEC-10",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/requestForwarding.session.test.ts::'the receiver applies a forward only under AC-SEC-10' (maker creates one row; non-maker admin no row; non-admin parked; foreign nonce no row; forged rumor no row); unit/marmot/linkAdmission/requestForwarding.test.ts::'receiver: AC-SEC-10'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-RECV-1",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKeyReceive.harness.test.ts::'the admin subscribes on the link relay set only, and a request sent by a real client ... becomes a pending row' (disjoint relays); unit/marmot/linkAdmission/linkKeyReceive.session.test.ts::'a replicated link whose relay set is DISJOINT ...', 'dispose closes every connection; a session without the lease opens none'; unit/marmot/linkAdmission/linkKeyReceive.test.ts (16-cap rotation per amendment)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-RECV-2",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKeyReceive.harness.test.ts::'on a relay that requires AUTH for reads, each key authenticates as ITSELF on its own socket; two keys never share one'; unit/marmot/linkAdmission/linkKeyTransport.authGuard.test.ts; e2e AC-FLOW-6",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-RECV-3",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKeyReceive.harness.test.ts::'with 520 matching wraps, newest first and 500 per query, the OLDEST request still produces its pending row'; unit/marmot/linkAdmission/linkKeyReceive.test.ts::'backfill (AC-RECV-3)'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-RECV-4",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKeyReceive.harness.test.ts::'a wrap redelivered after a reload yields no second row and no second bell...', 'live delivery AND backfill makes one row'; unit/marmot/linkAdmission/linkKeySeenStore.test.ts::'prune (AC-RECV-4: gone once expiresAt is more than 2 days past)'; tombstoneStore prune",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-RECV-6",
+      "status": "met",
+      "evidence": "authorized by user 2026-12-02 \u2014 tracked by pending-join-request-rows-shared-across (multi-account shared pending store; single-account behaviour tested by the three-path equivalence properties)",
+      "closure_basis": "authorization",
+      "tracking_finding": "pending-join-request-rows-shared-across"
+    },
+    {
+      "ac_id": "AC-RECV-8",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/handover.session.test.ts::'AC-RECV-8: requests on expired links are not handed over (live links only)'; unit/marmot/linkAdmission/handover.test.ts::'hands over NO expired link as a record (AC-RECV-8)...', 'never carries a pending request...'; unit/marmot/linkAdmission/admissionProof.session.test.ts (expired-link approval: no proof)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-RECV-7",
+      "status": "met",
+      "evidence": "unit/marmot/joinRequestCore.session.test.ts::'AC-RECV-7: a co-admin who is NOT the link maker gets a pending row and badge +1 through the link-key and the legacy entry', 'AC-RECV-7: the admin's badge rises by exactly one per created row on EVERY entry'; unit/marmot/joinRequestCore.test.ts::'AC-RECV-7 at the core'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-1",
+      "status": "met",
+      "evidence": "unit/marmot/joinRequests.harness.test.ts::'AC-ADM-1 + AC-ADM-3 (real clients): ... the Add is published and accepted in the approver's own group state'; e2e/groups-cross-admin-admission.spec.ts (non-maker admin approves, requester joins)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-2",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/admissionOutcomes.session.test.ts::'AC-ADM-2: the observed Add clears the row on this admin with no admin-channel message'; unit/marmot/linkAdmission/admissionOutcomes.test.ts::'AC-ADM-2: an observed Add clears the row on every admin...' (row, badge, tombstone, provisional profile)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-3",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/admissionOutcomes.test.ts::'AC-ADM-3: hide on a received approval, restore when the Add never arrives'; unit/marmot/linkAdmission/admissionOutcomes.session.test.ts::'AC-ADM-3 / VQ-S3-017: a received approval hides the row; without the Add the row is restored after the timeout'; unit/marmot/joinRequests.harness.test.ts::'AC-ADM-1 + AC-ADM-3 (real clients)...'; unit/marmot/joinRequestApproval.outcomes.test.ts::'approval ordering (AC-ADM-3)'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-11",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/admissionOutcomes.session.test.ts::'AC-ADM-11: a promoted admin does not see an earlier approved request as pending'; unit/marmot/linkAdmission/handover.session.test.ts::'N-S4 durable evidence: an observed Add outlives the requester and a restart (AC-ADM-11 after approve, observe, remove)'; e2e/groups-cross-admin-decisions.spec.ts::'AC-FLOW-8 ...' (passed)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-4",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/admissionOutcomes.session.test.ts::'AC-ADM-4 / AC-ADM-5 / AC-ADM-6: denial'; unit/marmot/linkAdmission/adminChannelInbound.test.ts::'AC-ADM-4: denied removes exactly the rows of (groupId, nonce, requester)'; unit/marmot/linkAdmission/admissionOutcomes.test.ts::'AC-ADM-4 / local approve: ... the requester is told nothing'; e2e AC-FLOW-4",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-5",
+      "status": "met",
+      "evidence": "unit/marmot/joinRequestCore.test.ts::'a denied requester stays suppressed on the same link but appears on a different link (AC-ADM-5)'; unit/marmot/linkAdmission/crossCutting.tombstoneResurrection.property.test.ts (backfill/redelivery); unit/marmot/linkAdmission/admissionOutcomes.session.test.ts denial block; e2e AC-FLOW-4 (after reload)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-6",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannelInbound.test.ts::'AC-ADM-6: a denial for a requester who already holds a leaf is ignored...', 'AC-ADM-6: a denial that arrives BEFORE the Add removes the row and a later approval/Add cannot bring it back'; unit/marmot/linkAdmission/admissionOutcomes.session.test.ts denial block",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-7",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/admissionOutcomes.session.test.ts::'local deleteLink sends link-deleted to the other admins; a link-created after link-deleted is ignored'; unit/marmot/linkAdmission/adminChannelInbound.harness.test.ts::'AC-SEC-4 / AC-ADM-7 ...'; unit/marmot/linkAdmission/linkKeyReceive.session.test.ts::'deleting the link closes its connection...'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-8",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkExpiry.test.ts::'AC-ADM-8: expiry is local to each admin', 'AC-ADM-8: stubs and tombstones are pruned per the Terminology lifetime rule'; unit/marmot/linkAdmission/expiredStubOps.test.ts::'expireLinkToStub (AC-ADM-8)'; unit/marmot/linkAdmission/admissionOutcomes.session.test.ts::'AC-ADM-8: expiry at session start (no message), per admin'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-10",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/admissionOutcomes.session.test.ts::'a received link-deleted drops the key and keeps the tombstone, yet an approval of that nonce still completes and later requests are dropped'; unit/marmot/linkAdmission/crossCutting.tombstoneResurrection.property.test.ts. WEAK: receiver side only; approver-side Add after deletion not directly tested (approval path has no link-record dependency)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-HAND-1",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/handover.session.test.ts::'AC-HAND-1: an observing admin hands every newly promoted admin the whole state', 'AC-HAND-1: two handovers merge as a union, and a repeat or a different order changes nothing'; unit/marmot/linkAdmission/handover.test.ts::'the content of a handover'; unit/marmot/linkAdmission/crossCutting.handoverMerge.property.test.ts",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-HAND-2",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/handoverSync.session.test.ts::'(a) never synced on this device', '(b) no handover within HANDOVER_WAIT_MS...', '(c) session start and relay reconnect, at most once per SYNC_MIN_INTERVAL_MS', 'answering a link-sync-request'; unit/marmot/linkAdmission/syncRequest.test.ts; unit/marmot/client/bootstrap.harness.test.ts::'relay-recovery signal handed to onAccountOpened'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-HAND-6",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/adminChannel.contract.test.ts::'isolates a failing recipient: the others are still delivered and the call resolves'; unit/marmot/linkAdmission/linkAdmissionService.test.ts::'a failing or refused link-created never fails the creation'; unit/marmot/linkAdmission/handoverSync.session.test.ts::'AC-HAND-6(c): an admin that missed a link-created holds the link after its next session start'; unit/marmot/linkAdmission/handover.session.test.ts::'AC-HAND-6: delivery is best effort...'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-HAND-3",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkAdmissionService.composition.test.ts::'a handover that arrives before the receiver ingested its own promotion is parked, then applied once, when the admin list changes', 'a message from an author who becomes an admin later is applied after the change'; unit/marmot/linkAdmission/crossCutting.parkingAdminChange.property.test.ts",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-HAND-4",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/ownDemotionDrop.session.test.ts::'drops the keys and records, closes the subscriptions, removes the own rows and their badge, and keeps ... tombstones', 'a re-promotion re-obtains the links by handover...', 'sends after another admin's demotion exclude it'; unit/marmot/linkAdmission/linkAdmissionService.composition.test.ts own-demotion blocks",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-HAND-5",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/handoverSync.session.test.ts::'AC-HAND-5: a request published before the promotion is visible after the handover, without a reload'; e2e groups-cross-admin-offline-and-promotion.spec.ts::'AC-FLOW-3 ...'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-JOIN-1",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/admissionProof.session.test.ts::'AC-JOIN-1 (real session): the approving admin sends the requester a link-key-signed proof'; unit/marmot/joinRequestApproval.issueProof.test.ts::'AC-JOIN-1: the proof is issued once per approval that made an Add'; unit/marmot/linkAdmission/admissionProofIssuer.test.ts; unit/marmot/linkAdmission/admissionProof.harness.test.ts::'AC-JOIN-1 / AC-JOIN-2: a co-admin approval on a keyed link auto-joins the requester'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-JOIN-2",
+      "status": "met",
+      "evidence": "unit/marmot/invitations/autoAccept.admissionProof.test.ts::'AC-JOIN-2: a Welcome from a sponsor other than admin= is accepted iff a valid proof binds it' (each binding attacked alone, real IDB, real sigs); unit/marmot/linkAdmission/admissionProof.test.ts (verify + four bindings, fast-check); unit/marmot/linkAdmission/admissionProof.harness.test.ts (real clients)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-JOIN-3",
+      "status": "met",
+      "evidence": "unit/marmot/invitations/autoAccept.admissionProof.test.ts::'AC-JOIN-3: arrival order does not matter'; unit/marmot/linkAdmission/admissionProof.harness.test.ts::'AC-JOIN-3: either arrival order'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-JOIN-4",
+      "status": "met",
+      "evidence": "unit/marmot/invitations/autoAccept.admissionProof.test.ts::'AC-JOIN-4: a Welcome sponsored by admin= keeps today's behaviour with or without a proof'; unit/marmot/linkAdmission/admissionProof.harness.test.ts::'AC-JOIN-4: without a valid proof a co-admin Welcome stays a manual invitation'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-COMPAT-1",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/compat.session.test.ts::'a link without a key is read by its maker only: its request is a row, nothing is sent on the admin channel, nothing is surfaced'; unit/marmot/linkAdmission/requestForwarding.test.ts::'an old-format link (no key) is NOT forwarded and is no error'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-COMPAT-2",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/requestForwarding.session.test.ts::'stores its own row as before, then forwards { groupId, nonce, seal, rumor } to the OTHER admin only; a co-admin then sees the request', 'a maker that comes online LATER forwards then'; unit/marmot/linkAdmission/compat.session.test.ts::'a link made by this version still carries the legacy admin= ...'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-COMPAT-3",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/compat.session.test.ts::'AC-COMPAT-3 against the REAL library inbox demux' (rumor UNHANDLED, no throw, no state; control with kind registered; every flow's wraps unhandled), 'every flow of the sender completes with no surfaced error...'",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-PRIV-1",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkKeyReceive.harness.test.ts::'after reading, authenticating and processing, no client EVENT frame came from the admin side and no kind-0 exists'; unit/marmot/linkAdmission/linkAdmissionService.composition.test.ts::published kinds == [10050]; e2e helpers/cross-admin.ts::expectNoProfileLeak (relay capture, all scenarios); unit/marmot/linkAdmission/linkKeyReceive.sourceScan.test.ts (complementary)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-PRIV-1a",
+      "status": "met",
+      "evidence": "e2e/helpers/cross-admin.ts::expectNoProfileLeak called in groups-cross-admin-admission.spec.ts (both scenarios), groups-cross-admin-auth-relay.spec.ts and the other cross-admin specs; non-vacuous controls (must contain 10050, wraps, 445); 8/8 passed",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-PRIV-2",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/linkAdmissionService.privacy.test.ts::'AC-PRIV-2: nothing the flows print or link contains a private key' (control, link creation + URL, deletion, handover and request receipt, link-key receipt); unit/marmot/linkAdmission/linkAdmissionService.sourceScan.test.ts (complementary)",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-FLOW-1",
+      "status": "met",
+      "evidence": "e2e/groups-cross-admin-admission.spec.ts::'two admins: a promoted admin sees and admits a request sent via the creator's link', 'three admins: every admin sees a request sent via a promoted admin's link, and a third admin admits it' (expectSeesRequest live + after reload, expectJoined, row count 0); passed",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-FLOW-2",
+      "status": "met",
+      "evidence": "e2e/groups-cross-admin-offline-and-promotion.spec.ts::'AC-FLOW-2: a co-admin that was offline during link creation and request send sees the request after coming back'; passed",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-FLOW-3",
+      "status": "met",
+      "evidence": "e2e/groups-cross-admin-offline-and-promotion.spec.ts::'AC-FLOW-3: a request sent before promotion becomes visible to the newly promoted admin without a reload' (window.__noReload marker); passed",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-FLOW-4",
+      "status": "met",
+      "evidence": "e2e/groups-cross-admin-decisions.spec.ts::'AC-FLOW-4: a denial removes the row for all admins and the request does not reappear for a later-promoted admin'; passed",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-FLOW-5",
+      "status": "met",
+      "evidence": "e2e/groups-cross-admin-simultaneous-approval.spec.ts::'AC-FLOW-5: simultaneous approval by two admins converges on one branch, with the race proven' (RelayGate.hold on both admins; inbound 445 captured before release); passed",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-FLOW-8",
+      "status": "met",
+      "evidence": "e2e/groups-cross-admin-decisions.spec.ts::'AC-FLOW-8: an approved-then-removed requester is not a pending request for a member promoted afterwards'; S6-D1 fixed in 19641a4 (addObserved flag); passed 8/8 rounds 1+2",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-FLOW-6",
+      "status": "met",
+      "evidence": "e2e/groups-cross-admin-auth-relay.spec.ts::'AC-FLOW-6: an unauthenticated read of a link key is refused; the admin receives the request via per-link-key AUTH' (negative control CLOSED auth-required + positive control EOSE; gate.auth.authenticated contains link key); helpers/relay-gate.ts; passed",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-FLOW-7",
+      "status": "met",
+      "evidence": "e2e/groups-cross-admin-*.spec.ts: all peers via browser.newContext() through the UI; only raw WebSocket is a READ REQ in the AC-FLOW-6 negative control; relay-gate.ts forwards/delays/refuses only; all files named groups-cross-admin-* (relay bucket). Structural AC by nature",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-DOC-1",
+      "status": "met",
+      "evidence": "docs/behavior/groups.md (cross-admin sections 4.2/4.3/4.6/5.2, relay-metadata exposure table, restart/approval-timer limit, proof-before-record, same-name group, overlap limitation, handover/sync/demotion); docs/behavior/backup-and-recovery.md (link records/keys/tombstones excluded, recovered via sync); README index; CLAUDE.md gate counts 474/106 at HEAD. Doc AC: verified by inspection",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-RECV-5",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/crossCutting.recvPrecedesKey.property.test.ts::'property over generated orderings of {key, request, promotion, online}', 'every one of the 24 orderings, with and without a redelivery and a resend', deliberate-violation control",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-ADM-9",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/crossCutting.concurrentApproval.harness.test.ts::'every one of the 24 interleavings of the two approvals' commit publication and ingestion' (R exactly once, one epoch, messages both ways, no rows, no errors), 'the staged race', violation control; invitations/crossCutting.proofVsWelcome.property.test.ts (requester side); e2e AC-FLOW-5",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-XINV-1",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/crossCutting.tombstoneResurrection.property.test.ts::'property over generated sequences of delivery, redelivery, backfill, denial, approval, deletion, link-created, link-deleted' (fast-check), named adversarial sequences, violation control",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-XINV-2",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/crossCutting.parkingAdminChange.property.test.ts::'property over generated arrival orders (permutation of the four events, redelivery, flood size, message kind)', non-vacuity + violation controls",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-XINV-3",
+      "status": "met",
+      "evidence": "unit/marmot/linkAdmission/crossCutting.handoverMerge.property.test.ts::'property over real builder payloads, real packing, shuffled and repeated application', two violation controls, live-vs-stub convergence",
+      "closure_basis": "evidence"
+    },
+    {
+      "ac_id": "AC-XINV-4",
+      "status": "met",
+      "evidence": "unit/marmot/invitations/crossCutting.proofVsWelcome.property.test.ts::'property over the real issuer, inbound handler and consent matcher', 'the outcome does not depend on the order: every permutation...', violation control",
+      "closure_basis": "evidence"
+    }
+  ],
+  "manual_validation": []
 }

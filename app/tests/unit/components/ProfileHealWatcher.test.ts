@@ -400,8 +400,9 @@ describe('AC-WATCH-2 — dedicated subscription + strict unwrap, isolation', () 
     'utf8',
   );
 
-  it('imports unwrapAndOpen and never unwrapGiftWrap / welcomeSubscription.ts', () => {
-    expect(WATCHER_SOURCE).toMatch(/unwrapAndOpen/);
+  it('imports openDmPlaneRumor (strict unwrap + DM-plane skip) and never unwrapGiftWrap / welcomeSubscription.ts', () => {
+    expect(WATCHER_SOURCE).toMatch(/openDmPlaneRumor/);
+    expect(WATCHER_SOURCE).not.toMatch(/unwrapAndOpen\s*\(/);
     expect(WATCHER_SOURCE).not.toMatch(/unwrapGiftWrap\s*\(/);
     expect(WATCHER_SOURCE).not.toMatch(/from ['"][^'"]*welcomeSubscription['"]/);
   });

@@ -1,9 +1,10 @@
 // @vitest-environment node
 /**
- * Gift-wrap dispatch helper coverage. Pairing acknowledgements stay on the DM
- * plane and library inbox kinds are skipped without a handler call or log.
+ * `openDmPlaneRumor` coverage (AC-CHAN-7). DM-plane readers open gift wraps only through this helper: kinds in
+ * DM_PLANE_SKIPPED_KINDS (incl. the admin channel 21065 carrying link private keys, and the admission proof 21066)
+ * come back as null; every other kind passes through untouched; unwrap failures still throw.
  *
- * Real NIP-59 wraps (sealAndWrap, real crypto) are dispatched; only the logger is observed.
+ * Real NIP-59 wraps (sealAndWrap, real crypto) are opened; only the logger is observed.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { webcrypto } from 'node:crypto';
@@ -23,7 +24,8 @@ vi.mock('@/src/lib/logger', () => ({
 const { generateSecretKey, getPublicKey, getEventHash } = await import('nostr-tools/pure');
 const { RUMOR_KINDS } = await import('@941design/marmot');
 const { APP_INBOX_KINDS, RETIRED_KINDS, flattenInboxKinds } = await import('@/src/lib/marmot/kinds');
-const { sealAndWrap, dispatchDmGiftWrap, DM_PLANE_SKIPPED_KINDS, CHAT_MESSAGE_KIND } = await import('@/src/lib/directMessages');
+const { sealAndWrap, DM_PLANE_SKIPPED_KINDS, CHAT_MESSAGE_KIND } = await import('@/src/lib/directMessages');
+const { openDmPlaneRumor } = await import('@/src/lib/dmPlaneRumor');
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 const senderPriv = generateSecretKey();
@@ -66,57 +68,47 @@ describe('every app inbox kind is classified', () => {
   });
 });
 
-describe('AC-INBOX-1: silent skip of the library-inbox kinds', () => {
-  it.each([...Object.values(RUMOR_KINDS), APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext, APP_INBOX_KINDS.adminChannel, APP_INBOX_KINDS.admissionProof])('kind %i: skipped, no pairing handler call, nothing logged', async (kind) => {
-    const pairingAck = vi.fn(async () => ({ status: 'admitted' }));
+const SKIPPED = [...Object.values(RUMOR_KINDS), APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext, APP_INBOX_KINDS.adminChannel, APP_INBOX_KINDS.admissionProof];
+
+describe('AC-CHAN-7: openDmPlaneRumor returns null for every DM_PLANE_SKIPPED_KINDS kind', () => {
+  it.each(SKIPPED)('kind %i: null, nothing logged', async (kind) => {
     const wrap = await wrapOfKind(kind);
-    const result = await dispatchDmGiftWrap(wrap, hex(recipientPriv), { pairingAck });
-    expect(result).toEqual({ status: 'skipped', kind });
-    expect(pairingAck).not.toHaveBeenCalled();
+    expect(await openDmPlaneRumor(wrap, hex(recipientPriv))).toBeNull();
     expect(logged).toEqual([]);
   });
-});
 
-describe('pairing-ack on the DM plane', () => {
-  it('a 21060 wrap is handed to the pairing handler (the wrap, not the rumor) and its result is returned', async () => {
-    const wrap = await wrapOfKind(APP_INBOX_KINDS.pairingAck, JSON.stringify({ nonce: 'n' }));
-    const pairingAck = vi.fn(async (_wrap: unknown) => ({ status: 'admitted', senderPubkeyHex: senderPub }));
-    const result = await dispatchDmGiftWrap(wrap, hex(recipientPriv), { pairingAck });
-    expect(result).toEqual({ status: 'pairing-ack', result: { status: 'admitted', senderPubkeyHex: senderPub } });
-    expect(pairingAck).toHaveBeenCalledTimes(1);
-    expect(pairingAck.mock.calls[0][0]).toBe(wrap);
-  });
-
-  it('a throwing pairing handler propagates (the listener decides how to report it)', async () => {
-    const wrap = await wrapOfKind(APP_INBOX_KINDS.pairingAck);
-    await expect(dispatchDmGiftWrap(wrap, hex(recipientPriv), { pairingAck: async () => { throw new Error('boom'); } })).rejects.toThrow('boom');
+  it('covers the admin channel (21065) and the admission proof (21066) explicitly', () => {
+    expect(APP_INBOX_KINDS.adminChannel).toBe(21065);
+    expect(APP_INBOX_KINDS.admissionProof).toBe(21066);
+    expect(SKIPPED).toEqual(expect.arrayContaining([21065, 21066]));
+    expect([...DM_PLANE_SKIPPED_KINDS].sort((a, b) => a - b)).toEqual([...SKIPPED].sort((a, b) => a - b));
   });
 });
 
-describe('everything else', () => {
-  it('a chat rumor is returned to the listener untouched (no skip, no pairing call)', async () => {
-    const pairingAck = vi.fn();
-    const wrap = await wrapOfKind(CHAT_MESSAGE_KIND, 'hello');
-    const result = await dispatchDmGiftWrap(wrap, hex(recipientPriv), { pairingAck });
-    expect(result.status).toBe('rumor');
-    if (result.status === 'rumor') {
-      expect(result.rumor.kind).toBe(CHAT_MESSAGE_KIND);
-      expect(result.rumor.content).toBe('hello');
-      expect(result.rumor.pubkey).toBe(senderPub);
-    }
-    expect(pairingAck).not.toHaveBeenCalled();
+describe('openDmPlaneRumor passes every DM-plane kind through (behaviour-neutral)', () => {
+  it.each([CHAT_MESSAGE_KIND, 7, 5, APP_INBOX_KINDS.pairingAck, ...APP_INBOX_KINDS.dmProfile])('kind %i: returned untouched', async (kind) => {
+    const wrap = await wrapOfKind(kind, 'payload');
+    const rumor = await openDmPlaneRumor(wrap, hex(recipientPriv));
+    expect(rumor).not.toBeNull();
+    expect(rumor!.kind).toBe(kind);
+    expect(rumor!.content).toBe('payload');
+    expect(rumor!.pubkey).toBe(senderPub);
   });
 
-  it('a wrap that cannot be opened (foreign key) is unwrap-failed: no handler call', async () => {
+  it('kinds 14, 7, 5, 21060, 21061 and 21062 are all outside the skip set', () => {
+    expect(APP_INBOX_KINDS.pairingAck).toBe(21060);
+    expect([...APP_INBOX_KINDS.dmProfile]).toEqual([21061, 21062]);
+    for (const k of [14, 7, 5, 21060, 21061, 21062]) expect(DM_PLANE_SKIPPED_KINDS.has(k)).toBe(false);
+  });
+});
+
+describe('openDmPlaneRumor keeps unwrapAndOpen throw-on-failure', () => {
+  it('a wrap that cannot be opened (foreign key) throws', async () => {
     const wrap = await wrapOfKind(CHAT_MESSAGE_KIND);
-    const pairingAck = vi.fn();
-    const result = await dispatchDmGiftWrap(wrap, hex(generateSecretKey()), { pairingAck });
-    expect(result).toEqual({ status: 'unwrap-failed' });
-    expect(pairingAck).not.toHaveBeenCalled();
+    await expect(openDmPlaneRumor(wrap, hex(generateSecretKey()))).rejects.toThrow('gift wrap decryption failed');
   });
 
-  it('a non-gift-wrap event is unwrap-failed', async () => {
-    const result = await dispatchDmGiftWrap({ id: 'x', kind: 1, pubkey: senderPub, content: '', tags: [], created_at: 1, sig: '' } as never, hex(recipientPriv), { pairingAck: vi.fn() });
-    expect(result).toEqual({ status: 'unwrap-failed' });
+  it('a non-gift-wrap event throws', async () => {
+    await expect(openDmPlaneRumor({ id: 'x', kind: 1, pubkey: senderPub, content: '', tags: [], created_at: 1, sig: '' } as never, hex(recipientPriv))).rejects.toThrow('gift wrap decryption failed');
   });
 });

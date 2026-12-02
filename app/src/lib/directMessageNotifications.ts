@@ -25,8 +25,8 @@ import {
   decryptDirectPayload,
   directConversationId,
   parseDirectPayload,
-  unwrapAndOpen,
 } from '@/src/lib/directMessages';
+import { openDmPlaneRumor } from '@/src/lib/dmPlaneRumor';
 import { appendMessage } from '@/src/lib/marmot/chatPersistence';
 import { createLogger } from '@/src/lib/logger';
 import {
@@ -186,12 +186,13 @@ export function subscribeDirectMessageNotifications(params: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const kind1059Handler = async (event: any) => {
     try {
-      // unwrapAndOpen wants a NostrEvent shape (created_at: number).
+      // openDmPlaneRumor (unwrapAndOpen) wants a NostrEvent shape (created_at: number).
       // NDKEvent has created_at?: number; supply a fallback rather than narrow upstream.
-      const rumor = await unwrapAndOpen(
+      const rumor = await openDmPlaneRumor(
         { ...event, created_at: event.created_at ?? Math.floor(Date.now() / 1000) },
         privateKeyHex,
       );
+      if (!rumor) return;
 
       // Pairing acknowledgements admit new contacts, so they must be handled
       // before the DM sender whitelist and without treating them as messages.

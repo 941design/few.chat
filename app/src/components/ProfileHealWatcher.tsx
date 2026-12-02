@@ -76,7 +76,8 @@ import { useProfile } from '@/src/context/ProfileContext';
 import { loadKnownPeers } from '@/src/lib/knownPeers';
 import { listContacts, readStoredContacts } from '@/src/lib/contacts';
 import { readContactEntry } from '@/src/lib/contactCache';
-import { GIFT_WRAP_KIND, unwrapAndOpen } from '@/src/lib/directMessages';
+import { GIFT_WRAP_KIND } from '@/src/lib/directMessages';
+import { openDmPlaneRumor } from '@/src/lib/dmPlaneRumor';
 import {
   DM_PROFILE_REQUEST_KIND,
   DM_PROFILE_ANNOUNCE_KIND,
@@ -475,10 +476,11 @@ export default function ProfileHealWatcher() {
         const handler = async (event: any) => {
           try {
             // Verify the rumor sender against the authenticated seal.
-            const rumor = await unwrapAndOpen(
+            const rumor = await openDmPlaneRumor(
               { ...event, created_at: event.created_at ?? Math.floor(Date.now() / 1000) },
               ownPrivateKeyHex,
             );
+            if (!rumor) return;
             const senderHex = rumor.pubkey.toLowerCase();
             const decision = decideDispatch(rumor.kind);
             if (decision.action === 'ignore') return;
