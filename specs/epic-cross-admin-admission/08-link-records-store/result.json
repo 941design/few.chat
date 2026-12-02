@@ -1,0 +1,43 @@
+{
+  "story_id": "S8",
+  "status": "done",
+  "remediation_rounds": 2,
+  "files_created": [
+    "app/tests/unit/marmot/linkRecords.test.ts",
+    "app/tests/unit/backup/backupPayloadWhitelist.test.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/inviteLinkStorage.ts",
+    "app/tsconfig.tests-marmot.json",
+    "app/src/components/groups/ManageInviteLinksModal.tsx"
+  ],
+  "implementation_summary": "InviteLink gains optional privateKey, relays, makerPubkey, expiredStub; LinkRecord/ExpiredLinkStub aliases; buildNewInviteLink persists them (makerPubkey defaults to lowercased ownerPubkey); buildReplicatedLinkRecord (ownerPubkey = receiving account, clamp, notification flags pre-set); buildExpiredStub; insertLinkRecordIfAbsent / insertExpiredStubIfAbsent (insert-only under per-nonce lock). No new IDB store, so wipe fan-out is the existing sites, covered by tests. BackupPayload pinned by type and runtime test.",
+  "tests": {
+    "baseline": 8063,
+    "final": 8080,
+    "files_baseline": 393,
+    "files_final": 395
+  },
+  "lint": "not run (next lint is not part of make gate)",
+  "typecheck": "clean",
+  "mocks_introduced": [],
+  "defaults_chosen": [
+    "Kept type name InviteLink, LinkRecord is an alias",
+    "Stub lives in link store with expiredStub:true; S9 owns pruning and cap",
+    "Replicated record ownerPubkey = receiver, makerPubkey = maker; S10/S5 must build via buildReplicatedLinkRecord",
+    "GenerateInviteLinkModal not changed: S1 supplies privateKey/relays to buildNewInviteLink"
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "clean_run"
+  },
+  "final_outcome": "accepted",
+  "completed_at": "2026-12-01T20:21:05Z",
+  "modules_touched": [
+    "link-records"
+  ],
+  "caveats": [
+    "AC-KEY-4 maker-side write path co-assigned to S1 by owner decision 2026-12-01.",
+    "Review notes (sev<5, not acted): modal display clamp untested (inline JSX, no jsdom); saveInviteLink exported but unused in production; validRelayList accepts [] (S10 must reject, D-S8)."
+  ]
+}

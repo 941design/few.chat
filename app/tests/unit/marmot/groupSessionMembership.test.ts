@@ -553,6 +553,12 @@ describe('group session membership composition', () => {
     expect(group.abandon).not.toHaveBeenCalled();
     session.dispose(); jobs.dispose();
   });
+  it('keeps the link relay set and link-key publish port out of the public surface (the link-admission service is their one consumer)', async () => {
+    const { session, jobs } = setup();
+    expect(session).not.toHaveProperty('linkRelaySet');
+    expect(session).not.toHaveProperty('publishLinkKeyEvent');
+    session.dispose(); jobs.dispose();
+  });
   it('lists surviving ids without reading group handles again', async () => {
     const { session, group, jobs } = setup();
     await session.syncListed([group as never]);

@@ -1,0 +1,85 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 5,
+  "files_created": [
+    "app/src/lib/marmot/linkAdmission/createMakerLink.ts",
+    "app/src/lib/marmot/linkAdmission/creationDecision.ts",
+    "app/src/lib/marmot/linkAdmission/deleteMakerLink.ts",
+    "app/src/lib/marmot/linkAdmission/linkKey.ts",
+    "app/src/lib/marmot/linkAdmission/relayLimits.ts",
+    "app/tests/unit/lib/inviteLinkKeyParams.test.ts",
+    "app/tests/unit/marmot/joinRequestSender.linkKey.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/createMakerLink.test.ts",
+    "app/tests/unit/marmot/linkAdmission/creationDecision.test.ts",
+    "app/tests/unit/marmot/linkAdmission/deleteMakerLink.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKey.test.ts"
+  ],
+  "files_modified": [
+    "app/pages/groups.tsx",
+    "app/src/components/groups/GenerateInviteLinkModal.tsx",
+    "app/src/components/groups/InviteAwaitingBanner.tsx",
+    "app/src/components/groups/JoinRequestCard.tsx",
+    "app/src/components/groups/ManageInviteLinksModal.tsx",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/lib/i18n.ts",
+    "app/src/lib/inviteBannerState.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/src/lib/marmot/inviteLinkGeneration.ts",
+    "app/src/lib/marmot/inviteLinkStorage.ts",
+    "app/src/lib/marmot/joinRequestSender.ts",
+    "app/src/lib/marmot/outboundJoinRequests.ts",
+    "app/src/lib/qr.ts",
+    "app/tests/unit/manageInviteLinksModal.redesign.test.ts",
+    "app/tests/unit/marmot/groupSessionMembership.test.ts",
+    "app/tests/unit/marmot/joinRequestSender.inbox.test.ts",
+    "app/tsconfig.tests-marmot.json"
+  ],
+  "implementation_summary": "link-key package: generateLinkKeyPair, strict parseLinkKeyParam (npub of a valid curve point, else null, never throws), signed kind-10050 builder (tags exactly ['relay',url] per relay, content empty, no client tag), publishLinkKeyRelayList (sign once, resend the identical event until the first relay ack, reject LinkKeyPublishError otherwise, never republish after an ack) and a link-key-signed NIP-09 deletion (a-tag 10050:<pub>:, usable by any admin holding the key). createMakerLink orders publish+ack, then persist (privateKey, relays, makerPubkey via buildNewInviteLink), then URL (key=<npub>); GenerateInviteLinkModal now creates links only through it and shows an error (new i18n inviteLinkPublishError en+de) with no URL when no relay acks. Publish port delivered and wired: membership.publishLinkKeyEvent (lease-asserted session transport.publish) and membership.linkRelaySet() (= session defaultRelays, the set the account's own 10050 is published to), exposed on MarmotContext. Requester: joinRequestSender.send takes linkKey; valid key sends to the link pubkey (rumor p-tag too), malformed/absent falls back to admin=; the outbound record stores linkPubkey (adminPubkeyHex kept as auto-accept sponsor). qr.ts carries a valid key= through resolveScanDestination and drops a malformed one; resolveInviteLinkKey (inviteBannerState.ts) feeds groups.tsx -> JoinRequestCard/InviteAwaitingBanner -> sendJoinRequest; computeGroupsPathAfterJoinSend also strips key= after a send.",
+  "tests": {
+    "baseline": 8096,
+    "final": 8173,
+    "files_baseline": 395,
+    "files_final": 399
+  },
+  "lint": "NO_LINT (app has no ESLint config; next lint prompts for setup)",
+  "typecheck": "clean (tsc tests-marmot + tsconfig.json), marmot-exports check clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [],
+  "defaults_chosen": [
+    "Publish wiring option: delivered AND wired in S1. membership.publishLinkKeyEvent/linkRelaySet exist on the session and MarmotContext so AC-KEY-2 holds in the real modal now; S12 reuses them from the session action.",
+    "createMakerLink.ts lives in linkAdmission/ (not in linkKey.ts, which stays pure and storage-free). It is an interim maker path S12 absorbs into link-admission-service.",
+    "Publish retry: 3 attempts, 1s*n backoff, injectable sleep; the same signed event is resent, never re-signed.",
+    "Deletion request uses the replaceable coordinate a-tag rather than an event id, so any admin with the key can delete.",
+    "The rumor p-tag of a link-key send is the link pubkey; the record keeps adminPubkeyHex as the auto-accept sponsor key and adds linkPubkey.",
+    "computeGroupsPathAfterJoinSend strips key= with join/admin/name (the consumed invite). 'Preserve end to end' is read as scan -> banner -> send; a stale key after send would orphan from its nonce.",
+    "parseGroupInviteUrl drops (does not reject on) a malformed key=, so a scan of a damaged link still resolves and falls back to admin=.",
+    "buildInviteUrl keeps linkKeyNpub optional (omitted = old-format link) so legacy callers/e2e helpers are unchanged; the real creation path always passes it."
+  ],
+  "s12_must_wire": [
+    "Move creation from GenerateInviteLinkModal into the link-admission-service session action; keep createMakerLink's order and send link-created to other admins only after it resolves.",
+    "The modal's single-attempt guard (startedNonce ref) must carry over: a re-render must not publish a second 10050 for the same key (AC-KEY-5).",
+    "Link deletion already publishes the NIP-09 deletion via deleteMakerLink (linkAdmission/deleteMakerLink.ts, wired in ManageInviteLinksModal). When S12/S4 add the `link-deleted` admin-channel send, pass it as deleteMakerLink's `onRemoved(record)` port (runs after local removal; failure never undoes the delete) instead of adding a second call site."
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine"
+  },
+  "final_outcome": "accepted",
+  "modules_touched": [
+    "link-key",
+    "requester-ui-parse",
+    "link-records"
+  ],
+  "caveats": [
+    "GenerateInviteLinkModal behaviour is covered by the extracted createMakerLink tests plus a source scan (no jsdom in this repo); the React effect wiring itself is not rendered in a unit test. E2E was not run (owner instruction).",
+    "No mutation run (deferred to epic end per owner).",
+    "Link relay set = session defaultRelays; if the account's own 10050 is a foreign-client list advertising a different set the two can differ (VQ-S1-015).",
+    "Pre-existing dirty files from epic-state.json were left untouched.",
+    "Review stage: Fable cold reviewer substituted for Codex (owner standing instruction); both stages clean (<5).",
+    "Verification: FAST PATH retry after VQ-S1-010 (sev 4); re-examined: VQ-009 PARTIAL sev3 (create-side port wiring scan \u2192 S12 must-have), VQ-010/011 YES.",
+    "Fable decider (stand-in for base:decider) ACCEPTED VQ-S1-014/015 spec_gaps with routing: per-story key-confinement checks (D-S1V), link-relay-set terminology amended, disjoint-relay discovery loss recorded as pre-existing + backlog finding invite-links-silently-fail-requesters-whose.",
+    "Review notes (<5, not acted): exists-same orphan cleanup and unmount guard handed to S12 (N-S1); onRemoved async error handling by caller; relayLimits location; offline delete latency now non-blocking."
+  ],
+  "completed_at": "2026-12-01T22:03:48Z"
+}

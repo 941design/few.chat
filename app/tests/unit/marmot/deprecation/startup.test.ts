@@ -24,7 +24,7 @@ const bare = (r: Group) => set(r.id, r, metaStore);
 const silent = () => {};
 const noopPorts = {
   hasOtherOwner: async () => false, clearPendingDirectInvites: async () => {}, clearSponsorDirectInvites: async () => {},
-  clearJoinRequests: async () => {}, clearInviteLinks: async () => {}, clearInviteContexts: async () => {},
+  clearJoinRequests: async () => {}, clearInviteLinks: async () => {}, clearInviteContexts: async () => {}, clearLinkAdmissionState: async () => {},
 };
 const unknownAdmins = async () => 'unknown' as const;
 /** Lets every pending microtask chain finish (one macrotask); used only to assert that something did NOT happen, over in-memory stubs. */

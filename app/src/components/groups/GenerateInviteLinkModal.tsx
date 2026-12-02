@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Modal,
   ModalOverlay,
@@ -22,8 +22,11 @@ import {
 } from '@chakra-ui/react';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
-import { generateNonce, buildInviteUrl } from '@/src/lib/marmot/inviteLinkGeneration';
-import { createInviteLinkIfAbsent, buildNewInviteLink, updateInviteLinkLabel } from '@/src/lib/marmot/inviteLinkStorage';
+import { useMarmot } from '@/src/context/MarmotContext';
+import { generateNonce } from '@/src/lib/marmot/inviteLinkGeneration';
+import { updateInviteLinkLabel } from '@/src/lib/marmot/inviteLinkStorage';
+import { LinkKeyPublishError } from '@/src/lib/marmot/linkAdmission/linkKey';
+import { decideLinkCreation, isLinkCreationStillAllowed } from '@/src/lib/marmot/linkAdmission/creationDecision';
 import { generateQrDataUrl } from '@/src/lib/qr';
 
 type GenerateInviteLinkModalProps = {
@@ -43,9 +46,13 @@ export default function GenerateInviteLinkModal({
 }: GenerateInviteLinkModalProps) {
   const copy = useCopy();
   const { npub } = useNostrIdentity();
+  const { ready: sessionReady, createInviteLink } = useMarmot();
   const [label, setLabel] = useState('');
-  const [savedNonce, setSavedNonce] = useState('');
+  // The finished link: set only after the link-key 10050 is acknowledged AND the record is stored (AC-KEY-2),
+  // so no URL exists for a link that peers cannot reach.
+  const [created, setCreated] = useState<{ nonce: string; url: string } | null>(null);
   const [saveError, setSaveError] = useState(false);
+  const [publishError, setPublishError] = useState(false);
   // Transient label shown on the Copy button itself after a copy attempt —
   // replaces the former floating toast. Auto-reverts to 'idle' after 2s.
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
@@ -55,27 +62,55 @@ export default function GenerateInviteLinkModal({
 
   const nonce = useMemo(() => (isOpen ? generateNonce() : ''), [isOpen]);
 
-  const inviteUrl = useMemo(() => {
-    if (!nonce || !npub) return '';
-    return buildInviteUrl({ nonce, adminNpub: npub, groupName });
-  }, [nonce, npub, groupName]);
+  const ready = !!nonce && created?.nonce === nonce;
+  const inviteUrl = ready ? created.url : '';
 
-  const ready = !!nonce && savedNonce === nonce;
-
-  // The link must exist before either its URL or QR can be shared: incoming
-  // requests resolve the nonce against this device's stored invitations.
+  // The link must be reachable and stored before either its URL or QR can be shared. The session action
+  // (`createInviteLink`) owns the whole path: a fresh link keypair (AC-KEY-1), the link-key 10050 published over the
+  // session's relays and acknowledged, the record (with the link private key and relay set) stored, the URL built, and
+  // `link-created` sent to the other admins. The dialog never sees the key. The action changes identity whenever the
+  // session object does; a re-run must not publish a second link-key event (AC-KEY-5: the first acknowledged 10050 is
+  // never replaced), so the effect keys on the nonce only and reads the action through a ref.
+  const ports = useRef({ createInviteLink });
+  ports.current = { createInviteLink };
+  // Cleared on unmount, not only when the dialog closes: a link nobody saw must not be stored after navigation.
+  const mounted = useRef(true);
   useEffect(() => {
-    if (!isOpen || !nonce || !npub || !ownerPubkey) return;
-    let cancelled = false;
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  // Binding for the insert: the write is refused (inside the per-nonce lock) once the dialog is no longer open on
+  // this nonce, or its account or session is no longer the one that started the creation.
+  const sessionBinding = useRef({ sessionReady, ownerPubkey });
+  sessionBinding.current = { sessionReady, ownerPubkey };
+  const startedNonce = useRef('');
+  const currentNonce = useRef(nonce);
+  currentNonce.current = nonce;
+
+  useEffect(() => {
+    const decision = decideLinkCreation({
+      isOpen, nonce, startedNonce: startedNonce.current, npub, ownerPubkey, sessionReady,
+    });
+    if (decision.action === 'skip' || !npub || !ownerPubkey) return;
+    startedNonce.current = nonce;
     setSaveError(false);
-    void createInviteLinkIfAbsent(buildNewInviteLink({ nonce, groupId, ownerPubkey, createdAt: Date.now() }))
-      .then(() => { if (!cancelled) setSavedNonce(nonce); })
+    setPublishError(false);
+    void ports.current.createInviteLink({
+      nonce, groupId, groupName, adminNpub: npub,
+      isStillWanted: (candidate) => isLinkCreationStillAllowed(
+        { ...sessionBinding.current, currentNonce: currentNonce.current, mounted: mounted.current },
+        { nonce, candidateOwnerPubkey: candidate.ownerPubkey },
+      ),
+    })
+      .then(({ url }) => { if (currentNonce.current === nonce) setCreated({ nonce, url }); })
       .catch((error) => {
-        console.error('[GenerateInviteLinkModal] Failed to save invitation:', error);
-        if (!cancelled) setSaveError(true);
+        // Log the failure class only: the error chain must never carry link key material into a log.
+        console.error('[GenerateInviteLinkModal] Failed to create invitation:', error instanceof Error ? error.name : 'unknown');
+        if (currentNonce.current !== nonce) return;
+        if (error instanceof LinkKeyPublishError) setPublishError(true);
+        else setSaveError(true);
       });
-    return () => { cancelled = true; };
-  }, [isOpen, nonce, npub, ownerPubkey, groupId]);
+  }, [isOpen, nonce, npub, ownerPubkey, groupId, groupName, sessionReady]);
 
   // Render the invite link as a QR so it can be handed over in person by
   // scanning, without routing it through a messenger — the same affordance the
@@ -116,6 +151,8 @@ export default function GenerateInviteLinkModal({
     };
   }, [isOpen, inviteUrl, ready, copy.groups.qrGenerationError]);
 
+  // Safe outside the session: a label write is local presentation state of an already-stored record and touches no link key
+  // material or admission state, so it needs no lease-guarded session action.
   async function persistLabel() {
     if (ready) await updateInviteLinkLabel(nonce, label.trim() || undefined);
   }
@@ -140,7 +177,7 @@ export default function GenerateInviteLinkModal({
 
   async function handleClose() {
     try { await persistLabel(); } catch (error) {
-      console.error('[GenerateInviteLinkModal] Failed to save label:', error);
+      console.error('[GenerateInviteLinkModal] Failed to save label:', error instanceof Error ? error.name : 'unknown');
     }
     setLabel('');
     setCopyFeedback('idle');
@@ -177,6 +214,13 @@ export default function GenerateInviteLinkModal({
               <Alert status="error" borderRadius="md">
                 <AlertIcon />
                 <AlertDescription>{qrError}</AlertDescription>
+              </Alert>
+            )}
+
+            {publishError && (
+              <Alert status="error" borderRadius="md" data-testid="invite-link-publish-error">
+                <AlertIcon />
+                <AlertDescription>{copy.groups.inviteLinkPublishError}</AlertDescription>
               </Alert>
             )}
 

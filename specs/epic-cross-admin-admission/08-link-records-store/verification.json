@@ -1,0 +1,76 @@
+{
+  "story_id": "S8",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S8-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Does the link record store contain placeholder behaviour (new fields never persisted, expired stub that can be re-dated, old records failing to load)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S8-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S8-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `link-records` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S8-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S8-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S8-006",
+      "phase": "pre-impl",
+      "category": "BEST_PRACTICES",
+      "question": "Is the private key excluded from BackupPayload and covered by every wipe fan-out site, and is the store insert-only for existing nonces? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S8-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Seam contract LinkRecord (consumed by S1, S3, S5, S10, S12): does the exported type have groupId, nonce, createdAt, expiresAt, privateKey (absent on expired stub), relays, makerPubkey (lowercase hex), keep the invariants (replicated expiresAt <= min(createdAt, receivedAt)+24h, existing nonce never re-inserted or re-dated, excluded from BackupPayload), and do old records without new fields still load? Anchored on AC-KEY-4. Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-KEY-4"
+    },
+    {
+      "question_id": "VQ-S8-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-KEY-4: does the persisted link record contain groupId, nonce, createdAt, expiresAt, private key, relay set and makerPubkey, survive reload, and do ownerPubkey-scoped readers (unreadStore.ts) still show replicated records on the receiving co-admin? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-KEY-4"
+    },
+    {
+      "question_id": "VQ-S8-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-CHAN-6: do link private keys, link records and tombstones persist across reload (IndexedDB) and is BackupPayload still exactly {version, createdAt, settings, userProfile} with none of them present? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-CHAN-6"
+    },
+    {
+      "question_id": "VQ-S8-010",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Replicated records store ownerPubkey = receiving account and makerPubkey = link maker (buildReplicatedLinkRecord in inviteLinkStorage.ts). Do S10's link-created handler and S5's handover merge build stored records through buildReplicatedLinkRecord so the wire ownerPubkey (checked against the seal author per AC-SEC-3) is never persisted as ownerPubkey, which would hide the record from unreadStore's owner scope on the co-admin?"
+    },
+    {
+      "question_id": "VQ-S8-011",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "Expired stubs live in the few-invite-links store (expiredStub: true) and are returned by loadInviteLinks/loadAllInviteLinks like live links. Do the manage-links overlay, expiry sweep and join-request gate handle a stub (no privateKey, flags pre-set) correctly, and does S9's tombstone prune rule (expiresAt + EXPIRED_STUB_RETENTION_MS, per-group cap) cover stubs in this store?"
+    }
+  ]
+}

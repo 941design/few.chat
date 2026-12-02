@@ -1,5 +1,6 @@
 import { npubToPubkeyHex } from '@/src/lib/nostrKeys';
 import { parseContactCard } from '@/src/lib/contactCard';
+import { LINK_KEY_URL_PARAM, parseLinkKeyParam } from '@/src/lib/marmot/linkAdmission/linkKey';
 
 export function normaliseNpubPayload(value: string): string | null {
   const trimmed = value.trim();
@@ -161,7 +162,7 @@ const INVITE_JOIN_NONCE_PATTERN = new RegExp(`^[0-9a-f]{${INVITE_JOIN_NONCE_HEX_
  * params verbatim (already percent-decoded by `URLSearchParams`) once all
  * three validate, else `null`. Never throws.
  */
-function parseGroupInviteUrl(value: string): { join: string; admin: string; name: string } | null {
+function parseGroupInviteUrl(value: string): { join: string; admin: string; name: string; key?: string } | null {
   let url: URL;
   try {
     url = new URL(value);
@@ -177,7 +178,10 @@ function parseGroupInviteUrl(value: string): { join: string; admin: string; name
   if (!INVITE_JOIN_NONCE_PATTERN.test(join)) return null;
   if (!npubToPubkeyHex(admin)) return null;
 
-  return { join, admin, name };
+  // Optional link key (AC-KEY-3). A malformed `key=` never rejects the invite: it is dropped here, so
+  // everything downstream sees an old-format link and sends to `admin=`.
+  const key = url.searchParams.get(LINK_KEY_URL_PARAM);
+  return key !== null && parseLinkKeyParam(key) ? { join, admin, name, key } : { join, admin, name };
 }
 
 /**
@@ -207,7 +211,8 @@ function parseGroupInviteUrl(value: string): { join: string; admin: string; name
  * never carries the marker and is never URL-gated.
  *
  * Group-invite branch is origin-agnostic (AC-ROUTE-6): pathname +
- * `join`/`admin`/`name` shape only.
+ * `join`/`admin`/`name` shape only, plus an optional `key=<npub>` (AC-KEY-3) that is carried into the
+ * destination when valid and dropped when malformed.
  *
  * Returns `null` for everything else — arbitrary text, unrelated URLs, an
  * empty string, or a `/groups/` URL missing any required param
@@ -237,6 +242,7 @@ export function resolveScanDestination(value: string): string | null {
     params.set('join', invite.join);
     params.set('admin', invite.admin);
     params.set('name', invite.name);
+    if (invite.key) params.set(LINK_KEY_URL_PARAM, invite.key);
     return `/groups?${params.toString()}`;
   }
 

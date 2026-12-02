@@ -4,6 +4,8 @@
  * Separated from the modal component for testability.
  */
 
+import { LINK_KEY_URL_PARAM } from './linkAdmission/linkKey';
+
 /**
  * Production origin used only as a fallback when no browser `window` is
  * available (e.g. during the static-export build or in a non-DOM test
@@ -42,15 +44,21 @@ export function generateNonce(): string {
 
 /**
  * Build a full invite link URL from its components.
+ *
+ * `linkKeyNpub` is the link's PUBLIC key; it is emitted as `key=<npub>` so a requester can address
+ * the join request to the link. Omitting it yields an old-format link (`admin=` only). Callers must
+ * never pass a private key here.
  */
 export function buildInviteUrl(params: {
   nonce: string;
   adminNpub: string;
   groupName: string;
+  linkKeyNpub?: string;
 }): string {
   const url = new URL(resolveInviteBaseUrl());
   url.searchParams.set('join', params.nonce);
   url.searchParams.set('admin', params.adminNpub);
   url.searchParams.set('name', params.groupName);
+  if (params.linkKeyNpub) url.searchParams.set(LINK_KEY_URL_PARAM, params.linkKeyNpub);
   return url.toString();
 }

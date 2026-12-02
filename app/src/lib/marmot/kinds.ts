@@ -58,7 +58,7 @@ export function assertNoKindCollisions(inputs: KindRegistryInputs): void {
 
 /** Flattened app inbox kinds (dmProfile is a pair). */
 export function flattenInboxKinds(inbox: typeof APP_INBOX_KINDS): number[] {
-  return [inbox.joinRequest, inbox.pairingAck, ...inbox.dmProfile, inbox.inviteContext];
+  return [inbox.joinRequest, inbox.pairingAck, ...inbox.dmProfile, inbox.inviteContext, inbox.adminChannel, inbox.admissionProof];
 }
 
 /** The inputs validated at import; exported so tests can pin that every list is wired in. */

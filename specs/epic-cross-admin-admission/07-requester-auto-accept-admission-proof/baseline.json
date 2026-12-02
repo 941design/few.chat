@@ -1,0 +1,17 @@
+{
+  "story_id": "S7",
+  "baseline": {
+    "tests": {
+      "status": "PASS",
+      "files": 436,
+      "passed": 8975,
+      "failed_self_inflicted": 1,
+      "skipped": 1,
+      "total": 8977,
+      "command": "make test-unit",
+      "note": "Run at S7 start, before any existing source file was edited. The one failure (linkAdmissionService.sourceScan 'no module outside the reader set names a link privateKey') was caused by S7's own two new files (admissionProof.ts, admissionProofIssuer.ts), written while the run was in progress (the scan reads the directory at run time); all other 8975 passed, 1 skipped, 436 files, the same 8977 total S4 ended with. Pre-story state is therefore green."
+    },
+    "lint": "NO_LINT",
+    "typecheck": "clean"
+  }
+}

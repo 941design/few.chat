@@ -182,6 +182,8 @@ async function clearAccountScopedIdbData(): Promise<void> {
     import('@/src/lib/marmot/groupStorage').then(({ clearAllGroupData }) => clearAllGroupData()),
     import('@/src/lib/marmot/chatPersistence').then(({ clearAllMessages }) => clearAllMessages()),
     import('@/src/lib/marmot/inviteLinkStorage').then(({ clearAllInviteLinks }) => clearAllInviteLinks()),
+    // Tombstones, parked admin messages and link-key seen sets (few-link-tombstones, few-admin-parking, few-link-key-seen): account-scoped, never in the backup.
+    import('@/src/lib/marmot/linkAdmission/admissionStateWipe').then(({ clearAllLinkAdmissionState }) => clearAllLinkAdmissionState()),
     import('@/src/lib/marmot/joinRequestStorage').then(({ clearAllPendingJoinRequests }) => clearAllPendingJoinRequests()),
     import('@/src/lib/marmot/pollPersistence').then(({ clearAllPollData }) => clearAllPollData()),
     import('@/src/lib/marmot/mediaPersistence').then(({ clearAllMedia }) => clearAllMedia()),

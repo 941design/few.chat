@@ -1,0 +1,69 @@
+{
+  "story_id": "S3",
+  "status": "done",
+  "remediation_rounds": 1,
+  "retrospective": {
+    "skipped": true,
+    "reason": "clean_run"
+  },
+  "files_created": [
+    "app/src/lib/marmot/linkAdmission/linkKeyReceive.ts",
+    "app/src/lib/marmot/linkAdmission/linkKeyTransport.ts",
+    "app/src/lib/marmot/linkAdmission/linkKeySeenIdbPort.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.sourceScan.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.commitAuthorization.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeySeenStore.test.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/linkKeyWraps.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/src/lib/marmot/client/transport.ts",
+    "app/src/lib/marmot/linkAdmission/linkAdmissionService.ts",
+    "app/src/lib/marmot/linkAdmission/admissionStateWipe.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/sessionHarness.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionStateWipe.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.sourceScan.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.privacy.test.ts",
+    "app/tests/unit/marmot/linkAdmission/tombstonesParking.boundary.test.ts",
+    "app/src/lib/storage.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/linkKeyWraps.ts"
+  ],
+  "implementation_summary": "link-key-receive: one InboxPool-backed SimplePool per link key (createLinkKeyTransport, AUTH signer limited to kind 22242 on the record's relays); live kind-1059 #p subscription plus until-paginated backfill from createdAt-2d, walked per relay of the link's set (each relay ends on an empty page, an until that does not decrease, or the 40-page bound; limit 500); per-key serial chain: persisted seen-set check, unwrapAndOpen (seal sig, seal.pubkey==rumor.pubkey, canonical id), request parse, nonce-to-key binding, acceptViaLinkKey. Seen-set few-link-key-seen (account-scoped, one row per wrap: meta row, wrapId lookup row, seq order row; bounded 5000, pruned at expiresAt+2d, in-transaction allowed()) wired into the single admissionStateWipe fan-out used by every wipe site. Hooks: added->start, removed->stop+drop seen, own demotion->stop group, promotion->start group, session start->prune+startAll, service prune interval (onPrune)->prune seen-sets. Bound 16 concurrent connections, extras queue ordered by expiresAt, with a backfill-only rotation serving queued keys. Lease-gated; lease loss closes all. Exposed as session.linkKeyReceive for S5.",
+  "tests": {
+    "baseline": 8755,
+    "final": 8836,
+    "files_baseline": 423,
+    "files_final": 429
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [
+    {
+      "what": "exported InboxPool from client/transport.ts so the per-key pool reuses the strfry late-AUTH-challenge workaround",
+      "why": "avoid duplicating it",
+      "files": [
+        "app/src/lib/marmot/client/transport.ts"
+      ]
+    }
+  ],
+  "defaults_chosen": [
+    "Connection bound 16, queue ordered by expiresAt plus backfill-only rotation",
+    "Live REQ also carries limit 500 and since createdAt-2d (relays filter live events on created_at; wraps are backdated)",
+    "Terminal core rejections are remembered; only 'full' and thrown errors are retried",
+    "Seen-set cap 5000 ids per link, oldest evicted (core dedupes by rumor id)",
+    "Seen-set prune at session start, on expiry stop and on the service prune interval (onPrune hook)",
+    "AC-SEC-8 tested on the receive side via createAdminCommitPolicyCallback (the policy every receiving client runs) with a property, plus the send-side decideCommitAuthorization"
+  ],
+  "commits_made": [],
+  "modules_touched": [
+    "link-key-receive",
+    "link-admission-service"
+  ],
+  "final_outcome": "accepted",
+  "completed_at": "2026-12-02T08:02:44Z",
+  "caveats": "Review: Opus + Fable cold Stage-2 (Codex substitute) clean after two rounds (queue ordering + backfill-only rotation [in-run AC amendment], per-relay backfill, no cap inference, O(1) seen rows, AUTH guard tests, retry backoff, demotion cleanup). Verification: FAST PATH retry for VQ-S3-014 (AC-SEC-8 receive-side policy callback test) re-examined PASS. Handed to S4: approval-tombstone request loss on co-admins (VQ-S3-017). Review notes (<5): MAX_BACKFILL_PAGES depth on low-cap relays, seen meta-row inconsistency, double prune at session start."
+}

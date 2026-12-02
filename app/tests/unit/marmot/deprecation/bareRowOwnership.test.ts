@@ -19,7 +19,7 @@ const metaStore = createStore('few-groups-meta', 'groups');
 const row = (id: string, extra: Partial<Group> = {}): Group => ({ id, name: `Name ${id}`, createdAt: 1, memberPubkeys: [A], relays: ['wss://r'], ...extra });
 const noopPorts = (overrides: Record<string, unknown> = {}) => ({
   hasOtherOwner: async () => false, clearPendingDirectInvites: async () => {}, clearSponsorDirectInvites: async () => {},
-  clearJoinRequests: async () => {}, clearInviteLinks: async () => {}, clearInviteContexts: async () => {}, ...overrides,
+  clearJoinRequests: async () => {}, clearInviteLinks: async () => {}, clearInviteContexts: async () => {}, clearLinkAdmissionState: async () => {}, ...overrides,
 });
 
 beforeEach(async () => { await clear(metaStore); await clear(createStore('few-member-profiles', 'profiles')); });

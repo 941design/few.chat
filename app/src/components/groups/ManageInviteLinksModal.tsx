@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   ModalOverlay,
@@ -16,12 +16,14 @@ import { useCopy } from '@/src/context/LanguageContext';
 import type { Copy } from '@/src/lib/i18n';
 import {
   loadInviteLinks,
-  deleteInviteLink,
   isExpired,
   DAY_MS,
+  toKeyFreeLinkView,
   type InviteLink,
+  type InviteLinkView,
 } from '@/src/lib/marmot/inviteLinkStorage';
 import { initInviteExpiries } from '@/src/lib/unreadStore';
+import { useMarmot } from '@/src/context/MarmotContext';
 
 type ManageInviteLinksModalProps = {
   isOpen: boolean;
@@ -46,8 +48,10 @@ export type ExpiryDescriptor = {
 };
 
 /**
- * Display-only mirror of inviteLinkStorage's `isExpired` fallback
- * (`expiresAt ?? createdAt + DAY_MS`, Design Decision 2). Needed because
+ * Display-only mirror of inviteLinkStorage's `isExpired` timestamp fallback
+ * (`expiresAt ?? createdAt + DAY_MS`, Design Decision 2); it does not model
+ * `isExpired`'s stub rule (a stub is expired regardless of timestamp), so the
+ * row clamps this value to `now` when `isExpired` is true. Needed because
  * `isExpired` returns only a boolean and the relative-time display needs the
  * actual timestamp; importing the shared `DAY_MS` constant keeps the
  * interval length single-sourced. This does NOT reimplement the expiry
@@ -97,8 +101,20 @@ export function rowStyleFor(expired: boolean): { opacity?: number; textDecoratio
 }
 
 /** Empty-state predicate (AC-UI-7). */
-export function isEmptyLinksList(links: InviteLink[]): boolean {
+export function isEmptyLinksList(links: ReadonlyArray<unknown>): boolean {
   return links.length === 0;
+}
+
+/**
+ * Which rows show the "could not be removed" message: a failed removal adds its nonce, a retry, a success or a dropped row
+ * clears it. Returns the same set when nothing changes.
+ */
+export function nextDeleteFailures(current: ReadonlySet<string>, nonce: string, failed: boolean): ReadonlySet<string> {
+  if (current.has(nonce) === failed) return current;
+  const next = new Set(current);
+  if (failed) next.add(nonce);
+  else next.delete(nonce);
+  return next;
 }
 
 export default function ManageInviteLinksModal({
@@ -107,13 +123,19 @@ export default function ManageInviteLinksModal({
   groupId,
 }: ManageInviteLinksModalProps) {
   const copy = useCopy();
-  const [links, setLinks] = useState<InviteLink[]>([]);
+  const { removeInviteLink } = useMarmot();
+  const [links, setLinks] = useState<InviteLinkView[]>([]);
   const [now, setNow] = useState<number>(() => Date.now());
   const [confirmingNonce, setConfirmingNonce] = useState<string | null>(null);
+  // Nonces whose deletion is running. The ref blocks a double click synchronously (state would only update
+  // on the next render); the state disables the button.
+  const deletingRef = useRef<Set<string>>(new Set());
+  const [deletingNonces, setDeletingNonces] = useState<ReadonlySet<string>>(new Set());
+  const [failedNonces, setFailedNonces] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     if (isOpen) {
-      void loadInviteLinks(groupId).then(setLinks);
+      void loadInviteLinks(groupId).then((loaded) => setLinks(loaded.map(toKeyFreeLinkView)));
     } else {
       setConfirmingNonce(null);
     }
@@ -128,15 +150,36 @@ export default function ManageInviteLinksModal({
     return () => clearInterval(id);
   }, [isOpen]);
 
-  async function handleConfirmDelete(nonce: string) {
-    await deleteInviteLink(nonce);
+  function dropRowLocally(nonce: string) {
     setLinks((prev) => prev.filter((l) => l.nonce !== nonce));
-    setConfirmingNonce(null);
+    setFailedNonces((prev) => nextDeleteFailures(prev, nonce, false));
+    setConfirmingNonce((current) => (current === nonce ? null : current));
     // The deleted link may have contributed an unread expiry badge. Re-derive
     // the inviteExpiries slice from the now-current persisted flags so the bell
     // updates immediately, instead of showing a stale expiry until the next
     // periodic sweep/derive cycle.
     void initInviteExpiries(Date.now());
+  }
+
+  async function handleConfirmDelete(nonce: string) {
+    if (deletingRef.current.has(nonce)) return;
+    deletingRef.current.add(nonce);
+    setDeletingNonces(new Set(deletingRef.current));
+    setFailedNonces((prev) => nextDeleteFailures(prev, nonce, false));
+    try {
+      // The record is removed locally first and the row drops at once (`onRemoved`); the link-key NIP-09
+      // deletion (AC-KEY-5) is then published from the in-memory key without delaying the UI.
+      // The session action also records the deletion tombstone and sends `link-deleted` to the other admins.
+      await removeInviteLink({ nonce, onRemoved: () => dropRowLocally(nonce) });
+    } catch (error) {
+      // The removal itself failed (e.g. the session is no longer writable): the row stays so the admin can retry, and
+      // the row says so. Name only in the log, never the chain.
+      setFailedNonces((prev) => nextDeleteFailures(prev, nonce, true));
+      console.error('[ManageInviteLinksModal] Failed to delete invite link:', error instanceof Error ? error.name : 'unknown');
+    } finally {
+      deletingRef.current.delete(nonce);
+      setDeletingNonces(new Set(deletingRef.current));
+    }
   }
 
   return (
@@ -154,7 +197,11 @@ export default function ManageInviteLinksModal({
             <VStack spacing={3} align="stretch">
               {links.map((link) => {
                 const expired = isExpired(link, now);
-                const descriptor = describeExpiry(now, resolveEffectiveExpiresAt(link));
+                // An expired-record stub is expired whatever its stored expiresAt (D-S8),
+                // so clamp the displayed expiry to `now`: the text then reads
+                // "expired", never "Expires in", agreeing with `isExpired`.
+                const effectiveExpiresAt = resolveEffectiveExpiresAt(link);
+                const descriptor = describeExpiry(now, expired ? Math.min(effectiveExpiresAt, now) : effectiveExpiresAt);
                 const usageCount = link.usageCount ?? 0;
                 return (
                   <HStack
@@ -191,6 +238,11 @@ export default function ManageInviteLinksModal({
                       <Text fontSize="xs" color="textMuted">
                         {copy.groups.manageLinksUsageCount(usageCount)}
                       </Text>
+                      {failedNonces.has(link.nonce) && (
+                        <Text fontSize="xs" color="red.400" role="alert" data-testid={`invite-link-delete-error-${link.nonce}`}>
+                          {copy.groups.manageLinksRemoveFailed}
+                        </Text>
+                      )}
                     </VStack>
                     {confirmingNonce === link.nonce ? (
                       <HStack spacing={2}>
@@ -207,6 +259,8 @@ export default function ManageInviteLinksModal({
                           size="md"
                           colorScheme="danger"
                           onClick={() => void handleConfirmDelete(link.nonce)}
+                          isLoading={deletingNonces.has(link.nonce)}
+                          isDisabled={deletingNonces.has(link.nonce)}
                           data-testid={`invite-link-delete-confirm-${link.nonce}`}
                         >
                           {copy.groups.manageLinksRemoveConfirmButton}

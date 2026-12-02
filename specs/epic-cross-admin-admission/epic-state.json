@@ -1,0 +1,84 @@
+{
+  "epic_name": "cross-admin-admission",
+  "status": "in_progress",
+  "phase": "IMPLEMENTING",
+  "created_at": "2026-12-01T18:57:18Z",
+  "updated_at": "2026-12-02T14:08:09Z",
+  "pre_existing_dirty_files": [
+    ".agents/skills/mutation-matrix-refactor/SKILL.md",
+    ".agents/skills/mutation-matrix-refactor/references/evaluation.md",
+    ".agents/skills/mutation-matrix-refactor/references/matrix-harness.md",
+    ".agents/skills/mutation-matrix-refactor/references/rationale.md",
+    ".agents/skills/mutation-matrix-refactor/references/tiers-and-rubric.md",
+    ".agents/skills/mutation-matrix-refactor/scripts/analyze.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/baseline.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/import_report.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/replay.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/state.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/__init__.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests.json",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart_misplaced.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_god.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_internal.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing_copy.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_regression.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_story.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_touch.py",
+    ".agents/skills/mutation-matrix-refactor/tests/test_scripts.py",
+    ".agents/verification-results.jsonl",
+    ".clauded.yaml",
+    "BACKLOG.json",
+    "REVIEW-2b42346.md",
+    "bug-reports/aspen-mobile-join-request.md",
+    "bug-reports/aspen-mobile-join-request.png",
+    "package.json.copy",
+    "relay-root.crt",
+    "relay-service-url.txt"
+  ],
+  "completed_stories": [
+    "S8",
+    "S1",
+    "S2",
+    "S9",
+    "S10",
+    "S12",
+    "S11",
+    "S3",
+    "S4",
+    "S7",
+    "S5"
+  ],
+  "escalated_stories": [],
+  "phase_history": [
+    {
+      "phase": "SPEC_VALIDATED",
+      "timestamp": "2026-12-01T18:57:18Z",
+      "trigger": "validation_passed"
+    },
+    {
+      "phase": "IMPLEMENTING",
+      "timestamp": "2026-12-01T19:07:45Z",
+      "trigger": "planning_complete"
+    }
+  ],
+  "plugin_sha": "unknown",
+  "consumer_sha": "a184c62d467ef66b6496dba2ec4b1bde3f306388",
+  "models": {
+    "lead": "opus",
+    "examiner": "unknown",
+    "implementer": "sonnet"
+  },
+  "gate_runs": [
+    {
+      "gate_id": "spec_adversary_review",
+      "outcome": "fired_remediated"
+    }
+  ],
+  "ownership_ledger_path": "ownership-ledger.json",
+  "reviewer_agent_id": "a307fa63ba7d21894",
+  "ship_together_note": "S1 routes new-link join requests to the link pubkey; S3 (link-key receive), S5 (sync answers + request-forwarded; S10 dispatches to S5 ports that are no-ops until then, and authenticated messages are acked, so they would be lost), S10 (real admin-channel inbound handler) and S12 (service wiring/sending) must ship in the same commit; S10 must land before or with S12. Never commit/deploy the epic partially."
+}

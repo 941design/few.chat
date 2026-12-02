@@ -341,7 +341,7 @@ describe('subscribeDirectMessageNotifications', () => {
     expect(incrementDirectMessage).not.toHaveBeenCalled();
   });
 
-  it.each([...RESERVED_KINDS, APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext])('AC-INBOX-1 silently skips kind %i', async (kind) => {
+  it.each([...RESERVED_KINDS, APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext, APP_INBOX_KINDS.adminChannel, APP_INBOX_KINDS.admissionProof])('AC-INBOX-1 silently skips kind %i', async (kind) => {
     vi.mocked(unwrapAndOpen).mockResolvedValue({
       id: 'group-rumor-id',
       pubkey: PEER_PUB,
@@ -371,6 +371,69 @@ describe('subscribeDirectMessageNotifications', () => {
     expect(capturedLoggerInfo).not.toHaveBeenCalled();
     expect(capturedLoggerWarn).not.toHaveBeenCalled();
     expect(capturedLoggerError).not.toHaveBeenCalled();
+  });
+
+  it('AC-CHAN-7: an admin-channel (21065) gift wrap addressed to us raises no bell, changes no unread count and logs no content', async () => {
+    const secretKey = 'e1'.repeat(32);
+    const content = JSON.stringify({ type: 'link-created', groupId: 'g-1', link: { nonce: 'nnnnnnnn', privateKey: secretKey } });
+    vi.mocked(unwrapAndOpen).mockResolvedValue({
+      id: 'admin-rumor-id',
+      pubkey: PEER_PUB,
+      kind: APP_INBOX_KINDS.adminChannel,
+      content,
+      tags: [['p', OWN_PUB]],
+      created_at: 4_102_444_800, // far in the future: any "newer than last read" check would count it
+    });
+
+    const ndk = makeFakeNdk();
+    const onContactChanged = vi.fn();
+    const isAllowedSender = vi.fn(allowPeerOnly);
+    subscribeDirectMessageNotifications({ ndk: ndk as unknown as any, ownPubkeyHex: OWN_PUB, privateKeyHex: OWN_PRIV, isAllowedSender, onContactChanged });
+    const kind1059Sub = ndk.subs.find((s) => JSON.stringify(s.filter).includes('"kinds":[1059]'))!;
+
+    // delivered twice (outer ids differ, as on a relay redelivery)
+    await emitEvent(kind1059Sub, { id: 'admin-wrap-1', kind: 1059, pubkey: 'ephemeral-1' });
+    await emitEvent(kind1059Sub, { id: 'admin-wrap-2', kind: 1059, pubkey: 'ephemeral-2' });
+
+    expect(incrementDirectMessage).not.toHaveBeenCalled();
+    expect(incrementPendingContact).not.toHaveBeenCalled();
+    expect(rememberContact).not.toHaveBeenCalled();
+    expect(handleAuthenticatedPairingAck).not.toHaveBeenCalled();
+    expect(isAllowedSender).not.toHaveBeenCalled();
+    expect(onContactChanged).not.toHaveBeenCalled();
+    for (const logger of [capturedLoggerInfo, capturedLoggerWarn, capturedLoggerError]) expect(logger).not.toHaveBeenCalled();
+    expect(JSON.stringify([capturedLoggerInfo.mock.calls, capturedLoggerWarn.mock.calls, capturedLoggerError.mock.calls])).not.toContain(secretKey);
+  });
+
+  it('S7: an admission-proof (21066) gift wrap addressed to us raises no bell, changes no unread count and logs no content', async () => {
+    const signature = 'ab'.repeat(64);
+    const content = JSON.stringify({ nonce: 'nnnnnnnn', requester: OWN_PUB, approver: PEER_PUB, groupId: 'g-1', sig: signature });
+    vi.mocked(unwrapAndOpen).mockResolvedValue({
+      id: 'proof-rumor-id',
+      pubkey: PEER_PUB,
+      kind: APP_INBOX_KINDS.admissionProof,
+      content,
+      tags: [['p', OWN_PUB]],
+      created_at: 4_102_444_800,
+    });
+
+    const ndk = makeFakeNdk();
+    const onContactChanged = vi.fn();
+    const isAllowedSender = vi.fn(allowPeerOnly);
+    subscribeDirectMessageNotifications({ ndk: ndk as unknown as any, ownPubkeyHex: OWN_PUB, privateKeyHex: OWN_PRIV, isAllowedSender, onContactChanged });
+    const kind1059Sub = ndk.subs.find((s) => JSON.stringify(s.filter).includes('"kinds":[1059]'))!;
+
+    await emitEvent(kind1059Sub, { id: 'proof-wrap-1', kind: 1059, pubkey: 'ephemeral-1' });
+    await emitEvent(kind1059Sub, { id: 'proof-wrap-2', kind: 1059, pubkey: 'ephemeral-2' });
+
+    expect(incrementDirectMessage).not.toHaveBeenCalled();
+    expect(incrementPendingContact).not.toHaveBeenCalled();
+    expect(rememberContact).not.toHaveBeenCalled();
+    expect(handleAuthenticatedPairingAck).not.toHaveBeenCalled();
+    expect(isAllowedSender).not.toHaveBeenCalled();
+    expect(onContactChanged).not.toHaveBeenCalled();
+    for (const logger of [capturedLoggerInfo, capturedLoggerWarn, capturedLoggerError]) expect(logger).not.toHaveBeenCalled();
+    expect(JSON.stringify([capturedLoggerInfo.mock.calls, capturedLoggerWarn.mock.calls, capturedLoggerError.mock.calls])).not.toContain(signature);
   });
 
   it('AC-INBOX-1 unwraps pairing acknowledgements once and notifies only on fresh admission', async () => {

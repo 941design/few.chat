@@ -1,0 +1,82 @@
+{
+  "story_id": "S11",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S11-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Does acceptRequest contain a vacuous or duplicated path (legacy path keeping its own copy of validation, forwarded/link-key entry points that skip rules)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S11-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S11-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `join-request-core` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S11-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S11-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S11-006",
+      "phase": "pre-impl",
+      "category": "BEST_PRACTICES",
+      "question": "Does validation (nonce known, not expired/deleted/tombstoned, not member/blocked/muted, cap 50, dedupe) reject untrusted input identically on all three paths, and is badge increment idempotent on redelivery? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S11-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Seam contract AcceptRequestCore consumer side: does acceptRequest accept {groupId, nonce, requester, nickname, receivedVia: legacy|link-key|forwarded}, yield the same outcome for the same input and admin state on every path, and never create a second row or badge increment on redelivery? Show the exported signature and an equivalence test over all entry points. Anchored on AC-RECV-6. Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-RECV-6"
+    },
+    {
+      "question_id": "VQ-S11-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-RECV-6: does the shared acceptRequest core apply the validation rules (nonce known, not expired, not deleted, not tombstoned, not already member, not blocked, not muted, cap 50, dedupe) identically for the link-key path, legacy inbox path and request-forwarded, giving the same outcome for the same input and admin state? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-RECV-6"
+    },
+    {
+      "question_id": "VQ-S11-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-RECV-7: when a pending row is created on any admin holding the link (not only the maker) does that admin's Groups badge increase by exactly one? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-RECV-7"
+    },
+    {
+      "question_id": "VQ-S11-010",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "S3/S5/S12 consumers: S3 must call `session.joinRequestAcceptance.acceptViaLinkKey(input, linkPubkey)` and S5 `acceptForwarded(input, linkPubkey?)` (the SAME per-session instance as the legacy inbox handler, so the per-group lock is shared), enforcing their own binding first (AC-SEC-7 key-to-nonce, AC-SEC-10 author = link maker, nonce maps to groupId). Does each consumer call these entries, never `createAcceptRequest` directly, and is there a test that a request through each entry stores one row and rings one bell?"
+    },
+    {
+      "question_id": "VQ-S11-011",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Tombstone/row serialization: S4 (approval/denial) MUST keep the order 'write tombstone, THEN consume matching rows' (never consume first). The core's post-write re-check relies on it. Does S4's approve/deny path (and S10's consumeMatching on approval) keep that order, with a test that fails if the order is reversed?"
+    },
+    {
+      "question_id": "VQ-S11-012",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "S12 composition: does the link-admission composition test assert that the production session's join-request acceptance core is built over the session's own tombstone store (`tombstones: tombstoneStore`), and that the legacy inbox handler registered with the client is `joinRequestAcceptance.inboxHandler`? (joinRequestCore.test.ts has a source-scan for this; S12 should keep it in sync if the wiring moves.)"
+    }
+  ]
+}

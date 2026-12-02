@@ -33,6 +33,7 @@ import { readLegacyAdmins } from '@/src/lib/marmot/legacy';
 import { accountOwnerOf, retireDeprecatedCounters, claimLegacyOnce, claimOwnerOf, claimPortOf, claimThenReconcile, createIncompatibleWipePlan, deprecateAccountRows, listOwnerOf, listStoredGroupsWithoutClient } from '@/src/lib/marmot/deprecation';
 import { loadPendingJoinRequests, type PendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
 import { type JoinRequestSender } from '@/src/lib/marmot/joinRequestSender';
+import type { CreateLinkInput, DeleteLinkInput } from '@/src/lib/marmot/linkAdmission/linkAdmissionService';
 import { getPendingDirectInviteMarker } from '@/src/lib/marmot/pendingDirectInviteStorage';
 import type { PendingInviteSelection } from '@/src/lib/marmot/membership/cancelInvitation';
 import type { GroupRumorSender } from '@/src/lib/marmot/send';
@@ -142,6 +143,13 @@ interface MarmotContextValue {
   approveJoinRequest(request: PendingJoinRequest): Promise<GroupActionResult>;
   denyJoinRequest(request: PendingJoinRequest): Promise<void>;
   sendJoinRequest: JoinRequestSender['send'];
+  /**
+   * Creates one invite link through the session action (link-key 10050 acknowledged, record stored, URL, then `link-created` to
+   * the other admins). Resolves with the URL only: the link record and its private key never reach the UI. Rejects without a writable session.
+   */
+  createInviteLink(input: CreateLinkInput): Promise<{ url: string }>;
+  /** Deletes one invite link through the session action (local removal, `link-deleted`, NIP-09 deletion of the link 10050). */
+  removeInviteLink(input: DeleteLinkInput): Promise<{ deletionPublished: boolean }>;
   getPendingDirectInvites(groupId: string, members: readonly string[]): Promise<Map<string, PendingInviteSelection>>;
   cancelPendingInvitation(groupId: string, pubkey: string, selection: PendingInviteSelection): Promise<GroupActionResult>;
   removeMember(groupId: string, pubkey: string): Promise<GroupActionResult>;
@@ -489,7 +497,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
               ]);
             },
           },
-          onAccountOpened(handle, transport, attachGroup) {
+          onAccountOpened(handle, transport, attachGroup, onRelayRecovered) {
             const groupOf = (id: string) => {
               if (!handle.leaseHeld() || signal.aborted) return Promise.resolve(undefined);
               return handle.client.groups.get(id);
@@ -510,7 +518,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
               isFenced: (id) => opened?.membership.isGroupFenced(id) ?? false,
             });
             const groupMembership = createGroupSessionMembership({
-              handle, transport, defaultRelays: defaults, attachGroup,
+              handle, transport, defaultRelays: defaults, attachGroup, onRelayRecovered,
               history: inbound.history, sender: inbound.sender,
               getOwnName: () => ui.current.profile.nickname,
               onJoined: (groupId) => { void groupProfile.sendOwnProfile(groupId).catch(console.warn); },
@@ -526,7 +534,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
                 })));
               },
               onJoinRequestsChanged: (groupId) => {
-                void loadPendingJoinRequests(groupId).then((rows) => {
+                // Rows an approval tombstone hides (AC-ADM-3) are not part of the visible list.
+                void groupMembership.visiblePendingRequests(groupId).then((rows) => {
                   if (live && current.current === opened) setPendingRequests((prev) => ({ ...prev, [groupId]: rows }));
                 }).catch(console.warn);
               },
@@ -595,6 +604,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
             intentFailed: (event) => available().inbound.tracker.onIntentFailed(event),
             groupBranchSwitched: (event) => {
               available().inbound.tracker.onGroupBranchSwitched(event);
+              membership().onGroupBranchSwitched(event);
               membership().onInvitationCommitted();
             },
             storeIncompatible: () => {},
@@ -604,6 +614,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
           inboxHandlers: {
             joinRequest: (event, meta) => membership().inboxHandlers.joinRequest(event, meta),
             inviteContext: (event, meta) => membership().inboxHandlers.inviteContext(event, meta),
+            adminChannel: (event, meta) => membership().inboxHandlers.adminChannel(event, meta),
+            admissionProof: (event, meta) => membership().inboxHandlers.admissionProof(event, meta),
           },
         };
       },
@@ -663,7 +675,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
         void reloadOverlay(opened).catch((error) => console.warn('[marmot] failed to load group overlay', error));
         const ids = opened.membership.listLiveGroupIds();
         void initUnreadCounts(ids, opened.handle.pubkey).catch(console.warn);
-        void initJoinRequestCounts(ids).catch(console.warn);
+        void initJoinRequestCounts(ids, (groupId) => opened.membership.visiblePendingRequests(groupId).then((rows) => rows.length)).catch(console.warn);
         const writableIds = ids.filter((id) => !opened.membership.isGroupFenced(id));
         // Accept can be durable before a reload interrupts its first profile send.
         void opened.profile.recoverMissingOwnProfiles(opened.listedGroupIds.filter((id) => writableIds.includes(id))).catch(console.warn);
@@ -754,9 +766,10 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   const getLiveMemberPubkeys = useCallback((id: string) =>
     readLiveMembers(async (groupId) => (await getGroup(groupId)) ?? undefined, id), [getGroup]);
   const loadPendingRequestsForGroup = useCallback(async (groupId: string) => {
-    const rows = await loadPendingJoinRequests(groupId);
+    const session = liveSession();
+    const rows = session ? await session.membership.visiblePendingRequests(groupId) : await loadPendingJoinRequests(groupId);
     setPendingRequests((prev) => ({ ...prev, [groupId]: rows }));
-  }, []);
+  }, [liveSession]);
   const requestProfilesIfStale = useCallback(async (groupId: string) => {
     await liveSession()?.profile.requestProfiles([groupId]).catch(console.warn);
   }, [liveSession]);
@@ -918,7 +931,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
 
   const membershipActions = useMemo<Pick<MarmotContextValue,
     'createGroup' | 'inviteByNpub' | 'recreateGroup' | 'leaveGroup' | 'publishProfileUpdate' |
-    'approveJoinRequest' | 'denyJoinRequest' | 'sendJoinRequest' | 'acceptPendingInvitation' |
+    'approveJoinRequest' | 'denyJoinRequest' | 'sendJoinRequest' | 'createInviteLink' | 'removeInviteLink' | 'acceptPendingInvitation' |
     'declinePendingInvitation' | 'removeMember' | 'cancelPendingInvitation' | 'grantAdmin' | 'renameGroup'
   >>(() => ({
     createGroup: async (name) => {
@@ -970,6 +983,11 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     approveJoinRequest: (request) => action((membership) => membership.approveJoinRequest(request)),
     denyJoinRequest: (request) => requireSession().membership.denyJoinRequest(request),
     sendJoinRequest: (request) => requireSession().membership.sendJoinRequest(request),
+    createInviteLink: async (input) => ({ url: (await requireSession().membership.createLink(input)).url }),
+    removeInviteLink: async (input) => {
+      const { deletionPublished } = await requireSession().membership.deleteLink(input);
+      return { deletionPublished };
+    },
     acceptPendingInvitation: async (id) => { await requireSession().membership.accept(id); },
     declinePendingInvitation: async (id) => { await requireSession().membership.decline(id); },
     removeMember: (groupId, pubkey) => action((membership) => membership.removeMember(groupId, pubkey)),
@@ -1016,6 +1034,7 @@ const DEFAULT_MARMOT: MarmotContextValue = {
   getMemberProfiles: async () => [], loadPendingRequestsForGroup: ignoreAsync, requestProfilesIfStale: ignoreAsync,
   getPendingDirectInvites: async () => new Map(),
   approveJoinRequest: failed, denyJoinRequest: unavailable, sendJoinRequest: unavailable,
+  createInviteLink: unavailable, removeInviteLink: unavailable,
   acceptPendingInvitation: unavailable, declinePendingInvitation: unavailable,
   cancelPendingInvitation: failed, removeMember: failed, grantAdmin: failed, renameGroup: failed,
   sendGroupNotice: unavailable, rebuildForRelays: unavailable, wipeLocalGroups: unavailable,

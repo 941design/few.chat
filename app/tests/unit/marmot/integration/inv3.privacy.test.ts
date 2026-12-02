@@ -67,7 +67,7 @@ async function startPeer(name: Name, defaults: string[]): Promise<Peer> {
     eventSigner: createPrivateKeySigner(secretHex), signerKind: 'local', relays: defaults,
     history: Object.assign(recording, { sweep: async () => undefined, dispose: () => undefined }),
     clientEvents: { groupRemoved: () => undefined, inboxDisposition: (event) => late.session?.onInboxDisposition(event), welcomeDeclined: () => undefined, intentFailed: () => undefined, storeIncompatible: () => undefined, groupBranchSwitched: () => undefined },
-    inboxHandlers: { joinRequest: () => undefined, inviteContext: (event, meta) => late.session?.inboxHandlers.inviteContext(event, meta) },
+    inboxHandlers: { joinRequest: () => undefined, inviteContext: (event, meta) => late.session?.inboxHandlers.inviteContext(event, meta), adminChannel: () => undefined, admissionProof: () => undefined },
     onGroupNotification: () => undefined, inboxRelayList: { ensure: async () => undefined }, clientOptions: { historyTimeoutMs: 2000 },
     seams: {
       isSecureContext: () => true,

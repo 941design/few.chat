@@ -64,7 +64,7 @@ function baseInput(secret: string, persistence = createMemoryPersistence(), call
       storeIncompatible: () => calls.push('storeIncompatible'),
       groupBranchSwitched: () => calls.push('groupBranchSwitched'),
     },
-    inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined },
+    inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined, adminChannel: () => undefined, admissionProof: () => undefined },
     onGroupNotification: () => undefined,
     inboxRelayList: { ensure: async () => { calls.push('10050'); } },
     clientOptions: { historyTimeoutMs: 500, historySilenceThreshold: 1 },
@@ -160,6 +160,31 @@ describe('bootstrap against real library clients (AC-BOOT-2, AC-TRANS-1)', () =>
     await account.teardown();
     expect(account.handle.leaseHeld()).toBe(false);
     expect(() => account.handle.client.groups.list()).toThrow(/dispos/i);
+  });
+});
+
+describe('relay-recovery signal handed to onAccountOpened (S5, AC-HAND-2(c))', () => {
+  it('the 4th argument registers a listener on the transport\'s public-relay recovery for the account\'s relays, with the caller\'s abort signal', async () => {
+    const input = baseInput(SECRET_A);
+    const recovery = vi.fn();
+    input.seams!.createTransport = (relays) => ({ ...createClientTransport({ relays }), onPublicRelayRecovered: recovery });
+    let register: ((listener: () => void, signal: AbortSignal) => void) | undefined;
+    input.onAccountOpened = (_handle, _transport, _attach, onRelayRecovered) => { register = onRelayRecovered; };
+    await boot(input);
+    expect(register).toBeTypeOf('function');
+    const listener = () => undefined;
+    const controller = new AbortController();
+    register!(listener, controller.signal);
+    expect(recovery).toHaveBeenCalledWith([relayUrl], listener, controller.signal);
+  });
+
+  it('a transport without a recovery signal yields no registrar (the session start alone asks)', async () => {
+    const input = baseInput(SECRET_A);
+    input.seams!.createTransport = (relays) => ({ ...createClientTransport({ relays }), onPublicRelayRecovered: undefined });
+    let seen = 'unset' as unknown;
+    input.onAccountOpened = (_handle, _transport, _attach, onRelayRecovered) => { seen = onRelayRecovered; };
+    await boot(input);
+    expect(seen).toBeUndefined();
   });
 });
 

@@ -81,6 +81,7 @@ type PurgeStepName =
   | 'invite-expiries'
   | 'direct-invite-markers'
   | 'invite-contexts'
+  | 'link-admission-state'
   | 'mark-unloadable'
   | 'overlay'
   | 'on-purged';
@@ -173,6 +174,12 @@ export interface PurgeLocalGroupDeps {
   clearSponsorDirectInvites?: (groupId: string) => Promise<void>;
   /** The held invite contexts of the group (`InviteContextStore.discard({ groupId })`). */
   clearInviteContexts: (groupId: string) => Promise<void>;
+  /**
+   * The own account's tombstones and parked admin messages of the group (`admissionStateWipe.clearLinkAdmissionStateForGroup`).
+   * Account-scoped, so it runs even when another local account still owns the group. Optional only so older callers keep
+   * compiling; the session composition always supplies it.
+   */
+  clearLinkAdmissionState?: (groupId: string) => Promise<void>;
   /** Removes the group's overlay row (`groupStorage.deleteGroup`). Runs last. */
   removeOverlay: (groupId: string) => Promise<void>;
   /**
@@ -396,6 +403,10 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
         results.push(await attempt('direct-invite-markers', () => clearSponsorDirectInvites(groupId)));
       }
       results.push(await attempt('invite-contexts', () => deps.clearInviteContexts(groupId)));
+      if (deps.clearLinkAdmissionState) {
+        const clearAdmission = deps.clearLinkAdmissionState;
+        results.push(await attempt('link-admission-state', () => clearAdmission(groupId)));
+      }
       // An unloadable group keeps its overlay row (the retry key) and is marked so the UI can offer a retry.
       if (unloadable && deps.markUnloadable) await attempt('mark-unloadable', () => deps.markUnloadable!(groupId));
       // The overlay row is the retry key: it goes only when everything before it went.

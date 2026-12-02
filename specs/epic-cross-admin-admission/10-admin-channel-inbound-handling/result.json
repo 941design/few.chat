@@ -1,0 +1,60 @@
+{
+  "story_id": "S10",
+  "status": "done",
+  "remediation_rounds": 4,
+  "files_created": [
+    "app/src/lib/marmot/linkAdmission/adminChannelInbound.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.wiring.test.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/groupSessionMembership.ts"
+  ],
+  "implementation_summary": "createAdminChannelInbound: authenticated (AC-SEC-1), group-bound, insert-only application of the six admin-channel types via buildReplicatedLinkRecord/buildReplicatedExpiredStub + insertLinkRecordIfAbsent/insertExpiredStubIfAbsent; maker==seal author for link-created; empty relay set, bad nonce format and oversize groupId rejected; deleted/denied/approved tombstones through the S9 store (group-scoped, unknown nonce tombstoned, deletion wins, link-created after link-deleted ignored); pending rows consumed on (groupId, nonce, requester); handover merged tombstones->stubs->links item by item; parking only for member receiver + member author; reevaluateParked(groupId) for S12 (clamp uses original receipt time); serial promise chain; in-memory applied-id dedupe; sync/forwarded dispatched to injected ports. Placeholder in groupSessionMembership replaced; session builds session-bound tombstone/parking stores and returns adminInbound, tombstoneStore, parkingStore.",
+  "tests": {
+    "baseline": 8482,
+    "final": 8553,
+    "files_baseline": 413,
+    "files_final": 416
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [],
+  "defaults_chosen": [
+    "Group state that cannot be read fails closed (drop, resolve, reason code) instead of rejecting",
+    "Unreadable/absent group while re-evaluating keeps parked rows (24h TTL bounds them)",
+    "Nonce must be 32 lowercase hex; groupId 1..256 chars; message body <= MAX_ADMIN_MESSAGE_BYTES",
+    "request-resolved and handover denial/approval also consume matching pending rows",
+    "onSyncRequest/onRequestForwarded are explicit no-ops in the session until S5"
+  ],
+  "retrospective": {
+    "skipped": false,
+    "harder_than_needed": "A baseline make test-unit takes ~11 minutes and must not overlap other full runs, so the baseline overlapped with in-place edits of shared files. Also AC-XINV-3 strict order-independence does not hold for a same-nonce live record vs stub, nor for tombstones lacking expiresAt (prune basis depends on whether the local link is known); S13's generator must respect this.",
+    "surprised_by": "",
+    "scope": "project_specific",
+    "outcome": "merged",
+    "commits_made": [],
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "final_outcome": "accepted",
+  "modules_touched": [
+    "admin-channel-inbound",
+    "admission-outcomes"
+  ],
+  "caveats": [
+    "Baseline run overlapped my edits to groupSessionMembership.ts; it ran 413 files (no new tests collected) and passed.",
+    "groupSessionMembership.ts was already dirty; edits additive.",
+    "S5 ports and S12 hooks (onLinksChanged, reevaluateParked) are recorded as post-impl questions VQ-S10-013..016.",
+    "Review: Opus Stage-1 + Fable cold Stage-2 (substituted for Codex) clean; Fable hardening round applied (unloadable rows dropped, single-flight reevaluateParked, post-insert isDeleted re-check, isHeldUnattached read failures retry).",
+    "AC amendment (in-run): held-but-unattached group during a startup gap rejects for redelivery (bounded AC-SEC-5 deviation).",
+    "Verification: FAST PATH retry for VQ-S10-010 (production consumeMatching untested); re-examined YES with revert probes; VQ-S10-009 test made discriminating.",
+    "Deferred by design: S5 ports (sync answers, request-forwarded), S4 hide filter/badge/restore for approved rows, S12 wiring (onLinksChanged, reevaluateParked, prune schedule, local deletion through chain, write-after-session-loss unification)."
+  ],
+  "notes": [
+    "Post-review: approved resolutions keep the pending row (hidden via approval tombstone); the visible-list hide filter, badge decrement and restore-on-timeout are owned by S4 (MarmotContext loadPendingJoinRequests is outside S10)."
+  ],
+  "completed_at": "2026-12-02T02:42:26Z"
+}

@@ -94,7 +94,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
       storeIncompatible: () => undefined,
       groupBranchSwitched: () => undefined,
     },
-    inboxHandlers: { joinRequest: () => undefined, inviteContext: handler },
+    inboxHandlers: { joinRequest: () => undefined, inviteContext: handler, adminChannel: () => undefined, admissionProof: () => undefined },
     onGroupNotification: () => undefined,
     inboxRelayList: { ensure: async () => undefined },
     clientOptions: { historyTimeoutMs: 2000 },

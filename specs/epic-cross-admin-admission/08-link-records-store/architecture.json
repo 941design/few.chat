@@ -1,0 +1,106 @@
+{
+  "module_name": "link-records",
+  "purpose": "Single IndexedDB-backed invite-link store (few-invite-links). Extended with the LinkRecord seam: privateKey, relays, makerPubkey, an expired-record stub representation, and insert-only helpers that never re-insert or re-date a nonce. Exists already (inviteLinkStorage.ts); this story extends it, creates no new store.",
+  "public_api": [
+    {
+      "name": "InviteLink / LinkRecord",
+      "signature": "interface InviteLink { nonce; groupId; ownerPubkey?; createdAt; expiresAt; usageCount; expiryNotified; expiryAcknowledged; label?; muted; privateKey?: string; relays?: string[]; makerPubkey?: string; expiredStub?: true }; type LinkRecord = InviteLink",
+      "description": "Seam type. New fields are optional on the type because old on-disk records lack them. privateKey is lowercase hex secret (absent on expired stub and legacy records). makerPubkey is lowercase hex."
+    },
+    {
+      "name": "ExpiredLinkStub",
+      "signature": "type ExpiredLinkStub = InviteLink & { expiredStub: true; privateKey?: undefined }",
+      "description": "Stub representation: identity + createdAt + expiresAt only, no private key, no relays. Retained until expiresAt + EXPIRED_STUB_RETENTION_MS (pruning is S9's tombstone prune rule)."
+    },
+    {
+      "name": "EXPIRED_STUB_RETENTION_MS",
+      "signature": "const EXPIRED_STUB_RETENTION_MS: number",
+      "description": "2 days: stub lifetime beyond expiresAt (Terminology: tombstone kept until expiresAt + 2 d)."
+    },
+    {
+      "name": "isExpiredStub",
+      "signature": "(link: Pick<InviteLink,'expiredStub'>) => boolean",
+      "description": "Predicate for the stub marker."
+    },
+    {
+      "name": "isReplicableLink",
+      "signature": "(record: InviteLink, now: number) => boolean",
+      "description": "Sender-side filter: true only for a non-expired, non-stub record holding its privateKey and a non-empty relays list (a legacy keyless live record is not replicable). Lives beside isExpired / isExpiredStub; callers (S5, S12) filter with it and then map with admin-channel's toWireLinkRecord."
+    },
+    {
+      "name": "buildNewInviteLink",
+      "signature": "(params: { nonce; groupId; createdAt; label?; ownerPubkey?; privateKey?; relays?; makerPubkey? }) => InviteLink",
+      "description": "Maker-side construction. makerPubkey defaults to lowercased ownerPubkey. Persists privateKey/relays when the caller (S1) supplies them."
+    },
+    {
+      "name": "clampReplicatedExpiry (module-private)",
+      "signature": "(createdAt: number, expiresAt: number, receivedAt: number) => number",
+      "description": "min(expiresAt, min(createdAt, receivedAt) + DAY_MS) (AC-SEC-3 clamp)."
+    },
+    {
+      "name": "buildReplicatedLinkRecord",
+      "signature": "(params: { nonce; groupId; createdAt; expiresAt; privateKey; relays; makerPubkey; receiverPubkey; receivedAt }) => InviteLink | null",
+      "description": "Builds the receiving co-admin's stored record: ownerPubkey = receiverPubkey (account scope, so unreadStore/scopeInviteExpiriesToOwner readers still show it), makerPubkey = lowercased maker, expiresAt clamped, null when clamped expiry is already past, usageCount 0, label/muted not replicated, expiryNotified and expiryAcknowledged pre-set true so the sweep never fires on a co-admin."
+    },
+    {
+      "name": "buildExpiredStub",
+      "signature": "(params: { nonce; groupId; createdAt; expiresAt; ownerPubkey?; makerPubkey? }) => ExpiredLinkStub",
+      "description": "Constructs the stub representation."
+    },
+    {
+      "name": "insertLinkRecordIfAbsent",
+      "signature": "(link: InviteLink) => Promise<'inserted' | 'exists'>",
+      "description": "Insert-only under the per-nonce lock. An existing record or stub (live or expired) is never overwritten, re-inserted or re-dated; outcome tells the caller (S10/S5) whether the nonce was new."
+    },
+    {
+      "name": "insertExpiredStubIfAbsent",
+      "signature": "(stub: ExpiredLinkStub) => Promise<'inserted' | 'exists'>",
+      "description": "Same insert-only guarantee for stubs; never replaces a live record or an existing stub."
+    }
+  ],
+  "private_files": [],
+  "owned_data": [
+    "IndexedDB database few-invite-links / store links (keyed by nonce)"
+  ],
+  "dependencies_allowed": [
+    "idb-keyval",
+    "app/src/lib/marmot/linkAdmission/relayLimits.ts (shared pure relay-set rule; declared edge in architecture.md Module Map, added by S1)"
+  ],
+  "dependencies_forbidden": [
+    "app/src/lib/backup/relayBackup.ts",
+    "app/src/lib/marmot/linkAdmission/* (except relayLimits.ts, declared shared helper)",
+    "app/src/lib/unreadStore.ts",
+    "tombstoneStore.ts"
+  ],
+  "external_ports": [],
+  "events_emitted": [],
+  "events_consumed": [],
+  "test_targets": [
+    "app/tests/unit/marmot/linkRecords.test.ts",
+    "app/tests/unit/marmot/linkRecords.persistence.test.ts",
+    "app/tests/unit/backup/backupPayloadWhitelist.test.ts"
+  ],
+  "seam": {
+    "cross_story": true,
+    "consumed_by": [
+      "S1",
+      "S3",
+      "S5",
+      "S10",
+      "S12"
+    ]
+  },
+  "wipe_fan_out": {
+    "note": "No new IDB store is introduced; the privateKey lives in the existing few-invite-links store, already cleared by every site below. Tests assert a record carrying privateKey is gone after each.",
+    "sites": [
+      "clearAllInviteLinks via storage.ts clearAccountScopedIdbData",
+      "clearAllInviteLinks via groupSessionStores.ts account-wide wipe",
+      "clearInviteLinksForGroup via groupSessionStores.ts per-group purge and deprecation/clearDeprecatedState.ts"
+    ]
+  },
+  "decisions": [
+    "Type name stays InviteLink (existing readers); LinkRecord is an exported alias for the seam name.",
+    "Replicated records store ownerPubkey = receiving account and makerPubkey = link maker, so ownerPubkey-scoped readers need no change (AC-KEY-4 second sentence).",
+    "Expired stub lives in the link store (marker expiredStub: true) per the S8 scope; S9 owns tombstone pruning and the per-group cap."
+  ]
+}

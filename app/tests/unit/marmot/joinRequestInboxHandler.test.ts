@@ -19,6 +19,7 @@ import {
 import type { PendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
 import { createDenyLayer } from '@/src/lib/marmot/invitations';
 import { MAX_NAME_BYTES } from '@/src/lib/contactCard';
+import { createMemoryTombstoneStore } from './linkAdmission/helpers/memoryTombstonePort';
 
 const REQUESTER = 'ab'.repeat(32);
 const SPOOF = 'cd'.repeat(32);
@@ -48,6 +49,7 @@ function setup(opts: { links?: Record<string, ReturnType<typeof link>>; members?
     denyLayer: createDenyLayer({ loadBlockedPeers: () => blocked }),
     inviteLinks: { get: async (nonce) => { calls.push(`link:${nonce}`); return links[nonce] as never; } },
     memberPubkeys: () => opts.members ?? [],
+    tombstones: createMemoryTombstoneStore(() => NOW),
     requests: {
       loadAll: async () => [...store],
       save: async (r) => { calls.push('save'); if (opts.saveFails) throw new Error('idb down'); store.push(r); },
@@ -199,6 +201,7 @@ describe('inbox-handler discipline', () => {
       denyLayer: { isBlocked: () => false },
       inviteLinks: { get: async () => link() as never },
       memberPubkeys: () => [],
+      tombstones: { has: async () => false },
       requests: { loadAll: async () => [], save: async (r) => void t.store.push(r), remove: async () => undefined },
       seen: { has: async () => false, add: async () => undefined },
       now: () => NOW,
@@ -221,12 +224,13 @@ describe('construction validates every required port (no silent degradation)', (
     denyLayer: { isBlocked: () => false },
     inviteLinks: { get: async () => undefined },
     memberPubkeys: () => [] as string[],
+    tombstones: { has: async () => false },
     requests: { loadAll: async () => [], save: async () => undefined, remove: async () => undefined },
     seen: { has: async () => false, add: async () => undefined },
     now: () => 0,
     onReceived: () => undefined,
   });
-  it.each(['denyLayer', 'inviteLinks', 'memberPubkeys', 'requests', 'seen', 'now', 'onReceived'] as const)('throws when %s is missing', (key) => {
+  it.each(['denyLayer', 'inviteLinks', 'memberPubkeys', 'requests', 'tombstones', 'seen', 'now', 'onReceived'] as const)('throws when %s is missing', (key) => {
     const deps = full() as Record<string, unknown>;
     delete deps[key];
     expect(() => createJoinRequestInboxHandler(deps as never)).toThrow(TypeError);
@@ -248,6 +252,7 @@ describe('the handler is a pure function of its ports (vi spy sanity)', () => {
       denyLayer: { isBlocked: () => false },
       inviteLinks: { get: async () => undefined },
       memberPubkeys: () => [],
+      tombstones: { has: async () => false },
       requests: { loadAll: async () => [], save: async () => undefined, remove: async () => undefined },
       seen: { has: async () => false, add: async () => undefined },
       now: () => NOW,
@@ -316,6 +321,7 @@ describe('bounded pending requests (flood of throwaway requesters)', () => {
       denyLayer: { isBlocked: () => false },
       inviteLinks: { get: async () => link() as never },
       memberPubkeys: () => [],
+      tombstones: { has: async () => false },
       requests: { loadAll, save: async () => undefined, remove: async () => undefined },
       seen: { has: async () => false, add: async () => undefined },
       now: () => NOW,

@@ -86,6 +86,7 @@ describe('production wiring of the inbox handler over the real idb stores', () =
       denyLayer: { isBlocked: () => false },
       ...joinRequestStorePorts,
       memberPubkeys: () => [],
+      tombstones: { has: async () => false },
       now: () => Date.now(),
       onReceived: (r) => void bells.push(r.eventId),
     });
@@ -105,6 +106,7 @@ describe('production wiring of the inbox handler over the real idb stores', () =
       denyLayer: { isBlocked: () => false },
       ...joinRequestStorePorts,
       memberPubkeys: () => [],
+      tombstones: { has: async () => false },
       now: () => Date.now(),
       onReceived: () => undefined,
     });

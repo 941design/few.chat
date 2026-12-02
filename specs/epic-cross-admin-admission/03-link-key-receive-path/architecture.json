@@ -1,0 +1,105 @@
+{
+  "module_name": "link-key-receive",
+  "purpose": "App-owned receive path for the per-link join requests addressed to a link key. One dedicated SimplePool per held link key (NIP-42 AUTH answered by the link-key signer), subscribed on exactly the link record's relay set to kind-1059 p-tagged to the link pubkey, with until-paginated backfill from createdAt-2d, a persisted account-scoped per-key seen-set (few-link-key-seen), strict unwrap (unwrapAndOpen), request-key binding (the decrypting key must be the key of the link the nonce belongs to) and hand-off to the shared acceptance core (acceptViaLinkKey). Lease-gated; started/stopped through the link-admission service hooks and a start/stop/stopAll API for S5.",
+  "public_api": [
+    {
+      "name": "createLinkKeyReceive",
+      "signature": "createLinkKeyReceive(deps: LinkKeyReceiveDeps): LinkKeyReceive",
+      "description": "Pure factory with injected ports (ownerPubkey, acceptance.acceptViaLinkKey, links{get,loadAll}, seen store, isActiveAdmin, allowed, createTransport, now, onError; test seams timers, maxConcurrent). Returns { start, stop, stopAll, startAll, startGroup, stopGroup, activeNonces, pruneSeen, dispose, hooks }. Backfill walks each relay of the link's set on its own, until-paginated, and ends on an empty page, an until that stops decreasing (a relay ignoring until) or the page bound."
+    },
+    {
+      "name": "start / stop / stopAll",
+      "signature": "start(link: { nonce: string }): Promise<'started' | 'already' | 'queued' | 'refused'>; stop(nonce: string): Promise<void>; stopAll(): Promise<void>",
+      "description": "S5 start API (handover/sync). start re-reads the record from the link store (the only place the private key is read), refuses expired/stub/keyless/foreign-owner records and a group this account is not an active admin of, bounds concurrent connections at MAX_CONCURRENT_LINK_CONNECTIONS (excess starts wait in a queue ordered by expiresAt (soonest-expiring first, not arrival) and start when a slot frees; queued keys are also served by a backfill-only rotation (one tick per ROTATION_INTERVAL_MS, up to 2 keys, a rotation never overlaps a live connection of the same key)), is idempotent per nonce."
+    },
+    {
+      "name": "hooks",
+      "signature": "hooks: Pick<LinkAdmissionHooks, 'onLinksChanged' | 'onAdminsChanged' | 'onOwnDemotion' | 'onSessionStart' | 'onPrune'>",
+      "description": "Registered with linkAdmissionService.registerHooks: added -> start, removed -> stop + drop the key's seen-set, own demotion -> stop the group's keys, own promotion -> start the group's keys, session start -> prune seen-sets then startAll; service prune interval (onPrune) -> prune the expired seen-sets of a long-lived session."
+    },
+    {
+      "name": "createLinkKeyTransport",
+      "signature": "createLinkKeyTransport(input: { authSigner: Signer; relays: readonly string[]; createPool?: () => ClientPool }): LinkKeyTransport",
+      "description": "One SimplePool (InboxPool, strfry late-challenge workaround) per link key through createSimplePoolNetwork({ pool, authSigner, autoReconnect }); the AUTH signer answers only kind-22242 for a relay of the link relay set. close() destroys the pool."
+    },
+    {
+      "name": "createLinkKeySeenStore / clear fns",
+      "signature": "createLinkKeySeenStore(account: string, opts?: { allowed?: () => boolean }): LinkKeySeenStore; clearLinkKeySeenForGroup/ForAccount/All",
+      "description": "Account-scoped IndexedDB store few-link-key-seen (database few-link-key-seen, object store seen), ONE ROW PER WRAP per (account, groupId, nonce): a meta row [account, groupId, nonce] {v:2, expiresAt, next, count}; a lookup row [account, groupId, nonce, wrapId] -> sequence number (O(1) seen?); an order row [account, groupId, nonce, seq] -> wrapId (insertion order, oldest evicted at the bound). Every add is one readwrite transaction (no idb-keyval update()); pruneAll drops links whose expiresAt + 2 d has passed. Per-link, per-group and per-account wipes are key-range deletes."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/linkAdmission/linkKeyReceive.ts",
+    "app/src/lib/marmot/linkAdmission/linkKeyTransport.ts",
+    "app/src/lib/marmot/linkAdmission/linkKeySeenIdbPort.ts"
+  ],
+  "owned_data": [
+    "few-link-key-seen (account-scoped per-link-key seen-set of processed wrap ids)"
+  ],
+  "dependencies_allowed": [
+    "link-records (inviteLinkStorage.ts: InviteLink type, isExpired, EXPIRED_STUB_RETENTION_MS; reads only through the injected links port)",
+    "join-request-core (joinRequestHandler.ts: parseJoinRequestContent, JOIN_REQUEST_KIND, AcceptRequestResult type; runtime entry only through the injected acceptance port acceptViaLinkKey)",
+    "link-admission-service (type LinkAdmissionHooks; registration happens in the composition root)",
+    "directMessages.ts unwrapAndOpen (seal signature, seal.pubkey == rumor.pubkey, canonical rumor id)",
+    "client/transport.ts (InboxPool, ClientPool type)",
+    "@941design/nostr-events (createSimplePoolNetwork, createPrivateKeySigner, transport/signer types)",
+    "groupSessionMembership.ts composition root (injects every port)",
+    "admissionStateWipe.ts (fan-out of the new store)"
+  ],
+  "dependencies_forbidden": [
+    "sendInboxRumor / gift-wrap publishing of any kind (the module only reads)",
+    "any publish: no kind-0, no profile event, no clear-published event",
+    "console.* and logging of the private key, a link record, a wrap or a rumor payload (errors reported as sanitized reason codes)",
+    "reading the link private key from anywhere but the link record (links port)",
+    "tombstone or parking stores (suppression semantics are the acceptance core's)",
+    "idb-keyval update()",
+    "handover-sync, admission-outcomes, admission-proof"
+  ],
+  "external_ports": [
+    "links.get / links.loadAll: link-records reads",
+    "acceptance.acceptViaLinkKey(input, linkPubkey): AcceptRequestCore seam (S11)",
+    "createTransport({ authSigner, relays }): per-key relay transport (production: createLinkKeyTransport)",
+    "seen: LinkKeySeenStore (production: IndexedDB few-link-key-seen)",
+    "isActiveAdmin(groupId): the session's live active-admin set",
+    "allowed(): session-bound lease gate"
+  ],
+  "events_emitted": [],
+  "events_consumed": [
+    "kind-1059 gift wraps p-tagged to a held link key (live subscription and backfill)",
+    "link-admission hooks: onLinksChanged(added|removed), onAdminsChanged, onOwnDemotion, onSessionStart"
+  ],
+  "seams": {
+    "AcceptRequestCore": {
+      "cross_story": true,
+      "consumed_by": [
+        "S11"
+      ],
+      "role": "consumer of acceptViaLinkKey; passes { eventId, requester, nonce, groupId, nickname } and the link pubkey"
+    },
+    "LinkRecord": {
+      "cross_story": true,
+      "consumed_by": [
+        "S8"
+      ],
+      "role": "consumer: reads privateKey, relays, createdAt, expiresAt, groupId, ownerPubkey"
+    },
+    "LinkKeyReceiveApi": {
+      "cross_story": true,
+      "consumed_by": [
+        "S5",
+        "S12",
+        "S13"
+      ],
+      "role": "producer: start/stop/stopAll for handover and sync; hooks for the service"
+    }
+  },
+  "test_targets": [
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.privacy.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeySeenStore.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.commitAuthorization.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionStateWipe.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.sourceScan.test.ts"
+  ]
+}

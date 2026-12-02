@@ -44,7 +44,7 @@ describe('client module import safety', () => {
         groupRemoved: () => undefined, inboxDisposition: () => undefined, welcomeDeclined: () => undefined,
         intentFailed: () => undefined, storeIncompatible: () => undefined, groupBranchSwitched: () => undefined,
       },
-      inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined },
+      inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined, adminChannel: () => undefined, admissionProof: () => undefined },
       onGroupNotification: () => undefined,
       inboxRelayList: { ensure: async () => undefined },
     });

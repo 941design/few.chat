@@ -1,0 +1,68 @@
+{
+  "module_name": "admin-channel-inbound",
+  "purpose": "Receive side of the admin channel (kind 21065). Authenticates the seal author as a current admin of the message's groupId (receiver also an admin), binds every record to the message groupId, applies the six message types insert-only with the AC-SEC-3 clamp (via the link-records builders), tombstones unknown nonces, merges handovers (union, deletion wins, no re-dating), parks failing messages only for a member receiver and member author, and resolves for every invalid input (only a local storage failure rejects). Sync answers and request-forwarded rules are dispatched to injected ports (S5). Sends nothing.",
+  "public_api": [
+    {
+      "name": "createAdminChannelInbound",
+      "signature": "createAdminChannelInbound(deps: AdminChannelInboundDeps): { handler: InboxRumorHandler; reevaluateParked(groupId: string): Promise<{ applied: number; rejected: number; kept: number }> }",
+      "description": "Pure factory with injected ports (gates, links, tombstones, parking, pending, onSyncRequest, onRequestForwarded, allowed, now; optional onLinksChanged, onDecision, onError). `handler` is registered for APP_INBOX_KINDS.adminChannel in groupSessionMembership (replacing the S2 placeholder). `reevaluateParked` re-runs AC-SEC-1 over a group's parked rows and applies each message that now passes exactly once (S12 calls it on an admin-list or roster change); rows that still fail are kept until their 24 h TTL."
+    },
+    {
+      "name": "adminInboundLinkPort",
+      "signature": "{ get(nonce); insertLive(link, allowed); insertStub(stub, allowed); remove(nonce) }",
+      "description": "Production binding of the link port to the exported inviteLinkStorage functions (getInviteLink, insertLinkRecordIfAbsent, insertExpiredStubIfAbsent, deleteInviteLink). The composition root wraps remove in guarded()."
+    },
+    {
+      "name": "AdminChannelInboundDeps / AdminInboundDecision / AdminInboundLinkChange / AdminInboundSyncRequest / AdminInboundForwarded",
+      "signature": "types",
+      "description": "Port and result shapes. Decisions and errors carry reason codes and counts only, never message content (D-S1V)."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/linkAdmission/adminChannelInbound.ts"
+  ],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "link-records (inviteLinkStorage.ts: buildReplicatedLinkRecord, buildReplicatedExpiredStub, insertLinkRecordIfAbsent, insertExpiredStubIfAbsent, getInviteLink, deleteInviteLink, InviteLink/ExpiredLinkStub/LinkInsertOutcome types)",
+    "admin-channel (linkAdmission/adminChannel.ts: message types, MAX_ADMIN_MESSAGE_BYTES, isAdminMessageType)",
+    "tombstones-parking (tombstoneStore.ts: isStored, tombstoneExpiryBasis, TombstoneStore type; parkingStore.ts: ParkingStore type)",
+    "kinds.ts (APP_INBOX_KINDS)",
+    "@941design/marmot (InboxRumorHandler type only)",
+    "groupSessionMembership.ts composition root (injects gates over groupGates, the session-bound stores, the pending-row consumer)"
+  ],
+  "dependencies_forbidden": [
+    "sendInboxRumor / gift-wrap helpers / the admin channel transport (this module sends nothing; sends go through handle.enqueue in S5/S12)",
+    "any account-scope client method inside the library frame",
+    "direct access to the few-invite-links, few-link-tombstones or few-admin-parking stores (only through the ports)",
+    "link-key-receive, join-request-core, admission-outcomes, handover-sync, link-admission-service (consumers or ports, not imports)",
+    "console logging or storing of any payload (link private keys, D-S1V)",
+    "idb-keyval update()"
+  ],
+  "external_ports": [
+    "gates: isGroupAdmin / isGroupMember (live group state, fail closed when the group is not held)",
+    "links: LinkRecord seam (get, insertLive, insertStub, remove)",
+    "tombstones: TombstoneStore seam (add, isDeleted, enforceCap)",
+    "parking: park, listForGroup, remove",
+    "pending: consumeMatching(groupId, nonce, requester) over the pending join-request store",
+    "onSyncRequest / onRequestForwarded: S5 dispatch ports (no-ops until S5)",
+    "allowed(): session-bound writability predicate",
+    "onLinksChanged(change): S12 hook for keeping link-key subscriptions in step"
+  ],
+  "events_emitted": [
+    "onLinksChanged { groupId, nonce, change: 'added' | 'removed' }",
+    "onDecision { outcome, reason, type?, counts? } (diagnostics, reason codes only)"
+  ],
+  "events_consumed": [
+    "inbox rumor of kind APP_INBOX_KINDS.adminChannel (21065), authored by the unwrapped seal author"
+  ],
+  "seam": {
+    "consumes": ["AdminChannel", "LinkRecord", "TombstoneStore"],
+    "cross_story": true,
+    "consumed_by": ["S5", "S12", "S13"]
+  },
+  "test_targets": [
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.wiring.test.ts"
+  ]
+}

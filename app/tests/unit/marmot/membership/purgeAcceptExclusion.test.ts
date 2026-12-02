@@ -187,6 +187,7 @@ describe('accept started DURING a purge waits for the purge', () => {
       enqueue: (job) => void jobs.push(job),
       outbound: {
         loadBound: async () => binding ? [{ ...request, claimedInvitationId: binding }] : [],
+        loadUnexpiredLinked: async () => [],
         loadUnexpiredForAdmin: async () => [request],
         claim: async (_account, _request, id) => {
           binding = id;
@@ -253,7 +254,7 @@ describe('the exclusion port is REQUIRED (it cannot be silently disabled)', () =
       invitations: { outcome: async () => ({ status: 'unknown' as const }) },
       isBlockedSponsor: () => false,
       enqueue: () => undefined,
-      outbound: { loadBound: async () => [], loadUnexpiredForAdmin: async () => [], claim: async () => ({ kind: 'unavailable' as const }), releaseClaim: async () => false, consume: async () => undefined },
+      outbound: { loadBound: async () => [], loadUnexpiredForAdmin: async () => [], loadUnexpiredLinked: async () => [], claim: async () => ({ kind: 'unavailable' as const }), releaseClaim: async () => false, consume: async () => undefined },
       groupNameOf: () => undefined,
     };
     expect(() => createAutoAccept(deps as never)).toThrow(/purge/);

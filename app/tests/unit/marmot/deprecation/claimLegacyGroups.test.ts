@@ -261,6 +261,7 @@ describe('claim contract', () => {
     const statePorts = {
       hasOtherOwner: async () => false, clearPendingDirectInvites: async () => {}, clearSponsorDirectInvites: async () => {},
       clearJoinRequests: async () => {}, clearInviteLinks: async () => {},
+      clearLinkAdmissionState: async () => {},
       clearInviteContexts: async (groupId: string) => { if (groupId === failFor) throw new Error('disk'); },
     };
     await expect(claimLegacyGroups(a.pubkey, { readLegacyAdmins, statePorts })).rejects.toThrow(/could not be claimed/);
@@ -305,6 +306,7 @@ describe('claim exclusivity with a running session', () => {
       cleared,
       ports: {
         hasOtherOwner: async () => false, clearPendingDirectInvites: noop, clearSponsorDirectInvites: noop, clearJoinRequests: noop, clearInviteLinks: noop,
+        clearLinkAdmissionState: noop,
         clearInviteContexts: async (groupId: string) => { cleared.push(groupId); },
       },
     };
@@ -391,6 +393,7 @@ describe('bounded deferral, pending invitations and partial claims', () => {
   const okPorts = (cleared: string[] = []) => ({
     hasOtherOwner: async () => false, clearPendingDirectInvites: async () => {}, clearSponsorDirectInvites: async () => {},
     clearJoinRequests: async () => {}, clearInviteLinks: async () => {},
+    clearLinkAdmissionState: async () => {},
     clearInviteContexts: async (groupId: string) => { cleared.push(groupId); },
   });
   const sessionOf = (discarded: string[], pending?: () => Promise<ReadonlySet<string>>) => ({

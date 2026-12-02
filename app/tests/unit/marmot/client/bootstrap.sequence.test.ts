@@ -99,7 +99,7 @@ function makeRig(opts: { groups?: Array<{ id: string; initialAvailability?: unkn
     clientEvents: Object.fromEntries(
       CLIENT_EVENT_NAMES.map((n) => [n, (p: unknown) => log.push(`handler:${n}:${JSON.stringify(p)}`)]),
     ) as unknown as BootstrapInput['clientEvents'],
-    inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined },
+    inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined, adminChannel: () => undefined, admissionProof: () => undefined },
     onGroupNotification: (g, n) => log.push(`appGroupNotification:${g.id}:${(n as { type: string }).type}`),
     inboxRelayList: { ensure: async (ctx) => { log.push(`inboxRelayList.ensure:${ctx.relays.join(',')}`); if (opts.failStep === '10050') throw new Error('10050 boom'); } },
     onError: (step, error) => log.push(`onError:${step}:${(error as Error).message}`),
@@ -135,6 +135,8 @@ describe('startup order (AC-BOOT-1)', () => {
       'client.on:groupJoined',
       `registerInboxHandler:${APP_INBOX_KINDS.joinRequest}`,
       `registerInboxHandler:${APP_INBOX_KINDS.inviteContext}`,
+      `registerInboxHandler:${APP_INBOX_KINDS.adminChannel}`,
+      `registerInboxHandler:${APP_INBOX_KINDS.admissionProof}`,
       'groups.list',
       'groups.list.resolved',
       'group.onNotification:g1',
@@ -147,7 +149,7 @@ describe('startup order (AC-BOOT-1)', () => {
       'keyPackages.create:{"lastResort":true,"profile":"legacy"}',
       'inboxRelayList.ensure:wss://relay.example',
     ]);
-    expect([APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext]).toEqual([21059, 21064]);
+    expect([APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext, APP_INBOX_KINDS.adminChannel, APP_INBOX_KINDS.admissionProof]).toEqual([21059, 21064, 21065, 21066]);
   });
 
   it('inbox.start is never called before groups.list has resolved', async () => {
@@ -575,6 +577,8 @@ describe('required collaborators fail loudly (no silent degrade)', () => {
     ['onGroupNotification', (i) => { (i as { onGroupNotification?: unknown }).onGroupNotification = undefined; }],
     ['inboxHandlers.joinRequest', (i) => { (i.inboxHandlers as { joinRequest?: unknown }).joinRequest = undefined; }],
     ['inboxHandlers.inviteContext', (i) => { (i.inboxHandlers as { inviteContext?: unknown }).inviteContext = undefined; }],
+    ['inboxHandlers.adminChannel', (i) => { (i.inboxHandlers as { adminChannel?: unknown }).adminChannel = undefined; }],
+    ['inboxHandlers.admissionProof', (i) => { (i.inboxHandlers as { admissionProof?: unknown }).admissionProof = undefined; }],
     ['clientEvents.storeIncompatible', (i) => { (i.clientEvents as { storeIncompatible?: unknown }).storeIncompatible = undefined; }],
     ['eventSigner', (i) => { (i as { eventSigner?: unknown }).eventSigner = undefined; }],
     ['eventSigner.getPublicKey', (i) => { (i as { eventSigner: unknown }).eventSigner = { signEvent: () => undefined }; }],

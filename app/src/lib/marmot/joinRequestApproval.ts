@@ -47,6 +47,31 @@ interface JoinRequestApprovalDeps {
   enqueue: (job: () => Promise<void>) => boolean | void;
   /** Marks the request approved and consumed (production: delete it from storage and prune the local request state). */
   consumeRequest: (request: PendingJoinRequest) => Promise<void>;
+  /**
+   * Optional (AC-ADM-3, N-S11): runs BEFORE `consumeRequest` on every settled approval: the approval tombstone is written
+   * first and the row hidden, so a request racing the consume can never reappear. Never fails an approval.
+   */
+  recordApproval?: (request: PendingJoinRequest) => Promise<void> | void;
+  /**
+   * Optional (AC-ADM-3, approver recovery): runs after `recordApproval` when the invite was published but the requester
+   * holds NO leaf in the approver's own group state yet. Resolves true when the row is HELD (kept hidden under the
+   * confirmation timer until the Add is observed, or until the timeout shows it again): the row is then NOT consumed.
+   * False (or a throw, or the port absent) consumes the row as for any approval. Never fails an approval.
+   */
+  holdForAdd?: (request: PendingJoinRequest) => Promise<boolean> | boolean;
+  /**
+   * Optional (AC-ADM-3): runs only after this admin's own Add commit was published AND accepted locally (the requester
+   * holds a leaf in the approving admin's own group state): sends `request-resolved approved` to the other admins. Not
+   * called for `already-member` (another admin's Add won; that admin announces its own). Never fails an approval.
+   */
+  announceApproved?: (request: PendingJoinRequest) => Promise<void> | void;
+  /**
+   * Optional (AC-JOIN-1, S7): runs right after an approval whose Add this admin made (`invited`; not `already-member`, where
+   * another admin's Add won and that admin issues its own), before `announceApproved`. Sends the requester the link-key-signed
+   * admission proof when the request arrived on a live keyed link; the Welcome is already out at this point, whether or not
+   * the Add has landed in this admin's own state yet, so the proof must follow it. Never fails an approval.
+   */
+  issueProof?: (request: PendingJoinRequest) => Promise<void> | void;
   /** Best-effort follow-ups of an approval (production: provisional name seed, invite-link usage count). Never fails an approval. */
   onApproved: (request: PendingJoinRequest, kind: ApprovalKind) => Promise<void> | void;
   /** Clock, ms (default `Date.now`): a request older than `PENDING_JOIN_REQUEST_TTL_MS` is refused and consumed. */
@@ -63,6 +88,15 @@ function requireFn(value: unknown, name: string): void {
   if (typeof value !== 'function') throw new TypeError(`createJoinRequestApproval: required dependency "${name}" is missing`);
 }
 
+/** The requester holds a leaf in the group state the approving admin itself holds. A throwing accessor reads as "no". */
+function holdsLeaf(group: InviteGroup, pubkey: string): boolean {
+  try {
+    return group.leaves(pubkey).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function createJoinRequestApproval(deps: JoinRequestApprovalDeps): JoinRequestApproval {
   if (!deps) throw new TypeError('createJoinRequestApproval: dependencies are required');
   requireFn(deps.inviter?.inviteByPubkey, 'inviter.inviteByPubkey');
@@ -70,17 +104,34 @@ export function createJoinRequestApproval(deps: JoinRequestApprovalDeps): JoinRe
   requireFn(deps.enqueue, 'enqueue');
   requireFn(deps.consumeRequest, 'consumeRequest');
   requireFn(deps.onApproved, 'onApproved');
-  const { inviter, getGroup, enqueue, consumeRequest, onApproved } = deps;
+  const { inviter, getGroup, enqueue, consumeRequest, onApproved, recordApproval, announceApproved, holdForAdd, issueProof } = deps;
   const now = deps.now ?? (() => Date.now());
   const onError = deps.onError ?? ((e: unknown) => console.error('[marmot/joinRequests] approval', e));
   const inFlight = new Map<string, Promise<ApprovalResult>>();
 
-  const settle = async (request: PendingJoinRequest, kind: ApprovalKind): Promise<void> => {
-    // Consume FIRST: the invitee is already invited, so the cleanup must complete even when the follow-up below fails.
+  const settle = async (request: PendingJoinRequest, kind: ApprovalKind, addPending = false): Promise<void> => {
+    // The tombstone comes FIRST (the acceptance core's post-write re-check relies on that order), then the consume.
     try {
-      await consumeRequest(request);
+      await recordApproval?.(request);
     } catch (e) {
       onError(e);
+    }
+    // An Add the approver's own state does not hold yet keeps its row hidden under the confirmation timer (see `holdForAdd`).
+    let held = false;
+    if (addPending && holdForAdd) {
+      try {
+        held = (await holdForAdd(request)) === true;
+      } catch (e) {
+        onError(e);
+      }
+    }
+    // Consume next: the invitee is already invited, so the cleanup must complete even when the follow-up below fails.
+    if (!held) {
+      try {
+        await consumeRequest(request);
+      } catch (e) {
+        onError(e);
+      }
     }
     try {
       await onApproved(request, kind);
@@ -107,9 +158,16 @@ export function createJoinRequestApproval(deps: JoinRequestApprovalDeps): JoinRe
     }
     if (!group) return { ok: false, error: 'group-missing' };
     let result: Awaited<ReturnType<KeyPackageInviter['inviteByPubkey']>>;
+    const requester = request.pubkeyHex.toLowerCase();
     try {
-      result = await inviter.inviteByPubkey(group, request.pubkeyHex.toLowerCase());
+      result = await inviter.inviteByPubkey(group, requester);
     } catch (e) {
+      // The loser of a concurrent approval (our own commit lost the fork, or another admin's Add reached us first): the
+      // requester holds a leaf all the same, which is the approval's end state. No error is surfaced, no row lingers.
+      if (holdsLeaf(group, requester)) {
+        await settle(request, 'already-member');
+        return { ok: true, kind: 'already-member' };
+      }
       return { ok: false, error: 'invite-failed', detail: e instanceof Error ? e.message : String(e) };
     }
     if ('error' in result) {
@@ -119,7 +177,25 @@ export function createJoinRequestApproval(deps: JoinRequestApprovalDeps): JoinRe
       }
       return { ok: false, error: 'no-usable-key-package', reason: result.reason };
     }
-    await settle(request, 'invited');
+    const landed = holdsLeaf(group, requester);
+    await settle(request, 'invited', !landed);
+    // The Welcome is out: the requester's auto-accept of a co-admin Welcome needs the link-key-signed proof (AC-JOIN-1).
+    if (issueProof) {
+      try {
+        await issueProof(request);
+      } catch (e) {
+        onError(e);
+      }
+    }
+    // Only an Add this admin's own group state has accepted is announced: a commit that did not survive locally (fork
+    // convergence withdrew it) must never produce an `approved` that contradicts the group the admin now sees.
+    if (announceApproved && landed) {
+      try {
+        await announceApproved(request);
+      } catch (e) {
+        onError(e);
+      }
+    }
     return { ok: true, kind: 'invited', welcomeStatus: result.outcome.status };
   }
 

@@ -1,0 +1,109 @@
+{
+  "story_id": "S10",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S10-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Does the inbound handler contain a vacuous path (authentication stubbed to current admin list snapshot at load time, parking decision always parks/drops, handler swallowing storage failures that must reject)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S10-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S10-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `admin-channel-inbound` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S10-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S10-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S10-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Does every invalid/unauthorized/malformed input resolve without throwing while only local storage failure rejects, and are seal author, groupId binding, insert-only, clamp and deletion-wins enforced? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S10-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-SEC-1: is a received admin-channel message applied only if the receiver is an admin of groupId and the seal-authenticated author is a current admin of groupId in the receiver's own group state? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-SEC-1"
+    },
+    {
+      "question_id": "VQ-S10-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-SEC-2: is link-created insert-only: a same-nonce message bound to a different group or key is rejected and the existing record stays byte-identical? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-SEC-2"
+    },
+    {
+      "question_id": "VQ-S10-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-SEC-3: for link-created is ownerPubkey required to equal the seal author; for every record accepted from the channel is expiresAt clamped to min(createdAt, receivedAt)+24h, a record whose clamped expiry is past rejected, and a future createdAt unable to extend life beyond receivedAt+24h? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-SEC-3"
+    },
+    {
+      "question_id": "VQ-S10-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-SEC-4: do link-deleted and request-resolved apply only when the nonce maps locally to the same groupId, become groupId-scoped tombstones when the nonce is unknown, allow any current admin to delete any link, and does request-resolved match a pending row by (groupId, nonce, requester) even after the link record was pruned? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-SEC-4"
+    },
+    {
+      "question_id": "VQ-S10-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-SEC-9: are link-handover records applied with insert-only, groupId binding and the SEC-3 clamp but without the ownerPubkey==seal-author check; no overwrite of a nonce bound to another group/key; handover deletion tombstone drops a live same-nonce/group record (deletion wins); denial/approval tombstones suppress only the (groupId, nonce, requester) triple; and existing records or stubs never re-inserted or re-dated? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-SEC-9"
+    },
+    {
+      "question_id": "VQ-S10-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-CHAN-5: does every admin-channel payload carry an explicit groupId, is the type restricted to the six defined types, and is any other type ignored without error? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-CHAN-5"
+    },
+    {
+      "question_id": "VQ-S10-013",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "S12: does the composition wire `onLinksChanged` (S10 hook, fires 'added'/'removed' after a stored change) to the link-key-receive pool so a deleted link stops being listened on and a replicated link starts to be (AC-ADM-7, AC-RECV-*), call `session.adminInbound.reevaluateParked(groupId)` on every admin-list or roster change observed in syncOverlayNow, and reuse the session's `tombstoneStore`/`parkingStore` (already built with the session-bound allowed()) instead of building second instances? Is there a composition test for each?"
+    },
+    {
+      "question_id": "VQ-S10-014",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "S5: `onSyncRequest` and `onRequestForwarded` are explicit no-ops in groupSessionMembership.ts until S5 wires them (authenticated per AC-SEC-1 only). Does S5 replace both, answer a sync request via handle.enqueue (never inside the library frame), and apply AC-SEC-10 to a forwarded request? Parked sync/forwarded messages are dispatched on release too."
+    },
+    {
+      "question_id": "VQ-S10-015",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "S13 (AC-XINV-3 generator): handover merge is order-independent only when (a) a nonce carries one fixed record (key, dates) across payloads, (b) a nonce is not live in one payload and a stub in another (insert-only: the first wins, so live+stub of one nonce differs by order until the sweep stubs it), and (c) tombstones carry `expiresAt` (otherwise the prune basis is the local link's expiry when known, else receipt+24 h, per Terminology). Does the generator respect or deliberately cover these?"
+    },
+    {
+      "question_id": "VQ-S10-016",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "S11/S3: request-resolved and handover denial/approval consume pending rows via the session's consumeRequest, and write tombstones; does join-request-core check `tombstones.has(groupId, nonce, requester)` before saving a row (AC-ADM-5) and does link deletion (AC-ADM-7) also need to clear pending rows of the deleted link (not done here; the spec text names only the key, the subscription and the tombstone)?"
+    }
+  ]
+}

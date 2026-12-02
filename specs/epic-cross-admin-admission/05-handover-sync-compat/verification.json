@@ -1,0 +1,155 @@
+{
+  "story_id": "S5",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S5-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Do handover, sync and forwarding contain vacuous paths (rate limiter never consulted, handover sending empty payload, forwarding trusted without author checks)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S5-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S5-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `handover-sync` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S5-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S5-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S5-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Is request-forwarded accepted only from the known link maker who is a current admin, is handover content limited to non-expired records plus tombstones, and is the private key only placed inside gift wraps to current admins? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S5-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-HAND-1: does every admin observing a promotion commit send the new admin, via AdminChannel.sendTo, a link-handover of all non-expired records plus deletion/denial/approval tombstones, with merge of two handovers equal to the union and idempotent on repeat? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-HAND-1"
+    },
+    {
+      "question_id": "VQ-S5-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-HAND-2: does an admin send link-sync-request automatically (a) at startup for never-synced groups, (b) after own promotion if no handover within HANDOVER_WAIT_MS, (c) per session start/relay reconnect at most once per SYNC_MIN_INTERVAL_MS per group, and does any admin answer with a sendTo handover, harmless if repeated? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-HAND-2"
+    },
+    {
+      "question_id": "VQ-S5-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-HAND-4: after demotion/removal/leave are further sends excluding that admin, and on ingesting its own demotion does the client immediately drop the group's link private keys, close subscriptions, remove pending rows and badge contribution, keep tombstones, and re-obtain links on re-promotion? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-HAND-4"
+    },
+    {
+      "question_id": "VQ-S5-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-HAND-5: does a request published before an admin's promotion become visible on that admin after handover without page reload? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-HAND-5"
+    },
+    {
+      "question_id": "VQ-S5-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-HAND-6: is delivery best-effort per recipient (one failing recipient logged, others still delivered, no rollback of local effect) and does an already-synced admin that missed one link-created hold the link after its next session start via trigger (c)? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-HAND-6"
+    },
+    {
+      "question_id": "VQ-S5-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-RECV-8: are requests on expired links never handed over or backfilled for an admin promoted afterwards, while admins who already had them keep seeing undecided ones? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-RECV-8"
+    },
+    {
+      "question_id": "VQ-S5-013",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-COMPAT-1: does a request to an old-format link (no key=) behave as before (maker only) with no error? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-COMPAT-1"
+    },
+    {
+      "question_id": "VQ-S5-014",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-COMPAT-2: is a request from an old client sent to admin= on a new link forwarded by the maker as request-forwarded with original seal and rumor, and visible to co-admins once an offline maker comes online? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-COMPAT-2"
+    },
+    {
+      "question_id": "VQ-S5-015",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-COMPAT-3: does a co-admin on an older app version ignore admin-channel messages without throwing or creating records/rows, while the sender and other admins complete create/approve/deny/delete with no surfaced error? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-COMPAT-3"
+    },
+    {
+      "question_id": "VQ-S5-016",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-SEC-10: is request-forwarded applied only when the seal author equals the locally known link maker of the nonce, is a current admin, and the nonce maps to the message groupId, then run through AC-RECV-6 validation; does a forward from any other author create no pending row? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-SEC-10"
+    },
+    {
+      "question_id": "VQ-S5-017",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "S13 (AC-XINV-3 / composition 3): does the handover-merge property drive the real packer and builder (handover.ts: packHandover, createHandoverBuilder) so that a payload split into k messages, applied in any order and any repetition, equals the unsplit payload and equals the union of two payloads, while respecting VQ-S10-015 (one fixed record per nonce across payloads; a nonce not live in one payload and a stub in another; tombstones always carry expiresAt)? Evidence: handover.test.ts 'property: for any content, every message is within the bound, the union of the messages is the content, and packing is deterministic'; handover.session.test.ts 'merge(P1, P2) equals the union, equals merge(P2, P1), and is unchanged by receiving either handover twice' (forward and backward order, repeat), '500 tombstones, several links and stubs' round trip."
+    },
+    {
+      "question_id": "VQ-S5-018",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "Relay reconnect (AC-HAND-2(c)): the signal is ClientTransport.onPublicRelayRecovered, handed through createClient's onAccountOpened (4th argument) and MarmotContext into createGroupSessionMembership({ onRelayRecovered }), subscribed with an abort signal that dispose aborts, and surfaced as the service's onRelayReconnect hook slot (only after the session-start hooks ran). Is that wiring the only production path, and is it pinned beyond the doubled signal of the session harness? Evidence: handoverSync.sourceScan.test.ts 'the relay-recovery signal is subscribed...'; handoverSync.session.test.ts '(c) ... reconnects inside the interval are limited' and 'the production relay-recovery signal is subscribed, and detached when the session is disposed'. Known limit: no test drives the real ReconnectingPool.recovered EventTarget."
+    },
+    {
+      "question_id": "VQ-S5-019",
+      "phase": "post-impl",
+      "category": "SECURITY",
+      "question": "request-forwarded: is the AC-SEC-10 receiver the only code that turns a forward into a pending row (author == the link's LOCALLY KNOWN maker, an ACTIVE admin, nonce maps to the message groupId, rumor is a join request for that nonce) and does it go through the session's single acceptForwarded entry with groupId? Is the sender only the link maker, only for a keyed own link whose row the legacy handler stored, never carrying a link context or key? Note the 'seal' slot carries the library's kind-1059 wrap (the seal is not exposed by the inbox handler API); co-admins cannot decrypt it and ignore it. Evidence: requestForwarding.test.ts (receiver matrix, sender matrix, oversize), requestForwarding.session.test.ts (AC-SEC-10 through the real inbound handler, AC-RECV-6 parity table over the legacy and forwarded entries), handoverSync.sourceScan.test.ts."
+    },
+    {
+      "question_id": "VQ-S5-020",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "Known limits recorded: (a) trigger (a) 'never synced' is DERIVED (no own link record and no tombstone for the group), not persisted, so an empty group is asked once per session start like any other (trigger (c) would anyway); (b) the sync-request limiter and the answer limiter are session memory, so a page reload is a new session start (spec: once per session start); (c) a forward whose group never attached in the session is dropped, and a co-admin that missed link-created drops a forward for an unknown nonce (it recovers the link by sync, not the forward). Are these acceptable and documented? Evidence: architecture.json decisions; syncRequest.ts header; requestForwarding.ts header."
+    },
+    {
+      "question_id": "VQ-S5-021",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "AC-HAND-4 drop scope: on its own demotion/removal the account drops its own live link records and keys, pending rows of those links (and orphan rows with no record at all) with their badge, the link-key subscriptions and seen-sets, and the core's rumor seen-marks of the dropped rows, but keeps stubs and tombstones; another local account's records and rows are untouched; authority is the live ACTIVE list (never raw admins) and only an explicit 'not an active admin' drops. Does a re-promotion show a still-undecided request again after the handover? Evidence: ownDemotionDrop.test.ts; ownDemotionDrop.session.test.ts 'drops the keys and records, closes the subscriptions...', 'a re-promotion re-obtains the links by handover and the request published meanwhile shows again', 'authority is the ACTIVE admin list'."
+    },
+    {
+      "question_id": "VQ-S5-022",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "Privacy (VQ-S12-014, D-S1V): do the five new handover-sync modules avoid the identifier privateKey entirely (so the READERS allowlist of linkAdmissionService.sourceScan.test.ts is NOT extended), and does a console-capture test cover the new send paths (handover with failing recipients, sync request and answer, forward sent / refused / oversize / failing, forward received and rejected, the demotion drop) for keys, nsec, nonce, requester pubkey and nickname, and relay URL? Evidence: handoverSync.sourceScan.test.ts 'never logs, never uses idb update(), never reads the raw listed admins, never names a link private key'; handoverSync.privacy.test.ts (with a control assertion)."
+    },
+    {
+      "question_id": "VQ-S5-023",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Docs (S6, AC-DOC-1): user-visible behaviour added by S5 that docs/behavior/groups.md must describe: a newly promoted admin receives the group's links, deletions, denials and approvals from every admin and sees requests published before its promotion; a restored or fresh device recovers by an automatic sync request; a demoted admin stops seeing requests at once; requests from old clients sent to admin= reach every co-admin through the link maker. Behaviour docs were NOT updated by S5."
+    }
+  ]
+}

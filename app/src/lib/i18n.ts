@@ -208,6 +208,7 @@ export type Copy = {
     inviteLinkCopied: string;
     inviteLinkCopyError: string;
     inviteLinkSaveError: string;
+    inviteLinkPublishError: string;
     inviteLinkLabelField: string;
     inviteLinkLabelPlaceholder: string;
     joinRequestHeading: string;
@@ -237,6 +238,7 @@ export type Copy = {
     manageLinksRemoveButtonLabel: string;
     manageLinksRemoveConfirm: string;
     manageLinksRemoveConfirmButton: string;
+    manageLinksRemoveFailed: string;
     manageLinksEmpty: string;
     membersHeading: string;
     chatHeading: string;
@@ -958,6 +960,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLinkCopied: 'Link copied to clipboard',
       inviteLinkCopyError: 'Failed to copy link',
       inviteLinkSaveError: 'Could not save the invitation link. Please close this dialog and try again.',
+      inviteLinkPublishError: 'No relay accepted the invitation link. Check your connection, then close this dialog and try again.',
       inviteLinkLabelField: 'Label (optional)',
       inviteLinkLabelPlaceholder: 'e.g. Sent to class chat',
       joinRequestHeading: "You've been invited to join a group",
@@ -987,6 +990,7 @@ const copy: Record<LanguageCode, Copy> = {
       manageLinksRemoveButtonLabel: 'Remove link',
       manageLinksRemoveConfirm: 'Remove this link?',
       manageLinksRemoveConfirmButton: 'Remove',
+      manageLinksRemoveFailed: 'The link could not be removed. Please try again.',
       manageLinksEmpty: 'No invite links yet.',
       membersHeading: 'Members',
       chatHeading: 'Chat',
@@ -1594,6 +1598,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLinkCopied: 'Link in Zwischenablage kopiert',
       inviteLinkCopyError: 'Link konnte nicht kopiert werden',
       inviteLinkSaveError: 'Der Einladungslink konnte nicht gespeichert werden. Bitte schließe diesen Dialog und versuche es erneut.',
+      inviteLinkPublishError: 'Kein Relay hat den Einladungslink angenommen. Prüfe deine Verbindung, schließe dann diesen Dialog und versuche es erneut.',
       inviteLinkLabelField: 'Bezeichnung (optional)',
       inviteLinkLabelPlaceholder: 'z. B. An Klassen-Chat gesendet',
       joinRequestHeading: 'Du wurdest zu einer Gruppe eingeladen',
@@ -1623,6 +1628,7 @@ const copy: Record<LanguageCode, Copy> = {
       manageLinksRemoveButtonLabel: 'Link entfernen',
       manageLinksRemoveConfirm: 'Diesen Link entfernen?',
       manageLinksRemoveConfirmButton: 'Entfernen',
+      manageLinksRemoveFailed: 'Der Link konnte nicht entfernt werden. Bitte versuche es erneut.',
       manageLinksEmpty: 'Noch keine Einladungslinks.',
       membersHeading: 'Mitglieder',
       chatHeading: 'Chat',

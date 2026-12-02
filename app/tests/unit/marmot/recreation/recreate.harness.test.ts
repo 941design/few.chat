@@ -60,7 +60,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
     eventSigner: createPrivateKeySigner(secretHex), signerKind: 'local', relays: defaults,
     history: Object.assign(createMemoryHistoryBackend(), { sweep: async () => undefined, dispose: () => undefined }),
     clientEvents: { groupRemoved: () => undefined, inboxDisposition: () => undefined, welcomeDeclined: () => undefined, intentFailed: () => undefined, storeIncompatible: () => undefined, groupBranchSwitched: () => undefined },
-    inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined },
+    inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined, adminChannel: () => undefined, admissionProof: () => undefined },
     onGroupNotification: () => undefined, inboxRelayList: { ensure: async () => undefined }, clientOptions: { historyTimeoutMs: 2000 },
     seams: { isSecureContext: () => true, openStores: (pk) => openAccountStores(pk, backend, { leaseTimeoutMs: 200 }), createTransport: (rs) => (transport = createClientTransport({ relays: rs })) },
   });

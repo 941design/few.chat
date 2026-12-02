@@ -1,0 +1,97 @@
+{
+  "story_id": "S2",
+  "status": "done",
+  "remediation_rounds": 5,
+  "files_created": [
+    "app/src/lib/marmot/linkAdmission/adminChannel.ts",
+    "app/src/lib/marmot/linkAdmission/adminChannelTransportV1.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannel.contract.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannel.noGroupSend.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannel.sourceScan.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannel.wireRecord.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelTransportV1.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelTransportV1.test.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/adminMessages.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/fakeAdminChannel.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/groupSendSpy.ts"
+  ],
+  "files_modified": [
+    "(signature-only: added `adminChannel: () => undefined` to the bootstrap inboxHandlers literal) app/tests/unit/marmot/client/bootstrap.harness.test.ts, app/tests/unit/marmot/client/helpers/libraryHarness.ts, app/tests/unit/marmot/client/importSafety.test.ts, app/tests/unit/marmot/forgery.harness.test.ts, app/tests/unit/marmot/history/historyWithdraw.harness.test.ts, app/tests/unit/marmot/integration/inv3.privacy.test.ts, app/tests/unit/marmot/integration/inv6.recreation.property.test.ts, app/tests/unit/marmot/invitations/admissionDecline.test.ts, app/tests/unit/marmot/invitations/invite.harness.test.ts, app/tests/unit/marmot/invitations/inviteContext.harness.test.ts, app/tests/unit/marmot/invitations/pendingDeny.harness.test.ts, app/tests/unit/marmot/joinRequestSender.linkKey.harness.test.ts, app/tests/unit/marmot/joinRequests.harness.test.ts, app/tests/unit/marmot/media.harness.test.ts, app/tests/unit/marmot/membership/leave.harness.test.ts, app/tests/unit/marmot/privacy.harness.test.ts, app/tests/unit/marmot/properties/privacyHarness.ts, app/tests/unit/marmot/properties/senderBindingHarness.ts, app/tests/unit/marmot/recreation/recreate.harness.test.ts, app/tests/unit/marmot/recreation/recreate.successor.harness.test.ts, app/tests/unit/marmot/send/send.harness.test.ts",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/lib/directMessages.ts",
+    "app/src/lib/marmot/client/createClient.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/src/lib/marmot/inviteLinkStorage.ts",
+    "app/src/lib/marmot/kindRegistryInputs.ts",
+    "app/src/lib/marmot/kinds.ts",
+    "app/tests/unit/directMessageNotifications.test.ts",
+    "app/tests/unit/directMessages.dmPlaneDispatch.test.ts",
+    "app/tests/unit/marmot/client/bootstrap.sequence.test.ts",
+    "app/tests/unit/marmot/kinds.test.ts"
+  ],
+  "implementation_summary": "admin-channel module. adminChannel.ts freezes the AdminChannel interface (send, sendTo), ADMIN_MESSAGE_TYPES / isAdminMessageType and the AdminMessage union of the six types, each with groupId (link-created {link: WireLinkRecord incl. privateKey, relays, relayListEventId}, link-deleted {nonce}, link-handover {links, stubs, tombstones}, link-sync-request, request-resolved {nonce, requester, outcome}, request-forwarded {nonce, seal, rumor, link?}); records carry no groupId of their own so the message-level one binds them all. Per-recipient result types (RecipientOutcome, AdminSendResult, AdminSendToResult). adminChannelTransportV1.ts is the only admission module using sendInboxRumor: one addressed rumor of new app inbox kind 21065 per recipient, recipients = adminsOf(groupId) at call time minus the sender (lowercased, deduped, malformed entries ignored, nothing stored), sendTo refuses non-admin/self with no attempt, an unreadable admin list fails closed (nothing sent), every recipient attempted concurrently with failure isolation, no rejection for a delivery failure, logs only a reason code. Kind 21065 added to APP_INBOX_KINDS, flattenInboxKinds, DM_PLANE_SKIPPED_KINDS and a REQUIRED createClient inboxHandlers.adminChannel slot (assertInput requireFn, registered after inviteContext); groupSessionMembership wires a resolve-and-ignore placeholder (no store, no log) that S10 replaces, MarmotContext delegates to it. Tests: shared contract suite run against the v1 transport (scripted sendInboxRumor) and the permanent double; v1 unit tests; real-client FakeRelay harness (3 accounts, real sendInboxRumor, real inbox handler slot, relay-level checks); AC-CHAN-3 group-send spy across all six flows with teeth check; AC-CHAN-2 comment-stripped source scan with a scanner self-test; kinds/DM-plane/bootstrap-sequence updates.",
+  "tests": {
+    "baseline": 8225,
+    "final": 8307,
+    "files_baseline": 401,
+    "files_final": 406
+  },
+  "tests_added": {
+    "unit_contract_property": 70,
+    "real_client_harness": 8,
+    "existing_files_extended": 4
+  },
+  "lint": "NO_LINT (app has no ESLint config; next lint prompts for setup)",
+  "typecheck": "clean (tsc tests-marmot), marmot-exports check clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [],
+  "defaults_chosen": [
+    "Kind number 21065 (APP_INBOX_KINDS.adminChannel).",
+    "The createClient slot is REQUIRED (assertInput requireFn), matching the module rule that a missing collaborator is a loud TypeError, never a silent no-op. Consequence: every bootstrapAccountClient caller in tests gained `adminChannel: () => undefined` (signature-only edit across 22 test files). The production placeholder lives in groupSessionMembership.inboxHandlers.adminChannel (resolves, stores nothing, logs nothing) and is delegated by MarmotContext.tsx; S10 replaces it.",
+    "send/sendTo never reject for delivery failure; they return per-recipient outcomes (AdminSendResult.outcomes). An unreadable admin list returns { outcomes: [], refused: 'admin-list-unavailable' } / { status: 'refused', reason: 'admin-list-unavailable' } and sends nothing (fail closed). Programmer errors (unknown message type, empty groupId, message.groupId != groupId argument, non-hex adminPubkey) reject with TypeError.",
+    "Recipients are attempted concurrently (Promise.all over per-recipient deliveries that never reject), so one hanging inbox does not delay the others.",
+    "Wire format: rumor.content = JSON.stringify(AdminMessage), one p tag = recipient, author = sender; decoding/validation of untrusted input is S10's. S2 exports no parser.",
+    "WireLinkRecord carries both ownerPubkey and makerPubkey (AC-SEC-3 needs ownerPubkey == seal author for link-created; buildReplicatedLinkRecord consumes makerPubkey). Tombstone/stub wire shapes include an optional expiresAt so S9's prune basis survives a handover.",
+    "Source-scan admission set = everything under linkAdmission/ plus inviteLinkStorage, joinRequestHandler, joinRequestApproval, outboundJoinRequests, invitations/autoAccept. joinRequestSender (requester send) is deliberately outside it. Only linkAdmission/linkAdmissionService.ts and groupSessionMembership.ts may import the v1 transport.",
+    "Group-send spy observes `group.send` (the single library application-message path) and, in the real-client harness, the relay's kind-445 count."
+  ],
+  "s10_must_wire": [
+    "Replace the placeholder in groupSessionMembership.ts inboxHandlers.adminChannel (delegated by MarmotContext.tsx); do not register a second handler for 21065.",
+    "The handler runs in a library frame: validate, persist, return, never call account-scope client methods; resolve for every invalid input (AC-SEC-5); never log payloads.",
+    "Decode rumor.content as JSON; ignore unknown `type` without error (AC-CHAN-5). `p`-tag/recipient and seal-author checks are S10's (AC-SEC-1)."
+  ],
+  "s12_must_wire": [
+    "Construct createAdminChannelTransportV1({ inbox: client.extensions, ownPubkey, adminsOf: live group admins (lowercase), now }) once per account session; call send/sendTo only from UI handlers or queued jobs (sendInboxRumor rejects `reentrant` in a library frame).",
+    "Keep local effects when an outcome is not delivered (AC-HAND-6); log the outcome reason only.",
+    "Later stories reuse tests/unit/marmot/linkAdmission/helpers/{fakeAdminChannel,groupSendSpy,adminMessages}.ts (FIXTURE-02-001 is fakeAdminChannel)."
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine"
+  },
+  "modules_touched": [
+    "admin-channel",
+    "link-records"
+  ],
+  "caveats": [
+    "Nothing sends on the channel yet: the v1 transport is not constructed in production until S12.",
+    "Pre-existing dirty files were left untouched except additive edits to MarmotContext.tsx and groupSessionMembership.ts (the adminChannel slot), which carry S1's uncommitted work.",
+    "No mutation run, no e2e (owner instruction). Spot-mutation of the transport (self not excluded, non-admin check removed, sequential delivery, rethrow on failure, wrong kind) and of the source scan (planted sendInboxRumor) each failed the new tests as intended; all files restored.",
+    "AC-CHAN-5's 'ignore any other type' receive side is S10's; S2 owns the type set and the send-side rejection.",
+    "Review: Opus Stage-1 + Fable cold Stage-2 (substituted for Codex) both clean after 4 rounds.",
+    "AC-CHAN-3 co-owned with S13 (lead decision): S13 must show real flows with relay-level kind-445 counts.",
+    "Fable decider RETRY on verification arch_violation (adminChannel.ts imported inviteLinkStorage): resolved by moving isReplicableLink to link-records and typing toWireLinkRecord structurally; re-examined YES.",
+    "MAX_ADMIN_MESSAGE_BYTES=14000 (measured against 64 KiB relay event limit); S5 must split handovers and define oversize request-forwarded behaviour (N-S2).",
+    "Backlog finding filed: dm-plane-skipped-kinds-dispatchdmgiftwrap-have (pre-existing: skip set has no production consumer; AC-CHAN-7 met literally, partition test added).",
+    "Review notes (<5, not acted): WireLinkSource drift check partial (all fields optional); oversize sendTo returns status sent with failed outcome."
+  ],
+  "test_counts": {
+    "baseline": 8225,
+    "final": 8307
+  },
+  "notes": [
+    "Gate remediation: wire `ownerPubkey` renamed `makerPubkey`; `toWireLinkRecord(record: WireLinkSource)` lives in linkAdmission/adminChannel.ts with no import from link storage (structural source type; InviteLink satisfies it, a test passes a real InviteLink) and is currently consumed only by tests; `isReplicableLink(record, now)` lives in inviteLinkStorage.ts (link-records), and callers filter with it then map (check-marmot-exports counts test consumers). S5 (handover) and S12 (composition) MUST build outgoing WireLinkRecord via toWireLinkRecord, never by hand; receivers map makerPubkey into the local record's makerPubkey and set ownerPubkey to their own account."
+  ],
+  "final_outcome": "accepted",
+  "completed_at": "2026-12-01T23:44:49Z"
+}

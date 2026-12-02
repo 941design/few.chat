@@ -2,6 +2,15 @@
  * Correlates visible Welcomes with outbound join consent on the account queue.
  * New claims require a matching sponsor and context name. Once a claim is bound
  * to a Welcome, the SDK's exact invitation outcome controls recovery and cleanup.
+ *
+ * Sponsor consent (cross-admin admission, S7): a Welcome is consented to when its sponsor is the request's `admin=`
+ * (today's behaviour, unchanged, with or without a proof) OR when the request, which holds the link PUBLIC key, also holds
+ * an admission proof signed by that link that binds this very Welcome: the request's nonce, this account as requester, the
+ * Welcome's sponsor as approver and the Welcome's group id (`hasValidAdmissionProof`). A co-admin's Welcome without such
+ * a proof is not consented to and stays a manual invitation. Proofs are persisted on the outbound record by their inbox
+ * handler before this module reads them, and the consent check runs synchronously over the very row the claim
+ * transaction decides on, so a proof cannot be missed by a race; `evaluate()` re-runs the correlation when one arrives
+ * after its Welcome.
  */
 import type { InvitationOutcome, PendingInvitation } from '@941design/marmot';
 import { sanitizeContextName } from './inviteContext';
@@ -15,6 +24,7 @@ import {
   type OutboundJoinRequestConsent,
 } from '../outboundJoinRequests';
 import type { PendingInvitationView } from './pendingView';
+import { hasValidAdmissionProof } from '../linkAdmission/admissionProof';
 
 export type OutboundRequestRef = Readonly<OutboundJoinRequestConsent>;
 
@@ -41,8 +51,14 @@ interface AutoAcceptDeps {
     loadBound: (accountPubkey: string) => Promise<readonly OutboundRequestRef[]>;
     /** The UNEXPIRED outbound records of one admin (production: `loadUnexpiredOutboundJoinRequestsForAdmin`). */
     loadUnexpiredForAdmin: (accountPubkey: string, adminPubkeyHex: string) => Promise<readonly OutboundRequestRef[]>;
+    /**
+     * The UNEXPIRED outbound records of the account that carry a link public key (production:
+     * `loadUnexpiredLinkedOutboundJoinRequests`): the candidates for a Welcome from an admin other than `admin=`, which is
+     * consented to only against an admission proof on the record. REQUIRED, so the proof path cannot be silently absent.
+     */
+    loadUnexpiredLinked: (accountPubkey: string) => Promise<readonly OutboundRequestRef[]>;
     /** A new claim requires a unique match in the write transaction. A bound record can only confirm its claim. */
-    claim: (accountPubkey: string, record: OutboundRequestRef, invitationId: string, match?: MatchOutboundJoinRequest, groupId?: string) => Promise<OutboundJoinRequestClaimResult>;
+    claim: (accountPubkey: string, record: OutboundRequestRef, invitationId: string, match?: MatchOutboundJoinRequest, groupId?: string, sponsor?: string) => Promise<OutboundJoinRequestClaimResult>;
     /** Associates a legacy claim with its exact group after the SDK proves adoption. */
     associateGroup?: (accountPubkey: string, record: OutboundRequestRef, invitationId: string, groupId: string) => Promise<void>;
     /** Clears the exact acquisition and returns false if it has already changed or disappeared. */
@@ -96,6 +112,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
   requireFn(deps.enqueue, 'enqueue');
   requireFn(deps.outbound?.loadBound, 'outbound.loadBound');
   requireFn(deps.outbound?.loadUnexpiredForAdmin, 'outbound.loadUnexpiredForAdmin');
+  requireFn(deps.outbound?.loadUnexpiredLinked, 'outbound.loadUnexpiredLinked');
   requireFn(deps.outbound?.claim, 'outbound.claim');
   requireFn(deps.outbound?.releaseClaim, 'outbound.releaseClaim');
   requireFn(deps.outbound?.consume, 'outbound.consume');
@@ -170,13 +187,28 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
   function consentMatcher(invitation: PendingInvitation): MatchOutboundJoinRequest {
     const sponsor = lower(invitation.sponsorAccount);
     const name = sanitizeContextName(groupNameOf(invitation) ?? '');
+    const welcome = { sponsor, groupId: invitation.groupId };
+    // Synchronous: it runs inside the outbound store's IDB transaction. The sponsor is consented to when it is the URL's
+    // admin= (no proof needed, today's behaviour) or when a proof stored on this very row binds this Welcome.
     return (record, checkedAt) => name.length > 0 &&
       record.accountPubkey === accountPubkey &&
-      typeof record.adminPubkeyHex === 'string' &&
-      lower(record.adminPubkeyHex) === sponsor &&
+      ((typeof record.adminPubkeyHex === 'string' && lower(record.adminPubkeyHex) === sponsor) ||
+        hasValidAdmissionProof(record, welcome, accountPubkey)) &&
       invitation.receivedAt >= record.sentAt &&
       !isOutboundJoinRequestExpired(record, checkedAt) &&
       sanitizeContextName(record.groupName) === name;
+  }
+
+  /**
+   * The unclaimed sends a Welcome of `sponsor` can be consented to: those addressed to that admin (`admin=`) and every
+   * link-key send (the consent matcher then demands an admission proof binding this sponsor). Deduplicated by nonce.
+   */
+  async function unclaimedCandidates(sponsor: string): Promise<OutboundRequestRef[]> {
+    const byNonce = new Map<string, OutboundRequestRef>();
+    for (const record of [...await outbound.loadUnexpiredForAdmin(accountPubkey, sponsor), ...await outbound.loadUnexpiredLinked(accountPubkey)]) {
+      if (record.claimedInvitationId === undefined && !byNonce.has(record.nonce)) byNonce.set(record.nonce, record);
+    }
+    return [...byNonce.values()];
   }
 
   /** Resolve an existing binding before testing current consent. */
@@ -188,8 +220,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
     const bound = bindings.get(invitation.id);
     if (bound === null) return undefined;
     const sponsor = lower(invitation.sponsorAccount);
-    const candidates = bound ? [bound] : (await outbound.loadUnexpiredForAdmin(accountPubkey, sponsor))
-      .filter((record) => record.claimedInvitationId === undefined);
+    const candidates = bound ? [bound] : await unclaimedCandidates(sponsor);
     const checkedAt = now();
     const eligible = candidates.filter((record) => match(record, checkedAt));
     return eligible.length === 1 ? eligible[0] : undefined;
@@ -220,7 +251,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
     if (disposed || !fresh || fresh.nonce !== record.nonce || fresh.sentAt !== record.sentAt ||
       fresh.adminPubkeyHex !== record.adminPubkeyHex || fresh.groupName !== record.groupName) return false;
     assertLease();
-    const claim = await outbound.claim(accountPubkey, fresh, invitation.id, match, current.groupId);
+    const claim = await outbound.claim(accountPubkey, fresh, invitation.id, match, current.groupId, lower(current.sponsorAccount));
     if (claim?.kind !== 'acquired' && claim?.kind !== 'existing') return false;
 
     let authorized = false;
@@ -241,6 +272,9 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
     }
   }
 
+  /** The sponsor of the Welcome a claim was acquired for; legacy claims without it can only name `admin=`. */
+  const resumeSponsor = (record: OutboundRequestRef): string => lower(record.claimedSponsor ?? record.adminPubkeyHex);
+
   async function authorizeResume(record: OutboundRequestRef, id: string, groupId: string): Promise<boolean> {
     if (disposed || isOutboundJoinRequestExpired(record, now())) return false;
     assertLease();
@@ -252,7 +286,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
 
     // pending() omits joining records and the pending view can have discarded their context.
     // The exact binding already passed the name and received-time checks before the SDK began.
-    const sponsorAccount = lower(record.adminPubkeyHex);
+    const sponsorAccount = resumeSponsor(record);
     const currentName = groupNameOf({ id, groupId, sponsorAccount });
     if (isBlockedSponsor(sponsorAccount) ||
       (currentName !== undefined && sanitizeContextName(currentName) !== sanitizeContextName(record.groupName))) return false;
@@ -288,6 +322,8 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
     run: (verify: VerifyInvitationAccept) => Promise<unknown>,
     verify: (acquired: (token: string) => void) => Promise<boolean>,
     resuming = false,
+    /** The Welcome's actual sponsor (lowercase). Defaults to the claim's persisted sponsor, else the record's `admin=`. */
+    sponsor?: string,
   ): Promise<void> {
     await deps.purge.whenPurged(groupId);
     if (disposed) return;
@@ -303,7 +339,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
       authorize.commit = async (accept) => {
         const { inFlight } = await withOutboundJoinRequestLock(accountPubkey, record.nonce, async () => {
           const bound = await bindingStillExists(record, id);
-          const sponsorAccount = lower(record.adminPubkeyHex);
+          const sponsorAccount = sponsor ?? resumeSponsor(record);
           const currentName = groupNameOf({ id, groupId, sponsorAccount });
           const contextMatches = currentName === undefined ? resuming
             : sanitizeContextName(currentName) === sanitizeContextName(record.groupName);
@@ -360,7 +396,10 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
           skipPending.delete(id);
           if (record.claimedGroupId === undefined && outbound.associateGroup) {
             visible ??= await view.refresh();
-            const pending = visible.find((item) => item.id === id && lower(item.sponsorAccount) === lower(record.adminPubkeyHex));
+            // A link-key send can be bound to a Welcome of an admin other than `admin=` (admission proof): the binding by
+            // invitation id is already authenticated, so the sponsor equality only guards `admin=` sends.
+            const pending = visible.find((item) => item.id === id &&
+              (typeof record.linkPubkey === 'string' || lower(item.sponsorAccount) === lower(record.adminPubkeyHex)));
             if (!disposed && pending) {
               assertLease();
               await outbound.associateGroup(accountPubkey, record, id, pending.groupId);
@@ -374,7 +413,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
         } else if (resumeJoining && outcome.status === 'joining' && outcome.groupId && !isOutboundJoinRequestExpired(record, now())) {
           const groupId = outcome.groupId;
           await attemptJoin(record, id, groupId, (verify) => actions.resume(id, groupId, verify),
-            () => authorizeResume(record, id, groupId), true);
+            () => authorizeResume(record, id, groupId), true, resumeSponsor(record));
         }
       } catch (e) {
         scheduleRetry();
@@ -410,7 +449,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
           const record = await resolveRecord(invitation, bindings);
           if (!record || disposed) continue;
           await attemptJoin(record, id, groupId, (verify) => actions.accept(id, verify),
-            (acquired) => authorizeJoin(invitation, record, acquired));
+            (acquired) => authorizeJoin(invitation, record, acquired), false, lower(invitation.sponsorAccount));
         } catch (e) {
           onError(e);
         }

@@ -1,0 +1,96 @@
+{
+  "story_id": "S2",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S2-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Does the v1 transport or any AdminChannel method contain a vacuous path (e.g. recipient list stubbed, send silently no-op when a port is un-injected, tautological test double assertions)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S2-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S2-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `admin-channel` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S2-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S2-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S2-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Does sendTo refuse non-admin recipients, are recipients derived only from the current admin list at send time, and do payloads exclude profile data (privacy invariant: only addressed NIP-59 wraps)? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S2-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Seam contract AdminChannel/AdminMessage (consumed by S10, S12, S4, S5, S7): does the exported interface have send(groupId, message) and sendTo(groupId, adminPubkey, message), a message.type union of exactly link-created|link-deleted|link-handover|link-sync-request|request-resolved|request-forwarded, a groupId on every message, recipients computed at send time excluding the sender, per-recipient delivery failure isolation, and no MLS application message? Show types and a test per invariant. Anchored on AC-CHAN-5. Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-CHAN-5"
+    },
+    {
+      "question_id": "VQ-S2-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-CHAN-1: does AdminChannel.send deliver exactly one gift wrap to each current admin other than the sender and none to non-admins, does sendTo deliver exactly one wrap and refuse (no send) for a non-admin, with recipients derived from the current admin list at send time and no stored recipient list? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-CHAN-1"
+    },
+    {
+      "question_id": "VQ-S2-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-CHAN-2: does admission code depend only on the AdminChannel interface (source-scan test fails if any admission module besides the v1 transport imports gift-wrap or sendInboxRumor symbols), and do admission tests pass against both the v1 transport (mocked relay) and the test double? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-CHAN-2"
+    },
+    {
+      "question_id": "VQ-S2-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-CHAN-3: does a spy on the MLS group send path record zero calls across every admin-channel flow (create, delete, resolve, handover, sync, forward)? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-CHAN-3"
+    },
+    {
+      "question_id": "VQ-S2-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-CHAN-7: is every new app inbox kind registered in APP_INBOX_KINDS and flattenInboxKinds (import-time collision check passes) and listed in DM_PLANE_SKIPPED_KINDS? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-CHAN-7"
+    },
+    {
+      "question_id": "VQ-S2-012",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "S10 replaces the placeholder inbound handler. S2 registers kind 21065 through a REQUIRED createClient slot (inboxHandlers.adminChannel, assertInput requireFn) and wires groupSessionMembership.ts inboxHandlers.adminChannel to a resolve-and-ignore placeholder that stores and logs nothing, delegated by MarmotContext.tsx. Does S10 replace that placeholder (not add a second registration), keep the handler validate-persist-return with no client calls (library frame), resolve for every invalid input per AC-SEC-5, and never log the payload (it can carry a link private key; D-S1V)?"
+    },
+    {
+      "question_id": "VQ-S2-013",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "S12 composes the v1 transport. Does it construct createAdminChannelTransportV1 with adminsOf backed by the live group admin list (group.activeAdmins / admins, lowercase), inbox = client.extensions, ownPubkey = the account, and call send/sendTo only from UI handlers or queued jobs (never an inbox handler or other library frame, where sendInboxRumor rejects reentrant)? Does every admission module other than the composition root take an AdminChannel (the AC-CHAN-2 source scan already allows only linkAdmission/linkAdmissionService.ts and groupSessionMembership.ts to import the transport) and are the flows' local effects kept when a RecipientOutcome is not delivered (AC-HAND-6)?"
+    },
+    {
+      "question_id": "VQ-S2-014",
+      "phase": "post-impl",
+      "category": "SECURITY",
+      "question": "D-S1V key confinement for the S2 surface: the link-created / link-handover / request-forwarded payloads carry the link private key (and request-forwarded the requester's name inside the original rumor). Verified in S2: the transport logs only a reason code (test: default logger output contains no key, recipient or group id), payloads travel only in addressed NIP-59 wraps (real-client test: relay holds no cleartext key, no kind 0, no kind 445 added), and no field is replicated that AC-CHAN-4 excludes. Do S10 (reject/parking paths) and S12 (single repo-wide scan) keep payloads out of logs, URLs and BackupPayload?"
+    }
+  ]
+}

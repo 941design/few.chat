@@ -125,6 +125,15 @@ export async function hasSeenJoinRequestRumor(rumorId: string): Promise<boolean>
   return (await get<number>(rumorId, seenRumorStore)) !== undefined;
 }
 
+/**
+ * Forgets the given rumor ids, so a later delivery of the same request is accepted again instead of being rejected as already
+ * seen. For an admin that dropped its pending rows on its own demotion: a re-promotion must show a still-undecided request.
+ * Never used for a request that was decided (approval, denial): that memory is what keeps it decided.
+ */
+export async function forgetJoinRequestRumorsSeen(rumorIds: readonly string[]): Promise<void> {
+  await Promise.all(rumorIds.map((id) => del(id, seenRumorStore)));
+}
+
 /** Remembers a rumor id (idempotent: the first time is kept), evicting the oldest ids beyond the cap. */
 export async function markJoinRequestRumorSeen(rumorId: string, now: number): Promise<void> {
   if ((await get<number>(rumorId, seenRumorStore)) !== undefined) return;

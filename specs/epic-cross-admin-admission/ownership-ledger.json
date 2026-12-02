@@ -1,0 +1,278 @@
+{
+  "epic": "cross-admin-admission",
+  "concepts": [
+    {
+      "id": "link-key",
+      "name": "Link keypair and key= parameter",
+      "owning_module": "link-key",
+      "type": "public_contract",
+      "added_by_story": "S1"
+    },
+    {
+      "id": "link-records",
+      "name": "Single link store shape and insert-only rule",
+      "owning_module": "link-records",
+      "type": "invariant",
+      "added_by_story": "S8"
+    },
+    {
+      "id": "admin-channel",
+      "name": "AdminChannel interface and message union",
+      "owning_module": "admin-channel",
+      "type": "public_contract",
+      "added_by_story": "S2"
+    },
+    {
+      "id": "admin-channel-inbound",
+      "name": "Admin-channel authentication, binding and clamp rules",
+      "owning_module": "admin-channel-inbound",
+      "type": "validation_rule",
+      "added_by_story": "S10"
+    },
+    {
+      "id": "tombstones-parking",
+      "name": "Tombstone lifetime and parking quota rules",
+      "owning_module": "tombstones-parking",
+      "type": "invariant",
+      "added_by_story": "S9"
+    },
+    {
+      "id": "link-key-receive",
+      "name": "Link-key unwrap integrity and request-to-key binding",
+      "owning_module": "link-key-receive",
+      "type": "validation_rule",
+      "added_by_story": "S3"
+    },
+    {
+      "id": "join-request-core",
+      "name": "Transport-independent request validation",
+      "owning_module": "join-request-core",
+      "type": "validation_rule",
+      "added_by_story": "S11"
+    },
+    {
+      "id": "admission-outcomes",
+      "name": "Approval/denial convergence and confirmed-approval resolution",
+      "owning_module": "admission-outcomes",
+      "type": "invariant",
+      "added_by_story": "S4"
+    },
+    {
+      "id": "handover-sync",
+      "name": "Handover merge and sync recovery",
+      "owning_module": "handover-sync",
+      "type": "invariant",
+      "added_by_story": null
+    },
+    {
+      "id": "admission-proof",
+      "name": "Link-key-signed admission proof contract",
+      "owning_module": "admission-proof",
+      "type": "public_contract",
+      "added_by_story": null
+    },
+    {
+      "id": "link-admission-service",
+      "name": "Composition root for link admission",
+      "owning_module": "link-admission-service",
+      "type": "public_contract",
+      "added_by_story": "S12"
+    },
+    {
+      "id": "requester-ui-parse",
+      "name": "key= preservation through scan, banner and send",
+      "owning_module": "requester-ui-parse",
+      "type": "naming_scheme",
+      "added_by_story": null
+    },
+    {
+      "id": "e2e-infra",
+      "name": "NIP-42-enforcing relay endpoint for link keys",
+      "owning_module": "e2e-infra",
+      "type": "path_convention",
+      "added_by_story": null
+    },
+    {
+      "id": "admission-proof",
+      "added_by_story": "S7",
+      "owning_module": "admission-proof",
+      "note": "Link-key-signed (nonce,R,approver,groupId), kind 21066 gift wrap to R; stored on outbound record (max 8, heaviest-approver eviction); consent authority = autoAccept consentMatcher; authenticates approver for one Welcome, NOT the group (DD25)."
+    }
+  ],
+  "stories": [
+    {
+      "id": "S8",
+      "surfaces_touched": [
+        "app/src/lib/marmot/inviteLinkStorage.ts: InviteLink.{privateKey,relays,makerPubkey,expiredStub}, LinkRecord, ExpiredLinkStub, isExpiredStub, isExpired (stub => true), EXPIRED_STUB_RETENTION_MS, buildNewInviteLink(+privateKey,relays,makerPubkey), buildReplicatedLinkRecord (validated, clamped), buildExpiredStub, insertLinkRecordIfAbsent / insertExpiredStubIfAbsent -> inserted|exists-same|exists-conflict",
+        "app/tests/unit/marmot/linkRecords.test.ts",
+        "app/tests/unit/backup/backupPayloadWhitelist.test.ts",
+        "app/tsconfig.tests-marmot.json",
+        "app/src/components/groups/ManageInviteLinksModal.tsx (expired flag from isExpired; displayed expiry clamped)"
+      ],
+      "findings_categories": [
+        "best_practices"
+      ],
+      "review_rounds": 3
+    },
+    {
+      "id": "S1",
+      "surfaces_touched": [
+        "app/src/lib/marmot/linkAdmission/linkKey.ts",
+        "app/src/lib/marmot/linkAdmission/createMakerLink.ts",
+        "app/src/lib/marmot/inviteLinkGeneration.ts (buildInviteUrl linkKeyNpub)",
+        "app/src/lib/marmot/joinRequestSender.ts (linkKey param, recipient, p-tag)",
+        "app/src/lib/marmot/outboundJoinRequests.ts (linkPubkey)",
+        "app/src/lib/marmot/groupSessionMembership.ts (linkRelaySet, publishLinkKeyEvent)",
+        "app/src/context/MarmotContext.tsx",
+        "app/src/lib/qr.ts",
+        "app/src/lib/inviteBannerState.ts",
+        "app/pages/groups.tsx",
+        "app/src/components/groups/{JoinRequestCard,InviteAwaitingBanner,GenerateInviteLinkModal}.tsx",
+        "app/src/lib/i18n.ts",
+        "app/src/lib/marmot/linkAdmission/deleteMakerLink.ts (load -> remove -> onRemoved(record) -> NIP-09 publish from memory)",
+        "app/src/lib/marmot/linkAdmission/relayLimits.ts (shared relay rule)",
+        "app/src/components/groups/ManageInviteLinksModal.tsx (delete via deleteMakerLink)",
+        "app/src/lib/marmot/linkAdmission/creationDecision.ts (decideLinkCreation, isLinkCreationStillAllowed)",
+        "app/src/lib/marmot/inviteLinkStorage.ts (InviteLink.relayListEventId)",
+        "app/pages/groups.tsx (resolveInviteLinkKey memoized)"
+      ],
+      "findings_categories": [
+        "testing",
+        "inference",
+        "best_practices"
+      ],
+      "review_rounds": 4
+    },
+    {
+      "id": "S2",
+      "surfaces_touched": [
+        "app/src/lib/marmot/linkAdmission/adminChannel.ts",
+        "app/src/lib/marmot/linkAdmission/adminChannelTransportV1.ts",
+        "app/src/lib/marmot/kindRegistryInputs.ts (adminChannel 21065)",
+        "app/src/lib/marmot/kinds.ts",
+        "app/src/lib/directMessages.ts (DM_PLANE_SKIPPED_KINDS)",
+        "app/src/lib/marmot/client/createClient.ts (required inboxHandlers.adminChannel)",
+        "app/src/lib/marmot/groupSessionMembership.ts (placeholder handler; S10 replaces)",
+        "app/src/context/MarmotContext.tsx",
+        "app/tests/unit/marmot/linkAdmission/helpers/{fakeAdminChannel,groupSendSpy,adminMessages}.ts",
+        "app/src/lib/marmot/linkAdmission/adminChannel.ts (toWireLinkRecord; WireLinkRecord.makerPubkey only)",
+        "app/src/lib/marmot/linkAdmission/adminChannel.ts (MAX_ADMIN_MESSAGE_BYTES=14000, toWireLinkRecord over structural WireLinkSource; no runtime import of link-records)",
+        "app/src/lib/marmot/inviteLinkStorage.ts (isReplicableLink, moved here by Decider RETRY)"
+      ],
+      "findings_categories": [
+        "testing",
+        "architecture",
+        "inference",
+        "best_practices",
+        "contract_mismatch"
+      ],
+      "review_rounds": 5
+    },
+    {
+      "id": "S9",
+      "surfaces_touched": [
+        "app/src/lib/marmot/linkAdmission/{tombstoneStore,tombstoneIdbPort,parkingStore,parkingIdbPort,admissionStateWipe}.ts",
+        "app/src/lib/marmot/inviteLinkStorage.ts (listExpiredStubs, removeExpiredStub, pruneExpiredStubs)",
+        "app/src/lib/marmot/groupSessionStores.ts",
+        "app/src/lib/marmot/groupSessionMembership.ts",
+        "app/src/lib/marmot/membership/purgeLocalGroup.ts",
+        "app/src/lib/storage.ts",
+        "app/src/lib/marmot/deprecation/clearDeprecatedState.ts (clearLinkAdmissionState port)"
+      ],
+      "findings_categories": [
+        "architecture",
+        "best_practices",
+        "inference"
+      ],
+      "review_rounds": 4
+    },
+    {
+      "id": "S10",
+      "surfaces_touched": [
+        "app/src/lib/marmot/linkAdmission/adminChannelInbound.ts",
+        "app/src/lib/marmot/groupSessionMembership.ts (adminInbound, tombstoneStore, parkingStore; placeholder removed)",
+        "groupSessionMembership.ts (isHeldUnattached; onApprovalRecorded wiring)"
+      ],
+      "findings_categories": [
+        "architecture",
+        "correctness",
+        "inference"
+      ],
+      "review_rounds": 3
+    },
+    {
+      "id": "S12",
+      "surfaces_touched": [
+        "app/src/lib/marmot/linkAdmission/linkAdmissionService.ts",
+        "groupSessionMembership.ts (service wiring, roster diff, onSessionStart)",
+        "adminChannelInbound.ts (runExclusive; not-allowed rejects 'disposed')",
+        "createMakerLink.ts",
+        "creationDecision.ts",
+        "MarmotContext.tsx (createInviteLink/removeInviteLink)",
+        "GenerateInviteLinkModal.tsx / ManageInviteLinksModal.tsx",
+        "app/src/lib/marmot/linkAdmission/activeGroupGates.ts (admin=activeAdmins, member=members())",
+        "inviteLinkStorage.ts (groupHoldsKeyedLinks, toKeyFreeLinkView)",
+        "ManageInviteLinksModal.tsx (key-free view; manageLinksRemoveFailed)",
+        "i18n.ts (groups.manageLinksRemoveFailed en/de)"
+      ],
+      "findings_categories": [
+        "correctness",
+        "inference",
+        "best_practices"
+      ],
+      "review_rounds": 3
+    },
+    {
+      "id": "S11",
+      "surfaces_touched": [
+        "app/src/lib/marmot/joinRequestHandler.ts (createAcceptRequest, createJoinRequestAcceptance, ReceivedVia, InviteLinkSlice.expiredStub)",
+        "app/src/lib/marmot/groupSessionMembership.ts (joinRequestAcceptance over session tombstoneStore)",
+        "joinRequestHandler.ts (runExclusive; bell under lock; purgeTombstoned; onRetracted; ownPubkey scope)"
+      ],
+      "findings_categories": [
+        "correctness",
+        "inference",
+        "best_practices"
+      ],
+      "review_rounds": 2
+    },
+    {
+      "id": "S3",
+      "surfaces_touched": [
+        "app/src/lib/marmot/linkAdmission/{linkKeyTransport,linkKeyReceive,linkKeySeenIdbPort}.ts",
+        "app/src/lib/marmot/client/transport.ts (InboxPool exported)",
+        "app/src/lib/marmot/linkAdmission/admissionStateWipe.ts (seen-set wipe)",
+        "app/src/lib/marmot/groupSessionMembership.ts (linkKeyReceive wiring)"
+      ],
+      "findings_categories": [
+        "inference",
+        "correctness"
+      ],
+      "review_rounds": 3
+    },
+    {
+      "id": "S4",
+      "surfaces_touched": [
+        "app/src/lib/marmot/linkAdmission/{admissionOutcomes,linkExpiry}.ts",
+        "inviteLinkStorage.ts (expireLinkToStub, holdsLinkKey)",
+        "joinRequestHandler.ts (approval-only tombstone -> stored hidden)",
+        "adminChannelInbound.ts (onApprovalRecorded event; denial of member ignored)",
+        "joinRequestApproval.ts (record -> consume -> announce on leaf)",
+        "groupSessionMembership.ts / MarmotContext.tsx (visiblePendingRequests)",
+        "admissionOutcomes.ts (isRestorable, pruneSettled, handoverConfirmed, holdForAdd, onAddAtRisk, seedUncounted, restoring)",
+        "joinRequestHandler.ts (isRestorable port)",
+        "joinRequestApproval.ts (holdForAdd)",
+        "groupSessionMembership.ts / MarmotContext.tsx (onGroupBranchSwitched)"
+      ],
+      "findings_categories": [
+        "correctness",
+        "inference"
+      ],
+      "review_rounds": 4
+    }
+  ],
+  "reviewer_state": {
+    "last_story_reviewed": "S4",
+    "model_at": "2026-12-02T00:13:16Z"
+  }
+}

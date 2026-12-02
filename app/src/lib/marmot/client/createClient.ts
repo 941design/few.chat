@@ -9,7 +9,7 @@
  *   2. stores     `openForWrite(pubkey)` (takes the per-account lease)
  *   3. client     `createMarmotClient` (transport, budget, timing options, sink)
  *   4. listeners  `client.on(...)` for the app-visible lifecycle events
- *   5. inbox      `registerInboxHandler` for the app inbox kinds (21059, 21064)
+ *   5. inbox      `registerInboxHandler` for the app inbox kinds (21059, 21064, 21065, 21066)
  *   6. groups     `await client.groups.list()` (starts every group's sync)
  *   7. notify     `group.onNotification(...)` per listed group; groups created or
  *                 joined later are attached structurally: the `groupCreated` /
@@ -166,7 +166,13 @@ export interface BootstrapInput {
    */
   history: HistoryBackend & { sweep: () => Promise<unknown>; dispose: () => void | Promise<void> };
   clientEvents: ClientEventHandlers;
-  inboxHandlers: { joinRequest: InboxRumorHandler; inviteContext: InboxRumorHandler };
+  /**
+   * One handler per app inbox kind. `adminChannel` (21065, cross-admin admission) receives the admin-to-admin channel
+   * rumors; the library calls it in a library frame, so it validates, persists and returns and never calls an
+   * account-scope client method. `admissionProof` (21066) receives the link-key-signed admission proof an approving admin
+   * sends the requester; same frame rules.
+   */
+  inboxHandlers: { joinRequest: InboxRumorHandler; inviteContext: InboxRumorHandler; adminChannel: InboxRumorHandler; admissionProof: InboxRumorHandler };
   onGroupNotification: (group: MarmotGroup, notification: GroupNotification) => void;
   onGroupAvailability?: (groupId: string, availability: GroupAvailability) => void;
   /** Opt in when the application's group senders attach Few publication references. */
@@ -181,7 +187,13 @@ export interface BootstrapInput {
   /** False after the device reset generation changes, including while an operation is awaiting I/O. */
   isCurrent?: () => boolean;
   /** Compose account-scoped ports before group loading can deliver history. */
-  onAccountOpened?: (handle: AccountClientHandle, transport: ClientTransport['transport'], attachGroup: AccountClient['attachGroup']) => void;
+  onAccountOpened?: (
+    handle: AccountClientHandle,
+    transport: ClientTransport['transport'],
+    attachGroup: AccountClient['attachGroup'],
+    /** Registers a listener for the recovery of a public relay of `relays` after an outage; the transport drops it when `signal` aborts. */
+    onRelayRecovered?: (listener: () => void, signal: AbortSignal) => void,
+  ) => void;
   /** Reconcile overlay rows before inbox delivery. */
   afterGroupsListed?: (groups: readonly MarmotGroup[]) => Promise<void>;
   /** Runs after disposal, while the session still owns the store lease. */
@@ -239,6 +251,8 @@ function assertInput(input: BootstrapInput): void {
   for (const name of CLIENT_EVENT_NAMES) requireFn(input.clientEvents?.[name], `clientEvents.${name}`);
   requireFn(input.inboxHandlers?.joinRequest, 'inboxHandlers.joinRequest');
   requireFn(input.inboxHandlers?.inviteContext, 'inboxHandlers.inviteContext');
+  requireFn(input.inboxHandlers?.adminChannel, 'inboxHandlers.adminChannel');
+  requireFn(input.inboxHandlers?.admissionProof, 'inboxHandlers.admissionProof');
   requireFn(input.onGroupNotification, 'onGroupNotification');
   requireFn(input.inboxRelayList?.ensure, 'inboxRelayList.ensure');
 }
@@ -536,7 +550,11 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       });
     };
 
-    input.onAccountOpened?.(handle, transport.transport, attachGroup);
+    const openedTransport = transport;
+    input.onAccountOpened?.(
+      handle, openedTransport.transport, attachGroup,
+      openedTransport.onPublicRelayRecovered && ((listener, signal) => openedTransport.onPublicRelayRecovered?.(input.relays, listener, signal)),
+    );
 
     // 4. listeners (attached before groups load: groupRemoved for offline-settled removals fires on first load)
     for (const name of [...CLIENT_EVENT_NAMES, 'welcomeDeclined', 'welcomeRecorded', 'declineCandidate', 'cleanupDisposition', 'publication'] as const) {
@@ -592,6 +610,10 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
         queue.runInCallback(INBOX_CALLBACK, () => input.inboxHandlers.joinRequest(rumor, ctx))),
       liveClient.extensions.registerInboxHandler(APP_INBOX_KINDS.inviteContext, (rumor, ctx) =>
         queue.runInCallback(INBOX_CALLBACK, () => input.inboxHandlers.inviteContext(rumor, ctx))),
+      liveClient.extensions.registerInboxHandler(APP_INBOX_KINDS.adminChannel, (rumor, ctx) =>
+        queue.runInCallback(INBOX_CALLBACK, () => input.inboxHandlers.adminChannel(rumor, ctx))),
+      liveClient.extensions.registerInboxHandler(APP_INBOX_KINDS.admissionProof, (rumor, ctx) =>
+        queue.runInCallback(INBOX_CALLBACK, () => input.inboxHandlers.admissionProof(rumor, ctx))),
     );
 
     // 6. groups (this starts every stored group's relay sync)

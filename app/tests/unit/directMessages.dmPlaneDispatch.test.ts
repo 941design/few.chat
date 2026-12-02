@@ -22,7 +22,7 @@ vi.mock('@/src/lib/logger', () => ({
 
 const { generateSecretKey, getPublicKey, getEventHash } = await import('nostr-tools/pure');
 const { RUMOR_KINDS } = await import('@941design/marmot');
-const { APP_INBOX_KINDS, RETIRED_KINDS } = await import('@/src/lib/marmot/kinds');
+const { APP_INBOX_KINDS, RETIRED_KINDS, flattenInboxKinds } = await import('@/src/lib/marmot/kinds');
 const { sealAndWrap, dispatchDmGiftWrap, DM_PLANE_SKIPPED_KINDS, CHAT_MESSAGE_KIND } = await import('@/src/lib/directMessages');
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -42,9 +42,9 @@ beforeEach(() => {
 });
 
 describe('the skip set', () => {
-  it('uses the reserved library kinds, join request and invitation context', () => {
+  it('uses the reserved library kinds, join request, invitation context and admin channel (AC-CHAN-7)', () => {
     expect([...DM_PLANE_SKIPPED_KINDS].sort((a, b) => a - b)).toEqual(
-      [...Object.values(RUMOR_KINDS), APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext].sort((a, b) => a - b),
+      [...Object.values(RUMOR_KINDS), APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext, APP_INBOX_KINDS.adminChannel, APP_INBOX_KINDS.admissionProof].sort((a, b) => a - b),
     );
   });
   it('does not skip the DM-plane kinds (chat, pairing ack, DM profile) nor the retired ones', () => {
@@ -52,8 +52,22 @@ describe('the skip set', () => {
   });
 });
 
+describe('every app inbox kind is classified', () => {
+  // The kinds the DM plane itself handles (they are NOT in DM_PLANE_SKIPPED_KINDS): the pairing ack and the DM profile pair.
+  // A new app inbox kind must either join DM_PLANE_SKIPPED_KINDS (a library-inbox-plane kind) or be added here on purpose,
+  // so a forgotten classification fails this test instead of silently reaching the DM plane.
+  const DM_PLANE_HANDLED_KINDS = new Set<number>([APP_INBOX_KINDS.pairingAck, ...APP_INBOX_KINDS.dmProfile]);
+
+  it('puts each flattened inbox kind in exactly one of the skipped set and the DM-plane-handled set', () => {
+    const unclassified = flattenInboxKinds(APP_INBOX_KINDS).filter((k) => !DM_PLANE_SKIPPED_KINDS.has(k) && !DM_PLANE_HANDLED_KINDS.has(k));
+    const both = flattenInboxKinds(APP_INBOX_KINDS).filter((k) => DM_PLANE_SKIPPED_KINDS.has(k) && DM_PLANE_HANDLED_KINDS.has(k));
+    expect(unclassified).toEqual([]);
+    expect(both).toEqual([]);
+  });
+});
+
 describe('AC-INBOX-1: silent skip of the library-inbox kinds', () => {
-  it.each([...Object.values(RUMOR_KINDS), APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext])('kind %i: skipped, no pairing handler call, nothing logged', async (kind) => {
+  it.each([...Object.values(RUMOR_KINDS), APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext, APP_INBOX_KINDS.adminChannel, APP_INBOX_KINDS.admissionProof])('kind %i: skipped, no pairing handler call, nothing logged', async (kind) => {
     const pairingAck = vi.fn(async () => ({ status: 'admitted' }));
     const wrap = await wrapOfKind(kind);
     const result = await dispatchDmGiftWrap(wrap, hex(recipientPriv), { pairingAck });

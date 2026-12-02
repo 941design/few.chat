@@ -1,0 +1,92 @@
+{
+  "story_id": "S13",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S13-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Do the property tests contain tautologies (generators that cannot produce the adversarial orderings, assertions computed from the SUT's own output, mocks of the producers they claim to integrate)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S13-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S13-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could this integration story's verification surface be deleted and rewritten without modifying any file outside its dependencies_allowed list (the union of its owned ACs' Spans modules: admin-channel-inbound, link-key-receive, join-request-core, link-records, tombstones-parking, admission-outcomes, admission-proof, link-admission-service, handover-sync)? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md? Confirm it re-implements no logic owned by another module."
+    },
+    {
+      "question_id": "VQ-S13-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Does each property (AC-RECV-5, AC-ADM-9, AC-XINV-1..4) use fast-check with explicit generators over the orderings/interleavings, with an injected-bug check showing each property fails on a deliberate violation, and are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S13-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S13-006",
+      "phase": "pre-impl",
+      "category": "BEST_PRACTICES",
+      "question": "Do the properties run against real S3-S5, S7-S12 producers with seeded fast-check reproducibility, with no new mocks, and does any fix to an owning module carry its own regression test? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S13-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-RECV-5: property over generated orderings of {link key received, request published, admin promoted, admin online}: does the admin holding the key always have exactly one pending row for the request, and does the property fail when any ordering leaves zero or more than one row? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-RECV-5"
+    },
+    {
+      "question_id": "VQ-S13-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-9: property over generated interleavings of two admins' simultaneous approval commit publication and ingestion: R in group exactly once, all on one epoch, messages R<->both admins delivered, no UI error, no pending row; does it fail if any interleaving violates any one end state? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-9"
+    },
+    {
+      "question_id": "VQ-S13-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-XINV-1: property over generated sequences of {delivery, redelivery, backfill, denial, approval, deletion, link-created, link-deleted}: is there never a pending row for a tombstone-covered request nor a live record for a link-deleted nonce, and does the property fail on any violating sequence? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-XINV-1"
+    },
+    {
+      "question_id": "VQ-S13-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-XINV-2: property over generated arrival orders of {message from X, promotion of X, promotion of receiver, non-member flood}: is a message that fails then passes the admin check applied exactly once after the admin-list change and never evicted by flood, failing the property if unapplied, double-applied or evicted? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-XINV-2"
+    },
+    {
+      "question_id": "VQ-S13-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-XINV-3: property over generated handover payload pairs and application orders: is the merged link store and tombstone set equal to the SEC-9 union, order-independent, idempotent on re-application and never altering any existing expiresAt, failing on order/repetition difference or re-dating? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-XINV-3"
+    },
+    {
+      "question_id": "VQ-S13-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-XINV-4: property over generated arrival orders of a Welcome and zero or more valid/invalid proofs: does the requester auto-accept iff a JOIN-2-valid proof exists, with identical outcome for every order, failing on a false accept or missed accept? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-XINV-4"
+    },
+    {
+      "question_id": "VQ-S13-013",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "ac_id": "AC-CHAN-3",
+      "question": "AC-CHAN-3 (co-owned with S2): across every admin-channel flow (create, delete, resolve, handover, sync, forward) run through the real assembled composition, does a groupSendSpy wrapping the real library group record zero group (MLS application) sends while each flow's admin-channel message is delivered? Show a test whose assertion fails if any flow sends via the group."
+    }
+  ]
+}

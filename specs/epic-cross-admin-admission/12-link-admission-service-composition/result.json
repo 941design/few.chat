@@ -1,0 +1,97 @@
+{
+  "story_id": "S12",
+  "status": "done",
+  "remediation_rounds": 5,
+  "files_created": [
+    "app/src/lib/marmot/linkAdmission/linkAdmissionService.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.composition.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.sourceScan.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.privacy.test.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/sessionHarness.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/src/lib/marmot/linkAdmission/adminChannelInbound.ts",
+    "app/src/lib/marmot/linkAdmission/createMakerLink.ts",
+    "app/src/lib/marmot/linkAdmission/creationDecision.ts",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/components/groups/GenerateInviteLinkModal.tsx",
+    "app/src/components/groups/ManageInviteLinksModal.tsx",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.wiring.test.ts",
+    "app/tests/unit/marmot/linkAdmission/createMakerLink.test.ts",
+    "app/tests/unit/marmot/linkAdmission/creationDecision.test.ts",
+    "app/tests/unit/marmot/linkAdmission/deleteMakerLink.test.ts",
+    "app/tests/unit/manageInviteLinksModal.redesign.test.ts"
+  ],
+  "implementation_summary": "linkAdmissionService composes the session: createLink (session relays/publish, key generated inside, 10050 ack -> insert-only persist with session-bound allowed -> URL -> link-created via toWireLinkRecord to the other admins, best-effort) and deleteLink (tombstone then removal as one job on the inbound serial chain via new runExclusive, link-deleted from onRemoved with its own error handling, NIP-09 deletion). groupSessionMembership builds the v1 transport over a rejecting adminsOf, wires adminInbound.onLinksChanged to registerHooks, re-evaluates parked messages on every admin-list and roster change in syncOverlayNow (AC-HAND-3), prunes both stores at session start and hourly, and gates the session-start hooks on held groups being attached. The invite and manage dialogs now call the session actions (createInviteLink / removeInviteLink); the UI never sees a key. Inbound not-allowed paths now throw so a wrap is never marked seen after session loss. Source scans pin session-sourced relays/publish, store allowed() wiring and the repo-wide link-key confinement; a console-capture test covers creation, deletion, handover, link-created, conflict, parked, dropped and forwarded-request receipt.",
+  "tests": {
+    "baseline": 8569,
+    "final": 8651,
+    "files_baseline": 416,
+    "files_final": 420
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [
+    {
+      "what": "createMakerLink skips the orphan-10050 cleanup on 'exists-same' (N-S1a)",
+      "why": "deleting the replaceable 10050 on a same-key retry would kill a live link",
+      "files": [
+        "app/src/lib/marmot/linkAdmission/createMakerLink.ts"
+      ],
+      "test": "createMakerLink.test.ts same-key double call"
+    },
+    {
+      "what": "creation guard cleared on unmount via a mounted ref feeding isLinkCreationStillAllowed (N-S1b); account compare made case-insensitive",
+      "why": "an unseen link must not be stored after navigation",
+      "files": [
+        "app/src/lib/marmot/linkAdmission/creationDecision.ts",
+        "app/src/components/groups/GenerateInviteLinkModal.tsx"
+      ],
+      "test": "creationDecision.test.ts"
+    }
+  ],
+  "defaults_chosen": [
+    "Library markSeen is lease-fenced and client-disposal-fenced but not fenced by the session's own disposed flag, so the inbound handler now THROWS (code 'disposed') instead of resolving when allowed() is false; reevaluateParked keeps the row instead",
+    "Local deleteLink adds the AC-ADM-7 deletion tombstone itself (before removal, same serial-chain job); S4 verifies rather than adds it. A tombstone failure is reported, never blocks the deletion",
+    "createLink resolves with the URL and a never-rejecting `replication` promise; link-created is best-effort (AC-HAND-6)",
+    "The link keypair is generated inside the service and the UI context exposes only {url}; decideLinkCreation lost hasKeyPair/getRelays and the publish-error action: an empty session relay set surfaces as LinkKeyPublishError from the action",
+    "Hook slots owned by S3/S5 (onLinksChanged, onAdminsChanged, onMembersChanged, onOwnDemotion, onSessionStart) are registered through registerHooks; with none registered they are deliberate no-ops",
+    "Session-start hooks fire when no non-deprecated, non-unloadable, non-purging overlay row is unattached, or after a 30 s grace; prune interval is 1 h",
+    "Removed linkRelaySet/publishLinkKeyEvent from the React context (no consumer left); the membership still exposes both and the service takes them from the session",
+    "Item 10 verified, no code change: buildReplicatedLinkRecord pre-sets expiryNotified and expiryAcknowledged, loadInviteLinks filters by group only, the real expiry sweep leaves a replicated record untouched (composition test)"
+  ],
+  "retrospective": {
+    "skipped": false,
+    "harder_than_needed": "A full make test-unit takes ~11 minutes and a baseline must not overlap edits, so the whole story waited on it twice. The S10 notes asked for 'allowed() vs guarded() unification' without saying that the deciding fact lives in the library's inbox code (markSeen fenced by lease and client disposal only), which had to be read from node_modules dist to decide throw-vs-resolve.",
+    "surprised_by": "The two session-start tests passed alone but failed in the file run because overlay rows saved by earlier tests stayed 'held but unattached' in the shared fake IndexedDB; any test of the attach gate must clear overlay rows first.",
+    "scope": "project_specific",
+    "outcome": "merged",
+    "commits_made": [],
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "final_outcome": "accepted",
+  "modules_touched": [
+    "link-admission-service",
+    "admin-channel-inbound",
+    "link-records",
+    "requester-ui-parse",
+    "admission-outcomes"
+  ],
+  "caveats": [
+    "No commit made (lead owns commits).",
+    "Behaviour docs (docs/behavior) not updated: the user-visible change (co-admins receive created links, deletions propagate) belongs to S6's documentation story.",
+    "Lint is NO_LINT (next lint is not configured); typecheck and marmot-exports checks are part of make test-unit and passed.",
+    "Revert probe done for AC-HAND-3: disabling the onAdminsChanged call in syncOverlayNow fails three composition tests; file restored byte-identical.",
+    "VQ-S10-013 answered yes: onLinksChanged wired to registerHooks (S3 fills it), reevaluateParked on admin/roster change, session stores reused; each has a composition test. S5 ports onSyncRequest/onRequestForwarded remain explicit no-ops.",
+    "Review: Opus Stage-1 caught sev-8 key leak (raw group.admins vs activeAdmins) in send+inbound (also S2/S10); fixed via createAdminsOf/activeGroupGates. Fable cold Stage-2 (Codex substitute) clean after fixes: defer port for hooks, cross-session demotion seed + session-start reconciliation (owner-scoped), key-free UI projections.",
+    "Verification: FAST PATH retry (VQ-S12-010 onLinksChanged origins untested; AC-HAND-3 test masked by queued roster job) \u2014 re-examined PASS with revert probes.",
+    "Decisions: inbound not-allowed rejects ('disposed'); deleteLink writes the AC-ADM-7 tombstone itself on the inbound chain; session-start hooks gated on attach with 30 s grace.",
+    "Deferred: S3/S5 hook registrations, onSyncRequest/onRequestForwarded (S5), approved-row hide filter (S4). chatHandler/createGroupGates still use raw group.admins (outside epic; noted for report)."
+  ],
+  "completed_at": "2026-12-02T04:56:07Z"
+}

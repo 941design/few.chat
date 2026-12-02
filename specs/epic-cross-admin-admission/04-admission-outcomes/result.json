@@ -1,0 +1,108 @@
+{
+  "story_id": "S4",
+  "status": "done",
+  "remediation_rounds": 0,
+  "files_created": [
+    "app/src/lib/marmot/linkAdmission/admissionOutcomes.ts",
+    "app/src/lib/marmot/linkAdmission/linkExpiry.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionOutcomes.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionOutcomes.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionOutcomes.sourceScan.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkExpiry.test.ts",
+    "app/tests/unit/marmot/joinRequestApproval.outcomes.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionOutcomes.inboundPruneRace.test.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/inviteLinkStorage.ts",
+    "app/src/lib/marmot/joinRequestHandler.ts",
+    "app/src/lib/marmot/joinRequestApproval.ts",
+    "app/src/lib/marmot/linkAdmission/adminChannelInbound.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/lib/unreadStore.ts",
+    "app/tests/unit/marmot/joinRequestCore.test.ts",
+    "app/tests/unit/marmot/joinRequestCore.session.test.ts",
+    "app/tests/unit/marmot/joinRequests.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.test.ts",
+    "app/tests/unit/marmot/linkAdmission/expiredStubOps.test.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/sessionHarness.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.test.ts"
+  ],
+  "implementation_summary": "Approval/denial/observed-Add outcomes on every admin. New admissionOutcomes module (tombstone first, every consume/hide under joinRequestAcceptance.runExclusive; badge counts visible rows; hide on received approval with APPROVAL_CONFIRM_TIMEOUT_MS restore from the receiver's own ingest; observed Add via the onMembersChanged hook removes rows, records the approval tombstone and seeds the provisional name-only profile with no admin message; local deny sends request-resolved denied, requester told nothing). joinRequestApproval gains recordApproval (before consume) and announceApproved (only when the requester holds a leaf in the approver's own group state); a thrown commit while the requester holds a leaf resolves already-member (loser of a concurrent approval, no error, no row, no announce). S11 core stores an approval-only-tombstoned request HIDDEN instead of rejecting (VQ-S3-017). S10 inbound passes {groupId,nonce,requester,origin,outcome} to an awaited onApprovalRecorded (direct approval arms the timer, handover approval never does: AC-ADM-11) and ignores a direct denial of a current member (AC-ADM-6). Local expiry (linkExpiry + locked expireLinkToStub in inviteLinkStorage, per-link timer and sweep at session start and each prune, enforceCap after the stub insert, listening stopped through the service's removed link change, nothing sent). Hide filter: membership.visiblePendingRequests used by MarmotContext for the list and the startup badge count. deleteLink/link-deleted/link-created-after-delete verified (S12/S10 already implement; session tests added).",
+  "tests": {
+    "baseline": 8569,
+    "final": 8977,
+    "files_baseline": 416,
+    "files_final": 436,
+    "passed": 8976,
+    "skipped": 1
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [
+    {
+      "what": "tests of S11 core/session asserted 'tombstoned' for an approval-only tombstone; updated to the new hidden-row behaviour",
+      "why": "VQ-S3-017 required behaviour change",
+      "files": [
+        "app/tests/unit/marmot/joinRequestCore.test.ts",
+        "app/tests/unit/marmot/joinRequestCore.session.test.ts"
+      ],
+      "test": "same files"
+    },
+    {
+      "what": "holdsLinkKey(link) predicate exported from inviteLinkStorage",
+      "why": "the repo-wide private-key source scan forbids naming privateKey outside the reader set; the expiry module needs 'does this record still hold a key' only",
+      "files": [
+        "app/src/lib/marmot/inviteLinkStorage.ts"
+      ],
+      "test": "linkAdmissionService.sourceScan.test.ts, linkExpiry.test.ts"
+    },
+    {
+      "what": "linkKeyReceive 'stopping a link ends its backfill' built 400 really-signed junk wraps; reduced to 40 (cost scaled with wrap count, not requested pages)",
+      "why": "flaked under parallel load",
+      "files": [
+        "app/tests/unit/marmot/linkAdmission/linkKeyReceive.test.ts"
+      ],
+      "test": "same file"
+    }
+  ],
+  "defaults_chosen": [
+    "APPROVAL_CONFIRM_TIMEOUT_MS = 10 min, timer is session memory only: after a restart inside the window the row stays hidden (seedUncounted records it as uncounted) and the next session's pruneSettled deletes it; it is never counted or shown again",
+    "Handover-carried approval tombstones hide for good and arm no timer (AC-ADM-11 beats restore); only a direct request-resolved approved arms the restore",
+    "Observed Add is stateless: every pending row whose requester is in the current roster is cleaned on any roster change, including a group's first sync of a session (covers missed diffs)",
+    "'Accepted locally' = group.leaves(requester) > 0 in the approver's own state after group.invite resolved (real-client harness shows the library resolves invite only after the local apply); a commit withdrawn later cannot retract the announce, receivers restore through the timeout",
+    "Denial of a current member is ignored only for a direct request-resolved, not for handover denial tombstones (a merge must not lose tombstones)",
+    "A denied tombstone is recorded by the local deny even when the requester is already a member; only the receiving side applies AC-ADM-6",
+    "A request stored hidden never rings; badge increments once on restore. Only the session-memory 'uncounted' set (seeded at session start from the stored approval tombstones) decides whether a consume lowers the badge or a prune may delete a row; a bare tombstone lookup is never used for that (inbound hide-vs-prune race)",
+    "Expiry converts only live keyed records owned by the session account; keyless legacy records stay with the existing expiry sweep",
+    "No UI text added, so no i18n change; docs/behavior update left to S6 (AC-DOC) per the epic split",
+    "Test-only seam GroupSessionMembershipDeps.keyPackageEdge (key-package lookup + format check) lets session tests drive the real approveJoinRequest composition; production leaves it unset"
+  ],
+  "retrospective": {
+    "skipped": false,
+    "harder_than_needed": "Badge accounting across hide, restore, stored-hidden rows and racing arrivals had no single authority: the S10 notes said 'decrement the badge' but the arrival core's unrung/rung bookkeeping, the stored-tombstone state and the session lock all had to be reconciled by hand, and the S10 onApprovalRecorded port carried only a groupId so origin (timer vs handover) had to be added across the seam. The repo-wide private-key source scan only surfaced when the broader suite ran, not from the module's own tests.",
+    "surprised_by": "A baseline make test-unit takes ~14 min and overlaps any edits made while it runs, so it cannot serve as a clean pre-story count when the first work starts during it.",
+    "scope": "project_specific",
+    "outcome": "merged",
+    "commits_made": [],
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "final_outcome": "accepted",
+  "modules_touched": [
+    "admission-outcomes",
+    "join-request-core",
+    "admin-channel-inbound",
+    "link-records",
+    "link-admission-service (hooks only)"
+  ],
+  "caveats": [
+    "Restore timer is lost on restart inside the 10 min window; the next session's prune deletes the hidden row (it is not shown again)",
+    "Concurrent-approval property (AC-ADM-9) is S13's; S4 supplies per-approval correctness (already-member / fork loser, no error, no row, no announce) and the real-client harness shows ordering",
+    "A request-resolved approved sent before a later fork withdrawal of the approver's own commit cannot be retracted",
+    "No UI/behaviour doc updates (S6)",
+    "Review: Opus + Fable cold Stage-2 (Codex substitute) clean after 3 rounds (settled-vs-restorable rule, handover approvals final, approver holdForAdd/onAddAtRisk, restoring guard, in-flight guard, isSettledApproval seam for S5). Verification: FAST PATH retry (approver session wiring untested; inbound prune race; filterVisible fallback) re-examined PASS. Review notes (<5): inboundPruneRace test's lock fake deadlocks so a revert of the uncounted-only guard is killed by timeout not assertion (examiner scratch fix at scratchpad/s4r2/extra/reentrant.test.ts); approve-path Add simulated via harness roster; declared limits: session-memory restore timer, announced approval not retractable."
+  ],
+  "completed_at": "2026-12-02T10:39:24Z"
+}

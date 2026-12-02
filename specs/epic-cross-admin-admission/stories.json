@@ -1,0 +1,865 @@
+{
+  "epic_name": "cross-admin-admission",
+  "created_at": "2026-12-01T19:30:00Z",
+  "total_stories": 13,
+  "stories": [
+    {
+      "id": "S1",
+      "name": "link-key-url-and-requester-send",
+      "title": "Link key, URL and requester send",
+      "description": "Per-link secp256k1 keypair, key= URL parameter, link-key-signed kind-10050 inbox-relay list, requester wraps the join request to the link key with admin= fallback for old-format links.",
+      "acceptance_criteria": [
+        "AC-KEY-1",
+        "AC-KEY-2",
+        "AC-KEY-3",
+        "AC-KEY-5",
+        "AC-KEY-4"
+      ],
+      "scope": {
+        "includes": [
+          "Keypair generation and key=<npub> encode/parse (linkKey.ts)",
+          "buildInviteUrl/buildNewInviteLink produce key= and populate the new LinkRecord fields",
+          "Link-key 10050 build/sign/publish with ack-or-fail/retry; NIP-09 deletion helper",
+          "joinRequestSender sendInboxRumor({to: linkKey}) with malformed-key fallback; outbound record stores link public key",
+          "qr.ts parseGroupInviteUrl/resolveScanDestination and inviteBannerState preserve key=",
+          "Tests: unit incl. link-key privacy (10050 tags are exactly the relay set)"
+        ],
+        "excludes": [
+          "link-created sending and the modal-to-session-action move (S12)",
+          "Admin channel, receive path, admission proof"
+        ]
+      },
+      "complexity": "medium",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": true,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [
+        "LinkRecord"
+      ],
+      "notes": "Touches requester-ui-parse files (qr.ts, inviteBannerState.ts, joinRequestSender.ts) as secondary surface; owning module is link-key. Depends on S8 for the extended LinkRecord shape. Publish port is injected so the story is testable with FakeRelay. Creation here is at buildNewInviteLink level; wiring into GenerateInviteLinkModal/session action is S12. Co-owns AC-KEY-4 with S8 (owner decision 2026-12-01): S1 must close the maker write path end to end (GenerateInviteLinkModal passes privateKey + relays into buildNewInviteLink).",
+      "owning_module": "link-key"
+    },
+    {
+      "id": "S2",
+      "name": "admin-channel-and-transport",
+      "title": "Admin channel interface and v1 transport",
+      "description": "AdminChannel interface (send, sendTo), AdminMessage union with all six message payloads (each carrying groupId), v1 transport sending one NIP-59 gift wrap per recipient admin, new inbox kinds registered.",
+      "acceptance_criteria": [
+        "AC-CHAN-1",
+        "AC-CHAN-2",
+        "AC-CHAN-3",
+        "AC-CHAN-7"
+      ],
+      "scope": {
+        "includes": [
+          "AdminChannel + AdminMessage types incl. HandoverPayload, RequestResolved, RequestForwarded payload shapes",
+          "adminChannelTransportV1.ts (only admission module importing sendInboxRumor)",
+          "Recipient set derived from current admin list at send time; sendTo refuses non-admin",
+          "APP_INBOX_KINDS, flattenInboxKinds, DM_PLANE_SKIPPED_KINDS, createClient.ts handler slot/assertInput for new kinds",
+          "Source-scan test for CHAN-2; group-send spy helper for CHAN-3",
+          "AdminChannel test double fixture"
+        ],
+        "excludes": [
+          "Inbound authentication/parking/dispatch (S10)",
+          "Any admission flow (later stories)"
+        ]
+      },
+      "complexity": "medium",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": true,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [],
+      "notes": "Contract-first: the message union frozen here is consumed by S10, S12, S4, S5, S7. CHAN-3 spy helper is reused by later stories to assert zero MLS sends across their flows. Runs without S8-S1 dependencies except the shared pubkey/lowercase helpers.",
+      "owning_module": "admin-channel",
+      "test_fixtures": [
+        {
+          "fixture_id": "FIXTURE-02-001",
+          "description": "In-memory AdminChannel test double recording sends and delivering to fake receivers",
+          "interface": "AdminChannel",
+          "reason": "Permanent double so admission tests run against interface, not transport (AC-CHAN-2)",
+          "permanent": true
+        }
+      ]
+    },
+    {
+      "id": "S3",
+      "name": "link-key-receive-path",
+      "title": "Link-key receive path",
+      "description": "App-owned per-link-key subscription on the link relay set with dedicated NIP-42 connection per key, unwrap integrity checks, paginated backfill from createdAt-2d, persisted seen-set, request-key binding and admission-authority guard.",
+      "acceptance_criteria": [
+        "AC-RECV-1",
+        "AC-RECV-2",
+        "AC-RECV-3",
+        "AC-RECV-4",
+        "AC-SEC-6",
+        "AC-SEC-7",
+        "AC-SEC-8",
+        "AC-PRIV-1"
+      ],
+      "scope": {
+        "includes": [
+          "linkKeyTransport.ts: SimplePool per key with link-key authSigner, modelled on client/transport.ts",
+          "linkKeyReceive.ts: live subscription (lease-gated), unwrapAndOpen, seal signature and seal.pubkey==rumor.pubkey check, nonce-to-key binding",
+          "until-paginated backfill, per-key seen-set store few-link-key-seen incl. wipe fan-out sites and prune rule",
+          "Hand validated requests to the join-request-core acceptRequest entry (S11)",
+          "Test of SEC-8 via decideCommitAuthorization with a non-admin Add commit",
+          "Privacy check: no kind-0/profile publish in new paths"
+        ],
+        "excludes": [
+          "Handover/sync-triggered start of listening beyond exposing start/stop API (S5)",
+          "Tombstone suppression semantics (S4/S9)",
+          "Request-precedes-key property (S13)"
+        ]
+      },
+      "complexity": "high",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": true,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [
+        "LinkRecord",
+        "AcceptRequestCore",
+        "TombstoneStore"
+      ],
+      "notes": "Depends on S8, S9 (prune rule), S11 (acceptRequest entry), S12 (service wiring of start/stop). Backfill harness: FakeRelay with 500-event cap newest first. RECV-5 is owned by integration story S13; this story supplies the key-receive state it quantifies over. From S11: call session.joinRequestAcceptance.acceptViaLinkKey only after the AC-SEC-7 binding (decrypting key == key of the nonce's link).",
+      "owning_module": "link-key-receive"
+    },
+    {
+      "id": "S4",
+      "name": "admission-outcomes",
+      "title": "Admission outcomes",
+      "description": "Approval by any admin, Add-observed cleanup on every admin, request-resolved approved/denied, denial/approval/deletion tombstones, link deletion and expiry handling, restore-on-timeout, convergence behaviours supporting concurrent approval.",
+      "acceptance_criteria": [
+        "AC-ADM-1",
+        "AC-ADM-2",
+        "AC-ADM-3",
+        "AC-ADM-4",
+        "AC-ADM-5",
+        "AC-ADM-6",
+        "AC-ADM-7",
+        "AC-ADM-8",
+        "AC-ADM-10",
+        "AC-ADM-11"
+      ],
+      "scope": {
+        "includes": [
+          "joinRequestApproval: any admin approval, confirmed-commit-then-request-resolved ordering",
+          "syncOverlayNow hook: remove pending row, decrement badge, approval tombstone, seed provisional name-only profile on observed Add",
+          "request-resolved send/receive for approved and denied; APPROVAL_CONFIRM_TIMEOUT_MS restore",
+          "deleteLink sends link-deleted; link-deleted handling drops key, stops listening, keeps tombstone; expiry drops key and keeps stub (local, no message)",
+          "Re-request suppression on same link, allowed on different link",
+          "Concurrent-approval end-state handling needed for AC-ADM-9 (property owned by S13)"
+        ],
+        "excludes": [
+          "Admission proof issuance (S7)",
+          "Handover on promotion (S5)"
+        ]
+      },
+      "complexity": "high",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": false,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [
+        "AdminChannel",
+        "TombstoneStore",
+        "AcceptRequestCore"
+      ],
+      "notes": "Depends on S2, S9, S10, S11, S12, S3. ADM-9 is owned by the integration story S13 though AC text names S4; this story must make each approval individually correct and not error on the loser side. Approval path must not throw for a requester already admitted by another admin. Denial must send no notification to requester. From S10: an approved request-resolved / handover approval tombstone now KEEPS the pending row in storage (AC-ADM-3 restorable) and fires onApprovalRecorded -> onJoinRequestsChanged. S4 MUST add the hide filter where the visible list is built (MarmotContext loadPendingJoinRequests / joinRequestStorage) using the session tombstoneStore (isApproved per triple), decrement the badge, and implement restore-on-timeout via removeApproval. Until then an approved row stays visible. From S10 re-review: local deleteLink MUST add the AC-ADM-7 deletion tombstone BEFORE removing the record (deleteInviteLink), and send link-deleted from deleteMakerLink.onRemoved; this ordering is what lets S10's post-insert isDeleted re-check close the link-revive race. UPDATE from S12: linkAdmissionService.deleteLink already writes the AC-ADM-7 deletion tombstone before removal on the inbound serial chain (runExclusive) and sends link-deleted from onRemoved; S4 verifies and owns the remaining outcomes (approval hide/restore, request-resolved sends, expireLinkToStub). From S11: local deny/approve MUST write the tombstone BEFORE consuming or hiding rows (S11's post-write re-check relies on that order); treat a non-stored tombstone outcome as accepted cap degradation (document it). From S11 Stage-2: every consume of pending rows that adjusts the badge (local deny, local approve's consumeRequest/hide) MUST run inside joinRequestAcceptance.runExclusive(groupId, fn) (session API; S10's consumeMatching already does), or a consume racing an arrival decrements a badge the arrival has not raised. fn must not await the S10 inbound chain or another runExclusive on the same group (not reentrant). From S3: the link-key seen-set remembers 'tombstoned' outcomes, so AC-ADM-3 restore must restore the stored pending row (kept by S10/S11) via removeApproval \u2014 never rely on reprocessing the wrap. From S3 verification (VQ-S3-017): a co-admin that first receives a request wrap while an APPROVAL tombstone exists gets 'tombstoned' from the S11 core (no row) and the link-key seen-set remembers it; if the approval is later dropped (AC-ADM-3 restore), that request can never reappear on that admin. S4 MUST fix: have the core store the row HIDDEN (not reject) when only an approval tombstone matches, so removeApproval restores it on every admin; test it across two admins.",
+      "owning_module": "admission-outcomes"
+    },
+    {
+      "id": "S5",
+      "name": "handover-sync-compat",
+      "title": "Handover, sync and compatibility",
+      "description": "link-handover on promotion from every observing admin, rate-limited link-sync-request recovery, drop on own demotion/removal/leave, live-link-only handover, forwarding of old-client requests by the link maker, old-format link and old-co-admin compatibility.",
+      "acceptance_criteria": [
+        "AC-HAND-1",
+        "AC-HAND-2",
+        "AC-HAND-4",
+        "AC-HAND-5",
+        "AC-HAND-6",
+        "AC-RECV-8",
+        "AC-COMPAT-1",
+        "AC-COMPAT-2",
+        "AC-COMPAT-3",
+        "AC-SEC-10"
+      ],
+      "scope": {
+        "includes": [
+          "handover.ts: build payload (non-expired records + deletion/denial/approval tombstones) and sendTo new admin; merge is union/idempotent through S10 rules",
+          "syncRequest.ts: triggers (a) never-synced, (b) HANDOVER_WAIT_MS after promotion, (c) session start/relay reconnect with SYNC_MIN_INTERVAL_MS",
+          "onOwnDemotion drop: keys, subscriptions, rows, badge; keep tombstones; re-obtain on re-promotion",
+          "Best-effort per-recipient delivery (failure logged, no rollback)",
+          "request-forwarded send by link maker for legacy admin= requests and receive validation reusing acceptRequest (AC-RECV-6)",
+          "Old-format link behaviour and unknown-message-type ignoring by older co-admins (compat test)"
+        ],
+        "excludes": [
+          "Property tests across handover (S13)",
+          "e2e (S6)"
+        ]
+      },
+      "complexity": "high",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": false,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [
+        "AdminChannel",
+        "LinkRecord",
+        "TombstoneStore",
+        "AcceptRequestCore"
+      ],
+      "notes": "Depends on S2, S3, S4, S8, S9, S10, S11, S12. Backfill on handover start of listening uses S3 API. Request on expired links is not handed over (RECV-8). From S10: implement onSyncRequest (enqueue, rate limit, sendTo link-handover) and onRequestForwarded (AC-SEC-10) ports wired in groupSessionMembership; always send tombstone expiresAt in handovers. From S12 review: S5's onOwnDemotion handler (AC-HAND-4) MUST drop link keys/records/subscriptions/pending rows only where ownerPubkey === own account (few-invite-links and few-join-requests are shared across local accounts). onSyncRequest/onRequestForwarded run inside the inbound serial chain: they may enqueue but MUST NEVER await enqueued work (deadlock). All registerHooks hooks run outside the library frame and may send directly. From S11: call acceptForwarded only after AC-SEC-10 checks and pass groupId so group-mismatch applies. From S4 Fable re-review: the handover builder MUST include only approval tombstones whose triple is settled on the sender (admissionOutcomes.isSettledApproval true: no armed/restoring timer, no pending approvedHere); otherwise a handover cancels the receiver's AC-ADM-3 restore.",
+      "owning_module": "handover-sync"
+    },
+    {
+      "id": "S6",
+      "name": "e2e-auth-relay-and-docs",
+      "title": "E2E, AUTH relay and docs",
+      "description": "Playwright specs for cross-admin scenarios, NIP-42-enforcing relay endpoint with negative control, relay-side privacy capture, behavior docs and CLAUDE.md gate-count update.",
+      "acceptance_criteria": [
+        "AC-DOC-1",
+        "AC-FLOW-1",
+        "AC-FLOW-2",
+        "AC-FLOW-3",
+        "AC-FLOW-4",
+        "AC-FLOW-5",
+        "AC-FLOW-6",
+        "AC-FLOW-7",
+        "AC-FLOW-8",
+        "AC-PRIV-1a"
+      ],
+      "scope": {
+        "includes": [
+          "Make groups-cross-admin-admission.spec.ts green for both scenarios",
+          "New groups-* specs for offline co-admin, pre-promotion request, denial propagation, simultaneous approval with race proof, approve-then-remove",
+          "AUTH-enforcing endpoint (authenticated-inbox.ts generalization or docker-compose.e2e.yml second relay) + negative control + per-link-key AUTH receive",
+          "Relay-side capture asserting no kind-0 and no nickname in plaintext",
+          "docs/behavior/groups.md, backup-and-recovery.md, README.md, CLAUDE.md E2E counts"
+        ],
+        "excludes": [
+          "Production code changes beyond test hooks needed for AC-FLOW-5 ingestion hold"
+        ]
+      },
+      "complexity": "high",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "pending",
+      "creates_seam": false,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [],
+      "notes": "Covers AC-FLOW-1..AC-FLOW-8 (tag renamed from E2E, which the schema rejects). Last story; depends on every other story (S1-S5, S7-S13). Full E2E gate (make test-e2e-all) is the pass criterion. A failure of AC-FLOW-6(b) must be reported to the owner, not skipped. Docs split into a lighter_path story was considered and rejected: docs are not a Module Map module, and the story also ships TS/YAML e2e artefacts, so lighter_path stays false.",
+      "owning_module": "e2e-infra",
+      "test_fixtures": [
+        {
+          "fixture_id": "FIXTURE-06-001",
+          "description": "NIP-42-enforcing relay endpoint for kind-1059 reads by link key",
+          "interface": "relay WebSocket endpoint",
+          "reason": "External-service double for e2e; validates client AUTH path only",
+          "permanent": true
+        }
+      ]
+    },
+    {
+      "id": "S7",
+      "name": "requester-auto-accept-admission-proof",
+      "title": "Requester auto-accept via admission proof",
+      "description": "Approving admin sends a link-key-signed admission proof gift-wrapped to the requester; consent matcher accepts a non-admin= sponsor only with a matching proof, in either arrival order.",
+      "acceptance_criteria": [
+        "AC-JOIN-1",
+        "AC-JOIN-2",
+        "AC-JOIN-3",
+        "AC-JOIN-4"
+      ],
+      "scope": {
+        "includes": [
+          "admissionProof.ts: create/verify proof signed by link private key binding nonce, requester, approver, group id",
+          "Proof carriage via inbox kind registered in S2; send from joinRequestApproval after approval",
+          "outboundJoinRequests link public key use; account-scoped proof store persisted before consent matching",
+          "autoAccept.ts consentMatcher: proof-gated non-admin= sponsor; unchanged admin= behaviour",
+          "Either-order Welcome/proof handling"
+        ],
+        "excludes": [
+          "Concurrent-approval property (S13)"
+        ]
+      },
+      "complexity": "high",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": true,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [
+        "LinkKey",
+        "AdminChannel"
+      ],
+      "notes": "Depends on S1 (outbound record stores link public key), S2, S4. consentMatcher is synchronous inside an IDB transaction, so proofs must be persisted before matching. XINV-4 (owned by S13) quantifies over arrival orders against this module. From S4 review: expireLinkToStub drops the link private key at expiry, but undecided rows on an expired link stay visible/approvable (AC-RECV-8), so an approval after expiry cannot sign the AC-JOIN-1 admission proof. S7 MUST decide and test: no proof for expired-link requests (R falls back to a manual invitation, documented in behaviour docs) OR retain the key while visible rows of that nonce exist. Prefer the former (simpler, key-lifetime unchanged).",
+      "owning_module": "admission-proof"
+    },
+    {
+      "id": "S8",
+      "name": "link-records-store",
+      "title": "Link record store extension",
+      "description": "Extend the single invite-link store with privateKey, relays, makerPubkey and expired-record stub; persistence across reload; excluded from relay backup; existing ownerPubkey readers keep working for replicated records.",
+      "acceptance_criteria": [
+        "AC-KEY-4",
+        "AC-CHAN-6"
+      ],
+      "scope": {
+        "includes": [
+          "inviteLinkStorage.ts LinkRecord fields groupId, nonce, createdAt, expiresAt, privateKey, relays, makerPubkey",
+          "Expired-record stub representation and insert-only helper (never re-insert or re-date)",
+          "Wipe fan-out for any store change",
+          "unreadStore.ts/scopeInviteExpiriesToOwner compatibility with replicated records",
+          "Backup whitelist test: BackupPayload stays {version, createdAt, settings, userProfile}"
+        ],
+        "excludes": [
+          "Tombstones (S9)",
+          "Message handling (S10)"
+        ]
+      },
+      "complexity": "medium",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": true,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [],
+      "notes": "First in story_order: defines the LinkRecord seam consumed by S1, S3, S5, S10, S12. Old records without new fields must still load. AC-KEY-4 co-owned with S1: S8 delivers the store/seam share; the maker write path is verified in S1.",
+      "owning_module": "link-records"
+    },
+    {
+      "id": "S9",
+      "name": "tombstones-and-parking-stores",
+      "title": "Tombstone and parking stores",
+      "description": "Persisted deletion/denial/approval tombstones and expired stubs with the prune and cap rule, plus the bounded parking store with per-account and per-author quotas and 24 h TTL.",
+      "acceptance_criteria": [
+        "AC-SEC-5"
+      ],
+      "scope": {
+        "includes": [
+          "tombstoneStore.ts (+IDB port) few-link-tombstones keyed (groupId, nonce[, requester]); MAX_TOMBSTONES_PER_GROUP eviction; prune at expiresAt+2d or receivedAt+24h+2d",
+          "parkingStore.ts (+IDB port) few-admin-parking: MAX_PARKED_ADMIN_MESSAGES, MAX_PARKED_PER_AUTHOR, oldest-of-author eviction, 24 h TTL",
+          "Wipe fan-out sites: groupSessionStores, clearAccountScopedIdbData, purgeLocalGroup",
+          "1000 non-member messages do not evict a member parked handover (store-level test)"
+        ],
+        "excludes": [
+          "Parking decisions and handler resolve semantics (S10)",
+          "Re-evaluation on admin-list change (S12)"
+        ]
+      },
+      "complexity": "medium",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": true,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [],
+      "notes": "Parking admission rule (only members of groupId parked) is decided in S10 but the store exposes per-author quota API. Handler-resolves-not-rejects half of AC-SEC-5 is verified in S10 tests.",
+      "owning_module": "tombstones-parking"
+    },
+    {
+      "id": "S10",
+      "name": "admin-channel-inbound-handling",
+      "title": "Admin channel inbound handling",
+      "description": "Receive admin-channel messages: authenticate seal author as current admin, group binding, insert-only, expiry clamp, tombstone-on-unknown-nonce, parking decision, dispatch for link-created, link-deleted and link-handover; never throws except local storage failure.",
+      "acceptance_criteria": [
+        "AC-SEC-1",
+        "AC-SEC-2",
+        "AC-SEC-3",
+        "AC-SEC-4",
+        "AC-SEC-9",
+        "AC-CHAN-5"
+      ],
+      "scope": {
+        "includes": [
+          "adminChannelInbound.ts: authentication and dispatch; unknown types ignored",
+          "link-created: ownerPubkey==seal author, insert-only, clamp, reject past-clamp",
+          "link-deleted and request-resolved scoping by groupId, tombstoning for unknown nonce, any admin may delete",
+          "link-handover application with SEC-9 merge rules (union, deletion wins, no re-dating)",
+          "Parking via S9 store; handler resolves for every invalid input"
+        ],
+        "excludes": [
+          "Sending (S12/S4/S5)",
+          "Re-evaluation trigger on admin-list change (S12)"
+        ]
+      },
+      "complexity": "high",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": false,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [
+        "AdminChannel",
+        "LinkRecord",
+        "TombstoneStore"
+      ],
+      "notes": "Depends on S2, S8, S9. Pure factory with injected ports. Inbox handlers must not call account-scope client methods (use enqueue/macrotask). request-forwarded application rules (SEC-10) are S5.",
+      "owning_module": "admin-channel-inbound"
+    },
+    {
+      "id": "S11",
+      "name": "join-request-acceptance-core",
+      "title": "Join request acceptance core",
+      "description": "Refactor joinRequestHandler into a transport-independent acceptRequest core with identical validation for legacy inbox, link-key and forwarded paths; pending row creation increments badge on each admin.",
+      "acceptance_criteria": [
+        "AC-RECV-6",
+        "AC-RECV-7"
+      ],
+      "scope": {
+        "includes": [
+          "acceptRequest(core) with validation rules: nonce known, not expired, not deleted, not tombstoned, not already member, not blocked, not muted, cap 50, dedupe",
+          "Legacy inbox path rewired to the core without behaviour change",
+          "Entry points for link-key and forwarded paths",
+          "Badge increment on row creation on any holding admin"
+        ],
+        "excludes": [
+          "Link-key subscription (S3)",
+          "Forwarding (S5)"
+        ]
+      },
+      "complexity": "medium",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": true,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [
+        "LinkRecord",
+        "TombstoneStore"
+      ],
+      "notes": "Depends on S8, S9. Equivalence test: same input and admin state gives same outcome across the legacy and the core entry points; forwarded-path equivalence is completed in S5.",
+      "owning_module": "join-request-core"
+    },
+    {
+      "id": "S12",
+      "name": "link-admission-service-composition",
+      "title": "Link admission service composition",
+      "description": "Compose admin channel, inbound handler, stores and parking into linkAdmissionService: createLink (key, 10050, record, link-created), onAdminsChanged parked release, dispose; link creation moved from the modal into a session action.",
+      "acceptance_criteria": [
+        "AC-CHAN-4",
+        "AC-HAND-3",
+        "AC-PRIV-2"
+      ],
+      "scope": {
+        "includes": [
+          "linkAdmissionService.ts factory exposing createLink, deleteLink, onAdminsChanged, onMembersChanged, onOwnDemotion, onSessionStart, dispose",
+          "createLink: link-key publish gate then link-created via AdminChannel.send; fields not replicated (usageCount, label, muted, expiry flags)",
+          "GenerateInviteLinkModal creation via groupSessionMembership session action; guarded() writes and lease checks",
+          "Parked-message re-evaluation hooked to syncOverlayNow admin diff",
+          "console capture test for private-key leakage"
+        ],
+        "excludes": [
+          "Outcomes logic (S4)",
+          "Handover and sync (S5)",
+          "Subscription internals (S3)"
+        ]
+      },
+      "complexity": "high",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "done",
+      "creates_seam": false,
+      "lighter_path": false,
+      "is_integration_story": false,
+      "consumes_seams": [
+        "LinkKey",
+        "AdminChannel",
+        "LinkRecord",
+        "TombstoneStore"
+      ],
+      "notes": "Depends on S1, S2, S8, S9, S10. Later stories wire their hooks into the service; hooks are present as no-op entries here only where they are interface shape, not behaviour. i18n for any new UI text in en and de. Replicated links show in co-admin link management; expiry notifications only on maker. From S10: wire adminInbound onLinksChanged (link-key subscriptions) and reevaluateParked on admin-list/roster change; reuse session tombstoneStore/parkingStore returned by groupSessionMembership. From S10 re-review: held-but-unattached admin-channel deliveries are retried only on the library's inbox passes (budget 10 counted deferrals), not on attach; S12 MUST send the AC-HAND-2(c) session-start link-sync-request only after held groups attached (or trigger an inbox pass) so gaps heal within the session. From S10 Fable review: unify 'writes after session loss' (allowed() resolves-and-drops vs guarded() throws) \u2014 confirm library markSeen is lease-fenced or make not-allowed paths throw; route local link deletion (deleteMakerLink + tombstone) through the adminInbound serial chain.",
+      "owning_module": "link-admission-service"
+    },
+    {
+      "id": "S13",
+      "name": "cross-cutting-property-integration",
+      "title": "Cross-cutting property integration",
+      "description": "Property tests at the assembled linkAdmissionService (fake AdminChannel plus FakeRelay) for order-sensitive guarantees: request-precedes-key, concurrent approval, tombstone resurrection, parking vs admin change, handover merge, proof vs Welcome.",
+      "acceptance_criteria": [
+        "AC-RECV-5",
+        "AC-ADM-9",
+        "AC-XINV-1",
+        "AC-XINV-2",
+        "AC-XINV-3",
+        "AC-XINV-4",
+        "AC-CHAN-3"
+      ],
+      "scope": {
+        "includes": [
+          "Generators for orderings/interleavings per AC; assertions that fail on violation",
+          "Run against real producers of S3-S5, S7-S12 (no mocks)",
+          "Fix defects found only by changing the owning module's code minimally, with its own regression test"
+        ],
+        "excludes": [
+          "Re-implementing logic owned by another module",
+          "New mocks"
+        ]
+      },
+      "complexity": "high",
+      "mock_dependencies": [],
+      "introduces_mocks": [],
+      "status": "in_progress",
+      "creates_seam": false,
+      "lighter_path": false,
+      "is_integration_story": true,
+      "consumes_seams": [
+        "AdminChannel",
+        "LinkRecord",
+        "TombstoneStore",
+        "AcceptRequestCore",
+        "AdmissionProof"
+      ],
+      "notes": "Integration story: omits owning_module by design, depends on all of S3, S4, S5, S7, S8, S9, S10, S11, S12 (union of cross_cutting_acs spanned_by), placed last before S6. lighter_path false. AC text for RECV-5 and ADM-9 names S3/S4 as owners; ownership is moved here per planner rule because both carry Spans lines. Co-owns AC-CHAN-3 with S2 (lead decision after S2 review 2026-12-01): run every admin-channel flow (create, delete, resolve, handover, sync, forward) through the real composition with groupSendSpy.wrap(real library group) and assert zero group sends plus delivered admin-channel messages. AC-CHAN-3 evidence MUST include relay-level kind-445 counts over the assembled service (groupSendSpy.wrap proxies one group object and misses freshly fetched handles). AC-XINV-3: live-record-vs-stub ordering for one nonce is accepted as eventual convergence (bounded by clock skew; lead decision after S10 review). The generator MUST give a nonce's live and stub copies one shared, already-past expiresAt; no stub-supersedes-live rule. From S12 review: AC-XINV properties and AC-CHAN-1 composition MUST include listed-but-leafless admins (group.admins vs activeAdmins()) \u2014 never recipients, never authenticated."
+    }
+  ],
+  "story_order": [
+    "S8",
+    "S1",
+    "S2",
+    "S9",
+    "S10",
+    "S12",
+    "S11",
+    "S3",
+    "S4",
+    "S7",
+    "S5",
+    "S13",
+    "S6"
+  ],
+  "dependency_notes": "Implementation is strictly sequential in story_order: S8 link-records, S1 link key/URL/send, S2 admin channel, S9 tombstones/parking, S10 inbound handling, S12 service composition, S11 acceptance core, S3 receive path, S4 outcomes, S7 admission proof, S5 handover/sync/compat, S13 integration (depends on S3,S4,S5,S7,S8,S9,S10,S11,S12), S6 e2e/docs last (depends on all). IDs S1-S7 follow spec.md; S8-S13 are appended refinements so that every module named in a Spans modules line has exactly one owning story. Stories are independent via interface test doubles (FIXTURE-02-001, FakeRelay), no temporary mocks. Modules without their own story (requester-ui-parse) are secondary surfaces of S1 and S12.",
+  "mock_resolution_plan": "No temporary mocks introduced; mocks-registry.json stays empty and all_resolved true.",
+  "seams": [
+    {
+      "data": "LinkRecord",
+      "source": {
+        "story": "S8",
+        "artifact": "inviteLinkStorage.ts LinkRecord"
+      },
+      "destination": {
+        "story": "S12",
+        "artifact": "linkAdmissionService.createLink"
+      },
+      "intermediaries": [
+        {
+          "story": "S10",
+          "artifact": "adminChannelInbound link-created/handover apply"
+        }
+      ],
+      "contract": {
+        "type_name": "LinkRecord",
+        "fields": [
+          {
+            "name": "groupId",
+            "type": "string"
+          },
+          {
+            "name": "nonce",
+            "type": "string"
+          },
+          {
+            "name": "createdAt",
+            "type": "number"
+          },
+          {
+            "name": "expiresAt",
+            "type": "number"
+          },
+          {
+            "name": "privateKey",
+            "type": "hex string, absent on expired stub"
+          },
+          {
+            "name": "relays",
+            "type": "string[]"
+          },
+          {
+            "name": "makerPubkey",
+            "type": "lowercase hex"
+          }
+        ],
+        "invariants": [
+          "expiresAt <= min(createdAt, receivedAt)+24h for replicated records",
+          "existing nonce never re-inserted or re-dated",
+          "excluded from BackupPayload"
+        ]
+      }
+    },
+    {
+      "data": "AdminMessage",
+      "source": {
+        "story": "S2",
+        "artifact": "AdminChannel.send/sendTo"
+      },
+      "destination": {
+        "story": "S10",
+        "artifact": "adminChannelInbound"
+      },
+      "contract": {
+        "type_name": "AdminChannel",
+        "fields": [
+          {
+            "name": "send",
+            "type": "(groupId, message) => Promise<void>"
+          },
+          {
+            "name": "sendTo",
+            "type": "(groupId, adminPubkey, message) => Promise<void>"
+          },
+          {
+            "name": "message.type",
+            "type": "link-created|link-deleted|link-handover|link-sync-request|request-resolved|request-forwarded"
+          },
+          {
+            "name": "message.groupId",
+            "type": "string"
+          }
+        ],
+        "invariants": [
+          "recipients computed from current admin list at send time, excluding sender",
+          "sendTo refuses non-admin",
+          "delivery failure for one recipient does not affect others",
+          "no MLS application message is sent"
+        ]
+      }
+    },
+    {
+      "data": "tombstone and parking state",
+      "source": {
+        "story": "S9",
+        "artifact": "tombstoneStore.ts / parkingStore.ts"
+      },
+      "destination": {
+        "story": "S4",
+        "artifact": "admission outcomes"
+      },
+      "intermediaries": [
+        {
+          "story": "S10",
+          "artifact": "adminChannelInbound"
+        },
+        {
+          "story": "S11",
+          "artifact": "acceptRequest"
+        }
+      ],
+      "contract": {
+        "type_name": "TombstoneStore",
+        "fields": [
+          {
+            "name": "has",
+            "type": "(groupId, nonce, requester?) => boolean"
+          },
+          {
+            "name": "add",
+            "type": "(kind: deletion|denial|approval|stub, key, expiresAt) => void"
+          },
+          {
+            "name": "prune",
+            "type": "(now) => void"
+          }
+        ],
+        "invariants": [
+          "tombstoned (groupId, nonce[, requester]) never yields a pending row",
+          "keyed by groupId so another group's nonce is unaffected",
+          "bounded by MAX_TOMBSTONES_PER_GROUP, oldest-expiring evicted"
+        ]
+      },
+      "notes": "UPDATED after S9 review (2026-12-02): API is ASYNC (await every call), object-argument add({kind: deleted|denied|approved, ...}); stubs served via link-records functions; see architecture.md TombstoneStore seam row as the authority."
+    },
+    {
+      "data": "validated join request",
+      "source": {
+        "story": "S3",
+        "artifact": "linkKeyReceive hand-off"
+      },
+      "destination": {
+        "story": "S11",
+        "artifact": "acceptRequest core"
+      },
+      "contract": {
+        "type_name": "AcceptRequestCore",
+        "fields": [
+          {
+            "name": "groupId",
+            "type": "string"
+          },
+          {
+            "name": "nonce",
+            "type": "string"
+          },
+          {
+            "name": "requester",
+            "type": "pubkey"
+          },
+          {
+            "name": "nickname",
+            "type": "string"
+          },
+          {
+            "name": "receivedVia",
+            "type": "legacy|link-key|forwarded"
+          }
+        ],
+        "invariants": [
+          "same input and admin state yields same outcome on all paths",
+          "redelivery never creates a second row or badge increment"
+        ]
+      }
+    },
+    {
+      "data": "link keypair and key= parameter",
+      "source": {
+        "story": "S1",
+        "artifact": "linkKey.ts"
+      },
+      "destination": {
+        "story": "S7",
+        "artifact": "admissionProof.ts verification"
+      },
+      "intermediaries": [
+        {
+          "story": "S3",
+          "artifact": "linkKeyReceive"
+        }
+      ],
+      "contract": {
+        "type_name": "LinkKey",
+        "fields": [
+          {
+            "name": "publicKey",
+            "type": "lowercase hex / npub in URL"
+          },
+          {
+            "name": "privateKey",
+            "type": "hex, never in URL or logs"
+          }
+        ],
+        "invariants": [
+          "fresh keypair per link",
+          "malformed key= falls back to admin= path"
+        ]
+      }
+    },
+    {
+      "data": "admission proof",
+      "source": {
+        "story": "S7",
+        "artifact": "admissionProof.ts create"
+      },
+      "destination": {
+        "story": "S13",
+        "artifact": "XINV-4 property"
+      },
+      "intermediaries": [
+        {
+          "story": "S4",
+          "artifact": "joinRequestApproval send"
+        }
+      ],
+      "contract": {
+        "type_name": "AdmissionProof",
+        "fields": [
+          {
+            "name": "nonce",
+            "type": "string"
+          },
+          {
+            "name": "requester",
+            "type": "pubkey"
+          },
+          {
+            "name": "approver",
+            "type": "pubkey"
+          },
+          {
+            "name": "groupId",
+            "type": "MLS group id"
+          },
+          {
+            "name": "sig",
+            "type": "signature by link key"
+          }
+        ],
+        "invariants": [
+          "valid iff signature verifies against stored link public key and all four bindings match the Welcome",
+          "order of arrival of proof and Welcome does not matter"
+        ]
+      }
+    }
+  ],
+  "cross_cutting_acs": [
+    {
+      "ac_id": "AC-RECV-5",
+      "spanned_by": [
+        "S10",
+        "S3",
+        "S11",
+        "S8",
+        "S9"
+      ]
+    },
+    {
+      "ac_id": "AC-ADM-9",
+      "spanned_by": [
+        "S4",
+        "S7",
+        "S9"
+      ]
+    },
+    {
+      "ac_id": "AC-XINV-1",
+      "spanned_by": [
+        "S9",
+        "S3",
+        "S11",
+        "S4",
+        "S10"
+      ]
+    },
+    {
+      "ac_id": "AC-XINV-2",
+      "spanned_by": [
+        "S9",
+        "S10",
+        "S12",
+        "S4"
+      ]
+    },
+    {
+      "ac_id": "AC-XINV-3",
+      "spanned_by": [
+        "S5",
+        "S8",
+        "S9"
+      ]
+    },
+    {
+      "ac_id": "AC-XINV-4",
+      "spanned_by": [
+        "S7"
+      ]
+    }
+  ]
+}

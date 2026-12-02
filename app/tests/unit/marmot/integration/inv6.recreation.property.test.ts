@@ -71,7 +71,7 @@ beforeAll(async () => {
       eventSigner: createPrivateKeySigner(secret), signerKind: 'local', relays: [url],
       history: Object.assign(createMemoryHistoryBackend(), { sweep: async () => undefined, dispose: () => undefined }),
       clientEvents: { groupRemoved: () => undefined, inboxDisposition: () => undefined, welcomeDeclined: () => undefined, intentFailed: () => undefined, storeIncompatible: () => undefined, groupBranchSwitched: () => undefined },
-      inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined },
+      inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined, adminChannel: () => undefined, admissionProof: () => undefined },
       onGroupNotification: () => undefined, inboxRelayList: { ensure: async () => undefined }, clientOptions: { historyTimeoutMs: 2000 },
       seams: { isSecureContext: () => true, openStores: (pk) => openAccountStores(pk, backend, { leaseTimeoutMs: 200 }), createTransport: (rs) => createClientTransport({ relays: rs }) },
     });

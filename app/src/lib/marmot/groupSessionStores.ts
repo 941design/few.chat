@@ -10,6 +10,7 @@ import { clearAllGroupHistory } from './history';
 import { clearAllPendingJoinRequests, clearPendingJoinRequestsForGroup } from './joinRequestStorage';
 import { clearAllOutboundJoinRequests } from './outboundJoinRequests';
 import { clearAllInviteLinks, clearInviteLinksForGroup } from './inviteLinkStorage';
+import { clearAllLinkAdmissionState, clearLinkAdmissionStateForAccount, clearLinkAdmissionStateForGroup } from './linkAdmission/admissionStateWipe';
 import { clearAllGroupReactions, clearReactionsForGroup, purgeHeldReactionsForGroup } from '../reactions/api';
 import { clearGroupMessageEditsState, clearMessageEditsStateForThread } from '../messageEdits/api';
 import { forgetAccountTexts } from './send/interruptedText';
@@ -46,6 +47,7 @@ export async function clearAllGroupData(pubkey: string): Promise<void> {
         () => clearGroupMedia(id),
         () => clearPendingJoinRequestsForGroup(id),
         () => clearInviteLinksForGroup(id),
+        () => clearLinkAdmissionStateForGroup(account, id),
         () => clearReactionsForGroup(id),
         () => purgeHeldReactionsForGroup(id),
         () => clearMessageEditsStateForThread(id),
@@ -58,6 +60,7 @@ export async function clearAllGroupData(pubkey: string): Promise<void> {
     await settleClears([
       () => clearAllGroupHistory(account),
       () => clearAllOutboundJoinRequests(account),
+      () => clearLinkAdmissionStateForAccount(account),
       () => del(account, createStore('few-invite-contexts', 'contexts')),
     ]);
     return;
@@ -71,6 +74,7 @@ export async function clearAllGroupData(pubkey: string): Promise<void> {
     () => clearAllPendingJoinRequests(),
     () => clearAllOutboundJoinRequests(account, true),
     () => clearAllInviteLinks(),
+    () => clearAllLinkAdmissionState(),
     () => clearAllGroupReactions(),
     () => clearGroupMessageEditsState(),
     () => del(account, createStore('few-invite-contexts', 'contexts')),

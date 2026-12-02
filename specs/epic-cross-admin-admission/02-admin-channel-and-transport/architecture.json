@@ -1,0 +1,91 @@
+{
+  "module_name": "admin-channel",
+  "purpose": "The single 'send to the group's other admins' interface of cross-admin admission: the AdminChannel interface (send, sendTo), the frozen AdminMessage union with all six message payloads (each carrying groupId), and the v1 transport that sends one NIP-59 gift wrap (library inbox rumor, new app inbox kind 21065) per recipient admin. Recipients come from the group's current admin list at send time and are never stored. Delivery is best-effort per recipient. Never an MLS application message. New app inbox kind 21065 registered in APP_INBOX_KINDS, flattenInboxKinds, DM_PLANE_SKIPPED_KINDS and a createClient.ts handler slot.",
+  "public_api": [
+    {
+      "name": "ADMIN_MESSAGE_TYPES / AdminMessageType / isAdminMessageType",
+      "signature": "const ADMIN_MESSAGE_TYPES: readonly ['link-created','link-deleted','link-handover','link-sync-request','request-resolved','request-forwarded']; type AdminMessageType; (v: unknown) => v is AdminMessageType",
+      "description": "The complete message-type set (AC-CHAN-5). Receivers ignore any other type without error (S10)."
+    },
+    {
+      "name": "AdminMessage",
+      "signature": "LinkCreatedMessage | LinkDeletedMessage | LinkHandoverMessage | LinkSyncRequestMessage | RequestResolvedMessage | RequestForwardedMessage (each: { type; groupId: string; ... })",
+      "description": "Wire form: rumor.content = JSON.stringify(message). link-created { link: WireLinkRecord }, link-deleted { nonce }, link-handover { links: WireLinkRecord[]; stubs: WireLinkStub[]; tombstones: WireTombstone[] }, link-sync-request {}, request-resolved { nonce; requester; outcome: 'approved'|'denied' }, request-forwarded { nonce; seal: WireEvent; rumor: WireEvent; link?: WireLinkRecord }. Records carry no groupId of their own: the message-level groupId binds them all."
+    },
+    {
+      "name": "WireLinkRecord / WireLinkStub / WireTombstone / WireEvent",
+      "signature": "WireLinkRecord { nonce; createdAt; expiresAt; makerPubkey; privateKey; relays: string[]; relayListEventId? }; WireLinkStub { nonce; createdAt; expiresAt; makerPubkey? }; WireTombstone = { kind:'deleted'; nonce; expiresAt? } | { kind:'denied'|'approved'; nonce; requester; expiresAt? }",
+      "description": "Untrusted-on-receipt payload shapes; the receiver builds records via buildReplicatedLinkRecord / buildReplicatedExpiredStub (D-S8). usageCount, label, muted, expiryNotified, expiryAcknowledged are never replicated."
+    },
+    {
+      "name": "toWireLinkRecord / WireLinkSource",
+      "signature": "interface WireLinkSource { nonce: string; createdAt: number; expiresAt: number; makerPubkey?: string; ownerPubkey?: string; privateKey?: string; relays?: string[]; relayListEventId?: string }; (record: WireLinkSource) => WireLinkRecord",
+      "description": "The single mapper from a local link record to its wire form (wire makerPubkey = makerPubkey ?? ownerPubkey; local-only fields dropped; throws TypeError for a record with no maker or no privateKey/relays). Typed against the structural WireLinkSource, which InviteLink satisfies, so admin-channel has no import from link storage (source-scan enforced). Callers filter with link-records' isReplicableLink first."
+    },
+    {
+      "name": "AdminChannel",
+      "signature": "interface AdminChannel { send(groupId: string, message: AdminMessage): Promise<AdminSendResult>; sendTo(groupId: string, adminPubkey: string, message: AdminMessage): Promise<AdminSendToResult> }",
+      "description": "send: one message to each current admin except the sender, none to non-admins. sendTo: exactly one message to that admin; refuses (no send, no attempt) when not a current admin at call time or when it is the sender. Neither rejects for a delivery failure (AC-HAND-6)."
+    },
+    {
+      "name": "RecipientOutcome / AdminSendResult / AdminSendToResult",
+      "signature": "RecipientOutcome { recipient; status: 'delivered'|'retryable'|'failed'; reason? }; AdminSendResult { outcomes: RecipientOutcome[]; refused?: 'admin-list-unavailable' }; AdminSendToResult = { status:'sent'; outcome } | { status:'refused'; reason:'not-admin'|'self'|'admin-list-unavailable' }",
+      "description": "Per-recipient outcomes so a caller can log and keep its local effect (AC-HAND-6)."
+    },
+    {
+      "name": "createAdminChannelTransportV1",
+      "signature": "(deps: { inbox: Pick<MarmotClient['extensions'],'sendInboxRumor'>; ownPubkey: string; adminsOf: (groupId: string) => Promise<readonly string[]>; now: () => number; onError?: (info: { reason: string; status: string }) => void }) => AdminChannel",
+      "description": "The v1 transport. The ONLY admission module that may import sendInboxRumor or a gift-wrap helper (AC-CHAN-2 source scan). Composition roots (S12) construct it; every other admission module takes an AdminChannel."
+    },
+    {
+      "name": "ADMIN_CHANNEL_RUMOR_KIND",
+      "signature": "const ADMIN_CHANNEL_RUMOR_KIND: number = APP_INBOX_KINDS.adminChannel (21065)",
+      "description": "The app inbox kind the transport sends and S10's handler receives."
+    }
+  ],
+  "private_files": [],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "app/src/lib/marmot/kinds.ts (APP_INBOX_KINDS)",
+    "@941design/marmot (type only: MarmotClient['extensions'].sendInboxRumor)",
+    "@941design/nostr-events/event (Rumor type)",
+    "nostr-tools/pure (getEventHash)"
+  ],
+  "dependencies_forbidden": [
+    "inviteLinkStorage.ts and every other admission module (the wire shapes are self-contained; link-records builds records from them on the receiving side, S10)",
+    "any MLS group send path (group.send) - admin-channel messages are never application messages (AC-CHAN-3)",
+    "React, storage, signer"
+  ],
+  "external_ports": [
+    "inbox.sendInboxRumor (library inbox, one gift wrap per recipient)",
+    "adminsOf(groupId) (live current admin list; the composition root backs it with group.admins / activeAdmins)",
+    "now() clock",
+    "onError (reason code only; never a message, key, recipient or group id)"
+  ],
+  "events_emitted": [
+    "app inbox rumor kind 21065 (APP_INBOX_KINDS.adminChannel), one per recipient admin, gift-wrapped by the library"
+  ],
+  "events_consumed": [
+    "kind 21065 is consumed by S10's handler through createClient.ts inboxHandlers.adminChannel. S2 ships a default resolve-and-ignore handler so the kind is registered but never throws handler-exists; S10 MUST replace it (wire inboxHandlers.adminChannel in MarmotContext.tsx and groupSessionMembership.ts inboxHandlers, and make the createClient slot required)."
+  ],
+  "seam": {
+    "name": "AdminChannel / AdminMessage",
+    "cross_story": true,
+    "consumed_by": [
+      "S10",
+      "S12",
+      "S4",
+      "S5",
+      "S7"
+    ]
+  },
+  "test_targets": [
+    "app/tests/unit/marmot/linkAdmission/adminChannel.contract.test.ts (one contract suite against the v1 transport over a scripted relay AND the double; AC-CHAN-1, AC-CHAN-5, AC-HAND-6)",
+    "app/tests/unit/marmot/linkAdmission/adminChannelTransportV1.test.ts (rumor shape, fail-closed admin list, outcome mapping, isolation, no payload logging)",
+    "app/tests/unit/marmot/linkAdmission/adminChannelTransportV1.harness.test.ts (real clients over FakeRelay: AC-CHAN-1, AC-CHAN-3, AC-CHAN-7 slot)",
+    "app/tests/unit/marmot/linkAdmission/adminChannel.noGroupSend.test.ts (AC-CHAN-3 group-send spy across all six flows)",
+    "app/tests/unit/marmot/linkAdmission/adminChannel.sourceScan.test.ts (AC-CHAN-2)",
+    "app/tests/unit/marmot/kinds.test.ts, app/tests/unit/directMessages.dmPlaneDispatch.test.ts, app/tests/unit/marmot/client/bootstrap.sequence.test.ts (AC-CHAN-7)",
+    "fixtures: tests/unit/marmot/linkAdmission/helpers/{fakeAdminChannel,groupSendSpy,adminMessages}.ts (FIXTURE-02-001 is fakeAdminChannel)"
+  ]
+}

@@ -140,7 +140,7 @@ export function createGroupLibraryHook(seams?: {
           storeIncompatible: (p) => console.warn('[groupLibrary] storeIncompatible', p),
           groupBranchSwitched: () => undefined,
         },
-        inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined },
+        inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined, adminChannel: () => undefined, admissionProof: () => undefined },
         onGroupNotification: (g, n: GroupNotification) => {
           const rec: RecordedNotification = { groupId: g.id, type: n.type };
           if (n.type === 'message') {

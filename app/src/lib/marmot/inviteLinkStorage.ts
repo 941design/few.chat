@@ -4,7 +4,8 @@
  * Each invite link is keyed by its nonce in the 'few-invite-links' database.
  */
 
-import { createStore, get, set, del, entries, clear } from 'idb-keyval';
+import { createStore, get, set, del, entries, clear, promisifyRequest } from 'idb-keyval';
+import { MAX_REPLICATED_RELAYS, MAX_REPLICATED_RELAY_URL_LENGTH, isRelayUrl } from './linkAdmission/relayLimits';
 
 /** One day in milliseconds — the fixed (non-configurable) invite-link lifetime. */
 export const DAY_MS = 86_400_000;
@@ -42,6 +43,58 @@ export interface InviteLink {
   label?: string;
   /** Whether requests referencing this nonce are silently ignored */
   muted: boolean;
+  /**
+   * Link private key (lowercase hex). Optional on the type because records
+   * written before cross-admin admission, and expired stubs, do not carry it.
+   * Never part of the relay backup (BackupPayload is a fixed whitelist).
+   */
+  privateKey?: string;
+  /** Link relay set: the link maker's inbox relay URLs captured at creation. */
+  relays?: string[];
+  /** Pubkey (lowercase hex) of the admin who created the link. */
+  makerPubkey?: string;
+  /**
+   * Id (lowercase hex) of the link-key 10050 the maker published. Lets the deletion request carry an `e` tag
+   * beside its `a` coordinate. Optional: older records, co-admins that never learned the id, and stubs lack it.
+   */
+  relayListEventId?: string;
+  /**
+   * Marks an expired-record stub: identity + createdAt + expiresAt only, no
+   * private key. A stub is never re-inserted or re-dated by later messages.
+   */
+  expiredStub?: true;
+}
+
+/** Name of the seam type consumed by link-key, admin-channel and handover code. */
+export type LinkRecord = InviteLink;
+
+/** A stub left behind for an expired link; carries no private key. */
+export type ExpiredLinkStub = InviteLink & { expiredStub: true; privateKey?: undefined; relays?: undefined };
+
+/**
+ * How long a stub is kept beyond its `expiresAt` (tombstone lifetime rule:
+ * `expiresAt + 2 d`). Pruning itself belongs to the tombstone store.
+ */
+export const EXPIRED_STUB_RETENTION_MS = 2 * DAY_MS;
+
+/**
+ * A stored link as the UI holds it: the record without its link private key. The key is a capability secret that only the
+ * link-admission service may read; React state, props and devtools never carry it.
+ */
+export type InviteLinkView = Omit<InviteLink, 'privateKey'>;
+
+export function toKeyFreeLinkView(link: InviteLink): InviteLinkView {
+  const { privateKey: _privateKey, ...view } = link;
+  return view;
+}
+
+/** True for a record that still holds its link private key (a legacy keyless record or a stub does not). Never returns the key. */
+export function holdsLinkKey(link: Pick<InviteLink, 'privateKey'>): boolean {
+  return typeof link.privateKey === 'string' && link.privateKey.length > 0;
+}
+
+export function isExpiredStub(link: Pick<InviteLink, 'expiredStub'>): boolean {
+  return link.expiredStub === true;
 }
 
 // ---------------------------------------------------------------------------
@@ -67,9 +120,24 @@ export function createInviteLinkStore() {
  * that never passes through `migrateInviteLinks`, so a legacy record with no
  * `expiresAt` must still evaluate correctly on its very first read.
  */
-export function isExpired(link: Pick<InviteLink, 'expiresAt' | 'createdAt'>, now: number): boolean {
+export function isExpired(link: Pick<InviteLink, 'expiresAt' | 'createdAt'> & { expiredStub?: true }, now: number): boolean {
+  // An expired-record stub is expired regardless of its stored `expiresAt` (D-S8).
+  if (link.expiredStub === true) return true;
   const effectiveExpiry = link.expiresAt ?? link.createdAt + DAY_MS;
   return now >= effectiveExpiry;
+}
+
+/**
+ * True only for a record that may travel as a live wire link record: not expired (`isExpired`, which also covers
+ * expired-record stubs), holding its `privateKey`, and with a non-empty `relays` list. A legacy keyless record that is
+ * still within its window is NOT replicable (a receiver could not unwrap requests addressed to it). Senders filter with
+ * this before calling the admin channel's `toWireLinkRecord`, which throws for a record that is not live.
+ */
+export function isReplicableLink(record: InviteLink, now: number): boolean {
+  if (isExpired(record, now)) return false;
+  if (record.expiredStub === true) return false;
+  if (typeof record.privateKey !== 'string' || record.privateKey.length === 0) return false;
+  return Array.isArray(record.relays) && record.relays.length > 0;
 }
 
 /**
@@ -85,7 +153,12 @@ export function buildNewInviteLink(params: {
   createdAt: number;
   label?: string;
   ownerPubkey?: string;
+  privateKey?: string;
+  relays?: string[];
+  makerPubkey?: string;
+  relayListEventId?: string;
 }): InviteLink {
+  const makerPubkey = (params.makerPubkey ?? params.ownerPubkey)?.toLowerCase();
   return {
     nonce: params.nonce,
     groupId: params.groupId,
@@ -97,7 +170,151 @@ export function buildNewInviteLink(params: {
     expiryAcknowledged: false,
     label: params.label,
     muted: false,
+    ...(params.privateKey ? { privateKey: params.privateKey.toLowerCase() } : {}),
+    ...(params.relays ? { relays: [...params.relays] } : {}),
+    ...(makerPubkey ? { makerPubkey } : {}),
+    ...(params.relayListEventId ? { relayListEventId: params.relayListEventId.toLowerCase() } : {}),
   };
+}
+
+/** AC-SEC-3 clamp: a replicated link lives at most 24 h from the earlier of createdAt and receipt. */
+function clampReplicatedExpiry(createdAt: number, expiresAt: number, receivedAt: number): number | null {
+  const validTs = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+  if (!validTs(createdAt) || !validTs(expiresAt) || !validTs(receivedAt)) return null;
+  const clamped = Math.min(expiresAt, Math.min(createdAt, receivedAt) + DAY_MS);
+  return Number.isSafeInteger(clamped) ? clamped : null;
+}
+
+// The relay-set limits and URL check are defined once in linkAdmission/relayLimits.ts and shared with the
+// maker side (linkKey.ts), so the two can never disagree about what a valid link relay set is.
+export { MAX_REPLICATED_RELAYS, MAX_REPLICATED_RELAY_URL_LENGTH };
+
+const HEX64 = /^[0-9a-f]{64}$/i;
+
+function isHex64(v: unknown): v is string {
+  return typeof v === 'string' && HEX64.test(v);
+}
+
+function isNonEmptyString(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0;
+}
+
+function validRelayList(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.length > MAX_REPLICATED_RELAYS) return null;
+  return v.every(isRelayUrl) ? [...v] : null;
+}
+
+/**
+ * Builds the record a receiving co-admin stores for a replicated link.
+ *
+ * Every field comes off the wire and is treated as untrusted: this returns
+ * null (never throws) when `nonce`/`groupId` are not non-empty strings, when
+ * `privateKey`/`makerPubkey`/`receiverPubkey` are not 64-char hex, when `relays`
+ * is not a bounded array of ws:// or wss:// URLs, when any timestamp is not a
+ * non-negative safe integer, or when the clamped expiry is already past.
+ *
+ * `ownerPubkey` is the RECEIVING account (account scope) so existing
+ * `ownerPubkey`-scoped readers (unreadStore, scopeInviteExpiriesToOwner) still
+ * surface the record; the link maker is kept in `makerPubkey`. Usage, label and
+ * mute state are not replicated. Expiry notifications fire only on the maker,
+ * so both notification flags are pre-set (suppression = notified AND
+ * acknowledged, as in the legacy migration).
+ */
+export function buildReplicatedLinkRecord(params: {
+  nonce: string;
+  groupId: string;
+  createdAt: number;
+  expiresAt: number;
+  privateKey: string;
+  relays: string[];
+  makerPubkey: string;
+  receiverPubkey: string;
+  receivedAt: number;
+  /** Optional id of the maker's published 10050; kept only when it is 64-char hex, otherwise dropped (never a reason to reject). */
+  relayListEventId?: string;
+}): InviteLink | null {
+  if (!isNonEmptyString(params.nonce) || !isNonEmptyString(params.groupId)) return null;
+  if (!isHex64(params.privateKey) || !isHex64(params.makerPubkey) || !isHex64(params.receiverPubkey)) return null;
+  const relays = validRelayList(params.relays);
+  if (!relays) return null;
+  const expiresAt = clampReplicatedExpiry(params.createdAt, params.expiresAt, params.receivedAt);
+  if (expiresAt === null || expiresAt <= params.receivedAt) return null;
+  return {
+    nonce: params.nonce,
+    groupId: params.groupId,
+    ownerPubkey: params.receiverPubkey.toLowerCase(),
+    createdAt: params.createdAt,
+    expiresAt,
+    usageCount: 0,
+    expiryNotified: true,
+    expiryAcknowledged: true,
+    muted: false,
+    privateKey: params.privateKey.toLowerCase(),
+    relays,
+    makerPubkey: params.makerPubkey.toLowerCase(),
+    ...(isHex64(params.relayListEventId) ? { relayListEventId: params.relayListEventId.toLowerCase() } : {}),
+  };
+}
+
+/**
+ * LOCAL use only: builds an expired-record stub from trusted, in-process
+ * values (e.g. the maker expiring its own link). Performs no validation or
+ * clamping. A stub that arrives from another admin (S5 handover) MUST be built
+ * through `buildReplicatedExpiredStub` instead (D-S8).
+ */
+export function buildExpiredStub(params: {
+  nonce: string;
+  groupId: string;
+  createdAt: number;
+  expiresAt: number;
+  ownerPubkey?: string;
+  makerPubkey?: string;
+}): ExpiredLinkStub {
+  return {
+    nonce: params.nonce,
+    groupId: params.groupId,
+    ...(params.ownerPubkey ? { ownerPubkey: params.ownerPubkey.toLowerCase() } : {}),
+    createdAt: params.createdAt,
+    expiresAt: params.expiresAt,
+    usageCount: 0,
+    expiryNotified: true,
+    expiryAcknowledged: true,
+    muted: false,
+    ...(params.makerPubkey ? { makerPubkey: params.makerPubkey.toLowerCase() } : {}),
+    expiredStub: true,
+  };
+}
+
+/**
+ * Receive-side stub builder for a stub that arrived from another admin. Same
+ * untrusted-input contract and AC-SEC-3 clamp as `buildReplicatedLinkRecord`
+ * (null instead of throwing; non-safe-integer or negative timestamps rejected;
+ * `expiresAt` clamped to `min(createdAt, receivedAt) + 24 h`), but a stub is
+ * expired by definition so an already-past clamped expiry is accepted. Carries
+ * no private key and no relays. `ownerPubkey` is the receiving account.
+ */
+export function buildReplicatedExpiredStub(params: {
+  nonce: string;
+  groupId: string;
+  createdAt: number;
+  expiresAt: number;
+  makerPubkey?: string;
+  receiverPubkey: string;
+  receivedAt: number;
+}): ExpiredLinkStub | null {
+  if (!isNonEmptyString(params.nonce) || !isNonEmptyString(params.groupId)) return null;
+  if (!isHex64(params.receiverPubkey)) return null;
+  if (params.makerPubkey !== undefined && !isHex64(params.makerPubkey)) return null;
+  const expiresAt = clampReplicatedExpiry(params.createdAt, params.expiresAt, params.receivedAt);
+  if (expiresAt === null) return null;
+  return buildExpiredStub({
+    nonce: params.nonce,
+    groupId: params.groupId,
+    ownerPubkey: params.receiverPubkey,
+    createdAt: params.createdAt,
+    expiresAt,
+    makerPubkey: params.makerPubkey,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -110,9 +327,12 @@ export function buildNewInviteLink(params: {
  * `approveJoinRequest` calls referencing the same invite link) would
  * otherwise both read the same stale record and one write would clobber the
  * other, losing an increment. Chaining each mutation onto a per-nonce
- * promise serializes the read-modify-write within this module/tab without
- * needing a cross-tab lock (out of scope — invite-link state is confined to
- * a single device by construction; see architecture.md).
+ * promise serializes the read-modify-write within this module/tab. It is NOT
+ * a cross-tab lock: two tabs of one device share the IndexedDB store but not
+ * this map. The insert-only writers (`insertLinkRecordIfAbsent`,
+ * `insertExpiredStubIfAbsent`) therefore do their check-and-insert in one
+ * IndexedDB readwrite transaction which is atomic
+ * across tabs; the other read-modify-write mutators remain per-tab.
  */
 const nonceLocks = new Map<string, Promise<void>>();
 
@@ -148,9 +368,11 @@ const nonceLocks = new Map<string, Promise<void>>();
  *     at call time, so `gated` (and therefore `fn`, and therefore this
  *     call's own `get`) cannot run until the barrier — drain-then-clear —
  *     has fully resolved. Its `get` therefore always observes the
- *     post-clear (empty) state, and any existing-record branch naturally
- *     no-ops via the same "nonce does not resolve" guard every mutator
- *     already has.
+ *     post-clear (empty) state. A mutator of an existing record then no-ops
+ *     via its "nonce does not resolve" guard. An insert-style writer does NOT
+ *     no-op by itself — an absent nonce is exactly what it writes into — so
+ *     it must pass the caller-supplied `allowed()` predicate (evaluated inside
+ *     the lock, after the barrier) to refuse a write queued behind a clear.
  *
  * There is no third case (e.g. "registered before the drain snapshot but
  * whose `set` lands after the clear") because case 1 above guarantees the
@@ -190,6 +412,60 @@ export async function createInviteLinkIfAbsent(link: InviteLink): Promise<void> 
   });
 }
 
+/**
+ * Outcome of an insert-only write: new nonce, same record already stored, a
+ * conflicting record, or `not-allowed` (the caller's `allowed()` predicate
+ * refused the write inside the lock, e.g. the account was wiped meanwhile).
+ */
+export type LinkInsertOutcome = 'inserted' | 'exists-same' | 'exists-conflict' | 'not-allowed';
+
+function sameLinkIdentity(existing: InviteLink, incoming: InviteLink): boolean {
+  if (existing.groupId !== incoming.groupId) return false;
+  // A stub on either side carries no key: same group is the whole identity.
+  if (existing.expiredStub === true || incoming.expiredStub === true) return true;
+  return (existing.privateKey ?? '').toLowerCase() === (incoming.privateKey ?? '').toLowerCase();
+}
+
+/**
+ * Insert-only write for the LinkRecord seam. An existing record or stub for
+ * the nonce (live or expired) is never overwritten, re-inserted or re-dated.
+ * The check-and-insert is ONE IndexedDB readwrite transaction, so
+ * it is atomic across tabs, not just within this module. groupId and
+ * privateKey are compared inside that transaction: a match (a stub with the
+ * same groupId counts) is `exists-same`, a mismatch `exists-conflict`.
+ *
+ * `allowed(link)` runs inside the per-nonce lock, after any clear barrier, as
+ * in `markInviteLinkExpiryNotified`: a caller whose account/session has gone
+ * away returns false and nothing is written (`not-allowed`).
+ */
+export async function insertLinkRecordIfAbsent(link: InviteLink, allowed: (link: InviteLink) => boolean = () => true): Promise<LinkInsertOutcome> {
+  return withNonceLock(link.nonce, async () => {
+    if (!allowed(link)) return 'not-allowed';
+    let outcome: LinkInsertOutcome = 'inserted';
+    // One readwrite transaction: get, then put only if absent. (idb-keyval's
+    // `update()` is banned — it can leave its promise pending forever.)
+    await inviteLinkStore('readwrite', (store) => {
+      const read = store.get(link.nonce);
+      read.onsuccess = () => {
+        const existing = read.result as InviteLink | undefined;
+        if (existing) {
+          outcome = sameLinkIdentity(existing, link) ? 'exists-same' : 'exists-conflict';
+        } else {
+          outcome = 'inserted';
+          store.put(link, link.nonce);
+        }
+      };
+      return promisifyRequest(store.transaction);
+    });
+    return outcome;
+  });
+}
+
+/** Insert-only stub write; never replaces a live record or an existing stub. Same atomicity and `allowed()` contract as `insertLinkRecordIfAbsent`. */
+export function insertExpiredStubIfAbsent(stub: ExpiredLinkStub, allowed: (link: InviteLink) => boolean = () => true): Promise<LinkInsertOutcome> {
+  return insertLinkRecordIfAbsent(stub, allowed);
+}
+
 export async function getInviteLink(nonce: string): Promise<InviteLink | undefined> {
   return get<InviteLink>(nonce, inviteLinkStore);
 }
@@ -201,9 +477,117 @@ export async function loadInviteLinks(groupId: string): Promise<InviteLink[]> {
     .filter((link) => link.groupId === groupId);
 }
 
+/**
+ * True while the store holds a record of `groupId` owned by `ownerPubkey` (the receiving account; the store is shared by
+ * all local accounts) that carries a link private key (an expired stub carries none).
+ */
+export async function groupHoldsKeyedLinks(groupId: string, ownerPubkey: string): Promise<boolean> {
+  const owner = ownerPubkey.toLowerCase();
+  return (await loadInviteLinks(groupId)).some(
+    (link) => link.ownerPubkey?.toLowerCase() === owner && typeof link.privateKey === 'string' && link.privateKey.length > 0,
+  );
+}
+
 export async function loadAllInviteLinks(): Promise<InviteLink[]> {
   const all = await entries<string, InviteLink>(inviteLinkStore);
   return all.map(([, link]) => link);
+}
+
+// ---------------------------------------------------------------------------
+// Expired-record stubs: the operations the tombstone store needs (D-S8)
+// ---------------------------------------------------------------------------
+
+/** What the tombstone store sees of a stub: identity and expiry only, never key material. */
+export interface ExpiredStubRef {
+  nonce: string;
+  groupId: string;
+  expiresAt: number;
+}
+
+/**
+ * The expired-record stubs (never a live record), optionally for one group. The tombstone store counts these toward
+ * `MAX_TOMBSTONES_PER_GROUP` and prunes them by the tombstone lifetime rule, through this and the two functions below.
+ *
+ * Account scope: the link store is not keyed by account, so `listExpiredStubs`, `removeExpiredStub` and
+ * `pruneExpiredStubs` operate across every local account. That is acceptable: pruning lapsed stubs globally is
+ * harmless (a lapsed stub is dead for whichever account holds it), and the per-group cap count may include another
+ * local account's stubs for the same group, which at worst evicts the oldest-expiring entry slightly earlier.
+ */
+export async function listExpiredStubs(groupId?: string): Promise<ExpiredStubRef[]> {
+  const all = await entries<string, InviteLink>(inviteLinkStore);
+  return all
+    .map(([, link]) => link)
+    .filter((link) => link.expiredStub === true && (groupId === undefined || link.groupId === groupId))
+    .map((link) => ({ nonce: link.nonce, groupId: link.groupId, expiresAt: link.expiresAt ?? link.createdAt + DAY_MS }));
+}
+
+/**
+ * Removes the record for `nonce` ONLY while it is still an expired-record stub; resolves whether it did. A live
+ * record (or no record) is left untouched, so cap eviction and pruning can never delete a link that is still in use.
+ * Under the per-nonce lock, and the flag check and delete are one readwrite transaction (atomic across tabs).
+ */
+export function removeExpiredStub(nonce: string): Promise<boolean> {
+  return withNonceLock(nonce, async () => {
+    let removed = false;
+    await inviteLinkStore('readwrite', (store) => {
+      const read = store.get(nonce);
+      read.onsuccess = () => {
+        if ((read.result as InviteLink | undefined)?.expiredStub === true) {
+          store.delete(nonce);
+          removed = true;
+        }
+      };
+      return promisifyRequest(store.transaction);
+    });
+    return removed;
+  });
+}
+
+/**
+ * AC-ADM-8 local expiry (D-S8): turns a LIVE record that has expired into an expired-record stub, in ONE readwrite
+ * transaction under the per-nonce lock. The private key and the relay list are dropped; `expiresAt`, `usageCount`,
+ * `label` and every other management field are kept, so the maker's management view is unchanged. A record that is
+ * absent, already a stub, or not expired at `now` is left untouched (resolves `undefined`). `allowed(link)` runs inside
+ * the lock like the insert writers (a session that went away writes nothing). The unlocked `saveInviteLink` must never
+ * be used for this. Resolves the stub identity (never the key).
+ */
+export function expireLinkToStub(
+  nonce: string,
+  now: number = Date.now(),
+  allowed: (link: InviteLink) => boolean = () => true,
+): Promise<{ groupId: string; nonce: string; expiresAt: number } | undefined> {
+  return withNonceLock(nonce, async () => {
+    let result: { groupId: string; nonce: string; expiresAt: number } | undefined;
+    let refused = false;
+    await inviteLinkStore('readwrite', (store) => {
+      const read = store.get(nonce);
+      read.onsuccess = () => {
+        const existing = read.result as InviteLink | undefined;
+        if (!existing || existing.expiredStub === true || !isExpired(existing, now)) return;
+        if (!allowed(existing)) {
+          refused = true;
+          return;
+        }
+        const { privateKey: _privateKey, relays: _relays, relayListEventId: _relayListEventId, ...rest } = existing;
+        const expiresAt = existing.expiresAt ?? existing.createdAt + DAY_MS;
+        store.put({ ...rest, expiresAt, expiredStub: true }, nonce);
+        result = { groupId: existing.groupId, nonce, expiresAt };
+      };
+      return promisifyRequest(store.transaction);
+    });
+    return refused ? undefined : result;
+  });
+}
+
+/**
+ * Removes every stub whose lifetime is over (`now >= expiresAt + EXPIRED_STUB_RETENTION_MS`); resolves the count.
+ * Live records are never touched, however old (turning them into stubs is the expiry sweep's job).
+ */
+export async function pruneExpiredStubs(now: number): Promise<number> {
+  const lapsed = (await listExpiredStubs()).filter((stub) => now >= stub.expiresAt + EXPIRED_STUB_RETENTION_MS);
+  let removed = 0;
+  for (const stub of lapsed) if (await removeExpiredStub(stub.nonce)) removed++;
+  return removed;
 }
 
 export async function updateInviteLinkMuted(nonce: string, muted: boolean): Promise<void> {

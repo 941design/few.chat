@@ -1,0 +1,75 @@
+{
+ "story_id": "S9",
+ "authored_by": "story-planner",
+ "authored_at": "2026-12-01T19:07:30Z",
+ "questions": [
+  {
+   "question_id": "VQ-S9-001",
+   "phase": "pre-impl",
+   "category": "QUALITY",
+   "question": "Do the tombstone and parking stores contain vacuous behaviour (caps declared but never enforced, prune never invoked, TTL checked against a frozen clock)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+  },
+  {
+   "question_id": "VQ-S9-002",
+   "phase": "pre-impl",
+   "category": "ARCHITECTURE",
+   "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+  },
+  {
+   "question_id": "VQ-S9-003",
+   "phase": "pre-impl",
+   "category": "ARCHITECTURE",
+   "question": "Could `tombstones-parking` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+  },
+  {
+   "question_id": "VQ-S9-004",
+   "phase": "pre-impl",
+   "category": "TEST",
+   "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+  },
+  {
+   "question_id": "VQ-S9-005",
+   "phase": "pre-impl",
+   "category": "SPEC",
+   "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+  },
+  {
+   "question_id": "VQ-S9-006",
+   "phase": "pre-impl",
+   "category": "SECURITY",
+   "question": "Are parking quotas per author and per account enforced so a non-member flood cannot evict a member's message, and are the stores keyed by groupId so another group's nonce is unaffected? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+  },
+  {
+   "question_id": "VQ-S9-007",
+   "phase": "pre-impl",
+   "category": "SPEC",
+   "question": "Seam contract TombstoneStore (consumed by S10, S11, S3, S4, S5): does it expose has(groupId, nonce, requester?), add(kind deletion|denial|approval|stub, key, expiresAt), prune(now) with tombstones keyed by groupId, never yielding a pending row, and bounded by MAX_TOMBSTONES_PER_GROUP with oldest-expiring eviction? Show type and tests per invariant. Anchored on AC-SEC-5. Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+   "ac_id": "AC-SEC-5"
+  },
+  {
+   "question_id": "VQ-S9-008",
+   "phase": "pre-impl",
+   "category": "SPEC",
+   "question": "AC-SEC-5: is a failing-admin-check message parked only when receiver is a member of groupId and the seal author a current member (else dropped silently), with MAX_PARKED_ADMIN_MESSAGES/MAX_PARKED_PER_AUTHOR quotas, oldest-of-author eviction, 24 h TTL, a test that 1000 non-member messages do not evict a member's parked link-handover, and an inbox handler that resolves (never rejects) for every invalid input except local storage failure? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+   "ac_id": "AC-SEC-5"
+  },
+  {
+   "question_id": "VQ-S9-009",
+   "phase": "post-impl",
+   "category": "SPEC",
+   "question": "S10, S5 and S4 insert tombstones with an expiresAt. Does every caller that takes the expiry from an untrusted wire message (link-deleted, request-resolved, handover tombstones) pass it through clampTombstoneExpiry(expiresAt, receivedAt) and use tombstoneExpiryBasis(link, receivedAt) when the link record is unknown, so a hostile or buggy sender cannot extend a tombstone beyond receivedAt + 24 h + 2 d? Note the store merges an existing key to max(expiresAt) (idempotent, commutative), so an unclamped value would otherwise stick."
+  },
+  {
+   "question_id": "VQ-S9-010",
+   "phase": "post-impl",
+   "category": "ARCHITECTURE",
+   "question": "Nothing in S9 schedules prune: TombstoneStore.prune(now) and ParkingStore.prune(now) must be called by the composition (S12) at startup and periodically, otherwise lapsed rows stay on disk (they are invisible to every query and are lazily dropped by the next add/park of the same group/account, but a group never written again keeps its document). Does S12 call both, and does the deprecated-group teardown (deprecation/clearDeprecatedState.ts, which clears invite links for a deprecated group) also need to clear the account's tombstones and parked messages for that group (S9 wired the three sites named in scope: groupSessionStores, clearAccountScopedIdbData, purgeLocalGroup)?"
+  },
+  {
+   "question_id": "VQ-S9-011",
+   "phase": "post-impl",
+   "category": "SPEC",
+   "question": "The TombstoneStore and ParkingStore methods are async (IndexedDB), while the frozen seam summary types has/add/prune as synchronous. Do S3, S4, S5, S10 and S11 await every query before deciding to create a pending row (AC-ADM-5, AC-RECV-6, AC-XINV-1), and does any consumer cache a negative answer across an await so a tombstone written in between is missed?"
+  }
+ ]
+}

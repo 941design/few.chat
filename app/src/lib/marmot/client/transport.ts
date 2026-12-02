@@ -64,7 +64,7 @@ class ReconnectingPool extends SimplePool {
 }
 
 /** strfry can send its AUTH challenge after the refusal. */
-class InboxPool extends ReconnectingPool {
+export class InboxPool extends ReconnectingPool {
   protected override prepare(relay: Awaited<ReturnType<SimplePool['ensureRelay']>>) {
     const authenticate = relay.auth.bind(relay);
     relay.auth = async sign => {

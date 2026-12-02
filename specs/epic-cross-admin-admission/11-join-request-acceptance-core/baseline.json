@@ -1,0 +1,15 @@
+{
+  "story_id": "S11",
+  "baseline": {
+    "tests": {
+      "status": "PASS",
+      "files": 420,
+      "passed": 8695,
+      "skipped": 1,
+      "command": "make test-unit",
+      "note": "Derived, not measured before editing: final run (422 files, 8743 passed) minus the 2 files / 48 tests this story added. The shared dirty tree carries other stories' uncommitted work, so a clean pre-change run was not available; last recorded story result (S12) was 420 files / 8651 passed."
+    },
+    "lint": "NO_LINT",
+    "typecheck": "clean (tsc -p tsconfig.tests-marmot.json, part of make test-unit; also marmot-exports check clean)"
+  }
+}

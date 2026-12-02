@@ -1,0 +1,123 @@
+{
+  "module_name": "admission-proof",
+  "purpose": "The link-key-signed admission proof (seam AdmissionProof: nonce, requester, approver, groupId, sig). Approver side: after an approval whose Add this admin made on a request that arrived on a live keyed link, sign (nonce, R, approver, group id) with the link private key read from the link record and gift-wrap it to R from the own account (new inbox kind 21066). Requester side: a hostile-input inbox handler verifies the proof against the link PUBLIC key of R's own outbound record and persists it on that record BEFORE any consent matching; auto-accept's consent matcher accepts a Welcome whose sponsor is not the URL's admin= iff a stored proof binds this Welcome (signature, nonce, requester, approver = sponsor, group id), in either arrival order, with every other consent condition unchanged and admin= sponsors unchanged.",
+  "public_api": [
+    {
+      "name": "AdmissionProof",
+      "signature": "interface AdmissionProof { nonce: string; requester: string; approver: string; groupId: string; sig: string }",
+      "description": "The frozen seam value (linkAdmission/admissionProof.ts). sig is a BIP-340 signature by the link private key over the event rebuilt from the four bound fields (kind 21066, created_at 0, tags n/r/a/g). Never carries a key."
+    },
+    {
+      "name": "signAdmissionProof",
+      "signature": "signAdmissionProof(input: { privateKey: string; nonce: string; requester: string; approver: string; groupId: string }): AdmissionProof",
+      "description": "Approver only. The link private key is an argument of this one call and is never returned, logged or placed in an error."
+    },
+    {
+      "name": "verifyAdmissionProof",
+      "signature": "verifyAdmissionProof(proof: unknown, linkPublicKey: unknown): boolean",
+      "description": "Shape + signature check against the link public key. Never throws."
+    },
+    {
+      "name": "hasValidAdmissionProof",
+      "signature": "hasValidAdmissionProof(record: { nonce; linkPubkey?; admissionProofs? }, welcome: { sponsor: string; groupId: string }, requester: string): boolean",
+      "description": "AC-JOIN-2: some stored proof verifies against the record's own linkPubkey and names the record's nonce, the requester, the Welcome sponsor as approver and the Welcome group id. Synchronous (runs inside the outbound store's IDB transaction); reads at most MAX_ADMISSION_PROOFS_PER_REQUEST entries."
+    },
+    {
+      "name": "parseAdmissionProofContent / buildAdmissionProofContent / normaliseAdmissionProof",
+      "signature": "(content: unknown) => AdmissionProof | null; (proof) => string; (value: unknown) => AdmissionProof | null",
+      "description": "Hostile-input parsing: byte-bounded (MAX_ADMISSION_PROOF_CONTENT_BYTES = 1024), strict five-field shape, extra keys dropped, pubkeys/group id lowercased."
+    },
+    {
+      "name": "createAdmissionProofIssuer",
+      "signature": "createAdmissionProofIssuer(deps: { ownPubkey; links: { get }; deliver(to, content); now; onError? }): { issue(request: { nonce; groupId; pubkeyHex }): Promise<{status:'sent'} | {status:'skipped', reason:'link-missing'|'no-key'|'expired'|'group-mismatch'} | {status:'failed', reason}> }",
+      "description": "Approver side (linkAdmission/admissionProofIssuer.ts). Reads the key from the link record only; no proof for a missing, keyless, stub, expired or other-group link (expired-link decision from S4). Never throws, errors are reason codes."
+    },
+    {
+      "name": "createAdmissionProofInbound",
+      "signature": "createAdmissionProofInbound(deps: { ownPubkey; isBlockedSponsor; outbound: { load; add }; onStored; onDrop?; onError? }): InboxRumorHandler",
+      "description": "Requester side (linkAdmission/admissionProofInbound.ts). Drops silently: wrong kind/author/blocked/oversized/malformed/wrong requester/author != approver/no outbound record/no link key/bad signature. Persists via outbound.add, awaited BEFORE onStored (auto-accept re-evaluation). A storage failure rejects so the library redelivers."
+    },
+    {
+      "name": "createAdmissionProofSender",
+      "signature": "createAdmissionProofSender(deps: { inbox: { sendInboxRumor }; ownPubkey; now }): { send(to, content) }",
+      "description": "admissionProofSender.ts (outside linkAdmission/, a sibling of joinRequestSender / inviteContext sender): one account-authored kind-21066 rumor, one p tag, gift-wrapped by sendInboxRumor (signer parity). The only S7 file that touches sendInboxRumor."
+    },
+    {
+      "name": "outboundJoinRequests additions",
+      "signature": "loadOutboundJoinRequest(account, nonce); loadUnexpiredLinkedOutboundJoinRequests(account); addAdmissionProofToOutboundJoinRequest(account, expected, proof): Promise<'stored'|'duplicate'|'unavailable'>; OutboundJoinRequestRecord.admissionProofs?: AdmissionProof[]",
+      "description": "Proofs live on the send's own record (one row: persisted before matching by construction, wiped with the row, at most 8 per send, one per approver+group, oldest evicted). The record holds only the link PUBLIC key."
+    },
+    {
+      "name": "createAutoAccept (extended)",
+      "signature": "outbound.loadUnexpiredLinked(accountPubkey) REQUIRED; consentMatcher: (admin= sponsor) OR hasValidAdmissionProof",
+      "description": "Candidates for a Welcome = unclaimed records of that sponsor plus every unclaimed link-key record; the synchronous matcher filters. attemptJoin now uses the Welcome's actual sponsor for the context-name and blocked checks; the pending association no longer requires sponsor == admin= for link-key records."
+    },
+    {
+      "name": "createJoinRequestApproval (extended)",
+      "signature": "deps.issueProof?(request): Promise<void>|void",
+      "description": "Runs after the settle of an 'invited' approval (Add made by this admin, landed or not), before announceApproved; not for already-member; an error never fails the approval."
+    },
+    {
+      "name": "APP_INBOX_KINDS.admissionProof",
+      "signature": "21066",
+      "description": "Registered in kindRegistryInputs, flattenInboxKinds, DM_PLANE_SKIPPED_KINDS and createClient (required inboxHandlers.admissionProof slot, registered on the library inbox)."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/linkAdmission/admissionProof.ts",
+    "app/src/lib/marmot/linkAdmission/admissionProofIssuer.ts",
+    "app/src/lib/marmot/linkAdmission/admissionProofInbound.ts",
+    "app/src/lib/marmot/admissionProofSender.ts"
+  ],
+  "owned_data": [
+    "OutboundJoinRequestRecord.admissionProofs (field of the existing account-scoped few-outbound-join-requests row; no new IDB store, so no new wipe fan-out site: the row is wiped by clearAllOutboundJoinRequests / account reset exactly as before)"
+  ],
+  "dependencies_allowed": [
+    "link-key (LinkKey seam): the link public key stored on the outbound record by S1; no import of linkKey.ts",
+    "link-records (inviteLinkStorage.ts: getInviteLink via the session's sessionLinks.get port, isExpired) - issuer only, read of the record that holds the key",
+    "admin-channel: NOT used; the proof goes to the requester, not to admins (AdminChannel seam consumed only for its ground rules: send from a queued job, account-signer parity)",
+    "admission-outcomes (joinRequestApproval.ts hook issueProof) and groupSessionMembership.ts (composition root)",
+    "outboundJoinRequests.ts (proof persistence), invitations/autoAccept.ts (consent matcher)",
+    "kindRegistryInputs (kind number), nostr-tools pure/utils, @941design/marmot InboxRumorHandler type"
+  ],
+  "dependencies_forbidden": [
+    "any import of the link private key by the requester-side modules (inbound handler, autoAccept, outboundJoinRequests, sender): source-scanned",
+    "sendInboxRumor / gift-wrap helpers anywhere in linkAdmission/ (adminChannel.sourceScan.test.ts keeps only the v1 transport); the sender lives outside linkAdmission/",
+    "console.* of a proof, its content, a signature, a rumor or a record",
+    "idb-keyval update()"
+  ],
+  "external_ports": [
+    "InboxRumorHandler registration for kind 21066 (library inbox)",
+    "sendInboxRumor (account-signer gift wrap to the requester)",
+    "idb: few-outbound-join-requests (existing)"
+  ],
+  "events_emitted": [
+    "gift-wrapped kind 21066 rumor, approver -> requester (one per approval of a request on a live keyed link)"
+  ],
+  "events_consumed": [
+    "kind 21066 rumor from the library inbox (requester side)",
+    "pending-invitation disposition (existing auto-accept trigger) and proof-stored (autoAccept.evaluate)"
+  ],
+  "test_targets": [
+    "app/tests/unit/marmot/linkAdmission/admissionProof.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProofIssuer.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProofInbound.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProof.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProof.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProof.sourceScan.test.ts",
+    "app/tests/unit/marmot/invitations/autoAccept.admissionProof.test.ts",
+    "app/tests/unit/marmot/outboundJoinRequests.admissionProof.test.ts",
+    "app/tests/unit/marmot/joinRequestApproval.issueProof.test.ts"
+  ],
+  "seam": {
+    "cross_story": true,
+    "consumed_by": [
+      "S4",
+      "S13"
+    ],
+    "name": "AdmissionProof",
+    "note": "S4's approval path calls issueProof (wired in groupSessionMembership); S13 quantifies AC-XINV-4 over arrival orders of a Welcome and valid/invalid proofs against hasValidAdmissionProof + createAutoAccept + addAdmissionProofToOutboundJoinRequest (see autoAccept.admissionProof.test.ts property test for the shape)."
+  },
+  "carriage_decision": "New inbox kind 21066, not an extension of inviteContext 21064: the invite context is held only for a sender who sponsors a pending invitation of the group and is dropped otherwise, so a proof arriving before its Welcome would need parking in a store built for another purpose. A dedicated kind has its own handler and persists straight into the outbound record in either order, leaving auto-accept's existing context-name correlation untouched.",
+  "boundary_check": "Crosses link-records (read of the link record by the issuer, through the session's sessionLinks.get port), admission-outcomes (approval hook) and the requester-side outbound store / auto-accept. All through existing ports; the S2 partition test classification (DM_PLANE_SKIPPED_KINDS) and createClient slot were added for the new kind."
+}

@@ -1,0 +1,72 @@
+{
+  "story_id": "S9",
+  "status": "done",
+  "remediation_rounds": 4,
+  "files_created": [
+    "app/src/lib/marmot/linkAdmission/tombstoneStore.ts",
+    "app/src/lib/marmot/linkAdmission/tombstoneIdbPort.ts",
+    "app/src/lib/marmot/linkAdmission/parkingStore.ts",
+    "app/src/lib/marmot/linkAdmission/parkingIdbPort.ts",
+    "app/src/lib/marmot/linkAdmission/admissionStateWipe.ts",
+    "app/tests/unit/marmot/linkAdmission/tombstoneStore.test.ts",
+    "app/tests/unit/marmot/linkAdmission/parkingStore.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionStateWipe.test.ts",
+    "app/tests/unit/marmot/linkAdmission/expiredStubOps.test.ts",
+    "app/tests/unit/marmot/linkAdmission/stateExcludedFromBackup.test.ts",
+    "app/tests/unit/marmot/linkAdmission/tombstonesParking.boundary.test.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/inviteLinkStorage.ts",
+    "app/src/lib/marmot/groupSessionStores.ts",
+    "app/src/lib/storage.ts",
+    "app/src/lib/marmot/membership/purgeLocalGroup.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts"
+  ],
+  "implementation_summary": "Tombstone store (few-link-tombstones; one doc per [account, groupId]; deleted/denied/approved; expiresAt+2d lifetime; MAX_TOMBSTONES_PER_GROUP=500 counting link-records stubs via listExpiredStubs/removeExpiredStub/pruneExpiredStubs added to inviteLinkStorage; oldest-expiring eviction; live records never evicted; idempotent commutative merge via max(expiresAt)). Parking store (few-admin-parking; key [account, author, receivedAt, sourceId]; 200/account, 20/author, 24h TTL, oldest-of-author eviction, duplicate detection, key-only quota reads). admissionStateWipe fan-out wired into groupSessionStores (per-group, multi-account, whole), storage.clearAccountScopedIdbData and a new optional purgeLocalGroup port wired in groupSessionMembership. Backup whitelist pinned with both stores populated.",
+  "tests": {
+    "baseline": 8362,
+    "final": 8447,
+    "files_baseline": 407,
+    "files_final": 413
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [],
+  "defaults_chosen": [
+    "Account scoping by array key prefix [account,...] in one DB per store; wipes are key-range deletes",
+    "Seam methods async (IndexedDB) although the frozen seam summary writes sync types",
+    "Stubs are not stored here (D-S8); seam kind 'stub' is served via link-records functions",
+    "Existing tombstone key merges to max(expiresAt); the store itself clamps every incoming expiresAt to now+24h",
+    "Account-cap overflow evicts the oldest row of the heaviest author (ties: oldest overall)",
+    "purgeLocalGroup port clearLinkAdmissionState is optional (many existing tests build PurgeLocalGroupDeps) and runs even when another account owns the group"
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "clean_run"
+  },
+  "final_outcome": "accepted",
+  "modules_touched": [
+    "tombstones-parking",
+    "link-records"
+  ],
+  "caveats": [
+    "Nothing schedules prune for either store yet (S12); see VQ-S9-010.",
+    "deprecation/clearDeprecatedState.ts (deprecated-group teardown) IS wired to the link-admission wipe fan-out.",
+    "Two source-scan assertions (boundary test) are unavoidable: import and no-logging rules.",
+    "groupSessionMembership.ts and inviteLinkStorage.ts were already dirty from earlier stories; edits are additive.",
+    "Review: Opus Stage-1 + Fable cold Stage-2 (substituted for Codex) clean after 3 rounds; post-verification round confirmed clean.",
+    "Fable decider ACCEPTED tombstone crowd-out by a current admin (option a; pending OWNER CONFIRMATION, recorded in spec.md Privacy Acknowledgements).",
+    "Verification: FAST PATH pass (max PARTIAL sev3); follow-up round fixed input contract (resolve on non-string groupId), added heaviest-author and max-merge tests. Final make test-unit 8482 passed."
+  ],
+  "post_review_additions": [
+    "isStored(result): outcome classifier (added/merged/unchanged are stored)",
+    "enforceCap(groupId): cap enforcement without insert (tombstones + stubs)",
+    "removeApproval(groupId, nonce, requester): removes one approved tombstone only",
+    "allowed() predicate on both stores, evaluated inside the write transaction (not-allowed rejection)",
+    "whole-store prune: sweeps every local account, not only the signed-in one",
+    "account-cap victim rule: the heaviest author's oldest row (ties: oldest overall), not the oldest row overall",
+    "input contract: non-string groupId (tombstone read methods, removeApproval, enforceCap) and malformed parking remove() refs resolve false/[]/no-op instead of rejecting"
+  ],
+  "completed_at": "2026-12-02T01:12:44Z"
+}

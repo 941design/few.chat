@@ -27,6 +27,7 @@ import {
   getSnapshot,
   loadBoundOutboundJoinRequests,
   loadUnexpiredOutboundJoinRequestsForAdmin,
+  loadUnexpiredLinkedOutboundJoinRequests,
   OUTBOUND_JOIN_REQUEST_CAP,
   OUTBOUND_JOIN_REQUEST_TTL_MS,
   releaseOutboundJoinRequestClaim,
@@ -122,6 +123,7 @@ function setup(opts: {
     enqueue,
     outbound: opts.outbound ?? {
       loadBound: async (account) => records.filter((r) => r.accountPubkey === account && r.claimedInvitationId !== undefined),
+      loadUnexpiredLinked: async () => [],
       loadUnexpiredForAdmin,
       claim: async (account, record, id, match) => {
         const index = records.indexOf(record);
@@ -380,6 +382,7 @@ describe('AC-AUTO-1: correlation on inboxDisposition pending', () => {
       enqueue: () => { calls.push(1); return accept; },
       outbound: {
         loadBound: async () => [],
+        loadUnexpiredLinked: async () => [],
         loadUnexpiredForAdmin: async () => [],
         claim: async () => ({ kind: 'unavailable' }),
         releaseClaim: async () => false,
@@ -407,6 +410,7 @@ describe('AC-AUTO-1: correlation on inboxDisposition pending', () => {
       enqueue: (job) => void t.jobs.push(job),
       outbound: {
         loadBound: async () => [],
+        loadUnexpiredLinked: async () => [],
         loadUnexpiredForAdmin: async () => { throw new Error('idb down'); },
         claim: async () => ({ kind: 'unavailable' }),
         releaseClaim: async () => false,
@@ -428,8 +432,11 @@ describe('durable outbound consent over IndexedDB', () => {
   const other = inv('i2', ADMIN, 'gy');
   const outbound = {
     loadBound: loadBoundOutboundJoinRequests,
+    loadUnexpiredLinked: loadUnexpiredLinkedOutboundJoinRequests,
     loadUnexpiredForAdmin: loadUnexpiredOutboundJoinRequestsForAdmin,
-    claim: claimOutboundJoinRequest,
+    // The sponsor argument is dropped: these tests model claims that carry no `claimedSponsor` (legacy claims, which resume on `admin=`).
+    claim: (account: string, record: Parameters<typeof claimOutboundJoinRequest>[1], id: string, match?: Parameters<typeof claimOutboundJoinRequest>[3], groupId?: string, _sponsor?: string) =>
+      claimOutboundJoinRequest(account, record, id, match, groupId),
     releaseClaim: releaseOutboundJoinRequestClaim,
     consume: consumeOutboundJoinRequestClaim,
   };
@@ -1154,6 +1161,7 @@ describe('construction validates every required port (no silent degradation)', (
     enqueue: () => undefined,
     outbound: {
       loadBound: async () => [],
+      loadUnexpiredLinked: async () => [],
       loadUnexpiredForAdmin: async () => [],
       claim: async () => ({ kind: 'unavailable' }),
       releaseClaim: async () => false,

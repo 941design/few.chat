@@ -1,0 +1,15 @@
+{
+  "story_id": "S4",
+  "baseline": {
+    "tests": {
+      "status": "PASS",
+      "files": 416,
+      "passed": 8569,
+      "skipped": 1,
+      "command": "make test-unit",
+      "note": "Reference is the S12 final run (the last story to leave the tree green). A baseline make test-unit started at S4 begin also ran green (430 files, 8881 passed, 1 skipped) but overlapped S4's own first edits and new test files, so it is not a clean pre-story count."
+    },
+    "lint": "NO_LINT",
+    "typecheck": "clean"
+  }
+}

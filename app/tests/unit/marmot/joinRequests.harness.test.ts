@@ -62,6 +62,8 @@ interface Peer {
   pendingRequests: PendingJoinRequest[];
   bells: PendingJoinRequest[];
   consumed: PendingJoinRequest[];
+  /** S4: the order of the approval's own steps, and what the approver's OWN group state held when it announced. */
+  steps: string[];
   groupsById: Map<string, MarmotGroup>;
   approval: ReturnType<typeof createJoinRequestApproval>;
   inviteLinks: Map<string, { nonce: string; groupId: string; createdAt: number; expiresAt: number; muted: boolean; usageCount: number; expiryNotified: boolean; expiryAcknowledged: boolean }>;
@@ -93,6 +95,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
   const pendingRequests: PendingJoinRequest[] = [];
   const bells: PendingJoinRequest[] = [];
   const consumed: PendingJoinRequest[] = [];
+  const steps: string[] = [];
   const groupsById = new Map<string, MarmotGroup>();
   const inviteLinks: Peer['inviteLinks'] = new Map();
   const seen = new Set<string>();
@@ -105,6 +108,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
     denyLayer,
     inviteLinks: { get: async (nonce) => inviteLinks.get(nonce) },
     memberPubkeys: (groupId) => [...(groupsById.get(groupId)?.members() ?? [])],
+    tombstones: { has: async () => false },
     requests: {
       loadAll: async () => [...pendingRequests],
       save: async (r) => void pendingRequests.push(r),
@@ -129,7 +133,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
       storeIncompatible: () => undefined,
       groupBranchSwitched: () => undefined,
     },
-    inboxHandlers: { joinRequest, inviteContext: () => undefined },
+    inboxHandlers: { joinRequest, inviteContext: () => undefined, adminChannel: () => undefined, admissionProof: () => undefined },
     onGroupNotification: () => undefined,
     inboxRelayList: { ensure: async () => undefined },
     clientOptions: { historyTimeoutMs: 2000 },
@@ -153,7 +157,10 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
       const at = pendingRequests.findIndex((p) => p.eventId === r.eventId);
       if (at >= 0) pendingRequests.splice(at, 1);
       consumed.push(r);
+      steps.push('consume');
     },
+    recordApproval: async () => void steps.push('record'),
+    announceApproved: async (r) => void steps.push(`announce:${groupsById.get(r.groupId)?.leaves(r.pubkeyHex).length ?? -1}`),
     onApproved: () => undefined,
     onError: (e) => void errors.push(e),
   });
@@ -202,6 +209,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
     enqueue: account.handle.enqueue,
     outbound: {
       loadBound: async (owner) => outbound.filter((r) => r.accountPubkey === owner && r.claimedInvitationId !== undefined),
+      loadUnexpiredLinked: async () => [],
       loadUnexpiredForAdmin: async (owner, admin) => outbound.filter((r) => r.accountPubkey === owner && r.adminPubkeyHex === admin),
       claim: async (owner, record, invitationId, match) => {
         const at = outbound.findIndex((r) => r.accountPubkey === owner && r.nonce === record.nonce && r.sentAt === record.sentAt);
@@ -236,7 +244,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
     auto.onInboxDisposition(d);
   };
   await view.seed();
-  const peer: Peer = { account, pubkey, blocked, errors, inviter, pendingRequests, bells, consumed, groupsById, approval, inviteLinks, sender, outbound, view, actions, auto, acceptCalls };
+  const peer: Peer = { account, pubkey, blocked, errors, inviter, pendingRequests, bells, consumed, groupsById, approval, steps, inviteLinks, sender, outbound, view, actions, auto, acceptCalls };
   peers.push(peer);
   return peer;
 }
@@ -311,6 +319,37 @@ describe('join request over the library inbox, approval, auto-accept', () => {
     expect(await bob.account.handle.client.invitations.pending()).toHaveLength(0);
     await expect.poll(() => [...group.members()].sort(), { timeout: 20_000 }).toEqual([alice.pubkey, bob.pubkey].sort());
   }, 120_000);
+
+  it('AC-ADM-1 + AC-ADM-3 (real clients): the approval tombstone step comes first, the Add is published and accepted in the approver\'s own group state BEFORE request-resolved is announced', async () => {
+    const { url } = await startRelay();
+    const alice = await startPeer(SECRETS.a, [url]);
+    const bob = await startPeer(SECRETS.b, [url]);
+    const group = await adminWithGroup(alice, 'Order Club');
+    await bob.sender.send(requestParams(alice, 'Order Club'));
+    await expect.poll(() => alice.pendingRequests.length, { timeout: 20_000 }).toBe(1);
+    // Mid-invite the requester holds no leaf yet; the announce step must see one.
+    expect(group.leaves(bob.pubkey)).toHaveLength(0);
+    const approved = await alice.approval.approve(alice.pendingRequests[0]);
+    expect(approved).toMatchObject({ ok: true, kind: 'invited' });
+    // 'announce:1' = one leaf of Bob in Alice's own state at the moment the other admins are told.
+    expect(alice.steps).toEqual(['record', 'consume', 'announce:1']);
+    await expect.poll(() => [...group.members()].sort(), { timeout: 20_000 }).toEqual([alice.pubkey, bob.pubkey].sort());
+  }, 90_000);
+
+  it('AC-ADM-9 end state (real clients): approving a requester another admin already added resolves already-member, records the approval, announces nothing', async () => {
+    const { url } = await startRelay();
+    const alice = await startPeer(SECRETS.a, [url]);
+    const bob = await startPeer(SECRETS.b, [url]);
+    const group = await adminWithGroup(alice, 'Loser Club');
+    const res = await alice.inviter.inviteByPubkey(group as unknown as InviteGroup, bob.pubkey);
+    if ('error' in res) throw new Error(JSON.stringify(res));
+    await expect.poll(() => group.leaves(bob.pubkey).length, { timeout: 20_000 }).toBe(1);
+    const stale: PendingJoinRequest = { pubkeyHex: bob.pubkey, nonce: NONCE, groupId: group.id, receivedAt: Date.now(), nickname: NICKNAME, eventId: 'loser-request' };
+    alice.pendingRequests.push(stale);
+    expect(await alice.approval.approve(stale)).toEqual({ ok: true, kind: 'already-member' });
+    expect(alice.steps).toEqual(['record', 'consume']);
+    expect(alice.pendingRequests).toEqual([]);
+  }, 90_000);
 
   it('AC-AUTO-1: an invitation from an unrelated sponsor stays pending with zero accept calls while the request to Alice is outstanding', async () => {
     const { url } = await startRelay();

@@ -7,4 +7,8 @@ export const APP_INBOX_KINDS = {
   pairingAck: 21060,
   dmProfile: [21061, 21062],
   inviteContext: 21064,
+  /** Admin-to-admin channel of cross-admin admission (one gift wrap per recipient admin). */
+  adminChannel: 21065,
+  /** Link-key-signed admission proof from the approving admin to the requester (one gift wrap per approval; S7). */
+  admissionProof: 21066,
 } as const;

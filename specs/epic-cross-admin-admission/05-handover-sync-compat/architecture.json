@@ -1,0 +1,147 @@
+{
+  "module_name": "handover-sync",
+  "purpose": "What an admin hands a newly promoted or restored admin and how it travels (link-handover, packed under MAX_ADMIN_MESSAGE_BYTES), when an admin asks for one (link-sync-request triggers a/b/c, rate limited) and how it answers one, what an admin drops when it stops being one (keys, records, rows, badge, subscriptions; tombstones and stubs kept), and the forwarding of legacy admin= requests by the link maker with its AC-SEC-10 receiver. Per-session composition (hooks + inbound ports) in handoverSync.ts.",
+  "public_api": [
+    {
+      "name": "packHandover",
+      "signature": "packHandover(groupId: string, content: { links: WireLinkRecord[]; stubs: WireLinkStub[]; tombstones: WireTombstone[] }, maxBytes?: number): { messages: LinkHandoverMessage[]; skipped: number }",
+      "description": "Pure, deterministic split of a handover into link-handover messages that each measure at or under MAX_ADMIN_MESSAGE_BYTES (tombstones, then stubs, then links); empty content packs into ONE empty message; an item that alone exceeds the bound is skipped and counted."
+    },
+    {
+      "name": "createHandoverBuilder / createHandoverSender",
+      "signature": "createHandoverBuilder(deps: { ownPubkey; links: { loadGroup }; tombstones: { listForHandover }; isSettledApproval; now }): { build(groupId): Promise<{ messages; skipped; counts }> }; createHandoverSender(deps: { builder; channel: { sendTo }; allowed; onError }): { send(groupId, adminPubkey): Promise<{ status: 'sent' | 'refused' | 'unavailable'; messages; delivered; failed; reasons }> }",
+      "description": "Builder: own-account records only (ownerPubkey), isReplicableLink then toWireLinkRecord for live links, stubs as WireLinkStub (inside the retention window), tombstones always with expiresAt, approvals only when isSettledApproval (N-S4). Sender: sendTo each packed message, best effort per message, a refusal stops the run, reason codes only."
+    },
+    {
+      "name": "createSyncRequester",
+      "signature": "createSyncRequester(deps): { onSessionStart(groupIds); onRelayReconnect(groupIds); onOwnPromotion(groupId); onHandoverReceived(groupId); onOwnDemotion(groupId); idle(); dispose() }",
+      "description": "Triggers of AC-HAND-2: (a) never-synced at session start (no own link record and no tombstone for the group), (b) HANDOVER_WAIT_MS after the own promotion unless a handover arrived, (c) session start and relay reconnect limited to once per SYNC_MIN_INTERVAL_MS per group. Injected clock, timers, defer; sends launched, not awaited."
+    },
+    {
+      "name": "createLegacyRequestForwarder / createForwardedRequestReceiver",
+      "signature": "createLegacyRequestForwarder(deps).wrap(inner: InboxRumorHandler): InboxRumorHandler (+ release(groupId?, final?), idle()); createForwardedRequestReceiver(deps): (forwarded: AdminInboundForwarded) => Promise<void>",
+      "description": "Sender (link maker only, keyed own link, row stored by the unchanged legacy handler, deferred out of the frame, oversize = not forwarded + reason code, waits for an unattached group). Receiver: AC-SEC-10 (known maker == seal author, active admin, nonce maps to the message groupId, well-formed join-request rumor for that nonce) then acceptForwarded with groupId."
+    },
+    {
+      "name": "createOwnDemotionDrop",
+      "signature": "createOwnDemotionDrop(deps): { drop(groupId): Promise<{ status: 'dropped' | 'skipped'; reason?; links; rows }> }",
+      "description": "On the inbound serial chain, only while the live ACTIVE admin list says the account is no admin: rows (under the acceptance group lock, badge via the outcomes consume, core seen-marks forgotten) then the own live records; stubs and tombstones kept; another local account's records and rows untouched."
+    },
+    {
+      "name": "createHandoverSync",
+      "signature": "createHandoverSync(deps): { hooks: { onAdminsChanged; onOwnDemotion; onSessionStart; onRelayReconnect }; onSyncRequest(request): void; onRequestForwarded(forwarded): Promise<void>; onHandoverMerged(groupId): void; forwardLegacyRequests(inner): InboxRumorHandler; idle(); dispose() }",
+      "description": "Per-session composition built by groupSessionMembership.ts: registers hooks with linkAdmission.registerHooks (AFTER the S3 hooks) and supplies the inbound ports onSyncRequest / onRequestForwarded / onHandoverMerged. Answers to sync requests are rate limited per (group, asker) by SYNC_ANSWER_MIN_INTERVAL_MS."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/linkAdmission/handover.ts",
+    "app/src/lib/marmot/linkAdmission/syncRequest.ts",
+    "app/src/lib/marmot/linkAdmission/requestForwarding.ts",
+    "app/src/lib/marmot/linkAdmission/ownDemotionDrop.ts",
+    "app/src/lib/marmot/linkAdmission/handoverSync.ts"
+  ],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "admin-channel (adminChannel.ts: toWireLinkRecord, adminMessageByteLength, MAX_ADMIN_MESSAGE_BYTES, AdminChannel and wire types)",
+    "admin-channel-inbound (adminChannelInbound.ts: types AdminInboundSyncRequest / AdminInboundForwarded only)",
+    "link-records (inviteLinkStorage.ts: isReplicableLink, holdsLinkKey, EXPIRED_STUB_RETENTION_MS, InviteLink)",
+    "tombstones-parking (tombstoneStore.ts: TombstoneStore / Tombstone types)",
+    "join-request-core (joinRequestHandler.ts: JOIN_REQUEST_KIND, parseJoinRequestContent, AcceptRequestResult; joinRequestStorage.ts: PendingJoinRequest type)",
+    "link-admission-service (linkAdmissionService.ts: LinkAdmissionHooks type)",
+    "@941design/marmot (InboxRumorHandler type), @941design/nostr-events/event (types)"
+  ],
+  "dependencies_forbidden": [
+    "sendInboxRumor / gift-wrap helpers (sends only through the injected AdminChannel: send / sendTo)",
+    "console.* and logging of any record, message, key, nonce, requester or raw error (reason codes only)",
+    "reading or naming a link privateKey (the key leaves only through toWireLinkRecord)",
+    "the raw group.admins list (authority is the ACTIVE admin list)",
+    "direct IDB access, idb-keyval update()",
+    "link-key-receive (the receive path is driven through the service's onLinksChanged notices, never opened or closed here)",
+    "awaiting work enqueued from inside the inbound serial chain (onSyncRequest / onRequestForwarded)"
+  ],
+  "external_ports": [
+    "channel: AdminChannel (send, sendTo) - the session's v1 transport",
+    "links.loadGroup / get / remove: shared link store reads, lease-guarded removal",
+    "tombstones.listForHandover: the session's tombstone store",
+    "requests.loadAll: pending-request store read (forwarder: the maker's own row)",
+    "isSettledApproval: admission-outcomes seam (N-S4)",
+    "acceptance.acceptForwarded: the session's ONE acceptance core",
+    "dropRows: rows removed under the acceptance per-group lock via outcomes.consumeRowLocked, core seen-marks forgotten",
+    "inbound.runExclusive: the inbound serial chain",
+    "notifyLinkRemoved: linkAdmission.onLinksChanged('removed') (S3 closes the key and drops its seen-set)",
+    "isActiveAdminOf: live group handle activeAdmins() (undefined = not held / unreadable)",
+    "defer: the session queue; timers/now: platform, injectable"
+  ],
+  "events_emitted": [
+    "link-handover (AdminChannel.sendTo)",
+    "link-sync-request (AdminChannel.send)",
+    "request-forwarded (AdminChannel.send)"
+  ],
+  "events_consumed": [
+    "linkAdmission hooks: onAdminsChanged, onOwnDemotion, onSessionStart, onRelayReconnect (new slot)",
+    "inbound ports: onSyncRequest, onRequestForwarded, onHandoverMerged (new optional port of S10)",
+    "legacy join-request inbox handler (wrapped)"
+  ],
+  "test_targets": [
+    "app/tests/unit/marmot/linkAdmission/handover.test.ts",
+    "app/tests/unit/marmot/linkAdmission/handover.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/syncRequest.test.ts",
+    "app/tests/unit/marmot/linkAdmission/handoverSync.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/requestForwarding.test.ts",
+    "app/tests/unit/marmot/linkAdmission/requestForwarding.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/ownDemotionDrop.test.ts",
+    "app/tests/unit/marmot/linkAdmission/ownDemotionDrop.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/compat.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/handoverSync.privacy.test.ts",
+    "app/tests/unit/marmot/linkAdmission/handoverSync.sourceScan.test.ts"
+  ],
+  "seams": {
+    "consumes": [
+      {
+        "seam": "AdminChannel",
+        "cross_story": false
+      },
+      {
+        "seam": "LinkRecord",
+        "cross_story": false
+      },
+      {
+        "seam": "TombstoneStore",
+        "cross_story": false
+      },
+      {
+        "seam": "AcceptRequestCore",
+        "cross_story": false
+      },
+      {
+        "seam": "LinkAdmissionHooks (registerHooks)",
+        "cross_story": false
+      }
+    ],
+    "produces": [
+      {
+        "seam": "inbound port onHandoverMerged / hook slot onRelayReconnect",
+        "cross_story": true,
+        "consumed_by": [
+          "S12",
+          "S13"
+        ]
+      },
+      {
+        "seam": "joinRequestStorage.forgetJoinRequestRumorsSeen",
+        "cross_story": false
+      }
+    ]
+  },
+  "decisions": {
+    "never_synced_is_derived": "Trigger (a) 'never synced on this device' is derived, not persisted: the account holds no own link record and no tombstone for the group. This keeps handover-sync free of owned data (module map) and adds no wipe fan-out site; an empty group costs one harmless extra request per session start, which trigger (c) sends anyway. The limiter is session memory: 'once per session start' is per session.",
+    "limiter_scope": "Only the session-start / relay-reconnect reasons are limited by SYNC_MIN_INTERVAL_MS; (a) and (b) are one-shot by construction and a limiter that also held them back would silence a promotion that follows a recent request. Every send updates the per-group clock; a refused send does not spend the interval.",
+    "answer_rate_limit": "SYNC_ANSWER_MIN_INTERVAL_MS (30 s) per (group, asker) bounds how often a co-admin can make this account re-send its whole state; answering twice is harmless either way.",
+    "handover_content": "Own-account records only (the link store is shared by every local account); live links via isReplicableLink then toWireLinkRecord; records past expiry that the sweep did not stub yet travel as stubs; stubs only inside EXPIRED_STUB_RETENTION_MS; a legacy keyless live record is skipped; no pending request is ever part of a handover (AC-RECV-8).",
+    "forward_seal_slot": "The library hands an inbox handler (rumor, wrap) - the seal is internal to the unwrap - so the kind-1059 wrap travels in the request-forwarded 'seal' slot. Co-admins cannot decrypt either (both are encrypted to the maker) and the receiver ignores the slot's content (trusted on the forwarder's word, DD23).",
+    "forward_no_link_context": "request-forwarded is sent without the optional link context: AC-SEC-10 applies a forward only to a link the receiver already knows, so shipping the link private key again would add exposure and no function. Oversize (cannot be split: requester-controlled) = not forwarded, reason code forward-too-large, the maker's row intact.",
+    "forward_waits_for_group": "A legacy request handled before its group attached (an offline maker's inbox backlog) waits in a bounded in-memory list (100) and is forwarded on the group's first admin-list sync or at the session start; still unattached at the session start = dropped.",
+    "drop_scope": "Rows are dropped only when their link is one of the own account's records of the group (own nonces); orphan rows with no record anywhere are kept and end via the 30-day pending-request TTL prune, because few-join-requests is shared across local accounts and an orphan may belong to another account that still administers the group (hardening round, Opus/Fable sev-4). Stubs and tombstones are kept. Rows go before records (crash safety: session-start reconciliation drops leftover keyed records).",
+    "seen_marks_forgotten": "A row dropped on demotion also loses its core rumor-id seen-mark (joinRequestStorage.forgetJoinRequestRumorsSeen) and its link-key seen-set (S3, through the removal notice); otherwise a re-promotion's backfill would reject the still-undecided request as already seen."
+  }
+}

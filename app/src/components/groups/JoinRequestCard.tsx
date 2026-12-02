@@ -24,6 +24,8 @@ type JoinRequestCardProps = {
   nonce: string;
   adminNpub: string;
   groupName: string;
+  /** The link URL's `key=` (npub), already validated by `resolveInviteLinkKey`; absent for old-format links. */
+  linkKey?: string;
   startupAlert?: React.ReactNode;
 };
 
@@ -53,7 +55,7 @@ export function isWelcomeJoinRequestDisabled(draftName: string): boolean {
   return !hasShareableName(draftName);
 }
 
-export default function JoinRequestCard({ nonce, adminNpub, groupName, startupAlert }: JoinRequestCardProps) {
+export default function JoinRequestCard({ nonce, adminNpub, groupName, linkKey, startupAlert }: JoinRequestCardProps) {
   const copy = useCopy();
   const { pubkeyHex, hydrated, isFreshIdentity } = useNostrIdentity();
   const { activeGroups: groups, sendJoinRequest, ready, waitingForLease } = useMarmot();
@@ -165,6 +167,7 @@ export default function JoinRequestCard({ nonce, adminNpub, groupName, startupAl
         nonce,
         groupName,
         requesterName: nameDraft,
+        linkKey,
       });
       setSent(true);
     } catch (err) {

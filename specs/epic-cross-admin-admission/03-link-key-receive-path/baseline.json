@@ -1,0 +1,14 @@
+{
+  "story_id": "S3",
+  "baseline": {
+    "tests": {
+      "status": "PASS",
+      "files": 423,
+      "passed": 8755,
+      "skipped": 1,
+      "command": "make test-unit"
+    },
+    "lint": "NO_LINT",
+    "typecheck": "clean"
+  }
+}

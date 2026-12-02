@@ -5,6 +5,7 @@ import type { OutboundJoinRequestRecord } from './outboundJoinRequests';
 import type { Copy } from '../i18n';
 import { classifyRelayReason, describeRelayFailure, type RelayFailure } from '../relayFailure';
 import { APP_INBOX_KINDS } from './kinds';
+import { parseLinkKeyParam } from './linkAdmission/linkKey';
 
 export const JOIN_REQUEST_RUMOR_KIND: number = APP_INBOX_KINDS.joinRequest;
 
@@ -65,7 +66,17 @@ interface JoinRequestSenderDeps {
 
 export interface JoinRequestSender {
   /** Resolves when the request was delivered; rejects with `JoinRequestSendError` for `retryable` / `failed`. Never calls the client from a library frame: call it from a UI handler or a queued job. */
-  send: (params: { adminPubkeyHex: string; nonce: string; groupName: string; requesterName?: string }) => Promise<void>;
+  send: (params: {
+    adminPubkeyHex: string;
+    nonce: string;
+    groupName: string;
+    requesterName?: string;
+    /**
+     * The link URL's raw `key=` value (an npub), when it has one. A valid key addresses the request to the link
+     * (AC-KEY-3); an absent or malformed one falls back to `adminPubkeyHex` without error.
+     */
+    linkKey?: string;
+  }) => Promise<void>;
 }
 
 const HEX_PUBKEY = /^[0-9a-fA-F]{64}$/;
@@ -87,12 +98,15 @@ export function createJoinRequestSender(deps: JoinRequestSenderDeps): JoinReques
       }
       if (typeof params.nonce !== 'string' || params.nonce.length === 0) throw new TypeError('sendJoinRequest: nonce is required');
       const admin = params.adminPubkeyHex.toLowerCase();
+      // Strict parse: a malformed `key=` is not an error, it is an old-format link as far as delivery goes.
+      const linkPubkey = parseLinkKeyParam(params.linkKey) ?? undefined;
+      const recipient = linkPubkey ?? admin;
       const at = now();
       const unsigned = {
         pubkey: ownPubkey,
         created_at: Math.floor(at / 1000),
         kind: JOIN_REQUEST_RUMOR_KIND,
-        tags: [['p', admin]],
+        tags: [['p', recipient]],
         content: JSON.stringify({
           type: 'join_request',
           nonce: params.nonce,
@@ -103,7 +117,7 @@ export function createJoinRequestSender(deps: JoinRequestSenderDeps): JoinReques
       const rumor: Rumor = { ...unsigned, id: getEventHash(unsigned) };
       let delivery: Awaited<ReturnType<JoinRequestInbox['sendInboxRumor']>>;
       try {
-        delivery = await inbox.sendInboxRumor({ to: admin, rumor });
+        delivery = await inbox.sendInboxRumor({ to: recipient, rumor });
       } catch (cause) {
         throw new JoinRequestSendError('failed', undefined, { cause });
       }
@@ -113,7 +127,13 @@ export function createJoinRequestSender(deps: JoinRequestSenderDeps): JoinReques
       // AC-AUTO-1: the outbound record exists ONLY for a delivered request. A write failure must not fail a send that
       // already reached the relays.
       try {
-        await saveOutbound({ nonce: params.nonce, adminPubkeyHex: admin, groupName: params.groupName, sentAt: at });
+        await saveOutbound({
+          nonce: params.nonce,
+          adminPubkeyHex: admin,
+          groupName: params.groupName,
+          sentAt: at,
+          ...(linkPubkey ? { linkPubkey } : {}),
+        });
       } catch (e) {
         onError(e);
       }

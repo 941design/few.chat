@@ -1,0 +1,111 @@
+{
+  "module_name": "tombstones-parking",
+  "purpose": "Persisted, account-scoped link-admission state: deletion/denial/approval tombstones (few-link-tombstones) with the expiresAt+2d lifetime and the per-group cap that also counts expired-record stubs held by link-records, and the bounded parking store (few-admin-parking) for admin messages that failed the admin check (per-account/per-author quotas, 24 h TTL). Store APIs only: what to park (S10), release on admin-list change (S12) and tombstone producers/consumers (S3,S4,S5,S10,S11) live elsewhere.",
+  "public_api": [
+    {
+      "name": "createTombstoneStore / createAccountTombstoneStore",
+      "signature": "createTombstoneStore(deps:{port:TombstoneIdbPort; stubs?:ExpiredStubPort; now?:()=>number; maxPerGroup?:number; allowed?:()=>boolean}): TombstoneStore; createAccountTombstoneStore(account:string, overrides?): TombstoneStore",
+      "description": "Seam TombstoneStore. Methods are async because the store is IndexedDB-backed (the frozen seam summary writes sync types): add(t:{kind:'deleted'|'denied'|'approved',groupId,nonce,requester?,expiresAt}): Promise<{outcome:'added'|'merged'|'unchanged',evictedTombstones,evictedStubs}|{outcome:'expired'}|{outcome:'rejected',reason}>; has(groupId,nonce,requester?): Promise<boolean> (deleted, or denied/approved for the triple); isDeleted/isDenied/isApproved; listForHandover(groupId): Promise<Tombstone[]> (deterministic order); prune(now?): Promise<{tombstones,stubs}>. Never yields a lapsed row; never rejects for invalid input; only a storage failure rejects. Also: isStored(result): boolean (outcome classifier; added|merged|unchanged are stored; outcomes also include 'evicted'); removeApproval(groupId,nonce,requester): Promise<boolean>; enforceCap(groupId): Promise<{evictedTombstones,evictedStubs}>; allowed() evaluated inside the add transaction (rejected: not-allowed); prune sweeps every local account. Non-string groupId resolves false/[]/no-op."
+    },
+    {
+      "name": "MAX_TOMBSTONES_PER_GROUP, TOMBSTONE_RETENTION_MS, UNKNOWN_LINK_WINDOW_MS",
+      "signature": "500; 2 d (= EXPIRED_STUB_RETENTION_MS, imported from link-records); 24 h",
+      "description": "Named constants of the Terminology lifetime/cap rule."
+    },
+    {
+      "name": "tombstoneExpiryBasis / tombstoneLapsesAt",
+      "signature": "(link:{expiresAt}|undefined, receivedAt)=>number; (t)=>number",
+      "description": "Basis = link expiresAt or receivedAt+24h; lapse instant expiresAt+2d. The untrusted-expiry clamp (now+24h) is enforced inside TombstoneStore.add, not by a separate exported function."
+    },
+    {
+      "name": "createParkingStore / createAccountParkingStore",
+      "signature": "createParkingStore(deps:{account; port:ParkingIdbPort; now?; maxPerAccount?; maxPerAuthor?; allowed?:()=>boolean}): ParkingStore",
+      "description": "park({author,groupId,message:AdminMessage,sourceId}): Promise<{outcome:'parked',evicted}|{outcome:'duplicate'}|{outcome:'rejected',reason}>; listForGroup(groupId): Promise<ParkedMessage[]> (unexpired, oldest first); remove(refs): Promise<void>; prune(now?): Promise<number>. Quotas MAX_PARKED_ADMIN_MESSAGES=200, MAX_PARKED_PER_AUTHOR=20, PARKED_TTL_MS=24h. allowed() evaluated inside the park transaction (rejected: not-allowed); prune sweeps every local account; malformed remove() refs are skipped. Account-cap victim: oldest row of the heaviest author (ties: oldest overall)."
+    },
+    {
+      "name": "createIdbTombstonePort / createIdbParkingPort",
+      "signature": "(account:string)=>TombstoneIdbPort | ParkingIdbPort",
+      "description": "Account-scoped IDB ports, lazy open, store-callback readwrite transactions (no idb-keyval update())."
+    },
+    {
+      "name": "admissionStateWipe",
+      "signature": "clearLinkAdmissionStateForGroup(account, groupId) / clearLinkAdmissionStateForAccount(account) / clearAllLinkAdmissionState(): Promise<void>",
+      "description": "Single fan-out used by every wipe site."
+    },
+    {
+      "name": "link-records additions (inviteLinkStorage.ts)",
+      "signature": "listExpiredStubs(groupId?): Promise<ExpiredStubRef[]>; removeExpiredStub(nonce): Promise<boolean>; pruneExpiredStubs(now): Promise<number>",
+      "description": "Per D-S8: the only way tombstones-parking touches few-invite-links. removeExpiredStub only removes a record still flagged expiredStub (never a live record), under the per-nonce lock in one readwrite transaction."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/linkAdmission/tombstoneStore.ts",
+    "app/src/lib/marmot/linkAdmission/tombstoneIdbPort.ts",
+    "app/src/lib/marmot/linkAdmission/parkingStore.ts",
+    "app/src/lib/marmot/linkAdmission/parkingIdbPort.ts",
+    "app/src/lib/marmot/linkAdmission/admissionStateWipe.ts"
+  ],
+  "owned_data": [
+    "IDB database few-link-tombstones / store tombstones: one document per account+group under key [account, groupId]",
+    "IDB database few-admin-parking / store parked: one row per message under key [account, author, receivedAt, sourceId]"
+  ],
+  "dependencies_allowed": [
+    "link-records (inviteLinkStorage.ts: DAY_MS, EXPIRED_STUB_RETENTION_MS, ExpiredStubRef, listExpiredStubs, removeExpiredStub, pruneExpiredStubs only)",
+    "admin-channel (linkAdmission/adminChannel.ts: AdminMessage type only)",
+    "idb-keyval (createStore, promisifyRequest)"
+  ],
+  "dependencies_forbidden": [
+    "direct access to the few-invite-links store",
+    "admin-channel-inbound, link-key-receive, join-request-core, admission-outcomes, link-admission-service (consumers, not dependencies)",
+    "console logging of any payload (D-S1V)",
+    "idb-keyval update()"
+  ],
+  "external_ports": [
+    "TombstoneIdbPort",
+    "ParkingIdbPort",
+    "ExpiredStubPort (default binds the link-records functions)"
+  ],
+  "events_emitted": [],
+  "events_consumed": [],
+  "seam": {
+    "TombstoneStore": {
+      "cross_story": true,
+      "consumed_by": [
+        "S3",
+        "S4",
+        "S5",
+        "S10",
+        "S11",
+        "S12"
+      ]
+    },
+    "ParkingStore": {
+      "cross_story": true,
+      "consumed_by": [
+        "S10",
+        "S12"
+      ]
+    },
+    "link-records stub operations": {
+      "cross_story": false,
+      "consumed_by": []
+    }
+  },
+  "design_decisions": [
+    "Account scoping: array keys led by the lowercase account in one shared database per store (as few-outbound-join-requests does); wipes are key-range deletes, so another local account's rows survive a per-account wipe.",
+    "Tombstones are one document per (account, groupId): insert, lapse-prune and cap eviction are ONE readwrite transaction.",
+    "Stubs are NOT stored here (D-S8); they are counted/evicted/pruned only through link-records functions. Seam text 'kind stub' is therefore served by listExpiredStubs/removeExpiredStub, not add().",
+    "Merge keeps max(expiresAt) on an existing key: idempotent and commutative (AC-XINV-3); the store clamps every incoming expiresAt to now+24h itself.",
+    "Parking key [account, author, receivedAt, sourceId]: quota decisions read keys only; TTL derives from receivedAt. Account-cap overflow evicts the oldest row of the heaviest author (ties: oldest overall).",
+    "The purgeLocalGroup port clearLinkAdmissionState is optional on PurgeLocalGroupDeps (many existing tests build the deps); the session composition always supplies it and a test drives the real session.",
+    "Seam methods are async (IndexedDB), a deviation from the sync types in the frozen seam summary."
+  ],
+  "test_targets": [
+    "app/tests/unit/marmot/linkAdmission/tombstoneStore.test.ts",
+    "app/tests/unit/marmot/linkAdmission/parkingStore.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionStateWipe.test.ts",
+    "app/tests/unit/marmot/linkAdmission/expiredStubOps.test.ts",
+    "app/tests/unit/marmot/linkAdmission/stateExcludedFromBackup.test.ts",
+    "app/tests/unit/marmot/linkAdmission/tombstonesParking.boundary.test.ts"
+  ]
+}

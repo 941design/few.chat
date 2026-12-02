@@ -55,10 +55,11 @@ const {
   formatCreatedAt,
   rowStyleFor,
   isEmptyLinksList,
+  nextDeleteFailures,
 } = await import('@/src/components/groups/ManageInviteLinksModal');
 
 const { getCopy } = await import('@/src/lib/i18n');
-const { DAY_MS } = await import('@/src/lib/marmot/inviteLinkStorage');
+const { DAY_MS, toKeyFreeLinkView } = await import('@/src/lib/marmot/inviteLinkStorage');
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -325,19 +326,21 @@ describe('production source assertions', () => {
     expect(withoutThemeToken.toLowerCase()).not.toContain('muted');
   });
 
-  it('AC-UI-5 / AC-UI-6 / VQ-S3-006: deleteInviteLink is called from exactly one site, gated inside the confirm-accept handler', () => {
-    const callSites = componentSource.match(/deleteInviteLink\(/g) ?? [];
+  it('AC-UI-5 / AC-UI-6 / VQ-S3-006: deletion is requested from exactly one site, gated inside the confirm-accept handler', () => {
+    // Deletion goes through the session action `removeInviteLink` (the link-admission service runs deleteMakerLink:
+    // local removal, then `onRemoved`, then the NIP-09 deletion); the component never calls deleteInviteLink directly.
+    const callSites = componentSource.match(/removeInviteLink\(/g) ?? [];
     expect(callSites).toHaveLength(1);
 
     const handlerMatch = componentSource.match(/handleConfirmDelete[\s\S]*?\{([\s\S]*?)\n\s*\}/);
     expect(handlerMatch).toBeTruthy();
-    expect(handlerMatch![1]).toContain('deleteInviteLink(');
+    expect(handlerMatch![1]).toContain('removeInviteLink(');
 
     // The icon button that OPENS the confirmation must not itself call delete —
     // it must only flip local confirm state.
     const openIdx = componentSource.indexOf('invite-link-delete-${link.nonce}');
     const nearOpenButton = componentSource.slice(Math.max(0, openIdx - 300), openIdx + 50);
-    expect(nearOpenButton).not.toContain('deleteInviteLink(');
+    expect(nearOpenButton).not.toContain('removeInviteLink(');
     expect(nearOpenButton).toContain('setConfirmingNonce');
   });
 
@@ -381,5 +384,48 @@ describe('production source assertions', () => {
 
   it('VQ-S3-006: defensively defaults a legacy usageCount to 0 rather than rendering undefined/NaN', () => {
     expect(componentSource).toMatch(/usageCount\s*\?\?\s*0/);
+  });
+});
+
+describe('a failed deletion is visible on the row', () => {
+  it('nextDeleteFailures adds the nonce on failure, clears it on retry, success or a dropped row, and returns the same set when nothing changes', () => {
+    const empty: ReadonlySet<string> = new Set();
+    const failed = nextDeleteFailures(empty, 'n1', true);
+    expect([...failed]).toEqual(['n1']);
+    expect(nextDeleteFailures(failed, 'n1', true)).toBe(failed);
+    expect([...nextDeleteFailures(failed, 'n2', true)].sort()).toEqual(['n1', 'n2']);
+    expect([...nextDeleteFailures(failed, 'n1', false)]).toEqual([]);
+    expect(nextDeleteFailures(empty, 'n1', false)).toBe(empty);
+    expect([...failed]).toEqual(['n1']); // never mutates its input
+  });
+
+  it('has an en and a de message, and the row renders it from the failure set', () => {
+    for (const lang of ['en', 'de'] as const) expect(getCopy(lang).groups.manageLinksRemoveFailed.length).toBeGreaterThan(10);
+    expect(getCopy('en').groups.manageLinksRemoveFailed).not.toBe(getCopy('de').groups.manageLinksRemoveFailed);
+    expect(componentSource).toMatch(/failedNonces\.has\(link\.nonce\)/);
+    expect(componentSource).toContain('manageLinksRemoveFailed');
+  });
+
+  it('the catch marks the row failed, a retry and a dropped row clear it', () => {
+    const catchBody = /catch \(error\) \{([\s\S]*?)\} finally/.exec(componentSource)?.[1] ?? '';
+    expect(catchBody).toMatch(/nextDeleteFailures\(prev, nonce, true\)/);
+    expect(componentSource.match(/nextDeleteFailures\(prev, nonce, false\)/g)?.length).toBe(2);
+  });
+});
+
+describe('the UI never holds the link private key', () => {
+  it('toKeyFreeLinkView drops the key and keeps every other field', () => {
+    const link = makeLink({ privateKey: 'ab'.repeat(32), relays: ['wss://r.example'], label: 'Door' });
+    const view = toKeyFreeLinkView(link);
+    expect(view).not.toHaveProperty('privateKey');
+    expect(JSON.stringify(view)).not.toContain('ab'.repeat(32));
+    const { privateKey: _key, ...rest } = link;
+    expect(view).toEqual(rest);
+  });
+
+  it('the dialog stores the key-free view, never the loaded records, and names no key itself', () => {
+    expect(componentSource).toMatch(/setLinks\(loaded\.map\(toKeyFreeLinkView\)\)/);
+    expect(componentSource).toMatch(/useState<InviteLinkView\[\]>/);
+    expect(componentSource).not.toMatch(/privateKey/);
   });
 });

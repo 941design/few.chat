@@ -1,0 +1,58 @@
+{
+  "epic": "cross-admin-admission",
+  "created_at": "2026-12-01",
+  "prior_learnings": [
+    "strfry-1-1-requires-nip-42 (applies to stock strfry config only; e2e strfry.e2e.conf has no auth block and serves 1059 without AUTH — verified empirically)",
+    "strfry-words-auth-refusals-error-auth",
+    "941design-marmot-inbox-handlers-must-not (inbox handlers: validate, persist, return; defer client calls)",
+    "marmot-inbox-handler-follow-up-work (leave handler frame via macrotask)",
+    "nostr-tools-nip59-unwrapevent-does-not (rumor id is sender-chosen)",
+    "testing-marmot-inbox-redelivery-pool-dedups (seenSetCap:1 + inbox.stop()/start() for redelivery)",
+    "stage-deterministic-same-epoch-fork-rewind / marmot-same-epoch-fork-winner-equal (fork staging for AC-ADM-9)",
+    "marmot-kind-445-events-cannot-attributed (capture page WS frames for attribution)",
+    "chromium-context-setoffline-true-also-cuts (offline e2e for AC-FLOW-2)"
+  ],
+  "similar_features": {
+    "link_creation": "GenerateInviteLinkModal.tsx:55-77 → generateNonce, buildInviteUrl (inviteLinkGeneration.ts:46-55, params join/admin/name), createInviteLinkIfAbsent(buildNewInviteLink(...)) (inviteLinkStorage.ts:82,185); ready gated on savedNonce. Store few-invite-links/links keyed by nonce, withNonceLock RMW, isExpired:70 single predicate, expiresAt=createdAt+DAY_MS.",
+    "url_parse": "lib/qr.ts:166-190 parseGroupInviteUrl requires join/admin/name; resolveScanDestination :228-241 rebuilds URL from those three (drops key= today); inviteBannerState.ts:23,:100-101 also hard-codes them.",
+    "requester_send": "joinRequestSender.ts:70-125: rumor p-tag admin :95, sendInboxRumor({to: admin}) :106, saveOutbound :116-118 after delivered. Callers InviteAwaitingBanner.tsx:153, JoinRequestCard.tsx:163, MarmotContext.tsx:144/972, groupSessionMembership.ts:709. sendInboxRumor resolves 10050→10002→defaults, at-most-once, rumor must be account-authored with NIP-01 id.",
+    "admin_receipt": "joinRequestHandler.ts:121-215 createJoinRequestInboxHandler: kind/shape → denyLayer.isBlocked → seen → parse → inviteLinks.get(nonce):172 (muted, expired) → already member → dedupe → cap 50 → save → onReceived → mark seen; rethrows storage failures for redelivery. PendingJoinRequest in few-join-requests keyed eventId, seen-ids few-join-request-seen cap 512, TTL 30 d (joinRequestTtl.ts:5).",
+    "badge": "groupSessionMembership onReceived → unreadStore.incrementJoinRequest; consumeRequest :460 deletes row + decrementJoinRequest + onJoinRequestsChanged; MarmotContext:528/757 reloads rows.",
+    "approval_denial": "approveJoinRequest :710 → joinRequestApproval.approve (FIFO, dedup by eventId) → run → inviter.inviteByPubkey → settle invited|already-member → consume → onApproved (:461-466 usage count + provisional name profile). denyJoinRequest :711 only consumeRequest.",
+    "auto_accept": "invitations/autoAccept.ts:170-180 consentMatcher (sync, runs inside IDB txn) requires record.adminPubkeyHex == invitation.sponsorAccount; authorizeJoin :208-250 claims via outbound.claim. Proof must be persisted and read synchronously (e.g. in outbound record or a preloaded store).",
+    "invite_context_template": "inviteContext (21064) via createContextSendingInviter (~groupSessionMembership:237), invitations/inviteContext.ts, inviteContextHandler.ts — template for addressed rumor to requester on approval and held-rumor correlation (admission proof).",
+    "admin_lists": "No demote UI; only grantAdmin (membership/setAdmins.ts). live: group.activeAdmins(), groupGates.ts adminsOf/isGroupAdmin/isGroupMember; overlay Group.adminPubkeys. Router handlers/groupRumorDispatch.ts:186-226 componentChanged → scheduleOverlay → syncOverlayNow (:336-405) which diffs liveAdmins (:386-393) and sees members(). purger.onPurged :169 / purgeLocalGroup ports for leave/removal cleanup.",
+    "unwrap": "directMessages.ts:225-284 unwrapAndOpen(giftWrap, selfPrivKeyHex): verifies seal sig, rumor.pubkey===seal.pubkey, canonical rumor id — reusable with link private key. DM_PLANE_SKIPPED_KINDS directMessages.ts:285-292 must list new kinds.",
+    "kinds": "kindRegistryInputs.ts APP_INBOX_KINDS {joinRequest:21059, pairingAck:21060, dmProfile:[21061,21062], inviteContext:21064}; kinds.ts flattenInboxKinds hard-coded by name; RETIRED 21063; 21065+ free. createClient.ts:129/169/240-241 named inboxHandlers slots, :589-595 registration.",
+    "inbox_relay_list": "client/inboxRelayList.ts ensureInboxRelayList (account 10050, client tag, ownership). Link-key 10050 needs a new small publisher (relay tags only). No NIP-09 deletion code exists."
+  },
+  "architecture": {
+    "paradigm": "package-by-feature under lib/marmot/ with hexagonal ports-and-adapters: pure factories with injected ports validated via requireFn/TypeError; IDB adapters separate (*IdbPort.ts, joinRequestStorePorts); groupSessionMembership.ts is the composition root (guarded() lease-wrapped writes, assertLease, dispose); React contexts thin shell. Dependency direction components → context → groupSession* → pure factories → storage ports.",
+    "lease": "bootstrapAccountClient owns client; per-account lease via openAccountStores, handle.leaseHeld(); startAccountLifecycle polls. Subscriptions start in onAccountOpened / afterGroupsListed (membership.start()) and stop in MarmotContext dispose (:481) via disposeSessionParts.",
+    "transport": "marmot client uses nostr-tools SimplePool via @941design/nostr-events createSimplePoolNetwork (client/transport.ts:36-187); InboxPool + authSigner signs kind 22242 only as account on approved relays (:117-129). Per link key: own SimplePool + createSimplePoolNetwork({pool, authSigner: createPrivateKeySigner(linkSk)}) gives subscription + requestWithDeadline; handles auth-required and strfry ERROR: auth-required. NDK (ndkClient/ndkInboxAuth) serves DM/backup only — not changed.",
+    "library_inbox": "subscription.js:467/:567 hard-code #p account; handler throw defers, DEFAULT_MAX_PROCESSING_FAILURES=10 then processing-failed; handlers at-least-once, dedupe on rumor.id. registerInboxHandler single per kind. Admin channel rides library inbox with a new kind (account-addressed). Admission proof is a link-key-signed event carried as content inside an account-authored rumor.",
+    "fork": "same-epoch fork resolved by convergence (lowest tip-committer pubkey on tie); loser gets own-change-lost/groupBranchSwitched; app resyncs (groupSessionMembership.ts:601). request-resolved approved only after own commit survives.",
+    "storage": "idb-keyval createStore('few-<name>','<store>'). Global: few-invite-links, few-join-requests, few-join-request-seen. Account-scoped: few-outbound-join-requests, few-invite-contexts. Wipe fan-out by hand: groupSessionStores.ts:44-62 and :70-77, storage.ts:183-185 clearAccountScopedIdbData, purgeLocalGroup ports. InviteLink.ownerPubkey doubles as account read scope (unreadStore.ts:668-676, scopeInviteExpiriesToOwner).",
+    "backup": "backup/relayBackup.ts BackupPayload = {version, createdAt, settings, userProfile} whitelist — link data excluded by construction; pin with a test."
+  },
+  "testing": {
+    "unit": "vitest 4, tests/unit/**/*.test.ts, no jsdom; harnesses '// @vitest-environment node' + fake-indexeddb/auto; tsconfig.tests-marmot.json explicit include list (add new test dirs). make test-unit.",
+    "harness": "real @941design/marmot clients over createMemoryStorage + FakeRelay (@941design/nostr-events/transport/contract/conformance), bootstrapAccountClient + createClientTransport, createPrivateKeySigner, fixed secrets. Template tests/unit/marmot/joinRequests.harness.test.ts; helpers libraryHarness.ts, properties/privacyHarness.ts, senderBindingHarness.ts, history/historyWithdraw.harness.test.ts (trioGroup, holdOnly). Partitionable transport proxy for fork staging.",
+    "property": "fast-check 3.23.2, fixed seeds, numRuns 200, endOnFailure (properties/*.property.test.ts).",
+    "console_capture": "vi.spyOn(console, level).mockImplementation (contacts.test.ts:130) — extend to log/info/warn/error/debug for AC-PRIV-2.",
+    "e2e": "Playwright single chromium, workers 1; E2E_GROUPS=1 testMatch groups-*.spec.ts|dm-*.spec.ts; groups timeouts test 120s / expect 30s. scripts/run-e2e.mjs (next dev, INVALID on reload/5xx, hardcodes RELAY_PORT 7777, NEXT_PUBLIC_RELAYS=ws://localhost:7777). Gate: make test-e2e-all. Iterate: make e2e-down && make e2e-up; cd app && E2E_GROUPS=1 PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/playwright-few node scripts/run-e2e.mjs <spec>.",
+    "red_spec": "groups-cross-admin-admission.spec.ts fails at expectSeesRequest(promoted|creator) — 60 s timeout, request never wrapped to co-admin and nonce unknown at joinRequestHandler.ts:172.",
+    "nip42_e2e": "e2e strfry does NOT gate reads (empirically verified). helpers/authenticated-inbox.ts requireInboxAuthentication(context, relayUrl, recipient) is a routeWebSocket NIP-42 proxy for one recipient — generalizable to link keys for AC-FLOW-6.",
+    "hooks": "window.__fewTest (testHooks/marmotSession.ts:8-16) awaitable hooks; no ingestion-hold hook today; session-cutover.ts promise-gate pattern.",
+    "relay_capture": "helpers/relay-query.ts queryRelayForEvents (scope by #p/authors/since; 500 cap); page.on('websocket') framesent capture.",
+    "mutation": "app/stryker.config.mjs vitest runner perTest; no concurrency set — run with --concurrency 1 via scratch config (user requirement)."
+  },
+  "spec_corrections_applied": [
+    "generateInviteLink does not exist → buildNewInviteLink / GenerateInviteLinkModal (AC-KEY-1)",
+    "per-key AUTH belongs to client/transport.ts pattern, not ndkInboxAuth.ts (DD6)",
+    "admin-channel handlers resolve on invalid input but may reject on storage failure (AC-SEC-5)",
+    "key= preserved through qr.ts and inviteBannerState.ts (AC-KEY-3)",
+    "new kinds in APP_INBOX_KINDS, flattenInboxKinds, DM_PLANE_SKIPPED_KINDS (AC-CHAN-7)",
+    "AC-FLOW-6 allows routeWebSocket proxy generalization or a second compose relay"
+  ]
+}

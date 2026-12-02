@@ -1,17 +1,18 @@
 /**
  * Library-dependent state a deprecated group can no longer act on (AC-DEP-8): pending direct
- * invites, incoming join requests, invite links (and their expiry badges) and held invite
- * contexts. Local only: nothing here publishes. Group history (chat, polls, reactions,
+ * invites, incoming join requests, invite links (and their expiry badges), held invite
+ * contexts and link-admission state (tombstones, parked admin messages). Local only: nothing here publishes. Group history (chat, polls, reactions,
  * edits, media, member profiles) is never touched.
  *
  * Stores keyed by group id alone (join requests, invite links) are shared with every local
  * account that holds the same group, so they are cleared only when no other account owns an
- * overlay row for the id; account-scoped state (direct invites, invite contexts) always is.
+ * overlay row for the id; account-scoped state (direct invites, invite contexts, link-admission state) always is.
  */
 import { hasOtherGroupOwner } from '../groupStorage';
 import { clearPendingDirectInvitesForGroup, clearSponsorPendingDirectInvites } from '../pendingDirectInviteStorage';
 import { clearPendingJoinRequestsForGroup } from '../joinRequestStorage';
 import { clearInviteLinksForGroup } from '../inviteLinkStorage';
+import { clearLinkAdmissionStateForGroup } from '../linkAdmission/admissionStateWipe';
 import { createInviteContextStore } from '../invitations';
 import { createIdbInviteContextPort } from '../inviteContextIdbPort';
 import { clearInviteExpiries, clearJoinRequestGroup } from '../../unreadStore';
@@ -23,6 +24,8 @@ export interface DeprecatedStatePorts {
   clearJoinRequests(groupId: string): Promise<void>;
   clearInviteLinks(groupId: string): Promise<void>;
   clearInviteContexts(groupId: string, account: string): Promise<void>;
+  /** Account-scoped link-admission state: tombstones and parked admin messages (may hold link private keys). */
+  clearLinkAdmissionState(groupId: string, account: string): Promise<void>;
 }
 
 export const defaultStatePorts: DeprecatedStatePorts = {
@@ -37,6 +40,7 @@ export const defaultStatePorts: DeprecatedStatePorts = {
     await clearInviteLinksForGroup(groupId);
     clearInviteExpiries(groupId);
   },
+  clearLinkAdmissionState: (groupId, account) => clearLinkAdmissionStateForGroup(account, groupId),
   async clearInviteContexts(groupId, account) {
     const store = createInviteContextStore({ port: createIdbInviteContextPort(account), now: Date.now, getPending: () => [] });
     try {
@@ -58,6 +62,7 @@ export async function clearDeprecatedGroupState(
   const tasks: Array<() => Promise<void>> = [
     () => ports.clearSponsorDirectInvites(groupId, account),
     () => ports.clearInviteContexts(groupId, account),
+    () => ports.clearLinkAdmissionState(groupId, account),
   ];
   let shared: boolean;
   try {

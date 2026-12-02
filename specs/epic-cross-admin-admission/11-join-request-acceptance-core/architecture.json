@@ -1,0 +1,86 @@
+{
+  "module_name": "join-request-core",
+  "purpose": "Transport-independent acceptance core (AC-RECV-6/7). One acceptRequest applies the request validation (blocked, seen, nonce known, not muted, not expired/stub, group matches, not tombstoned, not already a member, dedupe, per-group cap 50) identically for the legacy inbox path, the link-key path (S3) and request-forwarded (S5); creating a row rings the admin's badge once. Tombstone check and row write are serialized per group and re-checked after the write.",
+  "public_api": [
+    {
+      "name": "createAcceptRequest",
+      "signature": "createAcceptRequest(deps: AcceptRequestDeps): (input: AcceptRequestInput) => Promise<AcceptRequestResult>",
+      "description": "The core. Input {eventId, requester, nonce, groupId?, nickname?, receivedVia: {kind: 'legacy'|'link-key'|'forwarded', linkPubkey?}}. Result {outcome:'accepted', request, receivedVia} | {outcome:'rejected', reason}. Rethrows storage failures (incl. an unreadable tombstone store) so the library redelivers. receivedVia is only carried; the AC-SEC-7/AC-SEC-10 bindings are enforced by S3/S5 before calling."
+    },
+    {
+      "name": "createJoinRequestAcceptance",
+      "signature": "createJoinRequestAcceptance(deps: AcceptRequestDeps): { acceptRequest; inboxHandler: InboxRumorHandler; acceptViaLinkKey(input, linkPubkey); acceptForwarded(input, linkPubkey?) }",
+      "description": "The core plus its three entries sharing one per-group lock. One instance per session (exposed as session.joinRequestAcceptance). The legacy inboxHandler only does kind/sender shape + parseJoinRequestContent; no rule of its own."
+    },
+    {
+      "name": "createJoinRequestInboxHandler",
+      "signature": "createJoinRequestInboxHandler(deps: AcceptRequestDeps): InboxRumorHandler",
+      "description": "Compatibility wrapper = createJoinRequestAcceptance(deps).inboxHandler. deps gains the required tombstones port ({has(groupId, nonce, requester?)})."
+    },
+    {
+      "name": "AcceptRequestDeps / AcceptRequestInput / AcceptRequestResult / AcceptRejectReason / ReceivedVia / JoinRequestAcceptance",
+      "signature": "types",
+      "description": "Port and result shapes; reasons are codes only, no payload or key is ever logged."
+    },
+    {
+      "name": "AcceptRequestDeps extension points / JoinRequestAcceptance.runExclusive",
+      "signature": "runExclusive<T>(groupId: string, fn: () => Promise<T>): Promise<T>; deps: onRetracted?(request: PendingJoinRequest): void; ownPubkey?: string; tombstones.isApproved?(groupId, nonce, requester): Promise<boolean>",
+      "description": "runExclusive: the per-group lock shared with every consumer of pending rows (S4 local deny/approve consume). onRetracted: bell counterpart, fired for a rung row purged by a tombstone-rejected redelivery. ownPubkey: account scoping; a link record owned by another local account rejects 'unknown-link' on every entry. isApproved: tombstone-port query so the hidden row of an approval is not purged."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/joinRequestHandler.ts"
+  ],
+  "owned_data": [
+    "few-join-requests (shared by local accounts, rows scoped by group id; unchanged)",
+    "few-join-request-seen"
+  ],
+  "dependencies_allowed": [
+    "link-records (inviteLinkStorage.ts: getInviteLink via port, isExpired, InviteLink type incl. expiredStub)",
+    "tombstones-parking (TombstoneStore.has via the tombstones port; async, awaited)",
+    "invitations (DenyLayer type only)",
+    "joinRequestStorage.ts / joinRequestTtl.ts (PendingJoinRequest, TTL)",
+    "contactCard (truncateUtf8, MAX_NAME_BYTES)",
+    "kinds.ts (APP_INBOX_KINDS)",
+    "@941design/marmot (InboxRumorHandler type only)",
+    "groupSessionMembership.ts composition root (injects the session's tombstone store, leaf-member snapshot, badge bell)"
+  ],
+  "dependencies_forbidden": [
+    "sendInboxRumor / any client or group handle / any account-scope client call (runs inside the library frame)",
+    "React and React contexts",
+    "direct access to few-link-tombstones (only through the tombstones port)",
+    "console logging of payloads or keys (D-S1V)",
+    "idb-keyval update()"
+  ],
+  "external_ports": [
+    "denyLayer.isBlocked",
+    "inviteLinks.get",
+    "memberPubkeys (sync, leaf members)",
+    "requests.loadAll/save/remove",
+    "tombstones.has",
+    "seen.has/add",
+    "now",
+    "onReceived (badge)",
+    "onError"
+  ],
+  "events_emitted": [
+    "onReceived(request): once per created row, on every entry (AC-RECV-7)"
+  ],
+  "events_consumed": [],
+  "seam": {
+    "cross_story": true,
+    "consumed_by": [
+      "S3",
+      "S5",
+      "S12"
+    ],
+    "name": "AcceptRequestCore"
+  },
+  "serialization": "Per-group in-process promise chain around dedupe/cap/save (all entries share one core instance) PLUS a post-write tombstone re-check that removes the row again (no bell, reject 'tombstoned'). Chosen over a lock shared with the admission path (S4) because S4 writes its tombstone BEFORE consuming matching rows, so either the re-check sees it or S4's consume sees the row.",
+  "test_targets": [
+    "app/tests/unit/marmot/joinRequestCore.test.ts",
+    "app/tests/unit/marmot/joinRequestCore.session.test.ts",
+    "app/tests/unit/marmot/joinRequestInboxHandler.test.ts",
+    "app/tests/unit/marmot/joinRequests.harness.test.ts"
+  ]
+}

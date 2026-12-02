@@ -55,6 +55,7 @@ async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
     inboxHandlers: {
       joinRequest: () => undefined,
       inviteContext: (event, meta) => late.session?.inboxHandlers.inviteContext(event, meta),
+      adminChannel: () => undefined, admissionProof: () => undefined,
     },
     onGroupNotification: () => undefined, inboxRelayList: { ensure: async () => undefined }, clientOptions: { historyTimeoutMs: 2000 },
     seams: { isSecureContext: () => true, openStores: (pk) => openAccountStores(pk, backend, { leaseTimeoutMs: 200 }), createTransport: (rs) => (transport = createClientTransport({ relays: rs })) },

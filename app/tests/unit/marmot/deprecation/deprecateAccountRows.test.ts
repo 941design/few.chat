@@ -19,6 +19,10 @@ import { loadPendingJoinRequests, savePendingJoinRequest } from '@/src/lib/marmo
 import { loadInviteLinks, saveInviteLink } from '@/src/lib/marmot/inviteLinkStorage';
 import { createIdbInviteContextPort } from '@/src/lib/marmot/inviteContextIdbPort';
 import { wipeApplicationGroups } from '@/src/lib/marmot/groupSessionWipeCheckpoint';
+import { createParkingStore } from '@/src/lib/marmot/linkAdmission/parkingStore';
+import { clearAllParked, createIdbParkingPort } from '@/src/lib/marmot/linkAdmission/parkingIdbPort';
+import { createTombstoneStore } from '@/src/lib/marmot/linkAdmission/tombstoneStore';
+import { clearAllTombstones, createIdbTombstonePort } from '@/src/lib/marmot/linkAdmission/tombstoneIdbPort';
 import type { Group } from '@/src/types';
 
 const A = 'aa'.repeat(32);
@@ -40,6 +44,18 @@ async function seedLibraryDependent(groupId: string) {
   const records = recordsOf(await port.load());
   await port.save([...records as never[], { rumorId: `ctx-${groupId}`, groupId, sender: C, name: 'Ctx', receivedAt: Date.now(), seq: 1, matched: false }]);
 }
+async function seedLinkAdmission(groupId: string) {
+  await createTombstoneStore({ port: createIdbTombstonePort(A) }).add({ kind: 'deleted', groupId, nonce: `n-${groupId}`, expiresAt: Date.now() + 1e6 });
+  await createParkingStore({ account: A, port: createIdbParkingPort(A) }).park({
+    author: C, groupId, sourceId: `w-${groupId}`, message: { type: 'link-handover', groupId, links: [], stubs: [], tombstones: [] },
+  });
+}
+async function linkAdmission(groupId: string) {
+  return {
+    tombstones: (await createTombstoneStore({ port: createIdbTombstonePort(A) }).listForHandover(groupId)).length,
+    parked: (await createParkingStore({ account: A, port: createIdbParkingPort(A) }).listForGroup(groupId)).length,
+  };
+}
 async function libraryDependent(groupId: string) {
   const records = recordsOf(await createIdbInviteContextPort(A).load());
   return {
@@ -52,6 +68,8 @@ async function libraryDependent(groupId: string) {
 
 beforeEach(async () => {
   wipeSpy.clearAllGroupData.mockReset();
+  await clearAllTombstones();
+  await clearAllParked();
   for (const [db, name] of [['few-groups-meta', 'groups'], ['few-invite-contexts', 'contexts'], ['few-pending-invite-markers', 'markers'], ['few-join-requests', 'requests'], ['few-invite-links', 'links'], ['keyval-store', 'keyval'], ['few-member-profiles', 'profiles']]) {
     await clear(createStore(db, name));
   }
@@ -101,6 +119,7 @@ describe('deprecateAccountRows (seam IncompatibleWipePlan)', () => {
       clearJoinRequests: vi.fn(defaultStatePorts.clearJoinRequests),
       clearInviteLinks: vi.fn(defaultStatePorts.clearInviteLinks),
       clearInviteContexts: vi.fn(defaultStatePorts.clearInviteContexts),
+      clearLinkAdmissionState: vi.fn(defaultStatePorts.clearLinkAdmissionState),
     };
     await deprecateAccountRows(A, 'incompatible', { now: () => 999, statePorts });
     for (const port of Object.values(statePorts)) expect(port).not.toHaveBeenCalled();
@@ -128,6 +147,7 @@ describe('deprecateAccountRows (seam IncompatibleWipePlan)', () => {
     const statePorts = {
       hasOtherOwner: async () => false, clearPendingDirectInvites: async () => {}, clearSponsorDirectInvites: async () => {},
       clearJoinRequests: async () => {}, clearInviteLinks: async () => {},
+      clearLinkAdmissionState: async () => {},
       clearInviteContexts: async (id: string) => { if (id === 'g1') throw new Error('disk'); },
     };
     await expect(deprecateAccountRows(A, 'incompatible', { statePorts })).rejects.toThrow(/could not be deprecated/);
@@ -161,6 +181,20 @@ describe('AC-DEP-8: library-dependent state is cleared by deprecation', () => {
     expect((await loadGroup('target', A))?.deprecated).toBeDefined();
   });
 
+  it('clears the group\'s link-admission state (tombstones, parked messages) even while another account owns the group, and only that group\'s', async () => {
+    await saveGroup(row('target', { accountPubkey: A }));
+    await saveGroup(row('target', { accountPubkey: B }));
+    await saveGroup(row('keep', { accountPubkey: A }));
+    await seedLinkAdmission('target');
+    await seedLinkAdmission('keep');
+    await seedLinkAdmission('unrelated'); // no group row at all: seeded BEFORE the deprecation so survival is meaningful
+    expect(await linkAdmission('unrelated')).toEqual({ tombstones: 1, parked: 1 });
+    await deprecateAccountRows(A, 'incompatible');
+    expect(await linkAdmission('target')).toEqual({ tombstones: 0, parked: 0 });
+    expect(await linkAdmission('keep')).toEqual({ tombstones: 0, parked: 0 }); // 'keep' is also an A row: deprecated too
+    expect(await linkAdmission('unrelated')).toEqual({ tombstones: 1, parked: 1 }); // not a deprecated group: survives
+  });
+
   it('keeps the group-id keyed stores (join requests, invite links) while another account owns the same group', async () => {
     await saveGroup(row('shared', { accountPubkey: A }));
     await saveGroup(row('shared', { accountPubkey: B }));
@@ -174,7 +208,7 @@ describe('AC-DEP-8: library-dependent state is cleared by deprecation', () => {
     await saveGroup(row('target', { accountPubkey: A }));
     const failing = {
       hasOtherOwner: async () => false, clearPendingDirectInvites: async () => { throw new Error('x'); }, clearSponsorDirectInvites: async () => {},
-      clearJoinRequests: async () => {}, clearInviteLinks: async () => {}, clearInviteContexts: async () => {},
+      clearJoinRequests: async () => {}, clearInviteLinks: async () => {}, clearInviteContexts: async () => {}, clearLinkAdmissionState: async () => {},
     };
     await expect(deprecateAccountRows(A, 'incompatible', { statePorts: failing })).rejects.toThrow();
     expect((await loadGroup('target', A))?.deprecated).toBeUndefined();
@@ -188,9 +222,10 @@ describe('AC-DEP-8: library-dependent state is cleared by deprecation', () => {
       clearPendingDirectInvites: async () => { calls.push('invites'); }, clearSponsorDirectInvites: async () => { calls.push('sponsor'); },
       clearJoinRequests: async () => { calls.push('requests'); }, clearInviteLinks: async () => { calls.push('links'); },
       clearInviteContexts: async () => { calls.push('contexts'); },
+      clearLinkAdmissionState: async () => { calls.push('admission'); },
     };
     await expect(deprecateAccountRows(A, 'incompatible', { statePorts: ports })).rejects.toThrow();
-    expect(calls.sort()).toEqual(['contexts', 'sponsor']);
+    expect(calls.sort()).toEqual(['admission', 'contexts', 'sponsor']);
   });
 });
 

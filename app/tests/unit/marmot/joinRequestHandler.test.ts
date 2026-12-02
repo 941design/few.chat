@@ -22,6 +22,7 @@ async function deliverJoinRequest(
     denyLayer: { isBlocked: () => false },
     inviteLinks: { get: async (nonce) => inviteLinkStore.get(nonce) },
     memberPubkeys,
+    tombstones: { has: async () => false },
     requests: {
       loadAll: async () => [...joinRequestStore.values()],
       save: async (request) => { joinRequestStore.set(request.eventId, request); },

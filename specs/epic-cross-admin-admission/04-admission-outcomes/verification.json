@@ -1,0 +1,148 @@
+{
+  "story_id": "S4",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S4-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Do approval/denial/deletion outcomes contain stand-in behaviour (tombstone written but never consulted, request-resolved sent before the Add is confirmed, timeout restore constant frozen/untested)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S4-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S4-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `admission-outcomes` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S4-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S4-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S4-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Is a denial/approval/deletion from a non-admin or wrong-group message unable to change local state, and does denial notify the requester with nothing (no profile or nickname leak)? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S4-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-1: can any admin approve a pending request through joinRequestApproval.ts regardless of link creator, leaving the requester a member in the approving admin's group state? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-1"
+    },
+    {
+      "question_id": "VQ-S4-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-2: on observing the Add commit does every admin remove the pending row, decrement the badge, record an approval tombstone (groupId, nonce, requester) and seed a provisional name-only profile from the row nickname, with no admin-channel message received? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-2"
+    },
+    {
+      "question_id": "VQ-S4-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-3: does the approver send request-resolved{approved} only after its own Add commit is published and locally accepted, does a receiver hide the row and tombstone, and after APPROVAL_CONFIRM_TIMEOUT_MS without membership restore the row and drop the tombstone (test: approved received, Add never arrives)? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-3"
+    },
+    {
+      "question_id": "VQ-S4-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-4: does denial send request-resolved{denied}, remove the row on every admin with a denial tombstone, and send the requester no notification? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-4"
+    },
+    {
+      "question_id": "VQ-S4-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-5: does a tombstoned request never reappear on backfill, reload or redelivery, stay suppressed on a same-link re-request while the tombstone lives, and appear on a different link? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-5"
+    },
+    {
+      "question_id": "VQ-S4-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-6: is a denial for an already-member requester ignored, and does a denial arriving before the Add remove the row without the later Add making anything reappear? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-6"
+    },
+    {
+      "question_id": "VQ-S4-013",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-7: does deleting a link send link-deleted{groupId, nonce}, make every admin drop the private key, stop listening and keep a deletion tombstone, and is a link-created after link-deleted ignored? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-7"
+    },
+    {
+      "question_id": "VQ-S4-014",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-8: is expiry evaluated locally per admin with no message, dropping the key and stopping listening while keeping an expired-record stub, with stubs and tombstones pruned per the lifetime rule? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-8"
+    },
+    {
+      "question_id": "VQ-S4-015",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-10: does a link deleted while a co-admin's approval is in flight let that approval complete, and are later requests for that nonce dropped once link-deleted is received? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-10"
+    },
+    {
+      "question_id": "VQ-S4-016",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-ADM-11: after R is approved via live link L and later removed/leaves, does an admin promoted afterwards (or re-synced after cleared storage) not see R's earlier request as pending? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-ADM-11"
+    },
+    {
+      "question_id": "VQ-S4-017",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "VQ-S3-017: does a co-admin that first receives a request while only an approval tombstone matches store the row HIDDEN (accepted, no bell) so removeApproval restores it, and does a denial or deletion beside the approval still reject? Evidence: joinRequestHandler.ts isApprovalOnly / onStoredHidden; joinRequestCore.test.ts 'VQ-S3-017' tests; admissionOutcomes.session.test.ts 'approval first, request second' and 'request first, approval second' (both arrival orders).",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S4-018",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "Is the AC-ADM-3 confirmation timer session memory only (a restart inside the 10 min window leaves an approved row hidden until its tombstone lapses), and is a handover-carried approval deliberately timer-free so AC-ADM-11 holds? Evidence: admissionOutcomes.ts onApprovalRecorded origin; admissionOutcomes.test.ts 'a handover-carried approval hides for good'.",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S4-019",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Is `request-resolved approved` announced only when the requester holds a leaf in the approver's own group state after group.invite resolved (real clients: steps record, consume, announce:1), and does the loser of a concurrent approval resolve already-member without an announce or an error? Evidence: joinRequestApproval.ts holdsLeaf; joinRequests.harness.test.ts AC-ADM-1 + AC-ADM-3 and AC-ADM-9 end state; joinRequestApproval.outcomes.test.ts. A commit withdrawn after the announce is not retractable: receivers restore through the timeout.",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S4-020",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Is the badge accounting exact across hide, restore, consume and stored-hidden rows (a hidden row never decrements twice, a restored row rings once), and does the startup count use the visible list? Evidence: admissionOutcomes.test.ts badge tests; unreadStore.initJoinRequestCounts countVisible; MarmotContext.visiblePendingRequests.",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S4-021",
+      "phase": "post-impl",
+      "category": "SECURITY",
+      "question": "Do the outcome modules stay inside the boundary rules (no sendInboxRumor, no console, no link private key named, no idb update())? Is a direct denial of a current member ignored and a non-admin or wrong-group resolution unable to change state? Evidence: admissionOutcomes.sourceScan.test.ts; linkAdmissionService.sourceScan.test.ts (holdsLinkKey in inviteLinkStorage); adminChannelInbound.test.ts AC-ADM-6 and the existing non-admin / group-mismatch tests.",
+      "authored_by": "integration-architect"
+    }
+  ]
+}

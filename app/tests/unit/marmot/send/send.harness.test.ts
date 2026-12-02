@@ -197,7 +197,7 @@ async function startPeer(secretHex: string, label: string, opts: { confirmTimeou
         tracker.onGroupBranchSwitched({ groupId: p.groupId });
       },
     },
-    inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined },
+    inboxHandlers: { joinRequest: () => undefined, inviteContext: () => undefined, adminChannel: () => undefined, admissionProof: () => undefined },
     onGroupNotification: () => undefined,
     inboxRelayList: { ensure: async () => undefined },
     clientOptions: { historyTimeoutMs: 2000 },

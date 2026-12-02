@@ -1,0 +1,94 @@
+{
+  "story_id": "S12",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S12-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Does linkAdmissionService contain stand-in wiring (hook entries left as permanent no-ops that should have behaviour, createLink skipping the 10050 ack gate, guarded()/lease checks bypassed)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S12-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S12-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `link-admission-service` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S12-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S12-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S12-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Does console output across createLink/handover/receipt never contain the private key or nsec, and are store writes guarded() and lease-checked? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S12-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-CHAN-4: does createLink send link-created with the full record (incl. private key) to every other current admin, does each receiver store it, are usageCount/label/muted/expiryNotified/expiryAcknowledged NOT replicated, do replicated links appear in co-admin link management, and do expiry notifications fire only on the maker? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-CHAN-4"
+    },
+    {
+      "question_id": "VQ-S12-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-HAND-3: is a parked message re-evaluated on every admin-list change and applied once its author/receiver check passes (including a handover arriving before the receiver ingested its own promotion)? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-HAND-3"
+    },
+    {
+      "question_id": "VQ-S12-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-PRIV-2: does a console.* capture across link creation, handover and request receipt contain no hex private key or nsec, and does no generated link URL contain it? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-PRIV-2"
+    },
+    {
+      "question_id": "VQ-S12-010",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "S3: does link-key-receive register `session.linkAdmission.registerHooks({ onLinksChanged })` so a link created locally (createLink -> 'added'), deleted locally (deleteLink -> 'removed') or replicated by an admin message (adminInbound -> 'added'/'removed') starts / stops its link-key subscription? Is there a composition test for each of the three origins?"
+    },
+    {
+      "question_id": "VQ-S12-011",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "S5: does handover-sync register `onAdminsChanged` (own promotion -> AC-HAND-2 sync request), `onOwnDemotion` (drop), `onSessionStart` (AC-HAND-2(c) sync requests, fired only after held groups attached) through `registerHooks`, send through `session.linkAdmission.channel` from the hook (never inside the library frame), and replace the explicit no-op `onSyncRequest` / `onRequestForwarded` ports in groupSessionMembership.ts?"
+    },
+    {
+      "question_id": "VQ-S12-012",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "S4: local `deleteLink` already adds the AC-ADM-7 'deleted' tombstone BEFORE removing the record, as one job on the adminInbound serial chain (`runExclusive`). Does S4 verify this ordering (no second tombstone write) and add the approval hide filter, badge decrement and restore-on-timeout owned by S4?"
+    },
+    {
+      "question_id": "VQ-S12-013",
+      "phase": "post-impl",
+      "category": "TEST",
+      "question": "S13: does the integration story re-verify AC-CHAN-3/4 and the order-sensitive composition 2 (parking vs admin-list change) over the assembled service with the fake AdminChannel, including: a link-created racing a local deleteLink, a parked message released exactly once across repeated syncOverlay calls, and prune() running between park and release?"
+    },
+    {
+      "question_id": "VQ-S12-014",
+      "phase": "post-impl",
+      "category": "SECURITY",
+      "question": "S3/S4/S5/S7: does every new module that reads or transports a link private key either appear in the READERS allowlist of linkAdmissionService.sourceScan.test.ts (deliberately, with a reason) or avoid the identifier entirely, and does the console-capture test in linkAdmissionService.privacy.test.ts cover the new request-receipt / handover-send path (extend the flows, do not weaken the scan)?"
+    }
+  ]
+}

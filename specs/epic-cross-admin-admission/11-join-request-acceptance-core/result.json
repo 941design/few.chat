@@ -1,0 +1,56 @@
+{
+  "story_id": "S11",
+  "status": "done",
+  "remediation_rounds": 3,
+  "files_created": [
+    "app/tests/unit/marmot/joinRequestCore.test.ts",
+    "app/tests/unit/marmot/joinRequestCore.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/memoryTombstonePort.ts",
+    "app/tests/unit/marmot/linkAdmission/helpers/coAdminLink.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/joinRequestHandler.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/tests/unit/marmot/joinRequestInboxHandler.test.ts",
+    "app/tests/unit/marmot/joinRequestStorage.seen.test.ts",
+    "app/tests/unit/marmot/joinRequestHandler.test.ts",
+    "app/tests/unit/marmot/joinRequests.harness.test.ts"
+  ],
+  "implementation_summary": "joinRequestHandler.ts now holds `createAcceptRequest` (the transport-independent core; checks: malformed, blocked, seen, unknown link, muted, expired/stub, group-mismatch, tombstoned (deleted/denied/approved via the async TombstoneStore.has), member (leaf members), dedupe, cap 50; rethrows storage failures incl. an unreadable tombstone store) and `createJoinRequestAcceptance` returning the core plus three entries sharing one per-group lock: `inboxHandler` (legacy: kind/sender shape + parseJoinRequestContent only, no behaviour change), `acceptViaLinkKey(input, linkPubkey)` (S3) and `acceptForwarded(input, linkPubkey?)` (S5). `receivedVia {kind, linkPubkey?}` is carried into the accepted result; binding rules stay with S3/S5. Serialization: per-group in-process promise chain around dedupe/cap/save PLUS a post-write tombstone re-check that removes the row and rejects 'tombstoned' with no bell (chosen over a lock shared with S4 to avoid coupling; sound because S4 writes its tombstone before consuming rows). groupSessionMembership builds ONE core over its own tombstoneStore, registers its inboxHandler and exposes `joinRequestAcceptance` for S3/S5/S12. Badge: onReceived -> incrementJoinRequest unchanged, fires once per created row on every entry.",
+  "tests": {
+    "baseline": 8695,
+    "final": 8743,
+    "files_baseline": 420,
+    "files_final": 422
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [
+    {
+      "what": "InviteLinkSlice now includes expiredStub (D-S8) so the stub flag is typed on the path into isExpired",
+      "why": "D-S8 asked S11 to add it; stubs were already treated as expired at runtime only by structural accident",
+      "files": [
+        "app/src/lib/marmot/joinRequestHandler.ts"
+      ],
+      "test": "app/tests/unit/marmot/joinRequestCore.test.ts (expired: stub with a future expiresAt)"
+    }
+  ],
+  "defaults_chosen": "tombstones port is REQUIRED on the core (a missing one would silently admit denied/approved/deleted requests) so the 4 existing construction sites in tests got an in-memory or always-false port; core takes `groupId?` and rejects 'group-mismatch' when it differs from the link's group; the legacy handler parses before the core (blocked/seen reads for malformed content are skipped, no observable change); the seen store is shared by every entry (S3's per-key seen-set stays S3's); the pending store remains shared across local accounts and scoped only by group id (unchanged).",
+  "retrospective": {
+    "skipped": true,
+    "reason": "clean_run"
+  },
+  "final_outcome": "accepted",
+  "modules_touched": [
+    "join-request-core",
+    "admission-outcomes"
+  ],
+  "caveats": "Baseline test count is derived (shared dirty tree). Probe-verified that removing the post-write re-check, the per-group lock or the up-front tombstone check each fails tests; probes restored byte-identical. S4 must keep 'tombstone first, then consume rows' (VQ-S11-011 post-impl). | Review: Opus + Fable cold Stage-2 (Codex substitute) clean after one round (runExclusive lock, consumeMatching under lock, bell after re-check, tombstoned-redelivery purge, onRetracted, ownPubkey scoping). Verification: FAST PATH retry (VQ-S11-009 co-admin badge; session wiring) re-examined PASS with revert probes. Review notes (<5): deletion-tombstone purge comment nuance; pre-existing badge view-state asymmetry.",
+  "notes": [
+    "seam AcceptRequestCore: cross_story, consumed_by S3, S5, S12",
+    "No mutation testing or e2e run, per instructions.",
+    "Legacy path gained ownPubkey account scoping: a link record owned by another local account now rejects 'unknown-link'. Intentional hardening beyond the tombstone check (session passes ownPubkey; probe-verified by joinRequestCore.session.test.ts)."
+  ],
+  "completed_at": "2026-12-02T05:57:49Z"
+}

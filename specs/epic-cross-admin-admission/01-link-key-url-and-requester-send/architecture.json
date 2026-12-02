@@ -1,0 +1,123 @@
+{
+  "module_name": "link-key",
+  "purpose": "Per-link secp256k1 keypair, strict key=<npub> encode/parse, the link-key-signed kind-10050 (tags exactly the link relay set) with ack-or-fail publish through an injected port, and the NIP-09 deletion request. Pure functions plus one injected publish port; no transport, signer, storage or React import. New package app/src/lib/marmot/linkAdmission/ (created by this story).",
+  "public_api": [
+    {
+      "name": "LinkKeyPair",
+      "signature": "interface LinkKeyPair { privateKey: string; publicKey: string; npub: string }",
+      "description": "privateKey 64-hex lowercase secret (never in URL/log); publicKey 64-hex lowercase x-only; npub is the key= value."
+    },
+    {
+      "name": "generateLinkKeyPair",
+      "signature": "() => LinkKeyPair",
+      "description": "Fresh CSPRNG keypair per call."
+    },
+    {
+      "name": "LINK_KEY_URL_PARAM",
+      "signature": "const LINK_KEY_URL_PARAM = 'key'",
+      "description": "Invite-URL query parameter name."
+    },
+    {
+      "name": "parseLinkKeyParam",
+      "signature": "(value: unknown) => string | null",
+      "description": "Strict: bech32 npub of a valid curve point only; returns lowercase hex or null; never throws. Malformed -> null -> caller falls back to admin=."
+    },
+    {
+      "name": "buildLinkKeyRelayListEvent",
+      "signature": "(p: { privateKey: string; relays: readonly string[]; createdAt?: number }) => NostrEvent",
+      "description": "Signed kind 10050; tags exactly one ['relay', url] per relay (deduped, ws/wss only), content ''. No client tag."
+    },
+    {
+      "name": "buildLinkKeyDeletionEvent",
+      "signature": "(p: { privateKey: string; createdAt?: number }) => NostrEvent",
+      "description": "Link-key-signed NIP-09 kind 5 naming a-tag 10050:<linkPub>: and k=10050; needs no event id so any admin holding the key can send it."
+    },
+    {
+      "name": "LinkKeyPublish",
+      "signature": "(relays: string[], event: NostrEvent) => Promise<Record<string, { ok: boolean }>>",
+      "description": "Injected publish port, shaped like TransportContract.publish."
+    },
+    {
+      "name": "LinkKeyPublishError",
+      "signature": "class LinkKeyPublishError extends Error { attempts: number }",
+      "description": "No relay acked after all attempts; carries no key material."
+    },
+    {
+      "name": "publishLinkKeyRelayList",
+      "signature": "(p: { privateKey; relays; publish; attempts?; retryDelayMs?; sleep?; createdAt? }) => Promise<NostrEvent>",
+      "description": "AC-KEY-2: signs once, re-sends the identical event until the first ack, resolves only after it, rejects LinkKeyPublishError otherwise. Never republishes after an ack (AC-KEY-5)."
+    },
+    {
+      "name": "publishLinkKeyDeletion",
+      "signature": "(same params) => Promise<NostrEvent>",
+      "description": "AC-KEY-5: publishes the deletion request, same ack-or-throw."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/linkAdmission/createMakerLink.ts (interim maker creation path used by GenerateInviteLinkModal; S12 supersedes it with the session action)",
+    "app/src/lib/marmot/linkAdmission/deleteMakerLink.ts",
+    "app/src/lib/marmot/linkAdmission/creationDecision.ts"
+  ],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "nostr-tools/pure",
+    "nostr-tools/nip19",
+    "nostr-tools/nip44",
+    "nostr-tools/utils",
+    "@941design/nostr-events/event (types)",
+    "inviteLinkStorage.ts via the LinkRecord seam (createMakerLink.ts only: buildNewInviteLink)",
+    "inviteLinkGeneration.ts (createMakerLink.ts only: buildInviteUrl)"
+  ],
+  "dependencies_forbidden": [
+    "adminChannelTransportV1.ts / sendInboxRumor / gift-wrap helpers",
+    "client/transport.ts and any signer (publish is injected)",
+    "React / contexts",
+    "link-key-receive, tombstones-parking, join-request-core"
+  ],
+  "external_ports": [
+    "LinkKeyPublish (relay publish; production: session transport.publish via membership.publishLinkKeyEvent)"
+  ],
+  "events_emitted": [
+    "kind 10050 signed by the link key",
+    "kind 5 (NIP-09) signed by the link key"
+  ],
+  "events_consumed": [],
+  "test_targets": [
+    "app/tests/unit/marmot/linkAdmission/linkKey.test.ts",
+    "app/tests/unit/marmot/linkAdmission/createMakerLink.test.ts",
+    "app/tests/unit/marmot/joinRequestSender.linkKey.harness.test.ts",
+    "app/tests/unit/marmot/joinRequestSender.inbox.test.ts",
+    "app/tests/unit/lib/inviteLinkKeyParams.test.ts"
+  ],
+  "seam": {
+    "cross_story": true,
+    "consumed_by": [
+      "S3",
+      "S7",
+      "S12"
+    ]
+  },
+  "consumed_seams": [
+    {
+      "name": "LinkRecord",
+      "produced_by": "S8",
+      "note": "buildNewInviteLink(privateKey, relays, makerPubkey) consumed unchanged"
+    }
+  ],
+  "secondary_surface_requester_ui_parse": [
+    "app/src/lib/qr.ts (parseGroupInviteUrl/resolveScanDestination carry a valid key=, drop a malformed one)",
+    "app/src/lib/inviteBannerState.ts (resolveInviteLinkKey; computeGroupsPathAfterJoinSend also strips key=)",
+    "app/src/lib/marmot/joinRequestSender.ts (linkKey param; to = link pubkey, else admin)",
+    "app/src/lib/marmot/outboundJoinRequests.ts (record field linkPubkey)",
+    "app/pages/groups.tsx, JoinRequestCard.tsx, InviteAwaitingBanner.tsx (pass key= through)",
+    "app/src/components/groups/GenerateInviteLinkModal.tsx (creates via createMakerLink with keyPair + relays)",
+    "app/src/lib/marmot/groupSessionMembership.ts + app/src/context/MarmotContext.tsx (linkRelaySet, publishLinkKeyEvent)"
+  ],
+  "decisions": [
+    "Link relay set = deps.defaultRelays of the session membership (the relays the account's own 10050 is published to), exposed as membership.linkRelaySet().",
+    "Publish port wiring is delivered in S1 (membership.publishLinkKeyEvent over the session transport, lease-asserted) so AC-KEY-2 holds in the real modal; S12 reuses it from the session action.",
+    "Order in createMakerLink: publish+ack, then persist, then build URL, so no URL and no record exist for an unreachable link.",
+    "The deletion request uses the replaceable coordinate (a tag) rather than an event id so any admin holding the link key can delete.",
+    "Rumor p-tag of a link-key send is the link pubkey (the wrap recipient); the outbound record keeps adminPubkeyHex as the auto-accept sponsor key and adds linkPubkey."
+  ]
+}

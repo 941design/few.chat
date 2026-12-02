@@ -1,0 +1,141 @@
+{
+  "story_id": "S7",
+  "status": "done",
+  "remediation_rounds": 0,
+  "files_created": [
+    "app/src/lib/marmot/linkAdmission/admissionProof.ts",
+    "app/src/lib/marmot/linkAdmission/admissionProofIssuer.ts",
+    "app/src/lib/marmot/linkAdmission/admissionProofInbound.ts",
+    "app/src/lib/marmot/admissionProofSender.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProof.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProofIssuer.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProofInbound.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProof.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProof.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionProof.sourceScan.test.ts",
+    "app/tests/unit/marmot/invitations/autoAccept.admissionProof.test.ts",
+    "app/tests/unit/marmot/outboundJoinRequests.admissionProof.test.ts",
+    "app/tests/unit/marmot/joinRequestApproval.issueProof.test.ts"
+  ],
+  "files_modified": [
+    "app/src/lib/marmot/kindRegistryInputs.ts",
+    "app/src/lib/marmot/kinds.ts",
+    "app/src/lib/directMessages.ts",
+    "app/src/lib/marmot/client/createClient.ts",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/lib/marmot/outboundJoinRequests.ts",
+    "app/src/lib/marmot/invitations/autoAccept.ts",
+    "app/src/lib/marmot/joinRequestApproval.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/tsconfig.tests-marmot.json",
+    "specs/epic-cross-admin-admission/acceptance-criteria.md",
+    "app/tests/unit/marmot/kinds.test.ts",
+    "app/tests/unit/directMessages.dmPlaneDispatch.test.ts",
+    "app/tests/unit/directMessageNotifications.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.sourceScan.test.ts",
+    "app/tests/unit/marmot/client/bootstrap.sequence.test.ts",
+    "app/tests/unit/marmot/invitations/autoAccept.test.ts",
+    "app/tests/unit/marmot/membership/purgeAcceptExclusion.test.ts",
+    "app/tests/unit/marmot/properties/invitationFlow.property.test.ts",
+    "app/tests/unit/marmot/joinRequests.harness.test.ts",
+    "app/tests/unit/marmot/client/bootstrap.harness.test.ts",
+    "app/tests/unit/marmot/client/importSafety.test.ts",
+    "app/tests/unit/marmot/client/helpers/libraryHarness.ts",
+    "app/tests/unit/marmot/forgery.harness.test.ts",
+    "app/tests/unit/marmot/history/historyWithdraw.harness.test.ts",
+    "app/tests/unit/marmot/integration/inv3.privacy.test.ts",
+    "app/tests/unit/marmot/integration/inv6.recreation.property.test.ts",
+    "app/tests/unit/marmot/invitations/admissionDecline.test.ts",
+    "app/tests/unit/marmot/invitations/invite.harness.test.ts",
+    "app/tests/unit/marmot/invitations/inviteContext.harness.test.ts",
+    "app/tests/unit/marmot/invitations/pendingDeny.harness.test.ts",
+    "app/tests/unit/marmot/joinRequestSender.linkKey.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelTransportV1.harness.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkKeyReceive.harness.test.ts",
+    "app/tests/unit/marmot/media.harness.test.ts",
+    "app/tests/unit/marmot/membership/leave.harness.test.ts",
+    "app/tests/unit/marmot/privacy.harness.test.ts",
+    "app/tests/unit/marmot/properties/privacyHarness.ts",
+    "app/tests/unit/marmot/properties/senderBindingHarness.ts",
+    "app/tests/unit/marmot/recreation/recreate.harness.test.ts",
+    "app/tests/unit/marmot/recreation/recreate.successor.harness.test.ts",
+    "app/tests/unit/marmot/send/send.harness.test.ts",
+    "app/src/lib/marmot/linkAdmission/admissionProofIssuer.ts"
+  ],
+  "implementation_summary": "Requester auto-accept via admission proof (AC-JOIN-1..4). Approver: after a settled 'invited' approval (Add made by this admin, landed or not; never for already-member), joinRequestApproval calls the optional issueProof port; production wires createAdmissionProofIssuer, which reads the link record through the session's link port, refuses a missing / keyless / stub / expired / other-group link (reason codes only), signs (nonce, R, approver = own account, group id) with the link private key (nostr event kind 21066, created_at 0, tags n/r/a/g, rebuilt deterministically by the verifier) and hands the five-field content to admissionProofSender, which gift-wraps one account-authored kind-21066 rumor to R through sendInboxRumor from the approval's queued job. Requester: new inbox kind 21066 (registered in APP_INBOX_KINDS, flattenInboxKinds, DM_PLANE_SKIPPED_KINDS and a REQUIRED createClient handler slot); createAdmissionProofInbound drops everything hostile silently (kind, author, blocked, 1 KiB bound, strict shape, requester != own, author != approver, no own outbound record or no link key, signature not verifying against that record's link PUBLIC key) and otherwise persists the proof on the outbound record (addAdmissionProofToOutboundJoinRequest: one readwrite transaction, <= 8 proofs, one per approver+group) BEFORE calling onStored = autoAccept.evaluate(). autoAccept: candidates for a Welcome are the sponsor's admin= records plus every unclaimed link-key record (new REQUIRED outbound.loadUnexpiredLinked); the synchronous consent matcher accepts iff sponsor == admin= (unchanged, proof irrelevant) OR hasValidAdmissionProof (signature against record.linkPubkey, record nonce, requester = account, approver = Welcome sponsor, group id = Welcome group) with all other conditions (name, account, not expired, received after send) untouched; attemptJoin now uses the Welcome's actual sponsor for the context-name and blocked-sponsor checks. Either order (AC-JOIN-3): Welcome first stays pending, the stored proof triggers evaluate; proof first is read by the first correlation. Proofs live on the outbound record (no new IDB store, so no new wipe fan-out site). Link private key never reaches the requester side: asserted by source scans, the record/proof types, and the harness (relay events, stored rows).",
+  "tests": {
+    "baseline": 8977,
+    "final": 9160,
+    "files_baseline": 436,
+    "files_final": 445,
+    "passed": 9159,
+    "skipped": 1,
+    "added_by_type": {
+      "unit_pure_and_property": "admissionProof.test.ts 47 (fast-check: single-field-change invalidation, arbitrary-JSON parse), admissionProofIssuer.test.ts 18, admissionProofInbound.test.ts 23, joinRequestApproval.issueProof.test.ts 10, outboundJoinRequests.admissionProof.test.ts 14 (real fake-indexeddb)",
+      "consent_matcher_real_idb": "autoAccept.admissionProof.test.ts 29 (real outbound IDB store, real signatures; every AC-JOIN-2 binding attacked alone; fast-check arrival-order property = AC-XINV-4 shape)",
+      "real_client_FakeRelay_harness": "admissionProof.harness.test.ts 9 (real marmot clients, real gift wraps, real issuer/sender/handler/auto-accept; proof-first, Welcome-first, no proof, expired link, wrong key, other group, admin= sponsor)",
+      "session_composition": "admissionProof.session.test.ts 11 (real createGroupSessionMembership)",
+      "source_scan": "admissionProof.sourceScan.test.ts 16",
+      "extended_existing": "kinds.test.ts, dmPlaneDispatch (partition), directMessageNotifications (21066 silently skipped), bootstrap.sequence (registration + required slot)"
+    }
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean",
+  "mocks_introduced": [],
+  "adjacent_fixes": [
+    {
+      "what": "READERS allowlist of the repo-wide private-key source scan extended with admissionProof.ts and admissionProofIssuer.ts (the approver-side signer and issuer)",
+      "why": "S7 legitimately names privateKey in exactly the signing call and the link-record read; D-S1V keeps the requester side out of the list, pinned by admissionProof.sourceScan.test.ts",
+      "files": [
+        "app/tests/unit/marmot/linkAdmission/linkAdmissionService.sourceScan.test.ts"
+      ],
+      "test": "linkAdmissionService.sourceScan.test.ts, admissionProof.sourceScan.test.ts"
+    },
+    {
+      "what": "tsconfig.tests-marmot.json now type-checks tests/unit/marmot/outboundJoinRequests*.test.ts (the pre-existing outboundJoinRequests.test.ts was not in the include list and is now)",
+      "why": "the new outbound-store proof test needed to be in the type-checked set; the glob also covers the existing file, which type-checks clean",
+      "files": [
+        "app/tsconfig.tests-marmot.json"
+      ],
+      "test": "make test-unit tsc leg"
+    }
+  ],
+  "defaults_chosen": [
+    "Carriage: a NEW inbox kind 21066 (admissionProof) instead of extending inviteContext 21064. The invite context is held only for a sender who sponsors a pending invitation of the group and dropped otherwise, so a proof arriving before its Welcome would need parking in a store built for another purpose; a dedicated kind persists straight into the outbound record in either order and leaves auto-accept's context-name correlation untouched. Costs: one required createClient handler slot (all 25 harness fixtures updated), one DM-plane classification, one registry entry.",
+    "Proof persistence: ON the requester's outbound record (admissionProofs, <= 8, one per approver+group), not a new few-admission-proofs store. The consent matcher reads the very row the claim transaction decides on, so 'persisted before matching' is structural, there is no new wipe fan-out site, and an expired / consumed / cleared send takes its proofs with it.",
+    "Issuance point: right after the settle of an 'invited' approval, before announceApproved, whether or not the Add has landed in the approver's own state yet (the Welcome is already published, so the proof must follow it); not for already-member (the admin whose Add won issues its own). A failed or throwing issuance never fails the approval.",
+    "Expired-link decision (from S4): NO proof for a request approved after its link expired. The link private key is dropped at expiry (AC-ADM-8) and S7 does not retain it; the issuer also checks isExpired before the stub conversion has run, so there is no window in which a proof is signed past expiry. R then sees the co-admin's Welcome as an ordinary manual invitation. Tested at three layers (issuer unit, real session, real-client harness); AC-DOC-1 got a clause (acceptance-criteria.md) for docs/behavior/groups.md (S6 owns that document).",
+    "Proof signing is a BIP-340 nostr event signature (kind 21066, created_at 0, tags n/r/a/g, empty content) over the four bound fields; the proof carries only `sig` and the verifier rebuilds the event with the link PUBLIC key from the requester's own outbound record, so a proof can never vouch for its own key. The proof is never published as an event of its own.",
+    "Receive-side bound: the handler stores a proof only when the own outbound record of that nonce exists and carries a link key, and only after the signature verifies against it (storage is bounded by the requester's own sends, 8 proofs each); the consent matcher re-verifies at decision time (AC-JOIN-2 stays authoritative there).",
+    "nonce pattern [A-Za-z0-9_-]{1,64} and group id [a-z0-9_-]{1,128} (lowercased) at the proof boundary: real nonces are 32 hex and real group ids hex; the token charset also admits the short ids fixtures use while still bounding hostile input. Pubkeys and group id are lowercased and compared case-insensitively.",
+    "No UI text added (no i18n change); behavior-doc update left to S6 / AC-DOC-1 per the epic split, with the expired-link clause recorded in the acceptance criteria.",
+    "Claim sponsor: claimOutboundJoinRequest persists the claiming Welcome's sponsor as claimedSponsor (lowercase, cleared on release); a resumed claim uses it for BOTH the blocked-sponsor check and the context-name lookup, legacy claims without it fall back to admin=.",
+    "Proof cap eviction: over 8 proofs, the oldest proof of the approver holding the most entries is evicted (ties: oldest overall), so one key holder cannot evict another approver's proof.",
+    "Any issuer delivery status other than 'delivered' (including 'retryable') is a failure reported by reason/status code, matching joinRequestSender and the admin-channel transport.",
+    "DD25: header and hasValidAdmissionProof comments state the proof authenticates the approver for ONE Welcome and does not authenticate the group (groupId binding is not a group-authenticity boundary; an insider can clone the MLS group id)."
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine"
+  },
+  "final_outcome": "accepted",
+  "modules_touched": [
+    "admission-proof",
+    "admission-outcomes (joinRequestApproval hook)",
+    "outbound-join-requests",
+    "auto-accept",
+    "client bootstrap inbox registry",
+    "group-session-membership (composition)"
+  ],
+  "caveats": [
+    "A proof that reaches R before R's outbound record is saved (the send's own save follows its delivery) is dropped silently ('no-request'); R then sees a manual invitation (safe failure). The window is the time between the join request's relay accept and its local save, far below any human approval latency.",
+    "A re-send of the same nonce replaces the outbound record and with it the proofs received for the earlier send; a proof issued for an earlier send does not admit a Welcome received before the new send (it would fail 'received after send' anyway).",
+    "S4's expired-link decision means a request approved after expiry joins only by manual accept; docs/behavior/groups.md must carry it (AC-DOC-1 clause added, document owned by S6).",
+    "A co-admin Welcome of a group whose approver is not the sponsor of the proof (e.g. a different admin's Add wins a concurrent approval) is admitted only if THAT admin also issued a proof; each admin that made an Add issues its own. S13 owns the concurrency property (AC-ADM-9); AC-XINV-4's arrival-order shape is exercised here by the fast-check property in autoAccept.admissionProof.test.ts.",
+    "Mutation testing and e2e not run (per brief). Probe mutations done by hand and restored byte-identical: matcher forced true (14 + 4 tests fail), verifyAdmissionProof forced true (8 tests fail).",
+    "make test-unit takes ~14 min: the baseline run overlapped S7's first new src files and the S12 private-key scan flagged them, exactly as S4 reported for its own baseline.",
+    "Review: Opus Stage-1 sev-5 consent widening -> Fable decider ACCEPT_AND_DOCUMENT (DD25, pending owner confirmation; group binding rejected as defeated by group-id clone). Fable Stage-2 clean; hardening: claimedSponsor on claims, retryable=failure, heaviest-approver cap eviction, DD25 comments. Verification: 18/18 YES; FAST-PATH retry added real-session requester-wiring tests (Welcome-first/proof-first/negative; p02,p15 killed by assertion) and armed the reentrant frame guard. Notes: name/expiry checks are layered (single-layer probes survive, combined killed); issuer group-mismatch skip pinned only by one unit test."
+  ],
+  "completed_at": "2026-12-02T12:22:21Z"
+}

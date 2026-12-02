@@ -1,0 +1,127 @@
+{
+  "story_id": "S7",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S7-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Does the proof module contain a vacuous verification path (signature check skipped, proof matched by nonce only, consentMatcher reading an un-persisted in-memory proof)? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S7-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S7-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `admission-proof` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S7-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S7-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S7-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Is the proof verified against the link public key stored in the outbound record with all four bindings checked, never accepting a proof for another requester/approver/group, and are failures handled without auto-accepting? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S7-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Seam contract AdmissionProof (consumed by S13 and S4): are the exported fields exactly nonce, requester, approver, groupId, sig (link key signature); valid iff the signature verifies against the stored link public key and all four bindings match the Welcome; and does arrival order not matter? Show the type and tests per invariant. Anchored on AC-JOIN-1. Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-JOIN-1"
+    },
+    {
+      "question_id": "VQ-S7-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-JOIN-1: does the approver send R (gift-wrapped to R) a link-private-key-signed admission proof binding (nonce, R, approver, MLS group id) for every approval of a request that arrived on a keyed link? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-JOIN-1"
+    },
+    {
+      "question_id": "VQ-S7-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-JOIN-2: does auto-accept accept a Welcome whose sponsor differs from admin= iff a proof exists whose signature verifies against the outbound record's link public key and whose nonce, requester, approver (= Welcome sponsor) and group id all match, with all other consent conditions still enforced? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-JOIN-2"
+    },
+    {
+      "question_id": "VQ-S7-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-JOIN-3: are proof and Welcome accepted in either arrival order, a Welcome arriving first staying pending and auto-accepting when the matching proof arrives within the record lifetime? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-JOIN-3"
+    },
+    {
+      "question_id": "VQ-S7-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-JOIN-4: is a non-admin= Welcome without a valid proof (wrong key, nonce, approver, group id, or none) left as a manual invitation while an admin=-sponsored Welcome keeps today's behaviour with or without a proof? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-JOIN-4"
+    },
+    {
+      "question_id": "VQ-S7-012",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "Carriage: why a new inbox kind (21066) and not an extension of the invite-context kind (21064)? Is the choice classified for the DM plane and required by the client bootstrap? Evidence: admissionProofSender.ts header; kindRegistryInputs.ts; directMessages.ts DM_PLANE_SKIPPED_KINDS; createClient.ts required slot; kinds.test.ts 'S7 admission-proof kind'; directMessages.dmPlaneDispatch.test.ts partition test; bootstrap.sequence.test.ts registration + 'inboxHandlers.admissionProof' required-collaborator case.",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S7-013",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "Expired-link decision from S4: after expiry is no proof issued, in every window (before and after the stub conversion), and does the requester fall back to a manual invitation? Evidence: admissionProofIssuer.ts isExpired + no-key checks; admissionProofIssuer.test.ts 'no proof when there is nothing legitimate to sign'; admissionProof.session.test.ts expired link and stub cases (request received live, approved after expiry); admissionProof.harness.test.ts 'expired link' (Welcome stays pending, zero accepts); acceptance-criteria.md AC-DOC-1 clause. Docs/behavior/groups.md is S6's.",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S7-014",
+      "phase": "post-impl",
+      "category": "SECURITY",
+      "question": "Hostile input: is every proof drop silent, bounded and non-logging, and does a storage failure (only) reject for redelivery? Evidence: admissionProofInbound.ts drop chain; admissionProofInbound.test.ts hostile table (14 cases), 'never logs', 'a local storage failure rejects'; admissionProof.test.ts parseAdmissionProofContent table and byte-bound cases; admissionProof.sourceScan.test.ts console scan.",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S7-015",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "Proofs persisted ON the outbound record instead of a new account-scoped store: does that satisfy 'persisted before consent matching' structurally, add no wipe fan-out site, stay bounded, and keep the link private key out of every requester-side file and row? Evidence: outboundJoinRequests.ts addAdmissionProofToOutboundJoinRequest (single readwrite transaction, expected-row check, <= 8, dedupe); outboundJoinRequests.admissionProof.test.ts (claim keeps proofs, resend drops them, snapshot has none, no row contains the key); admissionProof.sourceScan.test.ts D-S1V block; harness assertion that no relay event contains the nonce or the link private key.",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S7-016",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "Issuance point: does the approval issue the proof after the Add is made (landed or not), never for already-member, never fail the approval, and run from the queued job rather than a library frame? Evidence: joinRequestApproval.ts issueProof after settle; joinRequestApproval.issueProof.test.ts (step order record,consume,issue,announce; held-for-add case; thrown proof step; no proof for already-member / no key package / invite failed / group missing / expired request); admissionProof.session.test.ts 'sent from the approval job' (no onError, reentrant send would have failed).",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S7-017",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "AC-JOIN-2/3/4 consent matcher: is the proof the only way a non-admin= sponsor is accepted, with each binding (signature against the record's link key, nonce, requester, approver = sponsor, group id) refused when alone wrong, and the admin= path unchanged with or without a proof? Evidence: autoAccept.ts consentMatcher (synchronous, hasValidAdmissionProof OR admin= equality); autoAccept.admissionProof.test.ts (real IDB + real signatures; 11 single-binding cases, third sponsor, other group, other-consent conditions, admin= with no/other/garbage proofs, both arrival orders, fast-check order property); admissionProof.harness.test.ts end to end on real clients; probe mutations (matcher forced true, verification forced true) fail the listed tests.",
+      "authored_by": "integration-architect"
+    },
+    {
+      "question_id": "VQ-S7-018",
+      "phase": "post-impl",
+      "category": "QUALITY",
+      "question": "Known limits recorded: (a) a proof arriving before R's outbound record is saved is dropped (manual invitation, safe failure); (b) resumed 'joining' claims use admin= as sponsor for the name lookup; (c) the baseline make test-unit overlapped S7's new files and the S12 private-key scan flagged them. Are these acceptable and documented in result.json caveats/defaults_chosen? Evidence: result.json.",
+      "authored_by": "integration-architect"
+    }
+  ]
+}

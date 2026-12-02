@@ -1,0 +1,134 @@
+{
+  "module_name": "admission-outcomes",
+  "purpose": "What happens to a pending join request once an admin acts on it or the requester is seen in the group, on every admin: approval (confirmed commit, then request-resolved approved), denial (request-resolved denied, requester told nothing), observed Add cleanup, hide/restore of an approved row with the confirmation timeout, per-admin local link expiry into a stub, and the loser-side end state of concurrent approval. Lock order per N-S11: tombstone first, every pending-row consume or hide under joinRequestAcceptance.runExclusive(groupId).",
+  "public_api": [
+    {
+      "name": "createAdmissionOutcomes",
+      "signature": "createAdmissionOutcomes(deps: AdmissionOutcomesDeps): AdmissionOutcomes",
+      "description": "Pure factory, ports injected (runExclusive, tombstones{add,isApproved,removeApproval}, requests{loadAll,remove}, linkOf, badge{increment,decrement}, isMember, seedProvisionalProfile, onRowsChanged, send, allowed, now; test seams confirmTimeoutMs/timers). Returns filterVisible, noteStoredHidden, consumeRowLocked, consumeRequest, recordApproval, announceApproved, denyRequest, onApprovalRecorded, onMembersChanged, settled, dispose."
+    },
+    {
+      "name": "APPROVAL_CONFIRM_TIMEOUT_MS",
+      "signature": "const APPROVAL_CONFIRM_TIMEOUT_MS = 10 * 60 * 1000",
+      "description": "Confirmation window of a received approval, measured from the receiver's own ingest (AC-ADM-3)."
+    },
+    {
+      "name": "createLinkExpiry",
+      "signature": "createLinkExpiry(deps: LinkExpiryDeps): LinkExpiry",
+      "description": "Local expiry (AC-ADM-8): per-link timer plus sweep at session start and each prune; locked expireToStub, onExpired (stops listening via the service's removed link change), tombstones.enforceCap after the stub insert. Sends nothing."
+    },
+    {
+      "name": "expireLinkToStub",
+      "signature": "expireLinkToStub(nonce: string, now?: number, allowed?: (link) => boolean): Promise<{groupId, nonce, expiresAt} | undefined>",
+      "description": "inviteLinkStorage.ts, D-S8: one readwrite transaction under withNonceLock; drops privateKey, relays, relayListEventId; keeps expiresAt, usageCount, label."
+    },
+    {
+      "name": "createJoinRequestApproval (extended)",
+      "signature": "deps.recordApproval?, deps.announceApproved?",
+      "description": "recordApproval runs before consumeRequest; announceApproved only after the requester holds a leaf in the approver's own group state; a thrown invite while the requester holds a leaf resolves already-member."
+    },
+    {
+      "name": "createAcceptRequest (extended, S11 core)",
+      "signature": "deps.tombstones.isDenied?/isDeleted?, deps.onStoredHidden?",
+      "description": "An approval-only tombstone stores the row HIDDEN (no bell) instead of rejecting (VQ-S3-017); fail closed when the store cannot tell approvals from denials/deletions."
+    },
+    {
+      "name": "ApprovalRecordedEvent (S10 inbound, extended)",
+      "signature": "onApprovalRecorded(event: {groupId, nonce, requester, origin: 'resolved'|'handover', outcome})",
+      "description": "Awaited under the inbound chain; origin separates the timer-armed direct approval from the never-restored handover approval (AC-ADM-11). A direct denial of a member is ignored (AC-ADM-6)."
+    },
+    {
+      "name": "visiblePendingRequests",
+      "signature": "membership.visiblePendingRequests(groupId): Promise<PendingJoinRequest[]>",
+      "description": "The hide filter: stored rows minus those an approval tombstone hides. Used by MarmotContext for the list and the startup badge count."
+    },
+    {
+      "name": "isRestorable",
+      "signature": "isRestorable(groupId, nonce, requester): boolean",
+      "description": "True while a confirmation timer or restore of the triple is live; handed to the acceptance core as its restorable predicate."
+    },
+    {
+      "name": "isSettledApproval",
+      "signature": "isSettledApproval(groupId, nonce, requester): boolean",
+      "description": "True when an approval of the triple can no longer be restored (no timer, restore or local approval in flight); seam for the S5 handover builder."
+    },
+    {
+      "name": "pruneSettled",
+      "signature": "pruneSettled(): Promise<void>",
+      "description": "The service's onPrune hook: deletes every pending row this session knows is hidden (uncounted) whose approval is settled; the badge is untouched."
+    },
+    {
+      "name": "holdForAdd",
+      "signature": "holdForAdd(request): Promise<boolean>",
+      "description": "Approver recovery: published Add not yet held locally keeps the row hidden under the confirmation timer; true = row not consumed."
+    },
+    {
+      "name": "onAddAtRisk",
+      "signature": "onAddAtRisk(groupId): void",
+      "description": "An own change was lost or its branch switched: arms the confirmation timer for every local approval of the group whose requester holds no leaf."
+    },
+    {
+      "name": "seedUncounted",
+      "signature": "seedUncounted(): Promise<void>",
+      "description": "Session start: records the rows an approval tombstone hides as uncounted (the badge is rebuilt from visible rows)."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/linkAdmission/admissionOutcomes.ts",
+    "app/src/lib/marmot/linkAdmission/linkExpiry.ts"
+  ],
+  "owned_data": [
+    "approval-confirmation timers (session memory)",
+    "uncounted-row set (session memory; rows hidden from the badge)"
+  ],
+  "dependencies_allowed": [
+    "tombstones-parking (TombstoneStore API, isStored, tombstoneExpiryBasis) via injected ports",
+    "admin-channel (AdminMessage type; sends only through the injected channel send)",
+    "link-records (expireLinkToStub, InviteLink type)",
+    "join-request-core (runExclusive lock, PendingJoinRequest rows via injected ports)",
+    "link-admission-service (registerHooks onMembersChanged / onLinksChanged / onSessionStart / onPrune; onLinksChanged to stop listening)",
+    "groupSessionMembership.ts composition root (injects every port)"
+  ],
+  "dependencies_forbidden": [
+    "sendInboxRumor / gift-wrap helpers (AC-CHAN-2)",
+    "console.* and logging of any record or message",
+    "reading, passing or logging a link private key (linkExpiry only tests that one is present)",
+    "idb-keyval update()",
+    "direct IDB access",
+    "awaiting the S10 inbound chain from inside runExclusive"
+  ],
+  "external_ports": [
+    "runExclusive(groupId, fn): joinRequestAcceptance per-group lock",
+    "tombstones: session tombstone store (session-bound allowed())",
+    "requests: pending join-request store (lease-guarded)",
+    "badge: unreadStore increment/decrement with the bell's active-view and deprecated guards",
+    "send: linkAdmission.channel.send",
+    "links.expireToStub: locked expireLinkToStub bound to the session allowed()"
+  ],
+  "events_emitted": [
+    "request-resolved approved (after own Add accepted locally)",
+    "request-resolved denied"
+  ],
+  "events_consumed": [
+    "adminInbound.onApprovalRecorded (request-resolved approved, handover approved tombstones)",
+    "service hook onMembersChanged (observed Add, AC-ADM-2)",
+    "service hooks onLinksChanged / onSessionStart / onPrune (expiry watch and sweep)"
+  ],
+  "test_targets": [
+    "app/tests/unit/marmot/linkAdmission/admissionOutcomes.test.ts",
+    "app/tests/unit/marmot/linkAdmission/admissionOutcomes.session.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkExpiry.test.ts",
+    "app/tests/unit/marmot/linkAdmission/expiredStubOps.test.ts",
+    "app/tests/unit/marmot/joinRequestApproval.outcomes.test.ts",
+    "app/tests/unit/marmot/joinRequests.harness.test.ts",
+    "app/tests/unit/marmot/joinRequestCore.test.ts",
+    "app/tests/unit/marmot/linkAdmission/adminChannelInbound.test.ts"
+  ],
+  "seam": {
+    "cross_story": true,
+    "consumed_by": [
+      "S5",
+      "S13"
+    ]
+  }
+}

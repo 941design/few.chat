@@ -1,0 +1,124 @@
+{
+  "module_name": "link-admission-service",
+  "purpose": "Per-session composition of the cross-admin admission modules. Owns the maker-side createLink session action (10050 ack -> insert-only persist under a session-bound allowed() -> URL -> link-created via AdminChannel.send), deleteLink (deletion tombstone then removal as one job on the inbound serial chain, then link-deleted from onRemoved and the NIP-09 deletion), parked-message re-evaluation on admin-list and roster changes (AC-HAND-3), the store prune schedule, and the session-start gate. Hooks owned by S3/S5 are interface shape (registerHooks) until those stories fill them.",
+  "public_api": [
+    {
+      "name": "createLinkAdmissionService",
+      "signature": "createLinkAdmissionService(deps: LinkAdmissionServiceDeps): LinkAdmissionService",
+      "description": "Pure factory with injected ports (channel, linkRelaySet, publish, links{get,insert,remove}, tombstones{add,prune}, parking{prune}, inbound{reevaluateParked,runExclusive}, allowed, heldUnattachedGroupIds, attachedGroupIds, now, onError; test seams generateKeyPair, publishOptions, timers, pruneIntervalMs, sessionStartGraceMs). Returns { channel, registerHooks, createLink, deleteLink, onLinksChanged, onAdminsChanged, onMembersChanged, onOwnDemotion, onGroupAttached, onSessionStart, dispose }."
+    },
+    {
+      "name": "createLink",
+      "signature": "createLink(input: { groupId; groupName; nonce; adminNpub; isStillWanted?(candidate: InviteLink): boolean }): Promise<{ link: InviteLink; url: string; replication: Promise<AdminSendResult | null> }>",
+      "description": "Relay set and publish port are the session's (deps.linkRelaySet / deps.publish); the keypair is generated inside. Refuses (LinkKeyPublishError) with an empty relay set, and (code 'disposed') without a writable session. link-created is sent only after the URL exists; its failure never fails the creation. Wire record built by toWireLinkRecord only."
+    },
+    {
+      "name": "deleteLink",
+      "signature": "deleteLink(input: { nonce; onRemoved?(record) }): Promise<{ deletionPublished: boolean; replication: Promise<AdminSendResult | null> }>",
+      "description": "deleteMakerLink with remove = inbound.runExclusive(tombstone 'deleted' then links.remove); onRemoved is synchronous, isolates UI failure, notifies onLinksChanged('removed') and sends link-deleted with its own async error handling."
+    },
+    {
+      "name": "registerHooks",
+      "signature": "registerHooks(hooks: LinkAdmissionHooks): () => void",
+      "description": "Seam for S3 (onLinksChanged: link-key subscriptions, fired for local create/delete and for inbound added/removed) and S5 (onAdminsChanged promotion sync, onOwnDemotion, onSessionStart AC-HAND-2(c), onMembersChanged). A slot with no registered hook is a deliberate no-op."
+    },
+    {
+      "name": "onAdminsChanged / onMembersChanged / onOwnDemotion / onGroupAttached / onSessionStart / dispose",
+      "signature": "see stories.json S12 scope",
+      "description": "Admin/roster change: reevaluateParked(groupId) then hooks (own demotion detected from previous/current lists; an empty current list is unknown, not a demotion). onSessionStart: prunes both stores now, starts the hourly prune interval, arms a gate that fires the session-start hooks once every held group is attached or after a 30 s grace. dispose clears timers."
+    },
+    {
+      "name": "createAdminsOf",
+      "signature": "createAdminsOf(groupOf: (id) => { admins } | undefined): (groupId) => Promise<string[]>",
+      "description": "adminsOf for the v1 transport: REJECTS (code group-not-held) when the group is not held, so the channel refuses with admin-list-unavailable instead of sending to nobody."
+    }
+  ],
+  "private_files": [
+    "app/src/lib/marmot/linkAdmission/linkAdmissionService.ts"
+  ],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "link-key (linkKey.ts: generateLinkKeyPair, LinkKeyPublishError, types)",
+    "link-records (inviteLinkStorage.ts: isReplicableLink, InviteLink, LinkInsertOutcome)",
+    "admin-channel (adminChannel.ts: toWireLinkRecord, AdminChannel types; adminChannelTransportV1.ts is built only by the composition root)",
+    "admin-channel-inbound (type of AdminInboundLinkChange; runtime access only through the injected inbound port)",
+    "tombstones-parking (tombstoneExpiryBasis, TombstoneStore/ParkingStore types)",
+    "createMakerLink.ts, deleteMakerLink.ts (the maker-side create/delete paths this service composes)",
+    "groupSessionMembership.ts composition root (injects every port)"
+  ],
+  "dependencies_forbidden": [
+    "sendInboxRumor / gift-wrap helpers (sends only through the injected AdminChannel)",
+    "console.* and logging of any record, message or raw error (failures reported as sanitized name/code errors)",
+    "reading or naming a link privateKey (the key lives only in the generated keypair, the stored record and the wire record built by toWireLinkRecord)",
+    "a relay set or publish port other than the session's",
+    "direct IDB access, idb-keyval update()",
+    "link-key-receive, handover-sync, join-request-core (they register hooks; no imports)"
+  ],
+  "external_ports": [
+    "linkRelaySet(): the session's configured default relays",
+    "publish(relays, event): session transport link-key publish (lease-asserted)",
+    "links.get / insert (lease-guarded insertLinkRecordIfAbsent) / remove (lease-guarded deleteInviteLink)",
+    "tombstones.add / prune, parking.prune (session stores built with allowed = !disposed && leaseHeld)",
+    "inbound.reevaluateParked / runExclusive (adminInbound serial chain)",
+    "channel: AdminChannel v1 transport over createAdminsOf(live group handle)",
+    "heldUnattachedGroupIds / attachedGroupIds: overlay rows vs the live set"
+  ],
+  "events_emitted": [
+    "link-created (AdminChannel.send)",
+    "link-deleted (AdminChannel.send)"
+  ],
+  "events_consumed": [
+    "adminInbound.onLinksChanged (forwarded to hooks)",
+    "syncOverlayNow admin-list and roster diff (onAdminsChanged / onMembersChanged)",
+    "start() -> onSessionStart (queued on the client queue, outside the library frame)"
+  ],
+  "test_targets": [
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.composition.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.sourceScan.test.ts",
+    "app/tests/unit/marmot/linkAdmission/linkAdmissionService.privacy.test.ts"
+  ],
+  "seams": {
+    "consumes": [
+      {
+        "seam": "LinkKey",
+        "cross_story": false
+      },
+      {
+        "seam": "AdminChannel",
+        "cross_story": false
+      },
+      {
+        "seam": "LinkRecord",
+        "cross_story": false
+      },
+      {
+        "seam": "TombstoneStore",
+        "cross_story": false
+      }
+    ],
+    "produces": [
+      {
+        "seam": "LinkAdmissionHooks (registerHooks)",
+        "cross_story": true,
+        "consumed_by": [
+          "S3",
+          "S5"
+        ]
+      },
+      {
+        "seam": "session actions createLink/deleteLink",
+        "cross_story": true,
+        "consumed_by": [
+          "S4",
+          "S13"
+        ]
+      }
+    ]
+  },
+  "decisions": {
+    "write_after_session_loss": "The library's markSeen runs in an account-store transaction that asserts the lease (no-lease) and the client's isDisposed, but NOT this session's own disposed flag. A handler that RESOLVES after allowed() turned false can therefore let the library mark the wrap seen (lease still held, session disposed first) and lose the message. adminChannelInbound now THROWS (code 'disposed') for the top-level allowed() check and for a decision of dropped/not-allowed, so the wrap is never marked seen and is redelivered (a counted handler-failed deferral at worst, uncounted once the client is disposed). reevaluateParked keeps the row on not-allowed.",
+    "deletion_chain": "Local deletion runs on adminInbound's serial chain via the new runExclusive, and adds the AC-ADM-7 'deleted' tombstone BEFORE removing the record in the same job (so S10's post-insert isDeleted re-check holds). S4 therefore only has to verify this; it does not need to add the tombstone itself. A tombstone that cannot be stored is reported and does not block the deletion.",
+    "session_start": "start() queues onSessionStart on the client queue. The service prunes first, then waits (event-driven by onGroupAttached from attachGroup and syncOverlayNow) until no non-deprecated, non-unloadable, non-purging overlay row of the account is unattached; a 30 s grace timer fires the hooks anyway so a stuck group cannot silence S5."
+  }
+}

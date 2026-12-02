@@ -80,6 +80,7 @@ function stoppable(at: Stop): DeprecatedStatePorts | undefined {
     hasOtherOwner: guard(defaultStatePorts.hasOtherOwner), clearPendingDirectInvites: guard(defaultStatePorts.clearPendingDirectInvites),
     clearSponsorDirectInvites: guard(defaultStatePorts.clearSponsorDirectInvites), clearJoinRequests: guard(defaultStatePorts.clearJoinRequests),
     clearInviteLinks: guard(defaultStatePorts.clearInviteLinks), clearInviteContexts: guard(defaultStatePorts.clearInviteContexts),
+    clearLinkAdmissionState: guard(defaultStatePorts.clearLinkAdmissionState),
   };
 }
 

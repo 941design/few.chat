@@ -1,0 +1,103 @@
+{
+  "story_id": "S1",
+  "authored_by": "story-planner",
+  "authored_at": "2026-12-01T19:07:30Z",
+  "questions": [
+    {
+      "question_id": "VQ-S1-001",
+      "phase": "pre-impl",
+      "category": "QUALITY",
+      "question": "Does link creation or the sender contain any placeholder path: a hard-coded/constant keypair, a publish port that no-ops when un-injected, or a key= parse that always falls back to admin=? Name any production path whose behaviour degrades to a no-op, constant or placeholder when a dependency is not injected, and show the test that proves the real path is exercised."
+    },
+    {
+      "question_id": "VQ-S1-002",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Does the implementation comply with specs/epic-cross-admin-admission/architecture.md (module boundaries, no direct cross-module imports except through declared seam contracts, pubkeys lowercased at boundaries, new IDB stores in all wipe fan-out sites, UI strings in i18n.ts en+de where UI is touched)? List every file changed, its module, and any boundary violation."
+    },
+    {
+      "question_id": "VQ-S1-003",
+      "phase": "pre-impl",
+      "category": "ARCHITECTURE",
+      "question": "Could `link-key` be deleted and rewritten without modifying any file outside its dependencies_allowed list? If not, which cross-module dependencies exist and do they flow through declared seam contracts in architecture.md?"
+    },
+    {
+      "question_id": "VQ-S1-004",
+      "phase": "pre-impl",
+      "category": "TEST",
+      "question": "Do unit tests (`cd app && npx vitest run <file>`, whole set via `make test-unit`) cover this story's named artifacts with real-client FakeRelay or injected-port tests, property tests via fast-check where this story's ACs state invariants, and edge cases (empty, duplicate, malformed input); are new test directories added to tsconfig.tests-marmot.json?"
+    },
+    {
+      "question_id": "VQ-S1-005",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Does the delivered behaviour match the intent of the story description and scope.includes in stories.json, with nothing in scope.excludes built ahead and any deferred capability named in notes? List each scope.includes item with the evidence (file:line and test) backing it."
+    },
+    {
+      "question_id": "VQ-S1-006",
+      "phase": "pre-impl",
+      "category": "SECURITY",
+      "question": "Is the link private key kept out of the URL, logs and the 10050, is key= validated strictly (malformed -> admin= fallback, no throw), and does link-key privacy hold (10050 tags exactly the relay set, no kind-0/profile)? Respect the privacy invariant in CLAUDE.md: no profile information (kind-0, nickname, avatar) broadcast to unaddressed audiences; only encrypted addressed channels."
+    },
+    {
+      "question_id": "VQ-S1-007",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "Seam contract LinkKey (consumed by S3, S7, S12): does linkKey.ts expose publicKey (lowercase hex / npub in URL) and privateKey (hex, never in URL or logs), generate a fresh keypair per link, and fall back to admin= on a malformed key=? Show the exact exported types and a test asserting each field and invariant. Anchored on AC-KEY-1. Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-KEY-1"
+    },
+    {
+      "question_id": "VQ-S1-008",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-KEY-1: does buildNewInviteLink/GenerateInviteLinkModal create a fresh secp256k1 keypair per link (two back-to-back links have different public keys) and does the URL carry key=<npub> alongside join, name and admin? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-KEY-1"
+    },
+    {
+      "question_id": "VQ-S1-009",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-KEY-2: on link creation does the maker publish a link-key-signed kind-10050 whose tags are exactly the link relay set (empty content, no name/about/picture), and with zero relay acks does creation fail visibly or retry (no URL shown, no link-created sent)? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-KEY-2"
+    },
+    {
+      "question_id": "VQ-S1-010",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-KEY-3: with a valid key= does joinRequestSender call the inbox send with to = link public key (never admin=) and store the link public key in the outbound record; does a malformed key= fall back to admin= without error; do parseGroupInviteUrl/resolveScanDestination and inviteBannerState preserve key= scan -> banner -> send? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-KEY-3"
+    },
+    {
+      "question_id": "VQ-S1-011",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "question": "AC-KEY-5: after the first acknowledged publish is the link-key 10050 never modified, and on link deletion does the deleting admin publish a link-key-signed NIP-09 deletion request (nothing on expiry)? Demand evidence of (a) the production code (file:line), (b) the test(s) that exercise this AC end to end, naming the assertion that would fail if the production behaviour were reverted or removed (state-discriminating, not satisfied by a pre-existing token), and (c) confirmation the tests are not pure mock-spy proxies of the system under test. Preferred layer: real-client FakeRelay harness (tests/unit/marmot/joinRequests.harness.test.ts); run with `cd app && npx vitest run <file>`.",
+      "ac_id": "AC-KEY-5"
+    },
+    {
+      "question_id": "VQ-S1-012",
+      "phase": "pre-impl",
+      "category": "SPEC",
+      "ac_id": "AC-KEY-4",
+      "question": "AC-KEY-4 (co-owned with S8, maker side): does the production link-creation path (GenerateInviteLinkModal / the session-level create-link action) persist a record via buildNewInviteLink that contains groupId, nonce, createdAt, expiresAt, the link private key, the link relay set and the maker pubkey, surviving reload? Show the production call site and a test whose assertion fails if privateKey or relays are not passed (not a mock-spy proxy)."
+    },
+    {
+      "question_id": "VQ-S1-013",
+      "phase": "post-impl",
+      "category": "SPEC",
+      "question": "S12 composes link creation as a session action. Does it reuse createMakerLink's order (publishLinkKeyRelayList ack, then persist, then URL) and send link-created only after that resolves, and does deleteLink call publishLinkKeyDeletion (link-key-signed NIP-09, relays from the stored record) through membership.publishLinkKeyEvent? S1 delivers GenerateInviteLinkModal wired directly to createMakerLink; the modal does NOT send link-created and does NOT publish a deletion on link delete."
+    },
+    {
+      "question_id": "VQ-S1-014",
+      "phase": "post-impl",
+      "category": "SECURITY",
+      "question": "The link private key now persists in few-invite-links (via createMakerLink -> buildNewInviteLink) and is never in the URL, a log line (the modal logs only error.name) or the 10050 (relay tags only, no client tag). Do S3 (receive pool signer), S7 (proof signing) and S12 (link-created replication) keep it out of logs, URLs and the relay backup, and read it only from the stored record?"
+    },
+    {
+      "question_id": "VQ-S1-015",
+      "phase": "post-impl",
+      "category": "ARCHITECTURE",
+      "question": "The link relay set is membership.linkRelaySet() = deps.defaultRelays (the relays the account's own 10050 is published to). If the account's own 10050 is a foreign-client list advertising a different set (isForeignInboxRelayList), the link set can differ from what the account actually receives on. Do S3/S12 accept this, or should S12 derive the set from the advertised list?"
+    }
+  ]
+}

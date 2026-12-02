@@ -9,6 +9,7 @@ import {
   APP_INBOX_KINDS,
   APP_RUMOR_KINDS,
   RESERVED_KINDS,
+  REGISTRY_INPUTS,
   RETIRED_KINDS,
   assertNoKindCollisions,
   flattenInboxKinds,
@@ -29,6 +30,8 @@ describe('AC-KIND-2 registry contents', () => {
       pairingAck: 21060,
       dmProfile: [21061, 21062],
       inviteContext: 21064,
+      adminChannel: 21065,
+      admissionProof: 21066,
     });
     expect([...RETIRED_KINDS]).toEqual([13, 21063]);
   });
@@ -59,6 +62,37 @@ describe('AC-KIND-3 invite-context kind', () => {
     expect(k).toBe(21064);
     expect(k < 4460 || k > 4462).toBe(true);
     expect(k < 21059 || k > 21063).toBe(true);
+  });
+});
+
+describe('AC-CHAN-7 admin-channel kind', () => {
+  it('is 21065: registered in the inbox kinds and the flattened list the import-time collision check validates', () => {
+    const k: number = APP_INBOX_KINDS.adminChannel;
+    expect(k).toBe(21065);
+    expect(flattenInboxKinds(APP_INBOX_KINDS)).toContain(k);
+    expect(REGISTRY_INPUTS.appInboxKinds).toContain(k);
+    expect(k < 4460 || k > 4462).toBe(true);
+    expect((RETIRED_KINDS as readonly number[]).includes(k)).toBe(false);
+    expect(RESERVED_KINDS.includes(k)).toBe(false);
+  });
+
+  it('a second registration of the same number would fail the collision check', () => {
+    expect(() => assertNoKindCollisions({ ...clean, appInboxKinds: [...flattenInboxKinds(APP_INBOX_KINDS), APP_INBOX_KINDS.adminChannel] })).toThrow(/duplicate.*\b21065\b/);
+  });
+});
+
+describe('S7 admission-proof kind', () => {
+  it('is 21066: registered in the inbox kinds and the flattened list the import-time collision check validates', () => {
+    const k: number = APP_INBOX_KINDS.admissionProof;
+    expect(k).toBe(21066);
+    expect(flattenInboxKinds(APP_INBOX_KINDS)).toContain(k);
+    expect(REGISTRY_INPUTS.appInboxKinds).toContain(k);
+    expect((RETIRED_KINDS as readonly number[]).includes(k)).toBe(false);
+    expect(RESERVED_KINDS.includes(k)).toBe(false);
+  });
+
+  it('a second registration of the same number would fail the collision check', () => {
+    expect(() => assertNoKindCollisions({ ...clean, appInboxKinds: [...flattenInboxKinds(APP_INBOX_KINDS), APP_INBOX_KINDS.admissionProof] })).toThrow(/duplicate.*\b21066\b/);
   });
 });
 
@@ -123,6 +157,6 @@ describe('AC-KIND-1 collision check', () => {
   });
 
   it('flattens the inbox kinds including the dmProfile pair', () => {
-    expect(flattenInboxKinds(APP_INBOX_KINDS)).toEqual([21059, 21060, 21061, 21062, 21064]);
+    expect(flattenInboxKinds(APP_INBOX_KINDS)).toEqual([21059, 21060, 21061, 21062, 21064, 21065, 21066]);
   });
 });

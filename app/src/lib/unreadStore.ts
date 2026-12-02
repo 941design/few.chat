@@ -483,12 +483,14 @@ export async function recomputeUnread(groupId: string, ownPubkey: string): Promi
  * Initialise join request counts from persisted pending requests in IDB.
  * Called once after MarmotContext loads groups.
  */
-export async function initJoinRequestCounts(groupIds: string[]) {
+export async function initJoinRequestCounts(groupIds: string[], countVisible?: (groupId: string) => Promise<number>) {
   const { entries } = await import('idb-keyval');
   const { createJoinRequestStore } = await import('@/src/lib/marmot/joinRequestStorage');
   const store = createJoinRequestStore();
   await reconcileInit('joinRequests', groupIds, async (groupId) => {
     try {
+      // The session counts what the UI shows: a row hidden by an approval tombstone does not ring (AC-ADM-3).
+      if (countVisible) return await countVisible(groupId);
       const all = await entries<string, { groupId: string }>(store);
       return all.filter(([, req]) => req.groupId === groupId).length;
     } catch {

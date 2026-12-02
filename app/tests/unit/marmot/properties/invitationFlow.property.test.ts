@@ -7,7 +7,7 @@ import { hex, inv, memoryPort, rumor } from '../invitations/inviteContext.fixtur
 import { noPurge } from '../invitations/noPurge';
 import {
   associateOutboundJoinRequestGroup, claimOutboundJoinRequest, clearAllOutboundJoinRequests,
-  consumeOutboundJoinRequestClaim, loadBoundOutboundJoinRequests, loadUnexpiredOutboundJoinRequestsForAdmin,
+  consumeOutboundJoinRequestClaim, loadBoundOutboundJoinRequests, loadUnexpiredOutboundJoinRequestsForAdmin, loadUnexpiredLinkedOutboundJoinRequests,
   releaseOutboundJoinRequestClaim, saveOutboundJoinRequest,
 } from '@/src/lib/marmot/outboundJoinRequests';
 
@@ -124,6 +124,7 @@ it('AC-OBS-3: repeated pending and context notifications accept a matching outbo
       isBlockedSponsor: () => false,
       outbound: {
         loadBound: loadBoundOutboundJoinRequests,
+        loadUnexpiredLinked: loadUnexpiredLinkedOutboundJoinRequests,
         loadUnexpiredForAdmin: loadUnexpiredOutboundJoinRequestsForAdmin,
         claim: claimOutboundJoinRequest,
         associateGroup: associateOutboundJoinRequestGroup,

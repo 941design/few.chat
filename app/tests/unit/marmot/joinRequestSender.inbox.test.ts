@@ -9,6 +9,8 @@ import { getEventHash } from 'nostr-tools/pure';
 import type { Rumor } from '@941design/nostr-events/event';
 import { createJoinRequestSender, JoinRequestSendError, JOIN_REQUEST_RUMOR_KIND } from '@/src/lib/marmot/joinRequestSender';
 import { APP_INBOX_KINDS } from '@/src/lib/marmot/kinds';
+import { generateLinkKeyPair } from '@/src/lib/marmot/linkAdmission/linkKey';
+import { npubEncode } from 'nostr-tools/nip19';
 import type { OutboundJoinRequestRecord } from '@/src/lib/marmot/outboundJoinRequests';
 
 const OWN = 'ab'.repeat(32);
@@ -164,5 +166,54 @@ describe('construction validates every required port (no silent degradation)', (
   it('throws without dependencies and for a non-hex own pubkey', () => {
     expect(() => createJoinRequestSender(undefined as never)).toThrow(TypeError);
     expect(() => createJoinRequestSender({ ...full(), ownPubkey: 'nope' })).toThrow(TypeError);
+  });
+});
+
+describe('AC-KEY-3: a valid key= addresses the request to the link; a malformed one falls back to admin=', () => {
+  const link = generateLinkKeyPair();
+
+  it('valid key=: sendInboxRumor goes to the link public key, never to admin=, and the record stores the link key', async () => {
+    const t = setup();
+    await t.sender.send({ ...params, linkKey: link.npub });
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0].to).toBe(link.publicKey);
+    expect(t.sent.some(({ to }) => to === ADMIN)).toBe(false);
+    expect(t.sent[0].rumor.tags).toEqual([['p', link.publicKey]]);
+    // the admin stays the record's sponsor key for auto-accept; the link key is stored beside it
+    expect(t.saved).toEqual([{ nonce: 'nonce-1', adminPubkeyHex: ADMIN, groupName: 'Club', sentAt: NOW, linkPubkey: link.publicKey }]);
+  });
+
+  it.each([
+    ['hex instead of npub', 'ab'.repeat(32)],
+    ['garbage', 'npub1garbage'],
+    ['empty', ''],
+    ['an nsec-like value', 'nsec1xyz'],
+    ['an off-curve npub', npubEncode('00'.repeat(31) + '05')],
+  ])('malformed key= (%s): falls back to admin= without error and stores no link key', async (_label, key) => {
+    const t = setup();
+    await expect(t.sender.send({ ...params, linkKey: key })).resolves.toBeUndefined();
+    expect(t.sent.map(({ to }) => to)).toEqual([ADMIN]);
+    expect(t.saved).toEqual([{ nonce: 'nonce-1', adminPubkeyHex: ADMIN, groupName: 'Club', sentAt: NOW }]);
+  });
+
+  it('no key= at all is the old-format path, byte for byte as before', async () => {
+    const t = setup();
+    await t.sender.send(params);
+    expect(t.sent.map(({ to }) => to)).toEqual([ADMIN]);
+    expect(t.saved[0]).not.toHaveProperty('linkPubkey');
+  });
+
+  it('a failed send to the link key writes no record (the outbound record still means "delivered")', async () => {
+    const t = setup('failed');
+    await expect(t.sender.send({ ...params, linkKey: link.npub })).rejects.toBeInstanceOf(JoinRequestSendError);
+    expect(t.saved).toEqual([]);
+  });
+
+  it('privacy: the requester name stays inside the rumor content for a link-key send as well', async () => {
+    const t = setup();
+    await t.sender.send({ ...params, linkKey: link.npub, requesterName: 'Zoe-Unique' });
+    const { rumor } = t.sent[0];
+    expect(JSON.stringify(rumor.tags)).not.toContain('Zoe-Unique');
+    expect(rumor.kind).toBe(APP_INBOX_KINDS.joinRequest);
   });
 });

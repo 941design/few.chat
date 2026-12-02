@@ -20,9 +20,17 @@
  * in the join-request rumor, a separate message — see DD-3 / AC-AUTO-4) and MUST NOT
  * be used as a Welcome-side correlation key; it remains the record's storage key
  * purely for identity/lookup purposes on the sender's own device.
+ *
+ * Admission proofs (cross-admin admission, S7): a Welcome from an admin other than `adminPubkeyHex` is auto-accepted only
+ * against a link-key-signed admission proof (invitations/autoAccept.ts, linkAdmission/admissionProof.ts). The proofs
+ * received for a send live on that send's record (`admissionProofs`), so the consent matcher, which runs synchronously
+ * inside the claim transaction, reads them from the very row it decides on: persisted before matching by construction,
+ * wiped with the row, bounded per send. The record holds the link PUBLIC key only (`linkPubkey`); a proof carries a
+ * signature, never the link private key.
  */
 
-import { createStore, entries, clear, promisifyRequest } from 'idb-keyval';
+import { createStore, entries, clear, get, promisifyRequest } from 'idb-keyval';
+import { MAX_ADMISSION_PROOFS_PER_REQUEST, normaliseAdmissionProof, type AdmissionProof } from './linkAdmission/admissionProof';
 
 export interface OutboundJoinRequestRecord {
   /** Hex nonce from the invite link, never read back from an inbound Welcome. */
@@ -31,6 +39,8 @@ export interface OutboundJoinRequestRecord {
   accountPubkey?: string;
   /** The admin's pubkey (hex), matched against the Welcome's authenticated sponsor. */
   adminPubkeyHex: string;
+  /** Lowercase hex public key of the link the request was addressed to; absent for an old-format (`admin=`) send. */
+  linkPubkey?: string;
   /** The group name from the invite link, used to disambiguate when this
    *  admin has more than one unexpired record (AC-AUTO-4a). */
   groupName: string;
@@ -40,6 +50,17 @@ export interface OutboundJoinRequestRecord {
   claimedGroupId?: string;
   /** Missing on fresh sends. A claim survives failed accepts and deletes. */
   claimedInvitationId?: string;
+  /**
+   * Lowercase sponsor of the Welcome that acquired the claim (the approving admin, which may differ from `adminPubkeyHex`).
+   * A resumed claim uses it for the blocked-sponsor and context-name checks; legacy claims without it fall back to `admin=`.
+   */
+  claimedSponsor?: string;
+  /**
+   * Link-key-signed admission proofs received for this send (at most `MAX_ADMISSION_PROOFS_PER_REQUEST`, one per
+   * approver and group), persisted by `addAdmissionProofToOutboundJoinRequest` after the handler verified them against
+   * `linkPubkey`. Re-verified by the consent matcher at decision time. Absent on a send that received none.
+   */
+  admissionProofs?: AdmissionProof[];
 }
 
 export interface OutboundJoinRequestConsent extends OutboundJoinRequestRecord {
@@ -142,6 +163,7 @@ function _recomputeSnapshot(all: OutboundJoinRequestRecord[]): void {
       return record.nonce === previous.nonce &&
         record.accountPubkey === previous.accountPubkey &&
         record.adminPubkeyHex === previous.adminPubkeyHex &&
+        record.linkPubkey === previous.linkPubkey &&
         record.groupName === previous.groupName &&
         record.sentAt === previous.sentAt &&
         record.claimedGroupId === previous.claimedGroupId &&
@@ -234,7 +256,7 @@ export async function saveOutboundJoinRequest(record: OutboundJoinRequestRecord)
   let saved = false;
   try {
     const key = record.accountPubkey === undefined ? record.nonce : ownedKey(record.accountPubkey, record.nonce);
-    const { claimedGroupId: _groupId, claimedInvitationId: _invitationId, ...send } = record;
+    const { claimedGroupId: _groupId, claimedInvitationId: _invitationId, claimedSponsor: _sponsor, ...send } = record;
     await outboundJoinRequestStore('readwrite', (store) => {
       const read = store.get(key);
       read.onsuccess = () => {
@@ -293,7 +315,7 @@ function refreshSnapshotAfterMutation(options: {
   const refresh = snapshotRefresh.then(async () => {
     try {
       const persisted = await entries<IDBValidKey, StoredOutboundJoinRequestConsent>(outboundJoinRequestStore);
-      _recomputeSnapshot(persisted.map(([, { claimToken: _token, ...record }]) => record));
+      _recomputeSnapshot(persisted.map(([, { claimToken: _token, admissionProofs: _proofs, ...record }]) => record));
     } catch {
       options.onReadFailure?.();
     } finally {
@@ -364,6 +386,28 @@ export async function loadUnexpiredOutboundJoinRequestsForAdmin(
   });
 }
 
+/** The unexpired send of one nonce for this account (with its admission proofs), or `undefined`. A read failure rejects. */
+export async function loadOutboundJoinRequest(accountPubkey: string, nonce: string): Promise<OutboundJoinRequestConsent | undefined> {
+  if (!accountPubkey) return undefined;
+  const key = ownedKey(accountPubkey, nonce);
+  const found = await get<StoredOutboundJoinRequestConsent>(key, outboundJoinRequestStore);
+  if (!found) return undefined;
+  const { claimToken: _token, ...record } = found;
+  return isAccountRecord(key, record, accountPubkey) && !isOutboundJoinRequestExpired(record, Date.now()) ? record : undefined;
+}
+
+/**
+ * This account's unexpired sends that carry a link public key (`linkPubkey`): the candidates for a Welcome from an admin
+ * other than the URL's `admin=` (admission proof, S7). Legacy `admin=` sends and other accounts' rows are not returned.
+ */
+export async function loadUnexpiredLinkedOutboundJoinRequests(accountPubkey: string): Promise<OutboundJoinRequestConsent[]> {
+  const all = await entries<IDBValidKey, StoredOutboundJoinRequestConsent>(outboundJoinRequestStore);
+  const now = Date.now();
+  return all.flatMap(([key, { claimToken: _token, ...record }]) =>
+    isAccountRecord(key, record, accountPubkey) && typeof record.linkPubkey === 'string' &&
+      !isOutboundJoinRequestExpired(record, now) ? [record] : []);
+}
+
 /** Compare the send observed by correlation with the current row, then commit the change atomically. */
 function changeOutboundJoinRequest<Result>(
   accountPubkey: string,
@@ -418,6 +462,8 @@ export async function claimOutboundJoinRequest(
   invitationId: string,
   match?: MatchOutboundJoinRequest,
   groupId?: string,
+  /** The Welcome's sponsor, persisted as `claimedSponsor` when this call acquires the claim. */
+  sponsor?: string,
 ): Promise<OutboundJoinRequestClaimResult> {
   const unavailable = { kind: 'unavailable' } as const;
   const token = crypto.randomUUID();
@@ -441,6 +487,7 @@ export async function claimOutboundJoinRequest(
       claimedInvitationId: invitationId,
       claimToken: token,
       ...(groupId === undefined ? {} : { claimedGroupId: groupId }),
+      ...(sponsor === undefined ? {} : { claimedSponsor: sponsor.toLowerCase() }),
     }, key);
     return { kind: 'acquired', token };
   }, { invitationId, matchNewClaim: match });
@@ -451,6 +498,50 @@ export async function claimOutboundJoinRequest(
     });
   }
   return result;
+}
+
+export type AdmissionProofStoreOutcome = 'stored' | 'duplicate' | 'unavailable';
+
+/**
+ * Persists a received admission proof into the exact send it answers (AC-JOIN-3: durable BEFORE any consent matching
+ * reads it), in one readwrite transaction. The caller (the proof inbox handler) has already verified the signature
+ * against `expected.linkPubkey`; this write is the storage bound, not the authority (the matcher re-verifies):
+ *   - `unavailable`  the row is gone, replaced by another send of the nonce, expired, belongs to another account, holds
+ *                    no link key, was addressed to a different link key than `expected`, or the proof is malformed or
+ *                    names another nonce or requester;
+ *   - `duplicate`    a proof of the same approver and group is already held (a redelivery);
+ *   - `stored`       appended; past `MAX_ADMISSION_PROOFS_PER_REQUEST` the oldest is dropped.
+ * A storage failure rejects. Does not touch the claim state, and does not refresh the UI snapshot (proofs are not in it).
+ */
+export function addAdmissionProofToOutboundJoinRequest(
+  accountPubkey: string,
+  expected: Readonly<OutboundJoinRequestConsent>,
+  proofValue: AdmissionProof,
+): Promise<AdmissionProofStoreOutcome> {
+  const proof = normaliseAdmissionProof(proofValue);
+  if (!proof) return Promise.resolve('unavailable');
+  return changeOutboundJoinRequest<AdmissionProofStoreOutcome>(accountPubkey, expected, 'unavailable', (store, current, key) => {
+    if (isOutboundJoinRequestExpired(current, Date.now())) return 'unavailable';
+    if (typeof current.linkPubkey !== 'string' || current.linkPubkey !== expected.linkPubkey) return 'unavailable';
+    if (proof.nonce !== current.nonce || proof.requester !== accountPubkey.toLowerCase()) return 'unavailable';
+    const held = (Array.isArray(current.admissionProofs) ? current.admissionProofs : []).flatMap((p) => {
+      const normal = normaliseAdmissionProof(p);
+      return normal ? [normal] : [];
+    });
+    if (held.some((p) => p.approver === proof.approver && p.groupId === proof.groupId)) return 'duplicate';
+    let next = [...held, proof];
+    // Over the cap: evict the oldest proof of the approver holding the MOST entries, so one key holder flooding
+    // proofs cannot push another approver's proof out (ties: the approver whose oldest entry is oldest overall).
+    while (next.length > MAX_ADMISSION_PROOFS_PER_REQUEST) {
+      const counts = new Map<string, number>();
+      for (const p of next) counts.set(p.approver, (counts.get(p.approver) ?? 0) + 1);
+      const most = Math.max(...counts.values());
+      const victim = next.findIndex((p) => counts.get(p.approver) === most);
+      next = next.filter((_, i) => i !== victim);
+    }
+    store.put({ ...current, admissionProofs: next }, key);
+    return 'stored';
+  });
 }
 
 /** Backfill the group from an exact Welcome, including for expired sends. */
@@ -479,7 +570,7 @@ export async function releaseOutboundJoinRequestClaim(
 ): Promise<boolean> {
   const released = await changeOutboundJoinRequest<boolean>(accountPubkey, expected, false, (store, current, key) => {
     if (!current.claimToken || current.claimToken !== token || current.claimedInvitationId !== invitationId) return false;
-    const { claimedInvitationId: _invitationId, claimedGroupId: _groupId, claimToken: _token, ...unclaimed } = current;
+    const { claimedInvitationId: _invitationId, claimedGroupId: _groupId, claimedSponsor: _sponsor, claimToken: _token, ...unclaimed } = current;
     store.put(unclaimed, key);
     return true;
   });

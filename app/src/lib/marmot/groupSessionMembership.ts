@@ -1,11 +1,12 @@
 import type { GroupAvailability, GroupNotification, MarmotGroup, PendingInvitation } from '@941design/marmot';
 import type { Group } from '@/src/types';
+import type { NostrEvent } from '@941design/nostr-events/event';
 import type { AccountClientHandle } from './client/createClient';
 import type { ClientTransport } from './client/transport';
 import { INBOX_CALLBACK, type ClientCallbackScope } from './client';
 import { createGroupOpQueue, type GroupRumorSender } from './send';
 import { createLocalGroupPurger, createGroupLeaver, createGroupRemovalHandlers, createDisbandMarker, removeMember, renameGroup, grantAdmin, cancelInvitation, recreateGroup, isInviteCommitted, RecreateRefusedError, linkSuccessors } from './membership';
-import { createPendingInvitationView, createDenyLayer, createTrustedSponsorPredicate, createInviteContextStore, bindInviteContextToPendingView, createInviteContextHandler, createInvitationActions, withInviteContextCleanup, createKeyPackageLookup, createKeyPackageInviter, createMarkerRecordingInviter, createAdmissionDecline, createInviteContextSender, createContextSendingInviter, createAutoAccept, isCurrentKeyPackageEvent } from './invitations';
+import { createPendingInvitationView, createDenyLayer, createTrustedSponsorPredicate, createInviteContextStore, bindInviteContextToPendingView, createInviteContextHandler, createInvitationActions, withInviteContextCleanup, createKeyPackageLookup, createKeyPackageInviter, createMarkerRecordingInviter, createAdmissionDecline, createInviteContextSender, createContextSendingInviter, createAutoAccept, isCurrentKeyPackageEvent, type KeyPackageLookup } from './invitations';
 import { createGroupNotificationRouter } from './handlers/groupRumorDispatch';
 import { createIdbInviteContextPort } from './inviteContextIdbPort';
 import { loadBlockedPeers } from '../blockedPeers';
@@ -19,10 +20,26 @@ import { clearPollData, releasePollPurgeMark } from './pollPersistence';
 import { clearGroupMedia } from './mediaPersistence';
 import { clearProfileRequestMemos } from './profileRequestStorage';
 import { clearUnreadGroup, clearJoinRequestGroup, clearInviteExpiries, incrementJoinRequest, decrementJoinRequest } from '../unreadStore';
-import { clearPendingJoinRequestsForGroup, deletePendingJoinRequest, type PendingJoinRequest } from './joinRequestStorage';
-import { clearInviteLinksForGroup, incrementInviteLinkUsage } from './inviteLinkStorage';
+import { clearPendingJoinRequestsForGroup, deletePendingJoinRequest, forgetJoinRequestRumorsSeen, loadAllPendingJoinRequests, loadPendingJoinRequests, type PendingJoinRequest } from './joinRequestStorage';
+import { clearInviteLinksForGroup, incrementInviteLinkUsage, groupHoldsKeyedLinks, loadAllInviteLinks, loadInviteLinks, expireLinkToStub } from './inviteLinkStorage';
+import { clearLinkAdmissionStateForGroup } from './linkAdmission/admissionStateWipe';
+import { adminInboundLinkPort, createAdminChannelInbound } from './linkAdmission/adminChannelInbound';
+import { createAdminChannelTransportV1 } from './linkAdmission/adminChannelTransportV1';
+import { createAdmissionProofInbound } from './linkAdmission/admissionProofInbound';
+import { createAdmissionProofIssuer } from './linkAdmission/admissionProofIssuer';
+import { createAdmissionProofSender } from './admissionProofSender';
+import { createLinkKeyReceive } from './linkAdmission/linkKeyReceive';
+import { createLinkKeySeenStore } from './linkAdmission/linkKeySeenIdbPort';
+import { createLinkKeyTransport, type LinkKeyTransport, type LinkKeyTransportInput } from './linkAdmission/linkKeyTransport';
+import { createAdminsOf, createLinkAdmissionService, type CreateLinkInput, type DeleteLinkInput } from './linkAdmission/linkAdmissionService';
+import { createAccountParkingStore } from './linkAdmission/parkingStore';
+import { createAccountTombstoneStore } from './linkAdmission/tombstoneStore';
+import { createActiveGroupGates } from './linkAdmission/activeGroupGates';
+import { createAdmissionOutcomes } from './linkAdmission/admissionOutcomes';
+import { createLinkExpiry } from './linkAdmission/linkExpiry';
+import { createHandoverSync } from './linkAdmission/handoverSync';
 import { clearPendingDirectInvitesForGroup, clearSponsorPendingDirectInvites, createSponsorDeclineMarkerStore } from './pendingDirectInviteStorage';
-import { createJoinRequestInboxHandler, joinRequestStorePorts } from './joinRequestHandler';
+import { createJoinRequestAcceptance, joinRequestStorePorts } from './joinRequestHandler';
 import { createJoinRequestSender } from './joinRequestSender';
 import { GroupDeprecatedError } from './deprecatedGroupGuard';
 import { deleteDeprecatedGroup, DeprecatedDeleteRefusedError } from './deprecation';
@@ -33,6 +50,9 @@ import {
   associateOutboundJoinRequestGroup,
   saveOutboundJoinRequest,
   loadUnexpiredOutboundJoinRequestsForAdmin,
+  loadUnexpiredLinkedOutboundJoinRequests,
+  loadOutboundJoinRequest,
+  addAdmissionProofToOutboundJoinRequest,
   loadBoundOutboundJoinRequests,
   claimOutboundJoinRequest,
   releaseOutboundJoinRequestClaim,
@@ -57,6 +77,31 @@ export interface GroupSessionMembershipDeps {
   onError?: (error: unknown) => void;
   /** Whether a group is deprecated (sync view of the overlay): its join requests raise no counter (AC-VIEW-6). */
   isGroupDeprecated?: (groupId: string) => boolean;
+  /** Per-link-key relay transport (S3). Defaults to `createLinkKeyTransport` (one pool per key); tests inject a fake. */
+  createLinkKeyTransport?: (input: Pick<LinkKeyTransportInput, 'authSigner' | 'relays'>) => LinkKeyTransport;
+  /** TEST-ONLY seam of the approval confirmation timer (AC-ADM-3); production uses `APPROVAL_CONFIRM_TIMEOUT_MS` and the platform timers. */
+  approvalConfirmation?: { timeoutMs?: number; timers?: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(handle: unknown): void } };
+  /**
+   * TEST-ONLY seam of the key-package network edge: replaces the relay lookup and the key-package format check, so a test can
+   * drive the REAL `approveJoinRequest` composition (inviter chain, approval, outcomes ports) without MLS key-package bytes.
+   * Production leaves it unset.
+   */
+  keyPackageEdge?: { lookup: KeyPackageLookup; isUsableCandidate?: (event: NostrEvent) => boolean };
+  /**
+   * The relay-recovery signal of the session's public relays (production: `ClientTransport.onPublicRelayRecovered`, bound to the
+   * default relays): registers `listener`, which the transport drops when `signal` aborts. Each recovery asks the co-admins for a
+   * handover, at most once per `SYNC_MIN_INTERVAL_MS` per group (AC-HAND-2(c)). Absent: only the session start asks.
+   */
+  onRelayRecovered?: (listener: () => void, signal: AbortSignal) => void;
+  /** TEST-ONLY seams of the handover / sync timing and diagnostics; production uses the named constants and the platform timers. */
+  handoverSync?: {
+    handoverWaitMs?: number;
+    syncMinIntervalMs?: number;
+    syncAnswerMinIntervalMs?: number;
+    timers?: { setTimeout(fn: () => void, ms: number): unknown; clearTimeout(handle: unknown): void };
+    now?: () => number;
+    onDecision?: (decision: unknown) => void;
+  };
 }
 
 /** Compose once per account generation, before inbox handlers are registered. */
@@ -66,6 +111,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   const baseQueue = createGroupOpQueue();
   const live = new Map<string, MarmotGroup>();
   const liveAdmins = new Map<string, string>();
+  const liveRosters = new Map<string, string>();
   const fenced = new Set<string>();
   const synced = new Set<string>();
   const hidden = new Set<string>();
@@ -161,12 +207,13 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     clearInviteExpiries: guarded(clearInviteExpiries), clearPendingDirectInvites: guarded((id: string) => clearPendingDirectInvitesForGroup(id, pubkey)),
     clearSponsorDirectInvites: guarded((id: string) => clearSponsorPendingDirectInvites(pubkey, id)),
     clearInviteContexts: guarded((id: string) => contexts.discard({ groupId: id })),
+    clearLinkAdmissionState: guarded((id: string) => clearLinkAdmissionStateForGroup(pubkey, id)),
     removeOverlay: guarded((id: string) => deleteGroup(id, pubkey)),
     markUnloadable: async (id) => {
       const group = await loadGroup(id, pubkey);
       if (group) await saveOverlay(withoutPreserved({ ...group, accountPubkey: pubkey, unloadable: true }));
     },
-    onPurged: (id) => { if (!disposed && handle.leaseHeld()) { live.delete(id); liveAdmins.delete(id); fenced.delete(id); synced.delete(id); hidden.delete(id); joined.delete(id); deps.onJoinRequestsChanged(id); deps.onGroupsChanged(); } },
+    onPurged: (id) => { if (!disposed && handle.leaseHeld()) { live.delete(id); liveAdmins.delete(id); liveRosters.delete(id); fenced.delete(id); synced.delete(id); hidden.delete(id); joined.delete(id); deps.onJoinRequestsChanged(id); deps.onGroupsChanged(); } },
     onError: (_id, failure) => report(failure.error),
   });
   const purger = { ...rawPurger, purgeLocalGroup: async (...args: Parameters<typeof rawPurger.purgeLocalGroup>) => {
@@ -203,6 +250,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     assertLease();
     releasePollPurgeMark(id);
     live.set(id, group);
+    linkAdmission.onGroupAttached();
     deps.attachGroup(group);
     if (joined.has(id)) return;
     joined.add(id);
@@ -252,9 +300,9 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     const former = row.recreatedFromMembers ?? (await loadGroup(sourceId, pubkey))?.memberPubkeys;
     return Array.isArray(former) && former.some((key) => typeof key === 'string' && key.toLowerCase() === who) ? sourceId : undefined;
   };
-  const lookup = createKeyPackageLookup({ transport: deps.transport, defaultRelays: deps.defaultRelays });
+  const lookup = deps.keyPackageEdge?.lookup ?? createKeyPackageLookup({ transport: deps.transport, defaultRelays: deps.defaultRelays });
   // A key package of a format the library cannot use (the pre-adoption build's kind-30443) is never offered to group.invite.
-  const baseInviter = createKeyPackageInviter({ lookup, queue, isUsableCandidate: isCurrentKeyPackageEvent });
+  const baseInviter = createKeyPackageInviter({ lookup, queue, isUsableCandidate: deps.keyPackageEdge?.isUsableCandidate ?? isCurrentKeyPackageEvent });
   const markerInviter = createMarkerRecordingInviter({ inviter: baseInviter, store: markers, onRecordedDeclined: decline.startupRetry, onError: report });
   const inviter = createContextSendingInviter({ inviter: markerInviter, legacyGroupFor, sender: createInviteContextSender({ inbox: client.extensions, ownPubkey: pubkey, now: Date.now, onError: report }), onError: report });
   const autoAccept = createAutoAccept({ accountPubkey: pubkey, assertLease, view: pendingView, enqueue: enqueueInbox, purge: purger,
@@ -280,6 +328,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     },
     outbound: {
       loadUnexpiredForAdmin: loadUnexpiredOutboundJoinRequestsForAdmin,
+      loadUnexpiredLinked: loadUnexpiredLinkedOutboundJoinRequests,
       loadBound: loadBoundOutboundJoinRequests,
       claim: guarded(claimOutboundJoinRequest),
       associateGroup: guarded(associateOutboundJoinRequestGroup),
@@ -336,6 +385,10 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     const id = group.id;
     let previous = await loadGroup(id, pubkey);
     const firstWrite = !previous;
+    // The admin snapshot the stored row carried BEFORE this sync overwrites it: the baseline of a group's first sync in this
+    // session, so an own demotion ingested while no session ran (or before an enqueued job could) is still an edge
+    // (AC-HAND-4). A deprecated row is a stale snapshot of a group the library no longer held; a fresh install has none.
+    const storedAdmins = previous && !isDeprecated(previous) && previous.adminPubkeys?.length ? [...previous.adminPubkeys] : undefined;
     assertLease();
     if (purging.has(id)) throw purgeRace();
     // A group the library holds again is live (AC-STATE-4): clear `deprecated` explicitly, because
@@ -387,7 +440,24 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       // known non-empty snapshot (AC-STATE-2).
       const previousAdmins = liveAdmins.get(id);
       liveAdmins.set(id, admins);
+      const rosterList = [...new Set([...group.members()].map((member) => member.toLowerCase()))].sort();
+      const roster = JSON.stringify(rosterList);
+      const previousRoster = liveRosters.get(id);
+      liveRosters.set(id, roster);
       live.set(id, group);
+      // AC-HAND-3: every admin-list or roster change re-evaluates the group's parked admin messages (a first sync counts:
+      // a message parked by an earlier session may pass now). Queued: the overlay sync never waits on or fails with it.
+      // Started through the session queue, never inline: `syncOverlayNow` can itself run inside a library frame (a group
+      // listener), and these hooks send on the admin channel, which `sendInboxRumor` rejects as `reentrant` there.
+      if (previousAdmins !== admins) {
+        const change = { groupId: id, previous: previousAdmins === undefined ? storedAdmins : JSON.parse(previousAdmins) as string[], current: adminList };
+        enqueue(() => linkAdmission.onAdminsChanged(change).catch(report));
+      }
+      if (previousRoster !== roster) {
+        const change = { groupId: id, previous: previousRoster === undefined ? undefined : JSON.parse(previousRoster) as string[], current: rosterList };
+        enqueue(() => linkAdmission.onMembersChanged(change).catch(report));
+      }
+      linkAdmission.onGroupAttached();
       if (rowChanged || waitingSettled || (previousAdmins !== undefined && previousAdmins !== admins) || refresh?.force) {
         deps.onGroupsChanged();
       }
@@ -457,30 +527,271 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     }),
     onError: report,
   });
-  const consumeRequest = async (request: PendingJoinRequest) => { await guarded(deletePendingJoinRequest)(request.eventId); assertLease(); decrementJoinRequest(request.groupId); deps.onJoinRequestsChanged(request.groupId); };
-  const approval = createJoinRequestApproval({ inviter: { inviteByPubkey: async (group, account, options) => { const full = await getGroup(group.id); if (!full) throw new Error('Group missing'); return inviter.inviteByPubkey(full, account, { ...options, viaJoinRequest: true }); } }, getGroup, enqueue, consumeRequest, onApproved: async (request) => {
-    await guarded(incrementInviteLinkUsage)(request.nonce);
+  // Admission outcomes (S4): approval, denial and Add-observed cleanup of pending rows on this admin. Every port that names a
+  // later-built value (`joinRequestAcceptance`, `tombstoneStore`, `linkAdmission`) is a lazy wrapper, evaluated per call.
+  const seedProvisionalProfile = async (request: PendingJoinRequest) => {
     if (request.nickname) await guarded(mergeMemberProfile)(request.groupId, { pubkeyHex: request.pubkeyHex, nickname: request.nickname, avatar: null, updatedAt: new Date(0).toISOString(), provisional: true });
-    assertLease();
-    deps.onGroupsChanged();
-  }, onError: report });
-  const inboxHandlers = {
-    joinRequest: createJoinRequestInboxHandler({
-      denyLayer,
-      ...joinRequestStorePorts,
-      requests: { ...joinRequestStorePorts.requests, save: guarded(joinRequestStorePorts.requests.save), remove: guarded(joinRequestStorePorts.requests.remove) },
-      seen: { ...joinRequestStorePorts.seen, add: guarded(joinRequestStorePorts.seen.add) },
-      memberPubkeys: (id) => { try { return live.get(id)?.members() ?? []; } catch { return []; } },
-      now: Date.now,
-      onReceived: (request) => {
-        if (disposed || !handle.leaseHeld()) return;
-        if (!isActiveView('group', request.groupId) && !deps.isGroupDeprecated?.(request.groupId)) incrementJoinRequest(request.groupId);
-        deps.onJoinRequestsChanged(request.groupId);
-      },
-      onError: report,
-    }),
-    inviteContext: createInviteContextHandler({ store: contexts, denyLayer, onError: report }),
+    if (!disposed && handle.leaseHeld()) deps.onGroupsChanged();
   };
+  const outcomes = createAdmissionOutcomes({
+    runExclusive: (groupId, fn) => joinRequestAcceptance.runExclusive(groupId, fn),
+    tombstones: {
+      add: (tombstone) => tombstoneStore.add(tombstone),
+      isApproved: (groupId, nonce, requester) => tombstoneStore.isApproved(groupId, nonce, requester),
+      removeApproval: (groupId, nonce, requester) => tombstoneStore.removeApproval(groupId, nonce, requester),
+    },
+    requests: { loadAll: () => guarded(loadAllPendingJoinRequests)(), remove: (eventId) => guarded(deletePendingJoinRequest)(eventId) },
+    linkOf: (nonce) => sessionLinks.get(nonce),
+    badge: {
+      // The bell's guards: no ring for the open group view or a deprecated group.
+      increment: (groupId) => { if (sessionWritable() && !isActiveView('group', groupId) && !deps.isGroupDeprecated?.(groupId)) incrementJoinRequest(groupId); },
+      decrement: (groupId) => { if (sessionWritable()) decrementJoinRequest(groupId); },
+    },
+    isMember: (groupId, account) => { try { return live.get(groupId)?.members().some((m) => m.toLowerCase() === account) === true; } catch { return false; } },
+    seedProvisionalProfile,
+    onRowsChanged: (groupId) => { if (sessionWritable()) deps.onJoinRequestsChanged(groupId); },
+    send: (groupId, message) => linkAdmission.channel.send(groupId, message),
+    allowed: () => sessionWritable(),
+    now: Date.now,
+    confirmTimeoutMs: deps.approvalConfirmation?.timeoutMs,
+    timers: deps.approvalConfirmation?.timers,
+    onError: report,
+  });
+  const approval = createJoinRequestApproval({ inviter: { inviteByPubkey: async (group, account, options) => { const full = await getGroup(group.id); if (!full) throw new Error('Group missing'); return inviter.inviteByPubkey(full, account, { ...options, viaJoinRequest: true }); } }, getGroup, enqueue,
+    consumeRequest: async (request) => { assertLease(); await outcomes.consumeRequest(request); },
+    recordApproval: (request) => outcomes.recordApproval(request),
+    holdForAdd: (request) => outcomes.holdForAdd(request),
+    // AC-JOIN-1: the link-key-signed admission proof to the requester, after the Add (lazy: the issuer is built with the link store below).
+    issueProof: async (request) => { await proofIssuer.issue(request); },
+    announceApproved: (request) => outcomes.announceApproved(request),
+    onApproved: async (request) => {
+      await guarded(incrementInviteLinkUsage)(request.nonce);
+      await seedProvisionalProfile(request);
+    }, onError: report });
+  // Cross-admin admission, receive side (S10). The stores are built with a session-bound `allowed()`: a write in flight
+  // when the session's account is cleared or the lease is lost commits nothing under the old account. S12 reuses these
+  // instances (returned below) so one session never holds two store views.
+  const sessionWritable = () => !disposed && handle.leaseHeld();
+  const tombstoneStore = createAccountTombstoneStore(pubkey, { allowed: sessionWritable });
+  const parkingStore = createAccountParkingStore(pubkey, { allowed: sessionWritable });
+  const sessionLinks = { ...adminInboundLinkPort, remove: guarded(adminInboundLinkPort.remove) };
+  // Admission proof (S7). Approver side: signs with the link key read from the link record, gift-wraps to the requester from
+  // this account (account-signer parity), never from inside a library frame (the approval job). Requester side: the proof
+  // handler verifies against the link PUBLIC key of the own outbound record, persists the proof on it and re-runs the
+  // auto-accept correlation (frame-safe: `evaluate` only enqueues).
+  const proofIssuer = createAdmissionProofIssuer({
+    ownPubkey: pubkey,
+    links: { get: sessionLinks.get },
+    deliver: (to, content) => createAdmissionProofSender({
+      inbox: { sendInboxRumor: (...args: Parameters<typeof client.extensions.sendInboxRumor>) => client.extensions.sendInboxRumor(...args) },
+      ownPubkey: pubkey,
+      now: Date.now,
+    }).send(to, content),
+    now: Date.now,
+    onError: (info) => report(new Error(`admission proof not issued: ${info.reason}`)),
+  });
+  const admissionProofInbound = createAdmissionProofInbound({
+    ownPubkey: pubkey,
+    isBlockedSponsor: (sponsor) => denyLayer.isBlocked(sponsor),
+    outbound: { load: loadOutboundJoinRequest, add: guarded(addAdmissionProofToOutboundJoinRequest) },
+    onStored: () => autoAccept.evaluate(),
+    onError: report,
+  });
+  const adminInbound = createAdminChannelInbound({
+    ownPubkey: pubkey,
+    // Active-admin / leaf-member gates (NOT `createGroupGates`' raw `group.admins`): a listed admin without a leaf is no admin.
+    gates: createActiveGroupGates(async (id) => live.get(id)),
+    // Held = a non-deprecated overlay row of this account exists and no purge is running. Such a group that is not in
+    // `live` yet is a startup ordering gap (inbox backlog before the listed groups attach), not a foreign group. A row
+    // flagged `unloadable` never attaches, so it is not a gap: rejecting for it would let any sender burn redeliveries.
+    isHeldUnattached: async (id) => {
+      if (live.has(id) || purging.has(id)) return false;
+      const row = await loadGroup(id, pubkey);
+      return row !== undefined && !isDeprecated(row) && row.unloadable !== true;
+    },
+    links: sessionLinks,
+    tombstones: tombstoneStore,
+    parking: parkingStore,
+    pending: {
+      // Under the acceptance core's per-group lock: the read-delete-decrement then sees each row either fully rung or not
+      // at all, so a denial racing an arrival can never decrement a badge the arrival has not raised yet. Not a cycle:
+      // this runs on the S10 inbound chain and waits for the lock, but nothing under the lock waits on that chain.
+      // S4's local deny / approve consume MUST take the same lock (`joinRequestAcceptance.runExclusive`).
+      consumeMatching: (groupId, nonce, requester) => joinRequestAcceptance.runExclusive(groupId, async () => {
+        const rows = (await guarded(loadAllPendingJoinRequests)()).filter((row) => row.groupId === groupId && row.nonce === nonce && row.pubkeyHex.toLowerCase() === requester);
+        for (const row of rows) await outcomes.consumeRowLocked(row);
+        return rows.length;
+      }),
+    },
+    // S5 (handover-sync): answering a sync request and the AC-SEC-10 handling of a forwarded request. Both ports run INSIDE the
+    // inbound serial chain: they may enqueue work, never await enqueued work (deadlock). The answer is launched from the session
+    // queue; the forwarded request awaits only storage and the acceptance core's group lock. `handoverSync` is built below.
+    onSyncRequest: (request) => handoverSync.onSyncRequest(request),
+    onRequestForwarded: (forwarded) => handoverSync.onRequestForwarded(forwarded),
+    // A handover was applied (also one released from parking): the own-promotion wait of the sync triggers is over.
+    onHandoverMerged: (groupId) => handoverSync.onHandoverMerged(groupId),
+    allowed: sessionWritable,
+    now: Date.now,
+    // The approved row stays in storage but is hidden by its tombstone: the visible list must be re-read.
+    onApprovalRecorded: (event) => outcomes.onApprovalRecorded(event),
+    // S3 keeps its link-key subscriptions in step through the service's `onLinksChanged` hook slot.
+    onLinksChanged: (change) => linkAdmission.onLinksChanged(change),
+    onError: report,
+  });
+  // The session's link relay set (the configured default relays; it may differ from the account's advertised kind-10050 list)
+  // and link-key publish port: the ONLY source the creation path may use (source-scanned). Not part of the session's public
+  // surface: the link-admission service is the one consumer.
+  const linkRelaySet = (): string[] => [...deps.defaultRelays];
+  const publishLinkKeyEvent = (relays: string[], event: NostrEvent) => { assertLease(); return deps.transport.publish(relays, event); };
+  // Cross-admin admission composition (S12). `adminsOf` rejects for a group that is not held (never `[]`).
+  const linkAdmission = createLinkAdmissionService({
+    ownPubkey: pubkey,
+    channel: createAdminChannelTransportV1({
+      inbox: { sendInboxRumor: (...args: Parameters<typeof client.extensions.sendInboxRumor>) => client.extensions.sendInboxRumor(...args) },
+      ownPubkey: pubkey,
+      adminsOf: createAdminsOf((id) => live.get(id)),
+      now: Date.now,
+    }),
+    linkRelaySet,
+    publish: publishLinkKeyEvent,
+    links: { get: sessionLinks.get, insert: guarded(sessionLinks.insertLive), remove: sessionLinks.remove },
+    tombstones: tombstoneStore,
+    parking: parkingStore,
+    inbound: adminInbound,
+    allowed: sessionWritable,
+    heldUnattachedGroupIds: async () => (await loadAllGroups())
+      .filter((row) => row.accountPubkey === pubkey && !isDeprecated(row) && row.unloadable !== true && !live.has(row.id) && !purging.has(row.id))
+      .map((row) => row.id),
+    attachedGroupIds: () => [...live.keys()],
+    // Session-start own-demotion reconciliation (AC-HAND-4): unreadable (not held / handle gone) rejects, never `[]`.
+    activeAdminsOf: (id) => {
+      const group = live.get(id);
+      if (!group) throw new Error(`Group ${id} is not held`);
+      return group.activeAdmins().map((admin) => admin.toLowerCase());
+    },
+    groupHoldsKeyedLinks: (id) => groupHoldsKeyedLinks(id, pubkey),
+    now: Date.now,
+    // Every firing the service does not already run inside an enqueued job (late attach, grace timer, link changes
+    // reported from inbound handling) starts from the session queue, outside the library frame.
+    defer: (job) => { enqueue(job); },
+    onError: report,
+  });
+  // ONE acceptance core per session (AC-RECV-6): the legacy inbox handler below and the link-key (S3) / forwarded (S5)
+  // entries all validate through it and share its per-group serialization. `tombstoneStore` is the session's own store.
+  const joinRequestAcceptance = createJoinRequestAcceptance({
+    denyLayer,
+    ...joinRequestStorePorts,
+    requests: { ...joinRequestStorePorts.requests, save: guarded(joinRequestStorePorts.requests.save), remove: guarded(joinRequestStorePorts.requests.remove) },
+    seen: { ...joinRequestStorePorts.seen, add: guarded(joinRequestStorePorts.seen.add) },
+    tombstones: tombstoneStore,
+    // A row stored while an approval tombstone already existed is hidden and never rang (VQ-S3-017).
+    onStoredHidden: (request) => outcomes.noteStoredHidden(request),
+    // A request may be stored hidden only while its approval can still be restored (a confirmation timer is armed).
+    isRestorable: (groupId, nonce, requester) => outcomes.isRestorable(groupId, nonce, requester),
+    ownPubkey: pubkey,
+    memberPubkeys: (id) => { try { return live.get(id)?.members() ?? []; } catch { return []; } },
+    now: Date.now,
+    onReceived: (request) => {
+      if (disposed || !handle.leaseHeld()) return;
+      if (!isActiveView('group', request.groupId) && !deps.isGroupDeprecated?.(request.groupId)) incrementJoinRequest(request.groupId);
+      deps.onJoinRequestsChanged(request.groupId);
+    },
+    // A rung row removed by a tombstone-rejected redelivery: the bell's counterpart (same guards as the bell).
+    onRetracted: (request) => {
+      if (disposed || !handle.leaseHeld()) return;
+      if (!isActiveView('group', request.groupId) && !deps.isGroupDeprecated?.(request.groupId)) decrementJoinRequest(request.groupId);
+      deps.onJoinRequestsChanged(request.groupId);
+    },
+    onError: report,
+  });
+  // Handover, sync, forwarding and the own-demotion drop (S5). Every port that names a later-built value is a lazy wrapper.
+  const handoverSync = createHandoverSync({
+    ownPubkey: pubkey,
+    channel: linkAdmission.channel,
+    links: { loadGroup: (groupId) => loadInviteLinks(groupId), get: sessionLinks.get, remove: sessionLinks.remove },
+    tombstones: tombstoneStore,
+    requests: { loadAll: () => loadAllPendingJoinRequests() },
+    isSettledApproval: (groupId, nonce, requester) => outcomes.isSettledApproval(groupId, nonce, requester),
+    acceptance: joinRequestAcceptance,
+    // Under the acceptance per-group lock (lock order: inbound chain, then this lock): the rows of the dropped links leave through
+    // the outcomes' own consume (badge exactly once per counted row), and the core forgets their rumor ids so a re-promotion shows
+    // a still-undecided request again.
+    dropRows: (groupId, shouldDrop) => joinRequestAcceptance.runExclusive(groupId, async () => {
+      const dropped: PendingJoinRequest[] = [];
+      for (const row of await guarded(loadAllPendingJoinRequests)()) if (row.groupId === groupId && await shouldDrop(row.nonce)) dropped.push(row);
+      for (const row of dropped) await outcomes.consumeRowLocked(row);
+      await guarded(forgetJoinRequestRumorsSeen)(dropped.map((row) => row.eventId));
+      return dropped.length;
+    }),
+    inbound: adminInbound,
+    // The receive path (S3) closes the key and drops its seen-set on a removal.
+    notifyLinkRemoved: (groupId, nonce) => linkAdmission.onLinksChanged({ groupId, nonce, change: 'removed' }),
+    // The ACTIVE admin list of the live handle (listed AND holding a leaf), never the raw `group.admins`; undefined = not held / unreadable.
+    isActiveAdminOf: (groupId, account) => {
+      const group = live.get(groupId);
+      if (!group) return undefined;
+      try {
+        return group.activeAdmins().some((admin) => admin.toLowerCase() === account.toLowerCase());
+      } catch {
+        return undefined;
+      }
+    },
+    attachedGroupIds: () => [...live.keys()],
+    defer: (job) => { enqueue(job); },
+    allowed: sessionWritable,
+    now: deps.handoverSync?.now ?? Date.now,
+    onError: report,
+    onDecision: deps.handoverSync?.onDecision as never,
+    handoverWaitMs: deps.handoverSync?.handoverWaitMs,
+    syncMinIntervalMs: deps.handoverSync?.syncMinIntervalMs,
+    syncAnswerMinIntervalMs: deps.handoverSync?.syncAnswerMinIntervalMs,
+    timers: deps.handoverSync?.timers,
+  });
+  const inboxHandlers = {
+    // The legacy `admin=` path, unchanged; what the link maker accepted from an old client is forwarded to the co-admins (AC-COMPAT-2).
+    joinRequest: handoverSync.forwardLegacyRequests(joinRequestAcceptance.inboxHandler),
+    inviteContext: createInviteContextHandler({ store: contexts, denyLayer, onError: report }),
+    // Admin channel (kind 21065, cross-admin admission): authenticated, group-bound, insert-only application of the
+    // six message types (S10, module admin-channel-inbound). Never logs or stores a payload (link private keys).
+    adminChannel: adminInbound.handler,
+    // Admission proof (kind 21066, S7): verified against the own outbound request's link public key, persisted on it, then the
+    // auto-accept correlation re-runs. Never logs or stores anything but a verified proof.
+    admissionProof: admissionProofInbound,
+  };
+  // Cross-admin admission, link-key receive path (S3): one connection per held live link, driven by the service's hooks.
+  const linkKeyReceive = createLinkKeyReceive({
+    ownerPubkey: pubkey,
+    acceptance: joinRequestAcceptance,
+    links: { get: sessionLinks.get, loadAll: loadAllInviteLinks },
+    seen: createLinkKeySeenStore(pubkey, { allowed: sessionWritable }),
+    // ACTIVE admin (listed and holding a leaf), never the raw admin list (N-S12).
+    isActiveAdmin: (id) => { try { return live.get(id)?.activeAdmins().some((admin) => admin.toLowerCase() === pubkey.toLowerCase()) === true; } catch { return false; } },
+    allowed: sessionWritable,
+    createTransport: deps.createLinkKeyTransport ?? createLinkKeyTransport,
+    now: Date.now,
+    onError: report,
+  });
+  linkAdmission.registerHooks(linkKeyReceive.hooks);
+  // S5 hooks AFTER S3's: on an own demotion the subscriptions stop first, then keys, records and rows are dropped (AC-HAND-4).
+  linkAdmission.registerHooks(handoverSync.hooks);
+  // AC-HAND-2(c): a relay recovery asks the co-admins for a handover (rate limited). Detached when the session is disposed.
+  const relayRecovery = new AbortController();
+  deps.onRelayRecovered?.(() => { if (!disposed && handle.leaseHeld()) linkAdmission.onRelayReconnect(); }, relayRecovery.signal);
+  // AC-ADM-2: an observed Add clears the requester's pending rows on every admin, with no admin-channel message.
+  linkAdmission.registerHooks({ onMembersChanged: (change) => outcomes.onMembersChanged(change), onPrune: () => outcomes.pruneSettled() });
+  // The badge was rebuilt from the visible rows: rows an approval hides are uncounted. Before any event reaches the session.
+  void outcomes.seedUncounted();
+  // AC-ADM-8: local expiry per admin (no message): key dropped through the locked stub conversion, listening stopped.
+  const linkExpiry = createLinkExpiry({
+    ownPubkey: pubkey,
+    links: { get: sessionLinks.get, loadAll: loadAllInviteLinks, expireToStub: (nonce, now) => expireLinkToStub(nonce, now, sessionWritable) },
+    tombstones: { enforceCap: (groupId) => tombstoneStore.enforceCap(groupId) },
+    onExpired: ({ groupId, nonce }) => linkAdmission.onLinksChanged({ groupId, nonce, change: 'removed' }),
+    allowed: sessionWritable,
+    now: Date.now,
+    onError: report,
+  });
+  linkAdmission.registerHooks(linkExpiry.hooks);
   const purgeRemovedMember = async (group: MarmotGroup, account: string, inviteeRef?: string) => {
     try {
       if (group.members().includes(account.toLowerCase())) return;
@@ -563,13 +874,18 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     }, sourceId, options);
   };
   return {
-    purger, pendingView, contexts, inboxHandlers, hiddenGroups: hidden,
+    purger, pendingView, contexts, inboxHandlers, hiddenGroups: hidden, adminInbound, tombstoneStore, parkingStore, joinRequestAcceptance,
     onInboxDisposition: (event: { readonly kind: string }) => { if (!started) { pendingDisposition = true; return; } pendingView.onInboxDisposition(event); autoAccept.onInboxDisposition(event); },
     onWelcomeRecorded: decline.onWelcomeRecorded,
     onDeclineCandidate: decline.onDeclineCandidate,
     onCleanupDisposition: decline.onCleanupDisposition,
     onDeclinePublication: decline.onPublication,
     onGroupRemoved: removal.onGroupRemoved,
+    /** `groupBranchSwitched`: the group's canonical branch changed, so an own Add may have fallen off it (AC-ADM-3). */
+    onGroupBranchSwitched(event: { groupId: string }) {
+      if (disposed || !handle.leaseHeld()) return;
+      outcomes.onAddAtRisk(event.groupId);
+    },
     onInvitationCommitted() {
       if (started) {
         autoAccept.evaluate();
@@ -601,6 +917,8 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
           membershipChanged)) decline.startupRetry();
       const refresh = scheduled.get(id);
       if (refresh && notification.type === 'own-change-lost') refresh.force = true;
+      // The approver's own Add was dropped: its approval must not stay a non-restorable tombstone (AC-ADM-3).
+      if (notification.type === 'own-change-lost') outcomes.onAddAtRisk(id);
     },
     syncOverlay: (group: MarmotGroup) => syncOverlay(group),
     /** Test-only: the settle point of successor linking; queues a linker run and resolves when every queued run has finished. */
@@ -646,6 +964,9 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       if (pendingDisposition) pendingView.scheduleRefresh();
       decline.startupRetry();
       publishPendingInvitations();
+      // Every listed group was synced (so is attached) before `start`; the service still gates its session-start hooks on
+      // the held-but-unattached groups. Outside the library frame, on the client queue.
+      enqueue(() => linkAdmission.onSessionStart());
     },
     create: createGroup,
     invite: inviteMember,
@@ -707,8 +1028,22 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       return removed;
     },
     async sendJoinRequest(params: Parameters<typeof joinSender.send>[0]) { assertLease(); return joinSender.send(params); },
+    /** Link creation (AC-KEY-1..4, AC-CHAN-4): the session action behind the invite dialog; resolves with the URL, replicates to the other admins. */
+    async createLink(input: CreateLinkInput) { assertLease(); return linkAdmission.createLink(input); },
+    /** Link deletion (AC-KEY-5, AC-ADM-7): local removal, then `link-deleted` and the NIP-09 deletion. */
+    async deleteLink(input: DeleteLinkInput) { assertLease(); return linkAdmission.deleteLink(input); },
+    /** The service later stories register their hooks with (S3 link-key subscriptions, S5 handover and sync). */
+    linkAdmission,
+    /** S5: handover, sync triggers, request forwarding and the own-demotion drop (`idle()` settles launched sends; tests). */
+    handoverSync,
+    /** S3 receive path: `start` / `stop` / `stopAll` for S5 (handover and sync). */
+    linkKeyReceive,
     async approveJoinRequest(request: PendingJoinRequest) { await refuseDeprecated(request.groupId); return approval.approve(request); },
-    async denyJoinRequest(request: PendingJoinRequest) { assertLease(); await consumeRequest(request); },
+    async denyJoinRequest(request: PendingJoinRequest) { assertLease(); await outcomes.denyRequest(request); },
+    /** Seam for S5's handover builder (N-S4): only approval tombstones for which this is true may be handed over. */
+    isSettledApproval: (groupId: string, nonce: string, requester: string) => outcomes.isSettledApproval(groupId, nonce, requester),
+    /** The pending requests the UI shows: the stored rows of the group without those an approval tombstone hides (AC-ADM-3). */
+    async visiblePendingRequests(groupId: string) { return outcomes.filterVisible(await loadPendingJoinRequests(groupId)); },
     async dispose() {
       if (disposed) return;
       disposed = true;
@@ -720,8 +1055,15 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       decline.dispose();
       leaver.dispose();
       pendingView.dispose();
+      outcomes.dispose();
+      linkExpiry.dispose();
+      relayRecovery.abort();
+      handoverSync.dispose();
+      await linkKeyReceive.dispose();
+      await linkAdmission.dispose();
       live.clear();
       liveAdmins.clear();
+      liveRosters.clear();
       fenced.clear();
       synced.clear();
       await Promise.allSettled(writes);

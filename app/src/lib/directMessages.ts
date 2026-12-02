@@ -286,7 +286,8 @@ export async function unwrapAndOpen(
 /**
  * Rumor kinds that belong to the LIBRARY inbox plane, not to the NDK DM plane (D7, AC-INBOX-1): the MLS Welcome (444) and
  * the library's own control rumors, read from the library's `RUMOR_KINDS` through the registry, plus the app
- * rumors the library inbox handles for us: the join request (21059) and the invite context (21064). The DM listener sees
+ * rumors the library inbox handles for us: the join request (21059), the invite context (21064), the admin channel
+ * (21065, AC-CHAN-7) and the admission proof (21066). The DM listener sees
  * their gift wraps too (every kind-1059 addressed to us reaches it), so it MUST skip them silently: no handler call, no
  * state change, no log line.
  */
@@ -294,6 +295,8 @@ export const DM_PLANE_SKIPPED_KINDS: ReadonlySet<number> = new Set<number>([
   ...RESERVED_KINDS,
   APP_INBOX_KINDS.joinRequest,
   APP_INBOX_KINDS.inviteContext,
+  APP_INBOX_KINDS.adminChannel,
+  APP_INBOX_KINDS.admissionProof,
 ]);
 
 /** What the DM listener should do with one received gift wrap (see `dispatchDmGiftWrap`). */

@@ -11,6 +11,18 @@
  * `shouldOpenManageLinksOverlay`/`shouldRedirectToGroupsList` precedent).
  */
 
+import { LINK_KEY_URL_PARAM as INVITE_LINK_KEY_PARAM, parseLinkKeyParam } from '@/src/lib/marmot/linkAdmission/linkKey';
+
+/**
+ * AC-KEY-3: reads the optional `key=` out of the router query and returns it only when it is a valid link
+ * npub. The banner and the full-screen join card both go through this, so a malformed or repeated
+ * (`?key=a&key=b`, an array in Next's query) value never reaches the sender as a key: the request then
+ * falls back to `admin=`.
+ */
+export function resolveInviteLinkKey(queryValue: string | string[] | undefined): string | undefined {
+  return typeof queryValue === 'string' && parseLinkKeyParam(queryValue) ? queryValue : undefined;
+}
+
 export type InviteBannerState =
   | 'none'
   | 'first-visit'
@@ -84,7 +96,7 @@ export function resolveInviteBannerState(
  *
  * Any OTHER query params present are preserved (defensive — this route
  * does not currently combine `join` with unrelated params, but stripping
- * only the three named keys rather than the whole query string avoids
+ * only the named keys (`join`, `admin`, `name` and the optional `key`) rather than the whole query string avoids
  * silently discarding a future one).
  *
  * `asPath` is `router.asPath` — the literal path+query+hash currently
@@ -100,6 +112,8 @@ export function computeGroupsPathAfterJoinSend(asPath: string): string {
   params.delete('join');
   params.delete('admin');
   params.delete('name');
+  // The link key belongs to the invite just consumed; leaving it would orphan it from its nonce.
+  params.delete(INVITE_LINK_KEY_PARAM);
 
   const remaining = params.toString();
   return remaining ? `${path}?${remaining}` : path;
