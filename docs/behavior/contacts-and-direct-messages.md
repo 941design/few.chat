@@ -196,7 +196,8 @@ un-wrapped message format) from allowed senders. Those are not gift-wrapped, so 
 inbound path the sender, recipient, and content are not hidden from relays; outbound
 messages always use the encrypted, wrapped format.
 
-The private group inbox carries Welcomes, invitation responses, join requests, and
+The private group inbox carries Welcomes, invitation responses, join requests, the
+messages admins exchange about invite links and join-request decisions, and
 sponsor context. These are processed as group activity and never appear as DM chat or
 count as DM unread. Contact pairing acknowledgements stay on the DM side. The two
 channels can both use encrypted gift wraps.

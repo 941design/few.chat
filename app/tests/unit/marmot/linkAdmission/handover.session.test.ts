@@ -311,6 +311,126 @@ describe('N-S4: only SETTLED approval tombstones are handed over', () => {
   });
 });
 
+describe('N-S4 durable evidence: an observed Add outlives the requester and a restart (AC-ADM-11 after approve, observe, remove)', () => {
+  const approvedTo = (t: Harness, to: string) => union(handoversTo(t, to)).tombstones.filter((x) => x.kind === 'approved').map((x) => ('requester' in x ? x.requester : ''));
+  /** B approved REQUESTER on link 1; A ingests it (timer armed), then the Add is observed. */
+  async function approveAndObserve(t: Harness) {
+    await saveInviteLink(ownLink(1));
+    await t.deliver(B, { type: 'request-resolved', groupId: GROUP, nonce: nonce(1), requester: REQUESTER, outcome: 'approved' }, 'approve-1');
+    t.roster.members = [A, B, C, REQUESTER];
+    await t.session.syncOverlay(t.group as unknown as MarmotGroup);
+    await t.jobs.idle();
+    expect(t.session.isSettledApproval(GROUP, nonce(1), REQUESTER)).toBe(true);
+  }
+
+  it('approve, observe the Add, remove the requester, promote: the approval tombstone is in the handover', async () => {
+    const t = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    await approveAndObserve(t);
+    t.roster.members = [A, B, C]; // the requester is removed while the link is live
+    await t.session.syncOverlay(t.group as unknown as MarmotGroup);
+    await t.jobs.idle();
+    await promote(t, { admins: [A, B, C] });
+    expect(approvedTo(t, C)).toEqual([REQUESTER]);
+    expect((await t.session.tombstoneStore.listForHandover(GROUP)).find((x) => x.kind === 'approved')?.addObserved).toBe(true);
+    await finish(t);
+  });
+
+  it('the same across a restart between the observed Add and the removal', async () => {
+    const first = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    await approveAndObserve(first);
+    await finish(first);
+    // restart: the requester was removed in the meantime, this session never saw the Add
+    const second = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    expect(second.session.isSettledApproval(GROUP, nonce(1), REQUESTER)).toBe(false); // session evidence alone is gone
+    await promote(second, { admins: [A, B, C] });
+    expect(approvedTo(second, C)).toEqual([REQUESTER]);
+    await finish(second);
+  });
+
+  it('negative (N-S4 stays): approve, restart before the Add was observed, no leaf: not settled, not handed over', async () => {
+    const first = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    await saveInviteLink(ownLink(1));
+    await first.deliver(B, { type: 'request-resolved', groupId: GROUP, nonce: nonce(1), requester: REQUESTER, outcome: 'approved' }, 'approve-1');
+    expect((await first.session.tombstoneStore.listForHandover(GROUP)).find((x) => x.kind === 'approved')?.addObserved).not.toBe(true);
+    await finish(first);
+    const second = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    expect(second.session.isSettledApproval(GROUP, nonce(1), REQUESTER)).toBe(false);
+    await promote(second, { admins: [A, B, C] });
+    expect(approvedTo(second, C)).toEqual([]);
+    await finish(second);
+  });
+
+  it('a late or redelivered approval after observe + remove arms no timer, and a timer armed before the flag was written restores nothing (AC-ADM-11)', async () => {
+    const timers: Array<{ fn: () => void; cleared: boolean }> = [];
+    const confirmation = { timers: { setTimeout: (fn: () => void) => { const h = { fn, cleared: false }; timers.push(h); return h; }, clearTimeout: (h: unknown) => { (h as { cleared: boolean }).cleared = true; } } };
+    const t = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] }, confirmation });
+    await approveAndObserve(t);
+    t.roster.members = [A, B, C];
+    await t.session.syncOverlay(t.group as unknown as MarmotGroup);
+    await t.jobs.idle();
+    const armed = timers.length;
+    await t.deliver(B, { type: 'request-resolved', groupId: GROUP, nonce: nonce(1), requester: REQUESTER, outcome: 'approved' }, 'approve-late');
+    expect(timers.length).toBe(armed); // flagged: nothing armed
+    // a timer armed by another path before the flag was persisted: the restore re-checks the flag
+    await t.session.tombstoneStore.add({ kind: 'approved', groupId: GROUP, nonce: nonce(2), requester: REQUESTER, expiresAt: LAPSE });
+    await t.deliver(B, { type: 'request-resolved', groupId: GROUP, nonce: nonce(2), requester: REQUESTER, outcome: 'approved' }, 'approve-2');
+    expect(timers.length).toBe(armed + 1);
+    await t.session.tombstoneStore.markAddObserved(GROUP, nonce(2), REQUESTER);
+    for (const h of timers.filter((x) => !x.cleared)) { h.cleared = true; h.fn(); }
+    await t.jobs.idle();
+    await new Promise((resolve) => setTimeout(resolve, 100)); // the restore runs detached from the timer: let it finish
+    await vi.waitFor(async () => expect((await t.session.tombstoneStore.listForHandover(GROUP)).filter((x) => x.kind === 'approved').map((x) => x.addObserved)).toEqual([true, true]));
+    await finish(t);
+  });
+
+  it('an admin that learns the admission only by seeing the Add (no approval received) flags its tombstone: handed over after a removal', async () => {
+    const t = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    await saveInviteLink(ownLink(1));
+    await putPendingJoinRequest({ pubkeyHex: REQUESTER, nonce: nonce(1), groupId: GROUP, receivedAt: now, eventId: 'row-1' });
+    t.roster.members = [A, B, C, REQUESTER];
+    await t.session.syncOverlay(t.group as unknown as MarmotGroup);
+    await t.jobs.idle();
+    expect((await t.session.tombstoneStore.listForHandover(GROUP)).find((x) => x.kind === 'approved')?.addObserved).toBe(true);
+    t.roster.members = [A, B, C];
+    await t.session.syncOverlay(t.group as unknown as MarmotGroup);
+    await t.jobs.idle();
+    await promote(t, { admins: [A, B, C] });
+    expect(approvedTo(t, C)).toEqual([REQUESTER]);
+    await finish(t);
+  });
+
+  it('an approval that arrives AFTER the Add was seen (no local row, no earlier flag) is flagged on receipt', async () => {
+    const t = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    await saveInviteLink(ownLink(1));
+    t.roster.members = [A, B, C, REQUESTER]; // the Add is observed first: no tombstone exists yet, nothing to flag
+    await t.session.syncOverlay(t.group as unknown as MarmotGroup);
+    await t.jobs.idle();
+    await t.deliver(B, { type: 'request-resolved', groupId: GROUP, nonce: nonce(1), requester: REQUESTER, outcome: 'approved' }, 'approve-after-add');
+    expect((await t.session.tombstoneStore.listForHandover(GROUP)).find((x) => x.kind === 'approved')?.addObserved).toBe(true);
+    await finish(t);
+  });
+
+  it('a handover-received approval keeps its flag across a restart: the restarted session still hands it over', async () => {
+    const first = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    await first.deliver(B, { type: 'link-handover', groupId: GROUP, links: [], stubs: [], tombstones: [{ kind: 'approved', nonce: nonce(2), requester: REQUESTER, expiresAt: LAPSE }] }, 'vouch');
+    expect((await first.session.tombstoneStore.listForHandover(GROUP)).find((x) => x.kind === 'approved')?.addObserved).toBe(true);
+    await finish(first);
+    const second = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    await promote(second, { admins: [A, B, C] });
+    expect(approvedTo(second, C)).toEqual([REQUESTER]);
+    await finish(second);
+  });
+
+  it('a tombstone row written before the flag existed (no addObserved) reads as not observed', async () => {
+    const t = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
+    await t.session.tombstoneStore.add({ kind: 'approved', groupId: GROUP, nonce: nonce(1), requester: REQUESTER, expiresAt: LAPSE });
+    const stored = (await t.session.tombstoneStore.listForHandover(GROUP))[0];
+    expect('addObserved' in stored).toBe(false);
+    expect(t.session.isSettledApproval(GROUP, nonce(1), REQUESTER, stored.addObserved === true)).toBe(false);
+    await finish(t);
+  });
+});
+
 describe('AC-HAND-1 + N-S12: the promotion edge and the recipients are the ACTIVE admins, never the raw listed ones', () => {
   it('an admin that becomes LISTED but holds no leaf is no promotion edge and receives no wrap; once it holds a leaf it receives exactly one handover', async () => {
     const t = await ready({ own: A, roster: { admins: [A, B], members: [A, B], listed: [A, B] } });

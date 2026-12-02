@@ -65,7 +65,8 @@ interface RosterChange {
 export interface AdmissionOutcomesDeps {
   /** The acceptance core's per-group lock (`joinRequestAcceptance.runExclusive`). Not reentrant. */
   runExclusive<T>(groupId: string, fn: () => Promise<T>): Promise<T>;
-  tombstones: Pick<TombstoneStore, 'add' | 'isApproved' | 'removeApproval'>;
+  /** `markAddObserved` / `listForHandover` persist and find the durable Add-observed evidence (N-S4); optional for narrow test doubles. */
+  tombstones: Pick<TombstoneStore, 'add' | 'isApproved' | 'removeApproval'> & Partial<Pick<TombstoneStore, 'markAddObserved' | 'listForHandover' | 'isAddObserved'>>;
   requests: {
     loadAll(): Promise<readonly PendingJoinRequest[]>;
     remove(eventId: string): Promise<void>;
@@ -104,11 +105,13 @@ interface AdmissionOutcomes {
   /**
    * Seam for S5's handover builder: the approval of the triple is final in this session. True only when no confirmation
    * timer is armed, the triple is not restoring, no local approval of it is still being recorded or held, and no local
-   * approval of a non-member is waiting for its Add, AND the approval is evidenced in this session: the requester holds a leaf now, or the
-   * tombstone arrived by handover (session memory: after a restart a stale approval whose Add was lost is not vouched for).
+   * approval of a non-member is waiting for its Add, AND the approval is evidenced: the requester holds a leaf now, the
+   * tombstone arrived by handover in this session, or `addObserved` (the persisted flag of the tombstone: the Add was observed
+   * once, so it survives the requester's removal and a restart). Without any of these (a restart before the Add was observed) a
+   * stale approval whose Add was lost is not vouched for.
    * The handover MUST carry only approval tombstones for which this is true.
    */
-  isSettledApproval(groupId: string, nonce: string, requester: string): boolean;
+  isSettledApproval(groupId: string, nonce: string, requester: string, addObserved?: boolean): boolean;
   /**
    * The `onPrune` hook: deletes every pending row this session knows is hidden (`uncounted`) by an approval that nothing can
    * restore (no armed timer, no approval in flight). Their badge is untouched. Runs under the group lock.
@@ -204,9 +207,9 @@ export function createAdmissionOutcomes(deps: AdmissionOutcomesDeps): AdmissionO
     tombstoneExpiryBasis(await deps.linkOf(row.nonce), row.receivedAt);
 
   /** Not stored (cap, refusal, storage failure) is accepted degradation: reason code only, never retried. */
-  const addTombstone = async (kind: 'approved' | 'denied', groupId: string, nonce: string, requester: string, expiresAt: number) => {
+  const addTombstone = async (kind: 'approved' | 'denied', groupId: string, nonce: string, requester: string, expiresAt: number, addObserved = false) => {
     try {
-      const result = await tombstones.add({ kind, groupId, nonce, requester, expiresAt });
+      const result = await tombstones.add({ kind, groupId, nonce, requester, expiresAt, ...(kind === 'approved' && addObserved ? { addObserved: true } : {}) });
       if (!isStored(result)) report(new Error(`${kind} tombstone not stored (${result.outcome === 'rejected' ? result.reason : result.outcome})`));
       return result;
     } catch (error) {
@@ -239,6 +242,39 @@ export function createAdmissionOutcomes(deps: AdmissionOutcomesDeps): AdmissionO
     }
   };
 
+  /** The approval's Add was observed once (durable): no timer may drop it, whichever redelivery arms one. */
+  const addObservedBefore = async (groupId: string, nonce: string, requester: string): Promise<boolean> => {
+    try {
+      return (await tombstones.isAddObserved?.(groupId, nonce, requester)) === true;
+    } catch (error) {
+      report(error);
+      return false;
+    }
+  };
+
+  /** Persists "the Add of this approval was observed" on its tombstone (N-S4). Degradation only: a failure is reported, never thrown. */
+  const persistAddObserved = async (groupId: string, nonce: string, requester: string): Promise<void> => {
+    try {
+      await tombstones.markAddObserved?.(groupId, nonce, requester);
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  /** The group's unflagged approval tombstones whose requester holds a leaf in `members`: their Add was just observed. */
+  const persistObservedAdds = async (groupId: string, members: ReadonlySet<string>): Promise<void> => {
+    if (!tombstones.listForHandover || !tombstones.markAddObserved) return;
+    try {
+      for (const t of await tombstones.listForHandover(groupId)) {
+        if (t.kind === 'approved' && t.addObserved !== true && typeof t.requester === 'string' && members.has(t.requester)) {
+          await tombstones.markAddObserved(groupId, t.nonce, t.requester);
+        }
+      }
+    } catch (error) {
+      report(error);
+    }
+  };
+
   const enterFlight = (key: string) => inFlight.set(key, (inFlight.get(key) ?? 0) + 1);
   const leaveFlight = (key: string) => {
     const left = (inFlight.get(key) ?? 1) - 1;
@@ -262,6 +298,7 @@ export function createAdmissionOutcomes(deps: AdmissionOutcomesDeps): AdmissionO
     await deps.runExclusive(groupId, async () => {
       await seeding;
       if (!writable() || deps.isMember(groupId, requester) || handoverConfirmed.has(key)) return;
+      if (await addObservedBefore(groupId, nonce, requester)) return; // the Add was observed once: the approval stays (AC-ADM-11)
       // Whether or not the tombstone is still there (the cap may have evicted it), the rows come back: only the ones the
       // badge does not count are counted now.
       await tombstones.removeApproval(groupId, nonce, requester);
@@ -297,7 +334,7 @@ export function createAdmissionOutcomes(deps: AdmissionOutcomesDeps): AdmissionO
       const requester = lower(row.pubkeyHex);
       cancelConfirmation(keyOf(row.groupId, row.nonce, requester));
       approvedHere.delete(keyOf(row.groupId, row.nonce, requester));
-      const added = await addTombstone('approved', row.groupId, row.nonce, requester, await expiryOf(row));
+      const added = await addTombstone('approved', row.groupId, row.nonce, requester, await expiryOf(row), true);
       try {
         await deps.runExclusive(row.groupId, async () => {
           if (added?.outcome === 'added') await hideLocked(row.groupId, row.nonce, requester);
@@ -340,14 +377,14 @@ export function createAdmissionOutcomes(deps: AdmissionOutcomesDeps): AdmissionO
       return confirmations.has(key) || restoring.has(key);
     },
 
-    isSettledApproval: (groupId, nonce, requester) => {
+    isSettledApproval: (groupId, nonce, requester, addObserved) => {
       const who = lower(requester);
       const key = keyOf(groupId, nonce, who);
       if (confirmations.has(key) || restoring.has(key) || inFlight.has(key)) return false;
       if (approvedHere.has(key) && !deps.isMember(groupId, who)) return false;
       // Settled for a HANDOVER only on evidence from this session: the requester holds a leaf now (the Add was observed), or the
       // tombstone itself arrived by handover. Session memory: after a restart an approval whose Add was lost is not vouched for.
-      return handoverConfirmed.has(key) || deps.isMember(groupId, who);
+      return addObserved === true || handoverConfirmed.has(key) || deps.isMember(groupId, who);
     },
 
     async pruneSettled() {
@@ -460,17 +497,19 @@ export function createAdmissionOutcomes(deps: AdmissionOutcomesDeps): AdmissionO
           // The handover vouches for the approval for good: whichever order the two approvals arrive in, no timer remains.
           cancelConfirmation(key);
           handoverConfirmed.add(key);
+          await persistAddObserved(event.groupId, event.nonce, requester); // survives a restart (a handover tombstone counts as settled)
         }
         if (event.outcome === 'added') {
           await deps.runExclusive(event.groupId, () => hideLocked(event.groupId, event.nonce, requester));
         }
         if (deps.isMember(event.groupId, requester)) {
+          await persistAddObserved(event.groupId, event.nonce, requester);
           cancelConfirmation(key);
           approvedHere.delete(key);
           // The requester holds a leaf: every row of theirs in this group goes, whichever link it arrived on (AC-ADM-2).
           const rows = (await deps.requests.loadAll()).filter((row) => row.groupId === event.groupId && lower(row.pubkeyHex) === requester);
           await completeAdmission(rows);
-        } else if (event.origin === 'resolved' && !handoverConfirmed.has(key) && (event.outcome === 'added' || event.outcome === 'merged' || event.outcome === 'unchanged')) {
+        } else if (event.origin === 'resolved' && !handoverConfirmed.has(key) && !(await addObservedBefore(event.groupId, event.nonce, requester)) && (event.outcome === 'added' || event.outcome === 'merged' || event.outcome === 'unchanged')) {
           // The timer is measured from THIS admin's own ingest of the approval, never from the sender's clock.
           armConfirmation(event.groupId, event.nonce, requester);
         }
@@ -482,6 +521,7 @@ export function createAdmissionOutcomes(deps: AdmissionOutcomesDeps): AdmissionO
     async onMembersChanged(change) {
       if (!writable() || change.current.length === 0) return;
       const members = new Set(change.current.map(lower));
+      await persistObservedAdds(change.groupId, members); // before the entries below are forgotten: the evidence must outlive the requester
       for (const [key, handle] of [...confirmations]) {
         const [groupId, , requester] = key.split('\u0000');
         if (groupId === change.groupId && members.has(requester)) {

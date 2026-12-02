@@ -83,6 +83,8 @@ export interface NewTombstone {
   requester?: string;
   /** Prune basis, see `tombstoneExpiryBasis`. */
   expiresAt: number;
+  /** `approved` only: the Add was observed (see `Tombstone.addObserved`). Merge is a union: a stored `true` is never cleared. */
+  addObserved?: boolean;
 }
 
 export type TombstoneRejectReason = 'invalid-kind' | 'invalid-group' | 'invalid-nonce' | 'invalid-requester' | 'invalid-expiry' | 'not-allowed';
@@ -128,6 +130,13 @@ export interface TombstoneStore {
   isApproved(groupId: string, nonce: string, requester: string): Promise<boolean>;
   /** The group's live tombstones in a deterministic order (kind, nonce, requester): the handover payload (AC-HAND-1). */
   listForHandover(groupId: string): Promise<Tombstone[]>;
+  /**
+   * Records, on the live `approved` tombstone of the triple, that the Add was observed (durable, N-S4). Idempotent;
+   * resolves whether a live tombstone exists (false: nothing to flag, nothing written).
+   */
+  markAddObserved(groupId: string, nonce: string, requester: string): Promise<boolean>;
+  /** True when the live `approved` tombstone of the triple carries the durable Add-observed flag. */
+  isAddObserved(groupId: string, nonce: string, requester: string): Promise<boolean>;
   /** Removes one `approved` tombstone; resolves whether one existed. Never touches a denial or deletion. */
   removeApproval(groupId: string, nonce: string, requester: string): Promise<boolean>;
   /** Enforces the per-group cap (tombstones + stubs) without inserting: S4/S5 call it after inserting a stub. */
@@ -171,7 +180,7 @@ function normalize(input: NewTombstone): { tombstone: Tombstone } | { reason: To
   if (input.kind === 'deleted') return { tombstone: base };
   const requester = typeof input.requester === 'string' ? input.requester.toLowerCase() : '';
   if (!HEX64.test(requester)) return { reason: 'invalid-requester' };
-  return { tombstone: { ...base, requester } };
+  return { tombstone: { ...base, requester, ...(input.kind === 'approved' && input.addObserved === true ? { addObserved: true } : {}) } };
 }
 
 export function createTombstoneStore(deps: TombstoneStoreDeps): TombstoneStore {
@@ -248,9 +257,12 @@ export function createTombstoneStore(deps: TombstoneStoreDeps): TombstoneStore {
         if (!existing) {
           outcome = 'added';
           next = [...kept, incoming];
-        } else if (incoming.expiresAt > existing.expiresAt) {
+        } else if (incoming.expiresAt > existing.expiresAt || (incoming.addObserved === true && existing.addObserved !== true)) {
+          // Union merge: the longer lifetime wins and an observed Add is never forgotten.
           outcome = 'merged';
-          next = kept.map((t) => (t === existing ? { ...t, expiresAt: incoming.expiresAt } : t));
+          next = kept.map((t) => (t === existing
+            ? { ...t, expiresAt: Math.max(t.expiresAt, incoming.expiresAt), ...(incoming.addObserved === true || t.addObserved === true ? { addObserved: true } : {}) }
+            : t));
         } else {
           outcome = 'unchanged';
           next = kept;
@@ -289,6 +301,27 @@ export function createTombstoneStore(deps: TombstoneStoreDeps): TombstoneStore {
     async listForHandover(groupId) {
       if (!isGroupId(groupId)) return [];
       return (await liveOf(groupId)).sort(compareTombstones);
+    },
+
+    async markAddObserved(groupId, nonce, requester) {
+      if (!isGroupId(groupId)) return false;
+      const who = String(requester).toLowerCase();
+      const at = now();
+      return port.mutate(groupId, (current) => {
+        // Same in-transaction gate as `add`: a cleared account must not be written to.
+        if (deps.allowed && !deps.allowed()) return { next: null, result: false };
+        const kept = current.filter((t) => alive(t, at));
+        const target = kept.find((t) => t.kind === 'approved' && t.nonce === nonce && t.requester === who);
+        if (!target) return { next: kept.length !== current.length ? kept : null, result: false };
+        if (target.addObserved === true) return { next: kept.length !== current.length ? kept : null, result: true };
+        return { next: kept.map((t) => (t === target ? { ...t, addObserved: true } : t)), result: true };
+      });
+    },
+
+    async isAddObserved(groupId, nonce, requester) {
+      if (!isGroupId(groupId)) return false;
+      const who = String(requester).toLowerCase();
+      return (await liveOf(groupId)).some((t) => t.kind === 'approved' && t.nonce === nonce && t.requester === who && t.addObserved === true);
     },
 
     async removeApproval(groupId, nonce, requester) {

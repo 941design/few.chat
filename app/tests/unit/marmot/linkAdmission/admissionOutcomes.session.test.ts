@@ -179,6 +179,34 @@ describe('AC-ADM-3: the approver\'s own approval runs the production outcome por
   });
 });
 
+describe('N-S4: a LOCAL approval whose Add was not seen is not flagged (no restart resurrection)', () => {
+  it('approve here with the Add not yet in the own state, restart: the tombstone carries no addObserved flag and is not settled', async () => {
+    const clock = manualTimers();
+    const edge = { lookup: { lookup: vi.fn(async (requester: string) => ({ ok: true as const, candidates: [{ id: 'cc'.repeat(32), kind: 30443, pubkey: requester, created_at: 1, content: '', tags: [], sig: '' }], relays: [] })) }, isUsableCandidate: () => true };
+    const t = setup({ confirmation: { timers: clock.timers }, keyPackageEdge: edge as never });
+    await saveInviteLink(buildCoAdminLink({ nonce: nonce(1), groupId: GROUP, receiverPubkey: A, makerPubkey: B }));
+    await t.session.syncOverlay(t.group as never);
+    await t.jobs.idle();
+    t.group.invite.mockImplementation(async () => [{ status: 'delivered' }]); // published, never observed as a leaf
+    await accept(t, 'e1', R1);
+    const [row] = await loadAllPendingJoinRequests();
+    expect(await t.session.approveJoinRequest(row)).toMatchObject({ ok: true, kind: 'invited' });
+    const stored = (await t.session.tombstoneStore.listForHandover(GROUP)).find((x) => x.kind === 'approved');
+    expect(stored).toBeDefined();
+    expect(stored?.addObserved).toBeUndefined();
+    await t.session.dispose();
+    t.jobs.dispose();
+    const restarted = setup({});
+    await restarted.session.syncOverlay(restarted.group as never);
+    await restarted.jobs.idle();
+    const after = (await restarted.session.tombstoneStore.listForHandover(GROUP)).find((x) => x.kind === 'approved');
+    expect(after?.addObserved).toBeUndefined();
+    expect(restarted.session.isSettledApproval(GROUP, nonce(1), R1, after?.addObserved === true)).toBe(false);
+    await restarted.session.dispose();
+    restarted.jobs.dispose();
+  });
+});
+
 describe('AC-ADM-4 / AC-ADM-5 / AC-ADM-6: denial', () => {
   it('local deny removes the row, tombstones, tells the OTHER admins request-resolved denied and nobody else (the requester gets nothing)', async () => {
     const t = await admin();

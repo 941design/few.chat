@@ -50,8 +50,12 @@ is restored on top.
 The app keeps an **encrypted backup on your configured relays**.
 
 The backup contains your theme, language, and own profile. Group membership, keys,
-messages, member profiles, and invite links stay outside recovery. If you recover on a
-new device, ask for a fresh invitation to rejoin a group. Contacts, direct messages,
+messages, member profiles, and invite links stay outside recovery. Invite links are
+excluded together with everything that belongs to them: each link's private key, the
+record of who made it and when it expires, and the remembered approvals, denials and
+deletions of join requests. None of it is in the backup, so none of it is written to a
+relay; an admin recovers it from the group's other admins instead (§5). If you recover
+on a new device, ask for a fresh invitation to rejoin a group. Contacts, direct messages,
 reachability, relay configuration, signer choice, cached media, and unread and
 reaction state are also outside the backup.
 
@@ -159,7 +163,14 @@ that did not answer holds one.
 - **Groups and group history.** Recovery does not restore groups, keys, messages,
   member profiles, or invite links. An admin may need to remove the old membership before
   sending a fresh invitation. A recovered account that was the sole admin cannot
-  administer that group from the recovered device. Deprecated groups (groups this device
+  administer that group from the recovered device. An admin who is still in a group
+  with other admins gets its invite links, their keys and the remembered join-request
+  decisions back **by asking the other admins**: on first use after a restore or fresh
+  install the app sends them an automatic, rate-limited request and any admin answers.
+  Only links that have not yet expired come back; a link's undecided requests that
+  expired with it do not (see
+  [Groups](groups.md#46-how-admins-share-links-and-decisions)). If no other admin is
+  online, the links return when one is. Deprecated groups (groups this device
   can no longer run, kept read-only with their history; see
   [Groups](groups.md#9-groups-this-device-can-no-longer-run-deprecated-groups)) are
   device-local too: they are not in the backup and do not appear on a recovered device.
@@ -264,5 +275,8 @@ automated test suite:
 - The `groups-seed-phrase`, `groups-seed-recovery`, `dm-historical-recovery`, and
   `groups-backup-restore-outcomes` end-to-end specs, and the unit tests for backup assembly, lookup
   outcomes, validation, restore, scheduling/retry, and the seed mnemonic — including the assertion that the profile is never broadcast on restore.
+- `specs/epic-cross-admin-admission/` (AC-CHAN-6, AC-HAND-2) — link records, link keys
+  and decision records are excluded from the backup and recovered by an automatic sync
+  request to the group's other admins; `app/src/lib/marmot/linkAdmission/` and its suites.
 - `specs/epic-marmot-migration-robustness/` (deprecated groups are local overlay rows) together
   with the adoption epic's AC-BKP criteria (backups carry no group sections).

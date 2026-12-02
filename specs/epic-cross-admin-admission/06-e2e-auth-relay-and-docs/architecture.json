@@ -1,0 +1,42 @@
+{
+  "module_name": "e2e-infra",
+  "purpose": "Playwright e2e coverage of cross-admin admission (AC-FLOW-1..8, AC-PRIV-1a), a NIP-42-enforcing relay endpoint for kind-1059 reads by pubkey (account and link keys) with a negative control, a network-edge ingestion hold / offline switch for forcing races, and the behaviour docs / CLAUDE.md gate counts (AC-DOC-1). Test-side only: no production code is added or changed.",
+  "public_api": [
+    { "name": "installRelayGate", "signature": "installRelayGate(context: BrowserContext, options?: { requireAuth?: boolean }, relayUrl?: string): Promise<RelayGate>", "description": "routeWebSocket proxy in front of strfry for one peer: offline switch, inbound ingestion hold by kind, NIP-42 enforcement for kind-1059 #p reads, trace of published kinds / held events / AUTH. Observes and delays only; never injects or signs." },
+    { "name": "RelayGate", "signature": "{ setOnline, setRequireAuth, hold(kinds), release(), publishedCount(kind), published, heldCount, auth }", "description": "Controller returned by installRelayGate." },
+    { "name": "boot / promote / createInviteLink / requestToJoin / approve / deny / removeMember / expectNoProfileLeak ...", "signature": "see app/tests/e2e/helpers/cross-admin.ts", "description": "Shared UI-driven scenario steps for the groups-cross-admin-*.spec.ts files; every publish goes through the app in its own browser context." }
+  ],
+  "private_files": [
+    "app/tests/e2e/helpers/relay-gate.ts",
+    "app/tests/e2e/helpers/cross-admin.ts",
+    "app/tests/e2e/groups-cross-admin-admission.spec.ts",
+    "app/tests/e2e/groups-cross-admin-offline-and-promotion.spec.ts",
+    "app/tests/e2e/groups-cross-admin-decisions.spec.ts",
+    "app/tests/e2e/groups-cross-admin-simultaneous-approval.spec.ts",
+    "app/tests/e2e/groups-cross-admin-auth-relay.spec.ts"
+  ],
+  "owned_data": [],
+  "dependencies_allowed": [
+    "app/tests/e2e/helpers/auth-helpers.ts",
+    "app/tests/e2e/helpers/group-setup.ts",
+    "app/tests/e2e/helpers/relay-query.ts",
+    "app/tests/e2e/helpers/dismiss-error-overlay.ts",
+    "nostr-tools",
+    "@playwright/test"
+  ],
+  "dependencies_forbidden": [
+    "app/src/** (no production import from e2e)",
+    "raw WebSocket publishing of any event (AC-FLOW-7)"
+  ],
+  "external_ports": [
+    { "name": "strfry relay (docker-compose.e2e.yml)", "kind": "ws://localhost:7777", "note": "read via queryRelayForEvents; NIP-42 enforced per peer by the RelayGate proxy, not by a second relay service" }
+  ],
+  "events_emitted": [],
+  "events_consumed": [],
+  "test_targets": [
+    "make test-e2e-all (definitive gate; lead runs it)",
+    "cd app && E2E_GROUPS=1 node scripts/run-e2e.mjs groups-cross-admin"
+  ],
+  "seam": { "cross_story": false, "consumed_by": [] },
+  "notes": "Seam check: no cross-module import. The only module touched outside app/tests/e2e is docs/ and the CLAUDE.md/Makefile gate counts. AC-FLOW-5 ingestion hold is implemented at the network edge (RelayGate.hold), so no production test hook was needed."
+}

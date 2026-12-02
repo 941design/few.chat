@@ -38,14 +38,18 @@ The app counts group and contact activity in their respective areas:
   open. This is subject to the full set of gates in §4 (a stranger's, a blocked person's, or
   a still-pending contact's message does not raise anything). Only actual chat messages count
   — a reaction or other background signal does not.
-- **A pending group join request** — counts for the receiving admin until it is
-  approved, declined or cleared. A duplicate of a pending request does not count again.
+- **A pending group join request** — counts on **every admin** that holds the request
+  (not only the one who made the link) until it is approved, declined or cleared, and
+  each admin's count drops as soon as that admin sees the decision. A duplicate of a
+  pending request does not count again. An admin who stops being an admin loses its
+  pending requests and their count at once.
 - **A received group invitation** — counts in Groups while it is pending. Its sponsor
   context can update the label without adding a count.
 - **A contact awaiting your confirmation** — counts in Contacts as a pending decision.
   Their messages do not add unread until you confirm them.
 - **One of your invite links expiring** — raises a count for the group the link belonged to,
-  once per link, noticed by a periodic check.
+  once per link, noticed by a periodic check. Only the admin who made the link is told;
+  co-admins that received a copy of it are not.
 
 Group activity is processed by the active group tab. DM and contact counts can still
 update while another tab is active for groups.

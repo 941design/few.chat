@@ -111,8 +111,9 @@ and granting admin — the restriction is enforced in two independent places: th
 will not initiate the action for a non-admin, *and* the protocol itself rejects such a
 change even from a modified client. Two actions are weaker: creating an invite link
 and *declining* a join request are purely local decisions with no protocol
-counterpart, so for those the app's own refusal is the only barrier (deleting an
-invite link is likewise a purely local act on the issuing admin's own device).
+counterpart, so for those the app's own refusal is the only barrier. Deleting an
+invite link is the same kind of act: it is announced to the other admins (§4.6), not
+enforced by the protocol.
 
 ### 3.3 Granting admin
 
@@ -187,14 +188,19 @@ the confirmation does not disappear just because no group is left to offer.
 ### 4.2 Invite links
 
 An invite link lets an admin admit people who are not yet contacts. A link carries an
-**opaque identifier**, not any group secret or key — it cannot by itself add anyone.
-Opening a link produces a **join request** to the admin (§4.3); it is permission to
-*ask*, not an open door.
+**opaque identifier** and the link's own **public key**, not any group secret — it
+cannot by itself add anyone. Opening a link produces a **join request** to the group's
+admins (§4.3); it is permission to *ask*, not an open door.
 
-- **Only an admin can create a link, and only from their own device.** A link and the
-  join requests it produces are visible only to the admin who created it — other
-  admins cannot see, receive requests for, or delete someone else's link. An admin can
-  delete their own links at any time.
+- **Only an admin can create a link, and only from their own device.** Every link gets
+  its own key pair. The link's private key is handed to every other admin of the group
+  (§4.6), so the link and the join requests it produces are visible to **every current
+  admin**, not only the one who created it. Any admin can delete any of the group's
+  links at any time; the deletion reaches the other admins. The usage tally and the
+  expiry notification stay with the admin who made the link.
+- **Creating a link needs a relay to accept its public relay list.** If no relay
+  acknowledges it, creation fails visibly instead of producing a link no one could
+  answer.
 - A link records how many people have **joined through it** — an approval tally, not a
   count of who is currently a member (someone who joined and later left still counts).
 - **A link cannot be recalled — only ignored.** Once shared, a link is out in the
@@ -215,28 +221,46 @@ Opening a link produces a **join request** to the admin (§4.3); it is permissio
 
 ### 4.3 Join requests
 
-A join request is a private message to the admin — encrypted and addressed, never a public
-post — and it carries the requester's chosen display name inside that encrypted
-envelope (never broadcast). The request's sender is cryptographically authenticated,
-so it cannot be forged to look like it came from someone else.
+A join request is a private message to the group's admins — encrypted and addressed to
+the link's own key, never a public post — and it carries the requester's chosen display
+name inside that encrypted envelope (never broadcast). The request's sender is
+cryptographically authenticated, so it cannot be forged to look like it came from
+someone else.
 
-- **A join request reaches only the admin whose link it was** — not every admin. If
-  that admin leaves the group or becomes unreachable, requests made against their link
-  have no one who can approve them and simply go unanswered; other admins cannot see or
-  act on them.
+- **A join request reaches every current admin of the group** — whoever made the link,
+  and whenever the admin became one. The request is addressed to the link's key, which
+  every admin holds, so any single admin who is online sees it; the link maker being
+  offline or gone does not strand it. An admin promoted after the request was sent
+  receives the link and sees the request without reloading (§4.6). Each admin that sees
+  a request gets its own pending-request notification.
 - **Every request requires an explicit admin decision** — approve or decline. There is
-  no auto-approval.
+  no auto-approval. Any admin can decide any request; the first decision to reach the
+  others settles it for all.
 - A request is **silently discarded** (the requester is never told) when: the link is
   unknown, deleted, or expired; the requester is already a member; or the same person
   already has a request pending for that group (duplicates collapse to one).
 - **Approving** admits the requester (exactly as inviting by identity does) and clears
-  the request. **Declining** just clears the request locally and sends nothing back —
-  a declined requester is never notified, deliberately, so there is no signal an
-  outsider can use to probe the group. The cost is that a legitimately declined person
-  may keep waiting without knowing.
+  the request on every admin: each admin drops the row as soon as it sees the requester
+  become a member, and the approving admin also tells the others. The requester joins
+  automatically when approved by any admin (§5.2). **Declining** clears the request on
+  every admin and sends nothing to the requester — a declined requester is never
+  notified, deliberately, so there is no signal an outsider can use to probe the group.
+  The cost is that a legitimately declined person may keep waiting without knowing.
+- **Decisions are remembered.** Each admin keeps a record of every denial, approval and
+  link deletion until the link's expiry plus two days (at most 500 per group; the
+  oldest-expiring are dropped first). A remembered decision means a re-delivered or
+  re-fetched request, or the same person asking again on the same link, does not bring
+  the row back; a request on a different link appears normally. Approval wins over
+  denial. A denial for someone who is already a member is ignored; a denial that
+  arrives before the admission removes the row and the admission does not bring it
+  back.
 - Approving is always allowed regardless of the link's current state — the link's
   expiry/deletion only gates *incoming* requests, never an admin's decision on one
-  already received.
+  already received. A request that was already on an admin's list when the link was
+  deleted stays until decided; an approval already in flight when another admin deletes
+  the link still completes. An approval after the link expired still admits the
+  requester, but the approver no longer holds the link key and sends no proof, so the
+  requester sees that Welcome as an ordinary manual invitation (§5.2).
 
 ### 4.4 Cancelling a pending invitation
 
@@ -250,6 +274,79 @@ An admin can remove another member. As the membership change reaches each device
 the remaining members see the updated roster and use refreshed group keys. The removed
 member's device clears its local copy when it learns of the removal (§8). An admin's
 own exit is leaving (§7).
+
+### 4.6 How admins share links and decisions
+
+Links, join requests and decisions reach the other admins over a private **admin
+channel**: one encrypted, addressed message per other admin, derived from the group's
+admin list at the moment of sending. The channel is deliberately **not** a group
+message, so regular members never receive it (a group message would reach every member,
+and the product refuses to add an admin-only broadcast to the group, ADR-010).
+
+- **What travels:** a new link with its key; a link deletion; a request decision
+  (approved or denied); the group's links and decisions handed to a newly promoted
+  admin; a request for such a handover; and a join request forwarded from an older app
+  (below).
+- **Delivery is best-effort per admin.** A send that fails for one admin is logged,
+  never blocks the others and never undoes the sender's own change: the link stays
+  usable by its maker, and a local approval, denial or deletion stays applied. An admin
+  that missed a message catches up on its own: at every session start and relay
+  reconnect (at most once per 10 minutes per group) it asks the other admins to resend
+  the group's links and decisions, and any admin answers.
+- **A newly promoted admin receives everything live.** Every admin that sees the
+  promotion sends the new admin the group's unexpired links (with keys) and the
+  remembered decisions it can vouch for (deletions, denials, approvals whose admission this
+  admin has seen — also after the person was removed — and approvals it received by
+  handover); the new admin merges them and starts listening, so requests sent
+  before the promotion appear without a reload. If no handover arrives within a minute
+  of the promotion, the new admin asks for one. A handover that arrives before the
+  new admin has itself seen its promotion is held (up to 24 hours) and applied once the
+  admin list shows it.
+- **Links that have already expired are not handed over.** An admin promoted after a
+  link expired never sees its undecided requests; they stay only with admins who
+  already had them. The same rule applies to a restored or fresh device.
+- **A restored or fresh device recovers by asking.** Link records, keys and decisions
+  are not part of the relay backup ([Backup &
+  recovery](backup-and-recovery.md#3-the-relay-backup)); on first use after a restore
+  or fresh install the admin asks the other admins to resend them.
+- **An admin who stops being an admin drops its links.** On learning of its own
+  removal or exit, an honest client discards the group's link keys, stops listening,
+  and removes its pending requests and their notification at once, keeping only the
+  decision records; later sends exclude it. Becoming admin again re-obtains the links
+  by handover.
+- **Only members can be heard.** An admin-channel message from someone who is not
+  currently an admin is held (bounded, at most 24 hours) when the sender and receiver
+  are both members and applied if the admin list changes in its favour; messages from
+  non-members are dropped silently, and a flood of them cannot push out a member's
+  held message.
+- **Many links, bounded delay.** An admin listens live on at most 16 links at a time;
+  further links are polled in rotation every three minutes, so their requests arrive
+  with a short delay instead of live.
+- **Older apps.** A co-admin on an older app version ignores the admin channel without
+  error: it never sees links or requests it did not create, and nothing breaks for the
+  others. A request that an older app sends to the link maker directly (the maker's
+  identity is still in every link) is forwarded by the maker to the other admins; if
+  the maker is offline, co-admins see it once the maker is back. Co-admins accept a
+  forwarded request on the link maker's word, because the original signature is
+  readable only by the maker. A link in the older format (no key) works as it did
+  before: its requests reach only the link maker.
+- **A link works only for requesters whose configured relays overlap the link's relay
+  set** — the maker's configured relays at the time the link was created, published in
+  the link's relay list.
+
+**Who learns what (honest limits).** All traffic carrying names or keys is encrypted and
+addressed; no profile information is published. What the design does expose or accept:
+
+| Exposure or limit | Consequence |
+|---|---|
+| The link's public relay list is published in the clear | Reveals that a link exists and which relays the maker is configured with. It carries relay addresses only, never a name, avatar or description. Deleting the link asks relays to delete it; otherwise it lapses at expiry. |
+| Relays see which accounts authenticate as a link's key | A relay can correlate the group's admins by their shared key authentication and count the requests addressed to a link. It cannot read them. |
+| Anyone who holds a link's key can read its requests | After an admin is removed or leaves, a modified client that keeps the key can read requests on still-live links for up to 24 hours (a link's whole life). Honest clients drop the key at once. Keys are not rotated: that would cost every admin online coordination for a risk bounded by the link's one-day life. |
+| Anyone who holds a link's key can redirect it | A key holder can replace or delete the link's relay list and divert or black-hole new requests for a live link. This is neither detected nor repaired. |
+| A key holder cannot admit anyone | Admission is an ordinary group change and receiving members reject an addition made by someone who is not an admin. Holding the key grants reading, never admitting. |
+| The approving admin chooses the group the requester lands in | The requester's app checks who approved and the group name, not the group's identity. An admin who approves (including a removed admin within 24 hours, using a modified client) can put the requester into a different group of the same name. Accepted, not mitigated: the requester has no way to verify the group's identity, and binding the link to the group would not stop an insider who clones the group's identifier. |
+| Decisions protect against relays, replays and non-admins, not against a current admin | A current admin can flood the decision records to push honest ones out and bring a denied request back. Conversely, an approval received by handover is kept and passed on across restarts, so a current admin can suppress a person's repeat request on a link for the approval record's lifetime. This grants nothing beyond the admin's existing powers to add people and mint links. |
+| Forwarded requests rest on the maker's word | See *Older apps*. |
 
 ---
 
@@ -287,14 +384,41 @@ it pending within the rules above.
 ### 5.2 Accepting your own request automatically
 
 A Welcome received after an unexpired join request can complete that request when
-the same account sent it, the authenticated sponsor matches the admin asked, and the
-sponsor's group name matches the requested name. The app binds the request to one
-invitation before joining and keeps that binding across reloads. Earlier requests
-without account ownership remain available for manual handling.
+the same account sent it, the sponsor's group name matches the requested name, and one
+of these holds:
+
+- **The sponsor is the admin the request was addressed to** (a link in the older
+  format).
+- **The request went to a link's key and the sponsor is another admin who proves the
+  approval.** On approving, the admin sends the requester an **admission proof** signed
+  by the link's private key, binding the request, the requester, the approving admin and
+  the group of the Welcome. The requester accepts the Welcome only if the proof verifies
+  against the link key it asked, names this requester and this sponsor, and carries the
+  Welcome's group. A stranger who knows the link cannot forge it. The proof and the
+  Welcome may arrive in either order; a Welcome that arrives first stays pending and is
+  accepted when the proof arrives.
+
+The app binds the request to one invitation before joining and keeps that binding
+across reloads. Earlier requests without account ownership remain available for manual
+handling.
 
 If the context has yet to arrive, the Welcome waits with its generic label and is
-checked again when the context arrives. A different sponsor, a name mismatch, or an
-expired request leaves the invitation for an explicit decision.
+checked again when the context arrives. A different sponsor without a valid proof, a
+name mismatch, or an expired request leaves the invitation for an explicit decision. A
+proof that reaches the requester before its own request record has been saved is
+dropped, and that Welcome then becomes a manual invitation.
+
+**Two admins approve at once.** The requester receives one Welcome per approving admin
+and ends up in the group exactly once, on one branch shared with both admins, with no
+error shown. The first Welcome completes the request. For the second, a requester that
+already holds the group accepts a competing Welcome from a **current active admin** of
+that group, but only within seven days of its own join request, so the library settles
+which of the two same-epoch branches wins by its usual rule and the requester cannot
+stay split from both admins. This allowance never joins a group the requester does not
+hold; a current admin on a modified client could use it to move the requester onto a
+branch that admin controls without a click, which is no more than the admin's existing
+power to remove and add members. (This behaviour is current; the owner's confirmation
+is still pending.)
 
 ### 5.3 First visit and onboarding
 
@@ -615,7 +739,10 @@ Welcome came from whoever signed it — an attacker signing with their *own* key
 that check — so what actually protects the recipient is that the Welcome matches no
 outstanding request of theirs and therefore waits in the pending list for an explicit
 decision. A Welcome forged to appear to come from *someone else* fails authentication
-outright.
+outright. **One exception:** a requester that already holds a group accepts a competing
+Welcome for that group from a current active admin of it, within seven days of the
+account's own consumed link join request, so that two simultaneous approvals converge on
+one branch (§5.2).
 
 **A Welcome accepted too late.** If the group's cryptographic state has moved past the
 Welcome, accepting fails with a "no longer valid" message and the entry is discarded.
@@ -627,8 +754,36 @@ a fresh Welcome lets them rejoin with fresh history (§7–§8).
 the saved membership and the remaining pending invitations. If the join took effect,
 the group appears. If the Welcome is still pending, it can be accepted again.
 
-**The link's admin leaves or is unreachable.** Requests made against that link go
-unanswered — no other admin receives them. This is the single-admin-per-link limitation.
+**The link's maker leaves or is offline.** Every other admin holds the link's key and
+sees and decides its requests as usual (§4.3, §4.6). Only requests an older app sent to
+the maker directly wait for the maker to come back.
+
+**An admin is offline while a link is created and a request is sent.** On coming back
+the admin asks the others to resend the group's links, receives the link, reads the
+request from the relay and shows it (§4.6).
+
+**An admin is promoted after a request was sent.** The handover brings the link and the
+request appears without a reload, unless the link has already expired (§4.6).
+
+**Two admins decide one request differently.** Approval wins over denial (§4.3). A
+denial that reaches an admin once the person is already a member is ignored. A denial
+that arrives while the admission is still pending removes the row; if the admission then
+completes, it still stands, because the addition is an ordinary group change a denial
+cannot undo.
+
+**A request is approved, the person is removed, and an admin is promoted later.** The
+later admin does not see the person's old request. Once an admin's device has seen the
+approved person added to the group, it records that on the approval and keeps handing
+the approval over after the person is removed and after a restart. An approval whose
+admission was never seen on that device (for example, a restart before the person was
+added) is not handed over by it.
+
+**An approver restarts while the requester is not yet a member.** The approved row is
+held hidden for 10 minutes while the admission arrives. The timer lives in memory only:
+a restart inside that window deletes the approved-but-never-added row at the next
+cleanup, and the approval record keeps the same person's repeat request on that link
+suppressed until it lapses (at most two days after the link's expiry); a request on a
+new link appears at once.
 
 **Two admins granting admin at the same moment.** Last-writer-wins (§3.3); neither sees
 an error, and a lost grant is re-issued once the privilege is seen not to have taken.
@@ -723,6 +878,13 @@ refused and the member stays waiting; nothing is retried on its own.
   exists; the only protection is proactive admin grants.
 - **Reactivating a deleted or expired invite link** — deletion and expiry are terminal;
   the admin creates a fresh link.
+- **Rotating a link's key when an admin is removed** — links live one day; the 24-hour
+  read exposure is accepted (§4.6).
+- **Showing admins promoted later the undecided requests of links that already
+  expired** (§4.6).
+- **Detecting or repairing a link's relay list replaced by a key holder** (§4.6).
+- **Several devices of one account sharing links** — the admin channel addresses other
+  accounts, not the sender's own devices.
 - **Telling a declined or ignored requester** anything — silence is deliberate.
 - **Restoring an old group's encryption state, or moving its history into the recreated
   group** — the earlier state cannot run on the current engine; history stays with the
@@ -757,10 +919,26 @@ the shipped implementation, and the automated test suite:
 - `specs/epic-walled-garden-v2/` — pull-only invitations and ever-known peers.
 - `specs/epic-marmot-library-adoption/acceptance-criteria.md` — AC-MT, AC-LEAVE,
   AC-MEM, AC-HIST, AC-WDR, AC-KP, AC-CAP, AC-CTX and AC-AUTO.
-- ADR-002 and ADR-003 under `docs/adr/` — consent and the add-only admin policy.
+- `specs/epic-cross-admin-admission/` (spec, acceptance criteria and in-run amendments)
+  — per-link keys, the admin channel, cross-admin visibility and admission, decisions,
+  handover and sync, the admission proof, and the concurrent-approval convergence.
+- ADR-002, ADR-003 and ADR-010 under `docs/adr/` — consent, the add-only admin policy,
+  and no admin-wide group broadcast.
 - `app/src/context/MarmotContext.tsx` and `app/src/lib/marmot/client/` — active tab
   and group startup. `app/src/lib/marmot/membership/` and
   `app/src/lib/marmot/invitations/` — leaving, removal, and invitations.
+- `app/src/lib/marmot/linkAdmission/`, `app/src/lib/marmot/joinRequest*.ts`,
+  `app/src/lib/marmot/invitations/autoAccept.ts` and
+  `app/src/lib/marmot/outboundJoinRequests.ts` — link keys, the admin channel and its
+  inbound rules, link-key receive, decisions and parking, handover and sync, the
+  admission proof and the requester's auto-accept; covered by the suites under
+  `app/tests/unit/marmot/linkAdmission/` and `app/tests/unit/marmot/invitations/`,
+  and end to end by the `groups-cross-admin-*` specs (admin visibility, offline
+  co-admin, pre-promotion request, denial, simultaneous approval, approve-then-remove,
+  and the authentication-enforcing relay with the relay-side privacy capture). The
+  authentication path is validated against a test relay only; whether production relays
+  accept authentication as a link key is an optimistic assumption, not a validated
+  claim.
 - `app/src/lib/marmot/history/`, `app/src/lib/marmot/handlers/` and
   `app/src/lib/marmot/send/` — history, withdrawal and
   send confirmation. See the history, send, membership and invitation suites under

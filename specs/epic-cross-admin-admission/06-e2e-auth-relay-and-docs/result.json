@@ -1,0 +1,174 @@
+{
+  "story_id": "S6",
+  "status": "done",
+  "remediation_rounds": 0,
+  "files_created": [
+    "app/tests/e2e/helpers/relay-gate.ts",
+    "app/tests/e2e/helpers/cross-admin.ts",
+    "app/tests/e2e/groups-cross-admin-offline-and-promotion.spec.ts",
+    "app/tests/e2e/groups-cross-admin-decisions.spec.ts",
+    "app/tests/e2e/groups-cross-admin-simultaneous-approval.spec.ts",
+    "app/tests/e2e/groups-cross-admin-auth-relay.spec.ts"
+  ],
+  "files_modified": [
+    "CLAUDE.md",
+    "Makefile",
+    "app/tests/e2e/groups-cross-admin-admission.spec.ts",
+    "app/tests/e2e/helpers/relay-gate.ts",
+    "docs/behavior/README.md",
+    "docs/behavior/backup-and-recovery.md",
+    "docs/behavior/contacts-and-direct-messages.md",
+    "docs/behavior/groups.md",
+    "docs/behavior/notifications-and-unread.md"
+  ],
+  "implementation_summary": "S6 itself added no production code (no test hook needed); defect S6-D1 was fixed afterwards by the lead under S4 (persisted addObserved flag on approval tombstones). Shared UI-driven helpers (cross-admin.ts) and a per-peer RelayGate (relay-gate.ts: routeWebSocket proxy with offline switch, inbound ingestion hold by kind, NIP-42 enforcement for kind-1059 #p reads by account or link key, and a trace of published kinds / held events / AUTH) back five groups-cross-admin-* spec files (8 tests). The existing AC-FLOW-1 spec was refactored onto the helpers (no behaviour change) and gained the AC-PRIV-1a relay-side capture. 7 of 8 tests pass; AC-FLOW-8 is RED because it exposes a production defect (S6-D1, below) that contradicts AC-ADM-11. Docs: groups.md (4.2, 4.3, new 4.6, 5.2, edge cases, out of scope, sources), backup-and-recovery.md, README.md, plus notifications-and-unread.md and contacts-and-direct-messages.md where per-admin counts / admin-channel traffic changed; CLAUDE.md and Makefile gate counts updated from `playwright test --list`.",
+  "defects": [
+    {
+      "id": "S6-D1",
+      "ac": "AC-ADM-11 / AC-FLOW-8",
+      "severity": "medium",
+      "found_by": "groups-cross-admin-decisions.spec.ts 'AC-FLOW-8' (deterministic: failed 4 of 4 runs, on a wiped relay)",
+      "what": "R is approved via link L (by admin A), then removed by A while L is live; member B is then promoted. B receives L (the link is in B's link list) and backfills R's old request, which shows as a pending row on B. AC-ADM-11 requires it not to.",
+      "root_cause": "createHandoverBuilder only includes an approval tombstone when admissionOutcomes.isSettledApproval(groupId, nonce, requester) is true (handover.ts:170). isSettledApproval (admissionOutcomes.ts:343-351) is true only on evidence from the session: `handoverConfirmed.has(key) || deps.isMember(groupId, requester)`. When the Add is observed, the membership-change path deletes the approvedHere entry (admissionOutcomes.ts:492) and keeps no 'Add was observed' marker, so once R is removed (isMember false) the approval is no longer vouched for and is omitted from every later handover. The unit test for isSettledApproval (admissionOutcomes.test.ts:536-575) pins 'true only once the requester holds a leaf'; admissionOutcomes.session.test.ts AC-ADM-11 only covers the RECEIVER of a handover tombstone, never the sender after a removal.",
+      "suggested_fix": "In admissionOutcomes.ts add a session set `addObserved` (key = groupId,nonce,requester) written where the Add is observed (the onMembersChanged branch that deletes approvedHere, ~line 492, and completeAdmission) and make isSettledApproval return true when `addObserved.has(key)`; add a sender-side regression test (approve, observe Add, remove requester, build handover, expect the approval tombstone present). Limit: session memory only, so approve -> restart -> remove still loses the tombstone; a persisted 'confirmed' flag on the approval tombstone would close that.",
+      "not_fixed_because": "S6 scope.excludes production changes beyond a test hook; surfaced for a lead/owner decision (fix in S6 or a follow-up story). The spec is left RED on purpose so the gate reports it; docs/behavior/groups.md describes the current behaviour as a known gap and must be updated when it is fixed."
+    }
+  ],
+  "ac_evidence": {
+    "AC-FLOW-1": {
+      "status": "pass",
+      "test": "app/tests/e2e/groups-cross-admin-admission.spec.ts (both scenarios; unchanged flow, now also asserts AC-PRIV-1a)",
+      "discriminating_assertion": "expectSeesRequest on every admin (row visible live, then after reload on the open detail view), then approve by the non-maker admin, expectJoined(requester) and expectAdmitted (member listed, row count 0) fail if co-admins never receive the link/request (the original red state).",
+      "runs": "baseline 2/2 on a wiped relay; 7th run 2/2"
+    },
+    "AC-FLOW-2": {
+      "status": "pass",
+      "test": "groups-cross-admin-offline-and-promotion.spec.ts 'AC-FLOW-2'",
+      "discriminating_assertion": "RelayGate.setOnline(false) on the co-admin (open group view), link + request happen, row count 0 on the co-admin after 5 s, then setOnline(true) and requestRow visible within 120 s WITHOUT navigation, then the co-admin approves and the requester joins.",
+      "runs": "5/5 (combined runs + repeat-each x3)"
+    },
+    "AC-FLOW-3": {
+      "status": "pass",
+      "test": "groups-cross-admin-offline-and-promotion.spec.ts 'AC-FLOW-3'",
+      "discriminating_assertion": "the future admin sits on the open detail view as a plain member (no row), a window.__noReload marker is set, the creator promotes it, the admin badge and the pre-promotion request row appear within the same page, and the marker is still true (no reload/navigation)."
+    },
+    "AC-FLOW-4": {
+      "status": "pass",
+      "test": "groups-cross-admin-decisions.spec.ts 'AC-FLOW-4'",
+      "discriminating_assertion": "denial by the co-admin makes the creator's row disappear live (no reload); requester still has no group card; a member promoted afterwards holds the link (manage-links list shows the nonce) yet shows no row for the denied request, before and after a reload, while the request is still stored on the relay."
+    },
+    "AC-FLOW-5": {
+      "status": "pass",
+      "test": "groups-cross-admin-simultaneous-approval.spec.ts",
+      "race_proof": "RelayGate.hold([445,1059]) on BOTH admin contexts before both click approve in Promise.all; each admin's outbound kind-445 and kind-1059 counts rise (own Add commit + Welcome) and each hold captured >=1 inbound kind-445 (the other admin's commit) BEFORE release(); so both Adds were published while neither admin had ingested the other's. No production hook needed; the approval outcome `invited` is not observable from the UI, so the network-edge hold is the proof route.",
+      "convergence": "requester member exactly once (member-item count 1) on both admins, no pending rows, no alert in the detail view, and chat messages flow requester->both admins, A->B+requester, B->A+requester (fails if any party is stranded on another branch).",
+      "runs": "4/4 (combined runs + repeat-each x3)"
+    },
+    "AC-FLOW-6": {
+      "status": "pass",
+      "test": "groups-cross-admin-auth-relay.spec.ts",
+      "mechanism": "RelayGate(requireAuth) = routeWebSocket proxy in front of strfry (generalisation of authenticated-inbox.ts to any pubkey, incl. link keys); enabled on the co-admin after its own inbox subscription exists, so the link-key subscription (new dedicated connection) is the one gated.",
+      "negative_control": "a fresh unauthenticated socket in the page REQs {kinds:[1059], '#p':[linkKey]}: CLOSED with reason /^auth-required:/ and 0 events; same for another recipient pubkey; and a REQ the endpoint does not protect (key packages) returns EOSE, so the refusal is the AUTH rule and not an outage.",
+      "per_link_key_auth": "after the request, the co-admin's row is visible within 120 s; gate.auth.authenticated contains the link key pubkey (the app AUTHed as the link key), gate.auth.accepted[linkKey] > 0 (an authenticated read reached the relay), and the account of the requester never authenticated. (b) PASSED, no escalation needed for AC-FLOW-6(b).",
+      "caveat": "validates the client AUTH path only (AC text); production relays accepting AUTH as a link key stays an accepted assumption."
+    },
+    "AC-FLOW-7": {
+      "status": "pass",
+      "evidence": "Every peer is its own browser.newContext() driving the UI; no spec publishes a raw event. relay-gate.ts only forwards, delays or refuses; it never constructs, signs or injects an event. The only raw WebSocket is a READ (REQ) in the AC-FLOW-6 negative control and queryRelayForEvents. All new specs are named groups-cross-admin-*.spec.ts (relay bucket); `playwright test --list` with E2E_GROUPS=1 shows all 8 tests, without it none of them."
+    },
+    "AC-FLOW-8": {
+      "status": "FAIL (production defect S6-D1)",
+      "test": "groups-cross-admin-decisions.spec.ts 'AC-FLOW-8'",
+      "assertion": "after approve -> remove -> promote, the later admin holds the link and sees the never-decided second request (positive anchor) but must show no row for the approved-then-removed requester; fails with 1 row received, expected 0.",
+      "runs": "0/4 (deterministic)"
+    },
+    "AC-PRIV-1a": {
+      "status": "pass",
+      "test": "expectNoProfileLeak (helpers/cross-admin.ts), called at the end of both AC-FLOW-1 scenarios and the AC-FLOW-6 scenario",
+      "assertion": "relay-side capture (union of authors=participants+link keys, since-window unscoped, and #p-addressed since -3 d; 500 cap respected) contains no kind-0 and no event whose tags/content contain any nickname; non-vacuous: it must contain the link-key kind-10050, gift wraps and kind-445 events, and a scan control must find the relay URL in a 10050 tag. Nicknames are >= 8 letters (enforced) because a 4-letter name appeared by chance inside base64 ciphertext of a gift wrap in an earlier run (false positive), see retrospective."
+    },
+    "AC-DOC-1": {
+      "status": "done",
+      "evidence": "docs/behavior/groups.md: 3.2 (deletion announced), 4.2 (per-link key, every admin, creation fails without relay ack), 4.3 (every admin sees/decides, decisions remembered = denial/deletion/approval tombstones, approval wins, expiry/deletion interplay, no-proof approval after expiry), new 4.6 (admin channel, delivery best-effort, handover on promotion, expired links not handed over, restore recovers by sync request, drop on removal, parking, 16-link cap, old-client limitation and forwarding, link relay set overlap, table of relay-metadata exposure and accepted limits incl. 24 h read window, redirect, approver chooses the group, tombstone flooding), 5.2 (admission proof, either order, proof-before-record dropped, S13 concurrent-approval convergence incl. 7-day auto-accept of a competing Welcome from an active admin, owner confirmation pending), edge cases, out of scope, sources. backup-and-recovery.md 3 and 5 (link records/keys/tombstones excluded, recovered via sync), README.md index synced. CLAUDE.md E2E gate counts updated.",
+      "gap_recorded": "the approve-then-remove edge case is documented as a KNOWN GAP (S6-D1); update when fixed.",
+      "playwright_list": "E2E_GROUPS unset: 74 tests / 18 files; E2E_GROUPS=1: 400 tests / 88 files; total 474 / 106; groups-* 346 / 66; dm-* 54 / 22; dm-pairing 12 / 8; dm-profile 5 / 3. CLAUDE.md said 451/97 before this story (stale: actual before S6 was 468/102)."
+    }
+  },
+  "e2e_runs": [
+    "baseline groups-cross-admin-admission.spec.ts: 2 passed (1.9m)",
+    "groups-cross-admin-offline-and-promotion: 2 passed (1.4m)",
+    "groups-cross-admin-decisions: 1 passed, 1 failed (AC-FLOW-8)",
+    "groups-cross-admin-simultaneous-approval + auth-relay: 2 passed (1.4m)",
+    "AC-FLOW-8 alone re-run: failed (deterministic)",
+    "groups-cross-admin (all 8): 6 passed 2 failed (AC-PRIV-1a false positive on a 4-letter nickname inside ciphertext + AC-FLOW-8) -> fixed in the helper",
+    "groups-cross-admin (all 8) after the fix: 7 passed, 1 failed (AC-FLOW-8)",
+    "repeat-each x3 of AC-FLOW-2/5/6 on a wiped relay: 9 passed (6.1m)"
+  ],
+  "tests": {
+    "baseline": 9413,
+    "final": 9413,
+    "note": "no app/src change, make test-unit not re-run; e2e +6 tests in 4 new files"
+  },
+  "lint": "NO_LINT",
+  "typecheck": "clean (e2e is outside the project typecheck; new e2e files type-check clean in an ad-hoc tsc run, only the repo's missing @types/node noise remains)",
+  "mocks_introduced": [],
+  "adjacent_fixes": [
+    {
+      "what": "Makefile gate-count strings (451 / 72) brought in line with the CLAUDE.md totals (474 / 74)",
+      "why": "they duplicated the CLAUDE.md gate counts and were stale",
+      "files": [
+        "Makefile"
+      ]
+    },
+    {
+      "what": "docs/behavior/notifications-and-unread.md and contacts-and-direct-messages.md updated for per-admin join-request counts, creator-only expiry notices and admin-channel traffic in the group inbox",
+      "why": "both documents stated the single-admin behaviour this epic replaced",
+      "files": [
+        "docs/behavior/notifications-and-unread.md",
+        "docs/behavior/contacts-and-direct-messages.md"
+      ]
+    }
+  ],
+  "caveats": [
+    "AC-FLOW-8 is red on purpose (S6-D1); the story's pass criterion (make test-e2e-all) will fail until the defect is fixed or the AC amended.",
+    "AC-FLOW-5 race proof relies on 'each hold captured an inbound kind-445 while both admins had published a kind-445 since the baseline': a network-edge proof, not an `invited` outcome readout.",
+    "AC-FLOW-2 'offline' is a socket-level switch on the peer's WebSocket (RelayGate.setOnline), not a closed context, because closing a context would lose the MLS state.",
+    "The NIP-42 endpoint is a per-context routeWebSocket proxy, not a second compose relay: simpler, no run-e2e.mjs change, and it exercises both account and link-key AUTH.",
+    "CLAUDE.md counts were stale before this story (451/97 stated, 468/102 actual); the new totals reflect `playwright test --list` at the end of S6 including its 6 new tests.",
+    "2026-12-02 lead: defect S6-D1 (approved-then-removed approval not handed over, AC-ADM-11) fixed in admission-outcomes/handover via a persisted addObserved flag on the approval tombstone (see 04-admission-outcomes/result.json caveat, architecture.md N-S4 amendment). Re-run on a wiped relay: all 8 groups-cross-admin tests passed (6.4m), incl. AC-FLOW-8. groups.md edge-case paragraph rewritten from 'known gap' to the fixed behaviour.",
+    "Round 1/2: no fixed waits precede absence assertions; each absence check keys on a pending-row event id and follows a positive anchor.",
+    "Closed 2026-12-02 after Stage-1 (Opus) + Stage-2 (Fable) reviews, 2 hardening rounds and two examiner batches. Final filtered run: 8/8 groups-cross-admin on a wiped relay (8.6m). S6-D1 unit tests: make test-unit 466 files, 9426 passed, 1 skipped. Full make test-e2e-all gate pending at epic Step 5.8."
+  ],
+  "retrospective": {
+    "skipped": false,
+    "harder_than_needed": "The UI exposes neither the approval outcome (`invited`) nor the epoch, so the AC-FLOW-5 race proof had to be built at the network edge (inbound hold by kind on both contexts); a short nickname in the AC-PRIV-1a scan matched by chance inside base64 ciphertext of a gift wrap, so the scan needs distinctive (>= 8 letter) names. The app/ edit freeze during e2e runs meant spec iteration was serialised behind ~7 minute runs.",
+    "surprised_by": "AC-ADM-11 holds on the receiver side but not end to end: an approval is only handed over while the approved person is still a member, so approve-then-remove loses the tombstone and the handover brings the old request back for a later-promoted admin. Unit tests pinned the sender-side rule ('settled only once the requester holds a leaf') and so could not see it. Also: the app keeps ONE pending row per requester per group, so an e2e absence check by requester name passes vacuously when the same requester has another live request; e2e absence checks must key on the row's event id (pending-request-row-<eventId>).",
+    "scope": "project_specific",
+    "outcome": "escalated_no_merge",
+    "commits_made": [],
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "completed_at": "2026-12-02",
+  "review_round_1": {
+    "status": "addressed, NOT re-run (lead runs e2e; another agent edits app/src)",
+    "fixes": [
+      "Removed all fixed waits before absence assertions (waitForTimeout none left in groups-cross-admin-*.spec.ts).",
+      "AC-FLOW-4: positive control = same requester asks again on a second live link; the later-promoted admin must hold both links and show exactly ONE row for that requester (before and after reload); a second row would be the denied request resurfacing. Only 4 test users exist, so a different-link request replaces the second-requester variant.",
+      "AC-FLOW-8: absence check now follows the visible undecided-requester row, no wait.",
+      "AC-FLOW-2: RelayGate.refusedWhileOffline counter; the test polls it > 0 (app tried and was refused) instead of waiting 5 s.",
+      "AC-FLOW-5: 3 s wait removed; baseline taken when holds go on, after both rows are visible. Residual: late setup traffic after the baseline could inflate counts; the held inbound 445 on each side remains the race proof.",
+      "groups.md: S13 exception on forged/unsolicited Welcome; handover bullet wording; 'two admins decide differently' per applyResolution (denial ignored once member, removes row while admission pending, completed admission still stands); relay table notes handover-received approvals persist so a current admin can suppress repeat requests."
+    ]
+  },
+  "review_round_2": {
+    "status": "addressed; filtered e2e run recorded by the lead/this agent after the edits",
+    "fixes": [
+      "AC-FLOW-4 was vacuous (one pending row per requester per group): now captures the denied row's testid (event id) before denying, asserts the later admin shows a DIFFERENT live row id (link2) and the denied id has count 0 before and after reload, on all three admins. A different undecided requester is not possible (4 test users); AC-FLOW-8 keeps its undecided-requester control and now also keys on the approved row id.",
+      "AC-FLOW-5 race proof: RelayGate records held event ids; each admin must hold a kind-445 that the OTHER admin published (matched by id, excluding its own echoed commit).",
+      "AC-PRIV-1a: expectNoProfileLeak now runs in all 8 scenarios (nicknames >= 8 letters everywhere).",
+      "architecture.md: Module Map e2e-infra row and a RelayGate seam row updated; the addObserved amendment (N-S4) was already present.",
+      "Left in place: dangling duplicate doc comment at admissionOutcomes.ts:~245 (file still being modified by another agent)."
+    ]
+  }
+}

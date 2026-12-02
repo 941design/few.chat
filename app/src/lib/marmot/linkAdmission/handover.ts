@@ -124,7 +124,7 @@ export interface HandoverBuilderDeps {
   links: { loadGroup(groupId: string): Promise<readonly InviteLink[]> };
   tombstones: Pick<TombstoneStore, 'listForHandover'>;
   /** The session's `isSettledApproval` seam (lead note N-S4). */
-  isSettledApproval(groupId: string, nonce: string, requester: string): boolean;
+  isSettledApproval(groupId: string, nonce: string, requester: string, addObserved?: boolean): boolean;
   now(): number;
 }
 
@@ -167,7 +167,7 @@ export function createHandoverBuilder(deps: HandoverBuilderDeps) {
       }
       if (typeof tombstone.requester !== 'string') continue;
       // An approval that its confirmation timer may still drop is not final: never vouch for it (N-S4).
-      if (tombstone.kind === 'approved' && !deps.isSettledApproval(groupId, tombstone.nonce, tombstone.requester)) continue;
+      if (tombstone.kind === 'approved' && !deps.isSettledApproval(groupId, tombstone.nonce, tombstone.requester, tombstone.addObserved === true)) continue;
       tombstones.push({ kind: tombstone.kind, nonce: tombstone.nonce, requester: tombstone.requester, expiresAt: tombstone.expiresAt });
     }
     return { links, stubs, tombstones };

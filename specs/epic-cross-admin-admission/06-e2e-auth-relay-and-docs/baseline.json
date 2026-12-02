@@ -1,0 +1,19 @@
+{
+  "story_id": "S6",
+  "baseline": {
+    "tests": {
+      "status": "PASS",
+      "command": "make test-unit (not re-run: S6 touches no app/src; last full run by S13)",
+      "passed": 9413,
+      "files": 465
+    },
+    "e2e": {
+      "status": "PARTIAL_GREEN",
+      "command": "cd app && PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/playwright-few E2E_GROUPS=1 node scripts/run-e2e.mjs tests/e2e/groups-cross-admin-admission.spec.ts",
+      "result": "2 passed (1.9m) on a freshly wiped strfry relay",
+      "playwright_list_before": "not captured; CLAUDE.md claimed 451 tests / 97 files, actual before this story: 468 tests / 102 files"
+    },
+    "lint": "NO_LINT",
+    "typecheck": "clean (e2e is not covered by the project typecheck; the new e2e files compile clean under an ad-hoc tsc run)"
+  }
+}

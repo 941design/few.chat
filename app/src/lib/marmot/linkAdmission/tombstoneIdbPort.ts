@@ -26,6 +26,12 @@ export interface Tombstone {
   nonce: string;
   requester?: string;
   expiresAt: number;
+  /**
+   * `approved` only: this account observed the Add (the requester held a leaf) or the approval arrived by handover.
+   * Durable evidence for the handover builder (lead note N-S4): it survives the requester's removal and a restart.
+   * Absent on rows written before the flag existed: absent means `false`.
+   */
+  addObserved?: boolean;
 }
 
 /** What a mutation decides for one group's document: the next set, or `null` for "unchanged, do not write". */

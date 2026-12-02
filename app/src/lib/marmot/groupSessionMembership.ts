@@ -551,6 +551,9 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       add: (tombstone) => tombstoneStore.add(tombstone),
       isApproved: (groupId, nonce, requester) => tombstoneStore.isApproved(groupId, nonce, requester),
       removeApproval: (groupId, nonce, requester) => tombstoneStore.removeApproval(groupId, nonce, requester),
+      markAddObserved: (groupId, nonce, requester) => tombstoneStore.markAddObserved(groupId, nonce, requester),
+      listForHandover: (groupId) => tombstoneStore.listForHandover(groupId),
+      isAddObserved: (groupId, nonce, requester) => tombstoneStore.isAddObserved(groupId, nonce, requester),
     },
     requests: { loadAll: () => guarded(loadAllPendingJoinRequests)(), remove: (eventId) => guarded(deletePendingJoinRequest)(eventId) },
     linkOf: (nonce) => sessionLinks.get(nonce),
@@ -723,7 +726,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     links: { loadGroup: (groupId) => loadInviteLinks(groupId), get: sessionLinks.get, remove: sessionLinks.remove },
     tombstones: tombstoneStore,
     requests: { loadAll: () => loadAllPendingJoinRequests() },
-    isSettledApproval: (groupId, nonce, requester) => outcomes.isSettledApproval(groupId, nonce, requester),
+    isSettledApproval: (groupId, nonce, requester, addObserved) => outcomes.isSettledApproval(groupId, nonce, requester, addObserved),
     acceptance: joinRequestAcceptance,
     // Under the acceptance per-group lock (lock order: inbound chain, then this lock): the rows of the dropped links leave through
     // the outcomes' own consume (badge exactly once per counted row), and the core forgets their rumor ids so a re-promotion shows
@@ -1053,7 +1056,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     async approveJoinRequest(request: PendingJoinRequest) { await refuseDeprecated(request.groupId); return approval.approve(request); },
     async denyJoinRequest(request: PendingJoinRequest) { assertLease(); await outcomes.denyRequest(request); },
     /** Seam for S5's handover builder (N-S4): only approval tombstones for which this is true may be handed over. */
-    isSettledApproval: (groupId: string, nonce: string, requester: string) => outcomes.isSettledApproval(groupId, nonce, requester),
+    isSettledApproval: (groupId: string, nonce: string, requester: string, addObserved?: boolean) => outcomes.isSettledApproval(groupId, nonce, requester, addObserved),
     /** The pending requests the UI shows: the stored rows of the group without those an approval tombstone hides (AC-ADM-3). */
     async visiblePendingRequests(groupId: string) { return outcomes.filterVisible(await loadPendingJoinRequests(groupId)); },
     async dispose() {

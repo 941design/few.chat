@@ -14,8 +14,9 @@ behaviour. UI presentation rules live separately in
 ## Topics
 
 - **[Groups](groups.md)** — creating a group; the admin and member roles and granting
-  admin; bringing people in (invite by identity, invite links, join requests,
-  cancelling an invitation, removing a member); joining (pull-only Welcomes, auto-accept,
+  admin; bringing people in (invite by identity, invite links, join requests seen and
+  decided by every admin, how admins share links and decisions, cancelling an
+  invitation, removing a member); joining (pull-only Welcomes, auto-accept,
   sponsor context, onboarding); renaming; leaving and membership removal; one active
   tab per account; group history withdrawal and send retry; deprecated groups (kept
   read-only after the engine change or an incompatible storage upgrade), local delete,
@@ -43,7 +44,8 @@ behaviour. UI presentation rules live separately in
 - **[Backup & recovery](backup-and-recovery.md)** — the seed phrase that recovers your
   identity, encrypted settings and own-profile recovery, and re-fetching direct-message
   history from relays. Group membership and history, including deprecated groups, stay
-  outside recovery.
+  outside recovery; an admin's invite links, link keys and join-request decisions are not
+  backed up and come back from the group's other admins.
 
 ## Not covered
 

@@ -72,7 +72,7 @@ describe('module boundaries', () => {
   it('the handover reads only the own account\'s records of the shared link store and sends approvals only when settled (N-S4)', () => {
     const handover = code['lib/marmot/linkAdmission/handover.ts'];
     expect(handover).toMatch(/record\.ownerPubkey\?\.toLowerCase\(\) === own/);
-    expect(handover).toMatch(/tombstone\.kind === 'approved' && !deps\.isSettledApproval\(groupId, tombstone\.nonce, tombstone\.requester\)/);
+    expect(handover).toMatch(/tombstone\.kind === 'approved' && !deps\.isSettledApproval\(groupId, tombstone\.nonce, tombstone\.requester, tombstone\.addObserved === true\)/);
     // the tombstone's expiresAt is always carried
     expect((handover.match(/expiresAt: tombstone\.expiresAt/g) ?? []).length).toBe(2);
   });
@@ -146,7 +146,7 @@ describe('composition wiring (groupSessionMembership.ts)', () => {
     expect(call).toMatch(/inbound: adminInbound,/);
     expect(call).toMatch(/joinRequestAcceptance\.runExclusive\(groupId, async \(\) => \{/);
     expect(call).toMatch(/outcomes\.consumeRowLocked\(row\)/);
-    expect(call).toMatch(/isSettledApproval: \(groupId, nonce, requester\) => outcomes\.isSettledApproval\(groupId, nonce, requester\)/);
+    expect(call).toMatch(/isSettledApproval: \(groupId, nonce, requester, addObserved\) => outcomes\.isSettledApproval\(groupId, nonce, requester, addObserved\)/);
     expect(call).toMatch(/forgetJoinRequestRumorsSeen/);
     expect(call).toMatch(/defer: \(job\) => \{ enqueue\(job\); \}/);
     expect(call).toMatch(/allowed: sessionWritable,/);
