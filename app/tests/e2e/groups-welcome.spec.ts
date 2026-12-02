@@ -54,6 +54,7 @@ import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
+import { linkKeyPubkey } from './helpers/cross-admin';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
 
@@ -555,6 +556,8 @@ test('first-time and returning invitees see the reason their relay refused a joi
   }
 
   const relay = process.env.E2E_RELAY_URL ?? 'ws://localhost:7777';
+  // A join request is gift-wrapped to the link's own key, not to the admin.
+  const linkKey = linkKeyPubkey(new URL(inviteUrl));
   for (const fresh of [true, false]) {
     const { context, page } = await bootAnonymous(browser);
     try {
@@ -569,7 +572,7 @@ test('first-time and returning invitees see the reason their relay refused a joi
         const upstream = socket.connectToServer();
         socket.onMessage(message => {
           const [cmd, event] = JSON.parse(message.toString());
-          if (refuse && cmd === 'EVENT' && event.kind === 1059 && event.tags.some(([t, v]: string[]) => t === 'p' && v === USER_A.pubkeyHex)) {
+          if (refuse && cmd === 'EVENT' && event.kind === 1059 && event.tags.some(([t, v]: string[]) => t === 'p' && v === linkKey)) {
             const reason = fresh ? 'restricted: unsupported event kind' : 'error: relay needs serviceUrl to be configured before AUTH can work';
             socket.send(JSON.stringify(['OK', event.id, false, reason]));
           } else upstream.send(message);
