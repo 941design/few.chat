@@ -62,14 +62,7 @@
       "name": "Handover merge and sync recovery",
       "owning_module": "handover-sync",
       "type": "invariant",
-      "added_by_story": null
-    },
-    {
-      "id": "admission-proof",
-      "name": "Link-key-signed admission proof contract",
-      "owning_module": "admission-proof",
-      "type": "public_contract",
-      "added_by_story": null
+      "added_by_story": "S5"
     },
     {
       "id": "link-admission-service",
@@ -83,14 +76,14 @@
       "name": "key= preservation through scan, banner and send",
       "owning_module": "requester-ui-parse",
       "type": "naming_scheme",
-      "added_by_story": null
+      "added_by_story": "S1"
     },
     {
       "id": "e2e-infra",
       "name": "NIP-42-enforcing relay endpoint for link keys",
       "owning_module": "e2e-infra",
       "type": "path_convention",
-      "added_by_story": null
+      "added_by_story": "S6"
     },
     {
       "id": "admission-proof",
@@ -269,10 +262,88 @@
         "inference"
       ],
       "review_rounds": 4
+    },
+    {
+      "id": "S7",
+      "surfaces_touched": [
+        "linkAdmission/admissionProof*.ts, admissionProofSender.ts",
+        "invitations/autoAccept.ts (consentMatcher)",
+        "outboundJoinRequests.ts",
+        "joinRequestApproval.ts (issueProof)",
+        "kinds/registry, directMessages.ts, client/createClient.ts, MarmotContext.tsx"
+      ],
+      "findings_categories": [
+        "security",
+        "correctness",
+        "testing"
+      ]
+    },
+    {
+      "id": "S5",
+      "surfaces_touched": [
+        "linkAdmission/{handover,syncRequest,requestForwarding,ownDemotionDrop,handoverSync}.ts",
+        "adminChannelInbound.ts",
+        "linkAdmissionService.ts",
+        "joinRequestStorage.ts",
+        "client/createClient.ts (onPublicRelayRecovered)"
+      ],
+      "findings_categories": [
+        "correctness",
+        "testing"
+      ]
+    },
+    {
+      "id": "S13",
+      "surfaces_touched": [
+        "invitations/autoAccept.ts (acceptCompeting, joinedViaRequest, reschedule-after-skip)",
+        "outboundJoinRequests.ts (joined marker)",
+        "linkAdmission/admissionStateWipe.ts",
+        "groupSessionMembership.ts (heldGroupAdmins, kept-out returns held handle)",
+        "tests/unit/**/crossCutting.*"
+      ],
+      "findings_categories": [
+        "inference",
+        "testing",
+        "correctness"
+      ]
+    },
+    {
+      "id": "S6",
+      "surfaces_touched": [
+        "linkAdmission/{tombstoneIdbPort,tombstoneStore,admissionOutcomes,handover}.ts (S6-D1 addObserved)",
+        "groupSessionMembership.ts",
+        "tests/e2e/groups-cross-admin-*.spec.ts + helpers/{relay-gate,cross-admin}.ts",
+        "docs/behavior/*.md, CLAUDE.md, Makefile",
+        "dmPlaneRumor.ts + DM readers (e99e2ad AC-CHAN-7)"
+      ],
+      "findings_categories": [
+        "testing",
+        "correctness",
+        "best_practices",
+        "inference"
+      ]
     }
   ],
   "reviewer_state": {
-    "last_story_reviewed": "S4",
-    "model_at": "2026-12-02T00:13:16Z"
-  }
+    "last_story_reviewed": "pre-commit-gate",
+    "model_at": "2026-12-02"
+  },
+  "concept_observations": [
+    {
+      "concept": "admin-channel",
+      "note": "AC-CHAN-7 enforced structurally: DM-plane readers open wraps via openDmPlaneRumor (drops DM_PLANE_SKIPPED_KINDS); unwrapAndOpen callers pinned by dmPlaneUnwrapPartition.sourceScan.test.ts."
+    },
+    {
+      "concept": "link-records",
+      "note": "Open: relayLimits.ts lives in linkAdmission/ but is imported by inviteLinkStorage.ts (reversed dependency)."
+    },
+    {
+      "concept": "join-request-core",
+      "note": "Open: nonce and hex-pubkey validation duplicated across modules (convention, not structure)."
+    },
+    {
+      "concept": "admission-outcomes",
+      "note": "S6-D1: approval tombstones carry a persisted addObserved flag (local only, union-merged); flagged approvals are settled across removal/restart and non-restorable."
+    }
+  ]
 }

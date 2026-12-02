@@ -1,9 +1,9 @@
 {
   "epic_name": "cross-admin-admission",
-  "status": "in_progress",
-  "phase": "IMPLEMENTING",
+  "status": "done",
+  "phase": "COMPLETE",
   "created_at": "2026-12-01T18:57:18Z",
-  "updated_at": "2026-12-02T14:08:09Z",
+  "updated_at": "2026-12-02T22:57:56Z",
   "pre_existing_dirty_files": [
     ".agents/skills/mutation-matrix-refactor/SKILL.md",
     ".agents/skills/mutation-matrix-refactor/references/evaluation.md",
@@ -65,6 +65,11 @@
       "phase": "IMPLEMENTING",
       "timestamp": "2026-12-01T19:07:45Z",
       "trigger": "planning_complete"
+    },
+    {
+      "phase": "COMPLETE",
+      "timestamp": "2026-12-02T22:57:56Z",
+      "trigger": "all_stories_done_gates_run"
     }
   ],
   "plugin_sha": "unknown",
@@ -78,6 +83,26 @@
     {
       "gate_id": "spec_adversary_review",
       "outcome": "fired_remediated"
+    },
+    {
+      "gate_id": "e2e_full",
+      "outcome": "fired_remediated",
+      "notes": "Unit: 456 files / 9342 passed, 1 skipped. Non-relay bucket: 72 passed, 1 skipped, 1 failed (contact-card-deeplink.spec.ts:82, fails identically at baseline a184c62). Relay bucket: 374 passed, 6 failed, 19 skipped, 1 did not run. All 6 failures repeat in isolation at HEAD. 5 also fail at baseline a184c62 (dm-message-edit-delete:381, dm-pairing-expired-grace:49, dm-pairing-sender-binding:45, groups-direct-chat-no-duplicates:92, groups-migration-recreation:266). groups-migration-recreation:266 additionally sees the by-design session-start link-sync-request gift wrap (AC-HAND-2(c)) after its reload. 1 epic regression in the test: groups-welcome:544 refused 1059s p-tagged to the admin, but join requests are now wrapped to the link key. Fixed the test to match the link key; groups-welcome.spec.ts passes 8/8. All 8 cross-admin specs pass."
+    },
+    {
+      "gate_id": "pre_commit_review",
+      "outcome": "fired_remediated",
+      "structural_findings": {
+        "surfaced": 5,
+        "acted": 2,
+        "disclosed": 3
+      },
+      "notes": "Opus resumable reviewer: ledger staleness and groups.md wording fixed. Disclosed, not acted on: VQ-id provenance comments (project-wide convention, ~40 occurrences), relayLimits.ts dependency direction, duplicated nonce/hex validation across admission modules. Fable Stage-2 pre-commit: clean, 2 low findings handled."
+    },
+    {
+      "gate_id": "mutation_testing",
+      "outcome": "fired_clean",
+      "notes": "Concurrency 1, run at end. admissionProof.ts 77.3%, admissionProofInbound.ts 80.2%, autoAccept.ts consent region (L470-530) 75.5%, tombstoneStore.ts 83.1%. Survivors were classified as equivalent, side-effect-only or Stryker-vitest false survivors; 3 were checked by patching the source by hand, and existing tests kill 2 of them. No real gaps, no tests added, no product defects. adminChannelInbound.ts skipped (est. ~1500 mutants, ~2 h at concurrency 1)."
     }
   ],
   "ownership_ledger_path": "ownership-ledger.json",
@@ -243,7 +268,7 @@
     {
       "ac_id": "AC-RECV-6",
       "status": "met",
-      "evidence": "authorized by user 2026-12-02 \u2014 tracked by pending-join-request-rows-shared-across (multi-account shared pending store; single-account behaviour tested by the three-path equivalence properties)",
+      "evidence": "authorized by user 2026-12-02 — tracked by pending-join-request-rows-shared-across (multi-account shared pending store; single-account behaviour tested by the three-path equivalence properties)",
       "closure_basis": "authorization",
       "tracking_finding": "pending-join-request-rows-shared-across"
     },

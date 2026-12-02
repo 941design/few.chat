@@ -20,7 +20,7 @@ const ALLOWED_NON_DM_PLANE = new Set([
   'lib/directMessages.ts',
   'lib/dmPlaneRumor.ts', // the DM-plane helper: the single DM-plane caller, drops DM_PLANE_SKIPPED_KINDS
   'lib/pairing/pairingAck.ts', // pairing ack (21060) is an app kind the DM plane hands over
-  'lib/marmot/linkAdmission/linkKeyReceive.ts', // link-key inbox: opens the admin channel (21065) with the link key
+  'lib/marmot/linkAdmission/linkKeyReceive.ts', // link-key inbox: opens join requests addressed to a link key
 ]);
 
 function walk(dir: string): string[] {

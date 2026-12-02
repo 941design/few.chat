@@ -734,7 +734,7 @@ admin's device; the requester sees no error and is never told.
 **A join request from someone already a member, or a duplicate request.** Silently
 discarded / collapsed to a single pending request.
 
-**A forged or unsolicited Welcome.** Never auto-accepted. Authentication only proves a
+**A forged or unsolicited Welcome.** Not auto-accepted, with the one exception below. Authentication only proves a
 Welcome came from whoever signed it — an attacker signing with their *own* key passes
 that check — so what actually protects the recipient is that the Welcome matches no
 outstanding request of theirs and therefore waits in the pending list for an explicit
@@ -885,6 +885,9 @@ refused and the member stays waiting; nothing is retried on its own.
 - **Detecting or repairing a link's relay list replaced by a key holder** (§4.6).
 - **Several devices of one account sharing links** — the admin channel addresses other
   accounts, not the sender's own devices.
+- **Two local accounts on one device that are admins of the same group** — they share one
+  store of links and pending requests, so only the first account to receive a link keeps
+  it, and the other does not see that link's requests.
 - **Telling a declined or ignored requester** anything — silence is deliberate.
 - **Restoring an old group's encryption state, or moving its history into the recreated
   group** — the earlier state cannot run on the current engine; history stays with the
