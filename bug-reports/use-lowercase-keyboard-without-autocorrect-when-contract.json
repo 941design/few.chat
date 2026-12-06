@@ -1,0 +1,17 @@
+{
+  "scope": "Relay-URL entry fields in app/pages/settings.tsx: Add Relay input (add-relay-input), NIP-46 QR relay input (nip46-relay-input), plus the bunker-URI paste Textarea (nip46-paste-uri-input) which takes the same no-autocorrect treatment (no inputMode, it holds a bunker:// URI). Three fields in total.",
+  "files": [
+    "app/pages/settings.tsx",
+    "app/tests/e2e/advanced-settings.spec.ts"
+  ],
+  "constraints": [
+    "Pass React-cased props autoCapitalize=\"none\", autoCorrect=\"off\", spellCheck={false} to all three; inputMode=\"url\" on the two single-line relay Inputs",
+    "Keep type=text (not type=url) so existing validation (handleAddRelay) and Enter-to-add are unchanged",
+    "No i18n or visual changes"
+  ],
+  "non_goals": [
+    "Touching unrelated inputs",
+    "Changing relay URL validation",
+    "Editing pre-existing dirty files"
+  ]
+}

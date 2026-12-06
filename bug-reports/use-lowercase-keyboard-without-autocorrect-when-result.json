@@ -1,0 +1,43 @@
+{
+  "root_cause": "The Add Relay <Input data-testid=\"add-relay-input\"> in app/pages/settings.tsx set none of the mobile text-entry hint attributes, so mobile browsers applied default auto-capitalize, autocorrect and spellcheck to relay URLs.",
+  "fix": "Added autoCapitalize=\"none\", autoCorrect=\"off\", spellCheck={false} to three fields in app/pages/settings.tsx: add-relay-input (+inputMode=\"url\"), nip46-relay-input (+inputMode=\"url\"), and the bunker-URI Textarea nip46-paste-uri-input. type stays text; validation and Enter-to-add untouched.",
+  "files_changed": [
+    "app/pages/settings.tsx",
+    "app/tests/e2e/advanced-settings.spec.ts"
+  ],
+  "tests_added": [
+    "app/tests/e2e/advanced-settings.spec.ts: 'Add Relay input disables auto-capitalize, autocorrect and spellcheck' (own non-serial describe; asserts autocapitalize=none, autocorrect=off, spellcheck=false, inputmode=url on the DOM). Pre-fix: FAILED (autocapitalize attribute null). Post-fix: PASSED.",
+    "app/tests/e2e/advanced-settings.spec.ts: 'NIP-46 relay input and bunker URI textarea disable auto-capitalize, autocorrect and spellcheck' (same non-serial describe). Passes."
+  ],
+  "baseline": {
+    "unit": "Test Files 1 failed | 466 passed (467); Tests 1 failed | 9433 passed | 1 skipped (9435). Failure is tests/unit/backup/relayBackup.test.ts 'reads from the given relays, falling back to the effective relays' (expects damus default relays, gets primal...): unrelated to settings.tsx input attributes, recorded not fixed. NB the only full run completed after the fix was applied (earlier runs were starved by a concurrent duplicate vitest and killed); fix is attribute-only so no unit-visible effect.",
+    "tsc": "tsc -p tsconfig.tests-marmot.json --noEmit exit 0",
+    "e2e_advanced_settings_preexisting": "Serial test 4 (AC-RELAY-4, text=one relay) fails on unmodified app code; it skips tests 5-9, hence the new test lives in a separate non-serial describe."
+  },
+  "final": {
+    "unit": "same as baseline (1 pre-existing unrelated failure, 9433 passed)",
+    "tsc": "exit 0",
+    "e2e": "advanced-settings -g 'Add Relay input|AC-RELAY-3': 2 passed (new test + invalid-URL validation test)"
+  },
+  "verification": {
+    "Q1": "Yes. New e2e test failed pre-fix with attribute 'autocapitalize' unexpected value null, and passes post-fix; it asserts autocapitalize=none, autocorrect=off, spellcheck=false (plus inputmode=url). Extended to nip46-relay-input and nip46-paste-uri-input.",
+    "Q2": "Yes. Lowercase keyboard (autocapitalize none), no autocorrect/spellcheck, and inputMode=url gives a URL keyboard while type=text keeps existing validation and Enter-to-add (AC-RELAY-3 test still passes).",
+    "Q3": "Yes (after remediation). Change is attribute-only and scoped to relay/bunker URL entry fields in settings.tsx: add-relay-input and nip46-relay-input (both with inputMode=url) and the bunker URI textarea; all three treated consistently and covered by e2e. Unrelated inputs untouched.",
+    "Q4": "Partially. tsc green; unit suite green except one pre-existing unrelated relayBackup failure; advanced-settings e2e: AC-RELAY-3 passes, but pre-existing serial test 4 (AC-RELAY-4) fails independent of this change and blocks tests 5-8 from running in that serial describe.",
+    "Q5": "Yes. React casing (autoCapitalize, autoCorrect, spellCheck, inputMode) forwarded by Chakra Input to lowercase DOM attributes, confirmed by the DOM assertions; tsc clean, no unknown-prop typing errors."
+  },
+  "retrospective": {
+    "skipped": false,
+    "reason": "environment friction",
+    "scope": "project_specific",
+    "harder_than_needed": "make ensure-deps wiped node_modules and npm ci failed on the ssh-pinned ink dep (needed an env-scoped git insteadOf rewrite with INK_GITHUB_TOKEN). A background make was also silently left running, so a second duplicate vitest starved CPU and the full unit run took far longer than needed.",
+    "surprised_by": "Serial e2e describe in advanced-settings.spec.ts has a pre-existing failing test 4 that masks tests 5-8; relayBackup unit test expects damus defaults but gets primal.",
+    "absorbed_from": [],
+    "lead_clarifications": [],
+    "outcome": "merged"
+  },
+  "remediation_round_1": "Reviewer found the original scope statement ('only one relay-URL field') wrong: nip46-relay-input is a second relay-URL field. Fixed it and also the bunker URI textarea; extended e2e; both describe tests pass via single-spec runner; tsc reports no settings.tsx errors. Scope statements corrected in contract and result.",
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1
+}

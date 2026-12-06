@@ -1,0 +1,124 @@
+{
+  "bug_name": "use-lowercase-keyboard-without-autocorrect-when",
+  "bug_report_file": "bug-reports/use-lowercase-keyboard-without-autocorrect-when-report.md",
+  "created_at": "2026-12-06T11:33:23Z",
+  "updated_at": "2026-12-06T13:26:25Z",
+  "phase": "ACCEPTED",
+  "complexity": "low",
+  "verification_questions": [
+    {
+      "id": "Q1",
+      "category": "TEST",
+      "question": "Does a regression test fail on the pre-fix code and pass after, asserting the Add Relay input carries autocapitalize=none, autocorrect=off and spellcheck=false?"
+    },
+    {
+      "id": "Q2",
+      "category": "SPEC",
+      "question": "Does the fix satisfy the success signal: lowercase keyboard and no autocorrection when typing a relay URL on mobile (incl. an appropriate inputMode/type that does not break existing validation)?"
+    },
+    {
+      "id": "Q3",
+      "category": "QUALITY",
+      "question": "Is the change minimal and scoped to relay-URL inputs (no unrelated inputs or behaviour changed), and are any other relay-URL entry fields in the app treated consistently?"
+    },
+    {
+      "id": "Q4",
+      "category": "TEST",
+      "question": "Do the unit suite, type-check and existing advanced-settings e2e behaviour (add/remove/validate relay) remain green?"
+    },
+    {
+      "id": "Q5",
+      "category": "ARCHITECTURE",
+      "question": "Are the attributes passed in a way Chakra Input forwards to the DOM (React prop casing correct, no console warnings for unknown props)?"
+    }
+  ],
+  "pre_existing_dirty_files": [
+    ".agents/skills/mutation-matrix-refactor/SKILL.md",
+    ".agents/skills/mutation-matrix-refactor/references/evaluation.md",
+    ".agents/skills/mutation-matrix-refactor/references/matrix-harness.md",
+    ".agents/skills/mutation-matrix-refactor/references/rationale.md",
+    ".agents/skills/mutation-matrix-refactor/references/tiers-and-rubric.md",
+    ".agents/skills/mutation-matrix-refactor/scripts/analyze.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/baseline.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/import_report.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/replay.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/state.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/__init__.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests.json",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart_misplaced.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_god.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_internal.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing_copy.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_regression.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_story.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_touch.py",
+    ".agents/skills/mutation-matrix-refactor/tests/test_scripts.py",
+    ".agents/verification-results.jsonl",
+    ".clauded.yaml",
+    "BACKLOG.json",
+    "REVIEW-2b42346.md",
+    "app/src/types/index.ts",
+    "bug-reports/aspen-mobile-join-request.md",
+    "bug-reports/aspen-mobile-join-request.png",
+    "bug-reports/contact-card-chat-relay-confirmation.md",
+    "bug-reports/live-demo-follow-up-checks.md",
+    "bug-reports/unread-group-message-reconnect.md",
+    "package.json.copy",
+    "relay-root.crt",
+    "relay-service-url.txt"
+  ],
+  "plugin_sha": "unknown",
+  "consumer_sha": "e1602d810dc7119c681d19883125b7971eb48571",
+  "models": {
+    "lead": "opus",
+    "examiner": "unknown",
+    "implementer": "unknown"
+  },
+  "baseline": null,
+  "fix": null,
+  "review_rounds": [
+    {
+      "round": 0,
+      "verdict": "REJECTED",
+      "reason": "nip46-relay-input missed (Q3 PARTIAL sev4 spec_gap)"
+    },
+    {
+      "round": 1,
+      "verdict": "ACCEPTED"
+    }
+  ],
+  "remediation_round": 1,
+  "phase_history": [
+    {
+      "phase": "INITIALIZED",
+      "timestamp": "2026-12-06T11:33:23Z",
+      "trigger": "workflow_start"
+    },
+    {
+      "phase": "FIX_READY",
+      "timestamp": "2026-12-06T13:26:25Z",
+      "trigger": "fixer"
+    },
+    {
+      "phase": "REMEDIATING",
+      "timestamp": "2026-12-06T13:26:25Z",
+      "trigger": "reviewer_reject"
+    },
+    {
+      "phase": "ACCEPTED",
+      "timestamp": "2026-12-06T13:26:25Z",
+      "trigger": "reviewer_accept+e2e_gate_baseline_only"
+    }
+  ],
+  "e2e_gate": {
+    "fast": "69 passed, 2 failed (AC-RELAY-4 baseline: user's uncommitted DEFAULT_RELAYS change; contact-card-deeplink: backlog contact-card-deeplink-e2e-new-private)",
+    "relay": "374 passed, 6 failed \u2014 all match open backlog findings of 2026-12-02 (dm-message-edit-delete, 3x pairing, direct-chat-no-duplicates, migration-recreation)"
+  },
+  "final_tests": {
+    "unit": "9433/9435 pass, 1 fail baseline (relayBackup.test.ts, user's DEFAULT_RELAYS change)"
+  }
+}

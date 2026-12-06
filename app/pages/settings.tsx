@@ -1089,6 +1089,10 @@ export default function SettingsPage() {
                     size="sm"
                     bg="surfaceBg"
                     data-testid="add-relay-input"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    inputMode="url"
                   />
                   <Button
                     size="sm"
@@ -1181,6 +1185,10 @@ export default function SettingsPage() {
                               size="sm"
                               bg="surfaceBg"
                               data-testid="nip46-relay-input"
+                              autoCapitalize="none"
+                              autoCorrect="off"
+                              spellCheck={false}
+                              inputMode="url"
                             />
                           </Box>
                           <Button
@@ -1241,6 +1249,9 @@ export default function SettingsPage() {
                               size="sm"
                               bg="surfaceBg"
                               data-testid="nip46-paste-uri-input"
+                              autoCapitalize="none"
+                              autoCorrect="off"
+                              spellCheck={false}
                             />
                           </Box>
                           <HStack spacing={2}>

@@ -230,3 +230,52 @@ test.describe.serial('Advanced Settings', () => {
     await expect(page.getByTestId('relay-list')).toBeVisible();
   });
 });
+
+// Separate (non-serial) describe so an unrelated failure earlier in the serial
+// suite cannot skip it.
+test.describe('Advanced Settings: Add Relay input mobile keyboard hints', () => {
+  test.beforeAll(async () => {
+    await computeTestKeypairs();
+  });
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/');
+    await clearAppState(page);
+    await injectIdentity(page, USER_A);
+  });
+
+  // -------------------------------------------------------------------------
+  // mobile keyboards must not capitalize/autocorrect relay URLs
+  // -------------------------------------------------------------------------
+  test('Add Relay input disables auto-capitalize, autocorrect and spellcheck', async ({ page }) => {
+    await page.goto('/settings');
+    await page.waitForLoadState('networkidle');
+    await page.getByTestId('advanced-settings-toggle').click();
+
+    const input = page.getByTestId('add-relay-input');
+    await expect(input).toHaveAttribute('autocapitalize', 'none');
+    await expect(input).toHaveAttribute('autocorrect', 'off');
+    await expect(input).toHaveAttribute('spellcheck', 'false');
+    await expect(input).toHaveAttribute('inputmode', 'url');
+  });
+
+  test('NIP-46 relay input and bunker URI textarea disable auto-capitalize, autocorrect and spellcheck', async ({ page }) => {
+    await page.goto('/settings');
+    await page.waitForLoadState('networkidle');
+    await page.getByTestId('advanced-settings-toggle').click();
+
+    await page.getByTestId('nip46-connect-qr-btn').click();
+    const relay = page.getByTestId('nip46-relay-input');
+    await expect(relay).toHaveAttribute('autocapitalize', 'none');
+    await expect(relay).toHaveAttribute('autocorrect', 'off');
+    await expect(relay).toHaveAttribute('spellcheck', 'false');
+    await expect(relay).toHaveAttribute('inputmode', 'url');
+
+    await page.getByTestId('nip46-cancel-btn').click();
+    await page.getByTestId('nip46-connect-paste-btn').click();
+    const paste = page.getByTestId('nip46-paste-uri-input');
+    await expect(paste).toHaveAttribute('autocapitalize', 'none');
+    await expect(paste).toHaveAttribute('autocorrect', 'off');
+    await expect(paste).toHaveAttribute('spellcheck', 'false');
+  });
+});
