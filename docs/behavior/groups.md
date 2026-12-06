@@ -119,6 +119,8 @@ counterpart, so for those the app's own refusal is the only barrier. Deleting an
 invite link is the same kind of act: it is announced to the other admins (§4.6), not
 enforced by the protocol.
 
+An admin can grant admin to and remove a confirmed member, each only after an explicit confirmation, on any device.
+
 ### 3.3 Granting admin
 
 An admin may grant admin status to a **confirmed** member (one the group has already

@@ -102,7 +102,7 @@ test: test-unit test-e2e-all ## Run all tests (unit + FULL e2e suite) — the de
 # ── E2E GATE ────────────────────────────────────────────────────────────────
 # Filtered E2E targets are for development. The full gate runs both buckets.
 ## Run the full e2e suite (both modes) — the definitive e2e gate
-test-e2e-all: test-e2e-fast test-e2e ## Run the FULL e2e suite (479 tests across both buckets) — the e2e gate
+test-e2e-all: test-e2e-fast test-e2e ## Run the FULL e2e suite (483 tests across both buckets) — the e2e gate
 
 test-install-stamps: ## Verify setup failure/retry behavior in isolated temporary directories
 	python3 scripts/test-install-stamps.py
@@ -127,7 +127,7 @@ test-e2e: ensure-playwright ## Run all Playwright E2E tests (with relay)
 ## Run fast Playwright E2E tests (without relay)
 test-e2e-fast: ensure-playwright ## PARTIAL dev aid: 78 non-relay tests — NOT the e2e gate (use test-e2e-all)
 	@case " $(MAKECMDGOALS) " in *" test "*|*test-e2e-all*) : ;; *) \
-	  printf '\033[33m⚠ Partial e2e run: 78 of 479 tests (non-relay only). This is NOT an e2e pass.\n  Definitive gate: make test-e2e-all (or make test)\033[0m\n' ;; esac
+	  printf '\033[33m⚠ Partial e2e run: 78 of 483 tests (non-relay only). This is NOT an e2e pass.\n  Definitive gate: make test-e2e-all (or make test)\033[0m\n' ;; esac
 	cd $(APP_DIR) && node scripts/run-e2e.mjs
 
 ## E2E groups infrastructure

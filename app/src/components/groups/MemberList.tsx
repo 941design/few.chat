@@ -5,6 +5,13 @@ import {
   Badge,
   Button,
   IconButton,
+  Menu,
+  MenuButton,
+  MenuDivider,
+  MenuItem,
+  MenuList,
+  Portal,
+  HStack,
   Modal,
   ModalOverlay,
   ModalContent,
@@ -139,6 +146,15 @@ export function computeShowMakeAdmin(opts: {
     !opts.isPending &&
     opts.hasHandler
   );
+}
+
+/**
+ * Whether a member row collapses its actions into the three-dot menu below the
+ * `md` breakpoint. The viewer's own row (no menu) and pending rows (unchanged)
+ * keep their inline controls at every width.
+ */
+export function hasMemberActionMenu(opts: { isYou: boolean; isPending: boolean }): boolean {
+  return !opts.isYou && !opts.isPending;
 }
 
 /**
@@ -319,6 +335,8 @@ export default function MemberList({
             affordance={affordance}
             profile={profile}
             viewProfileLabel={copy.profile.viewProfile}
+            memberActionsLabel={copy.groups.memberActions(profile?.nickname || truncateNpub(npub))}
+            openDirectChatLabel={copy.groups.openDirectChat}
             pendingLabel={copy.groups.memberPending}
             youLabel={copy.groups.memberYou}
             cancelInviteLabel={copy.groups.cancelInviteButton}
@@ -360,6 +378,10 @@ type MemberListItemProps = {
   affordance: MemberRowAffordance;
   profile?: MemberProfile;
   viewProfileLabel: string;
+  /** Resolved accessible label of the member action menu trigger */
+  memberActionsLabel: string;
+  /** Resolved label of the menu's Open Direct Chat item */
+  openDirectChatLabel: string;
   pendingLabel: string;
   youLabel: string;
   cancelInviteLabel: string;
@@ -400,6 +422,8 @@ function MemberListItem({
   affordance,
   profile,
   viewProfileLabel,
+  memberActionsLabel,
+  openDirectChatLabel,
   pendingLabel,
   youLabel,
   cancelInviteLabel,
@@ -477,6 +501,48 @@ function MemberListItem({
     nickname: profile?.nickname ?? '',
     avatar: profile?.avatar ?? null,
   };
+  const useActionMenu = hasMemberActionMenu({ isYou, isPending });
+  const showRemove = affordance === 'remove-member' && !!onRemoveMember;
+
+  const inlineActions = (
+    <>
+      {showMakeAdmin && makeAdminLabel && (
+        <ConfirmButton
+          onClick={makeAdminDisclosure.onOpen}
+          data-testid={`make-admin-${prefix}`}
+        >
+          {makeAdminLabel}
+        </ConfirmButton>
+      )}
+      {affordance === 'cancel-invite' && onCancelInvite && (
+        <RejectButton
+          onClick={() => {
+            pendingCancel.current = onCancelInvite;
+            cancelDisclosure.onOpen();
+          }}
+          data-testid={`cancel-invite-${prefix}`}
+        >
+          {cancelInviteLabel}
+        </RejectButton>
+      )}
+      {showRemove && (
+        <RejectButton
+          onClick={removeDisclosure.onOpen}
+          data-testid={`remove-member-${prefix}`}
+        >
+          {removeMemberLabel}
+        </RejectButton>
+      )}
+      <IconButton
+        aria-label={viewProfileLabel}
+        icon={<ThemeIcon name="person" size={18} />}
+        variant="ghost"
+        size="sm"
+        onClick={() => isYou ? router.push('/settings') : router.push(`/profile?pubkey=${pubkey}`)}
+        data-testid={`member-view-profile-${prefix}`}
+      />
+    </>
+  );
 
   return (
     <>
@@ -518,41 +584,57 @@ function MemberListItem({
                 {youLabel}
               </Text>
             )}
-            {showMakeAdmin && makeAdminLabel && (
-              <ConfirmButton
-                onClick={makeAdminDisclosure.onOpen}
-                data-testid={`make-admin-${prefix}`}
-              >
-                {makeAdminLabel}
-              </ConfirmButton>
+            {useActionMenu ? (
+              <>
+                {/* md+: the inline cluster; below md: one labelled menu, so the name keeps the row. */}
+                <HStack spacing={2} display={{ base: 'none', md: 'flex' }}>
+                  {inlineActions}
+                </HStack>
+                <Menu isLazy placement="bottom-end">
+                  <MenuButton
+                    as={IconButton}
+                    aria-label={memberActionsLabel}
+                    icon={<ThemeIcon name="more" size={18} />}
+                    variant="ghost"
+                    size="sm"
+                    display={{ base: 'inline-flex', md: 'none' }}
+                    data-testid={`member-menu-${prefix}`}
+                  />
+                  <Portal>
+                  <MenuList>
+                    <MenuItem
+                      onClick={() => router.push(`/contacts?id=${pubkey}`)}
+                      data-testid={`member-menu-chat-${prefix}`}
+                    >
+                      {openDirectChatLabel}
+                    </MenuItem>
+                    {showMakeAdmin && makeAdminLabel && (
+                      <MenuItem
+                        onClick={makeAdminDisclosure.onOpen}
+                        data-testid={`member-menu-make-admin-${prefix}`}
+                      >
+                        {makeAdminLabel}
+                      </MenuItem>
+                    )}
+                    {showRemove && (
+                      <>
+                        <MenuDivider />
+                        <MenuItem
+                          color="dangerText"
+                          onClick={removeDisclosure.onOpen}
+                          data-testid={`member-menu-remove-${prefix}`}
+                        >
+                          {removeMemberLabel}
+                        </MenuItem>
+                      </>
+                    )}
+                  </MenuList>
+                  </Portal>
+                </Menu>
+              </>
+            ) : (
+              inlineActions
             )}
-            {affordance === 'cancel-invite' && onCancelInvite && (
-              <RejectButton
-                onClick={() => {
-                  pendingCancel.current = onCancelInvite;
-                  cancelDisclosure.onOpen();
-                }}
-                data-testid={`cancel-invite-${prefix}`}
-              >
-                {cancelInviteLabel}
-              </RejectButton>
-            )}
-            {affordance === 'remove-member' && onRemoveMember && (
-              <RejectButton
-                onClick={removeDisclosure.onOpen}
-                data-testid={`remove-member-${prefix}`}
-              >
-                {removeMemberLabel}
-              </RejectButton>
-            )}
-            <IconButton
-              aria-label={viewProfileLabel}
-              icon={<ThemeIcon name="person" size={18} />}
-              variant="ghost"
-              size="sm"
-              onClick={() => isYou ? router.push('/settings') : router.push(`/profile?pubkey=${pubkey}`)}
-              data-testid={`member-view-profile-${prefix}`}
-            />
           </>
         }
       />

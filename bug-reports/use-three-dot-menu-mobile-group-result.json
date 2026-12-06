@@ -1,0 +1,46 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "MemberListItem rendered the Make Admin, Remove Member and profile buttons inline in a flexShrink-0 action cluster at every width. At 412 px the cluster (~330 px) left the member name no width, so it was painted over by the buttons.",
+  "repro": "app/tests/e2e/groups-member-menu-mobile.spec.ts (412x915 admin viewing a confirmed member). On unchanged code it failed: the topmost element at the name's centre was not the name (covered by the inline buttons) and the member-menu trigger was absent (first run, before the coverage assertion was added: member-menu-<prefix> not found). Green after the fix.",
+  "fix": "MemberListItem: for confirmed, non-own rows the inline cluster is wrapped in HStack display {base:none, md:flex} and a Chakra Menu (isLazy) trigger shown at {base:inline-flex, md:none} offers Open Direct Chat (/contacts?id=<pubkey>), Make Admin (only when showMakeAdmin) and, after a MenuDivider, Remove (danger colour). Menu items reuse the existing makeAdmin/remove disclosures and handlers. Own row and pending rows keep their inline controls. Added a 'more' glyph to the theme icon sets, i18n keys memberActions(name) and openDirectChat (en+de), exported hasMemberActionMenu predicate.",
+  "files_changed": [
+    "app/src/components/groups/MemberList.tsx",
+    "app/src/lib/i18n.ts",
+    "app/src/themes/treatments/iconSets.ts",
+    "app/tests/unit/memberListAdminUi.test.ts",
+    "app/tests/e2e/groups-member-menu-mobile.spec.ts",
+    "CLAUDE.md",
+    "Makefile",
+    "docs/behavior/groups.md",
+    "app/src/components/ProfileSummary.tsx"
+  ],
+  "tests_added": [
+    "app/tests/e2e/groups-member-menu-mobile.spec.ts (4 tests: 412 px readable names incl. long single-word nickname, inline hidden, menu on top of rows below, remove confirm cancelled; 1280 px inline vs trigger; non-admin 412 px chat-only menu and no own-row menu; Open Direct Chat opens contact chat)",
+    "app/tests/unit/memberListAdminUi.test.ts: hasMemberActionMenu gating, menu copy en/de"
+  ],
+  "verification_answers": {
+    "Q1": "Yes. At 412 px the member name is visible, uncovered and left of the trigger; inline Make Admin / Remove / profile buttons are hidden; actions are in a labelled (aria-label 'Actions for <name>') three-dot menu. The new groups-* e2e was red before (name covered, menu absent) and green after.",
+    "Q2": "Yes. Menu offers Open Direct Chat (/contacts?id=<pubkey>, which itself redirects blocked/pending peers to the list), Make Admin only when showMakeAdmin, and Remove last after a divider in danger colour; Remove reuses its confirmation modal (e2e opens and cancels it), Make Admin reuses its disclosure.",
+    "Q3": "Yes. At 1280 px the inline actions are visible and the trigger hidden (e2e). hasMemberActionMenu is false for own and pending rows (unit-tested), so those rows are unchanged. Existing desktop specs using make-admin/remove-member testids were re-run: 53/53 passed (groups-admin, groups-remove-member, groups-contacts, groups-ever-known, groups-cross-admin, groups-direct-invite-lifecycle, groups-cancel-pending); after remediation the new spec (4 tests) plus groups-admin and groups-remove-member passed 27/27 on a freshly wiped relay.",
+    "Q4": "Yes. New strings are in i18n en+de; trigger has aria-label; remove is danger-coloured; docs/behavior/groups.md updated; CLAUDE.md and Makefile e2e counts updated (483 tests / 108 files; non-relay 78/19; relay 405/89; 351 group tests in 67 files, verified with playwright --list)."
+  },
+  "final": "Implemented and verified; not committed. Note: the old inline profile button destination (/profile?pubkey) is dropped on mobile in favour of Open Direct Chat per the report scope; the Iconify glyph ids for the new 'more' icon are fetched at runtime and were not render-verified offline.",
+  "modules_touched": [
+    "app/src/components/groups",
+    "app/src/lib",
+    "app/src/themes/treatments",
+    "app/tests",
+    "docs/behavior",
+    "app/src/components"
+  ],
+  "retrospective": {
+    "outcome": "merged",
+    "skipped": false,
+    "harder_than_needed": "The brief said Open Direct Chat goes where the existing profile button goes, but that button opens /profile?pubkey=, while the report scope specified /contacts?id=; I followed the report. Also my first spec draft computed the pubkey prefix before computeTestKeypairs filled USER_B, producing a meaningless first red run.",
+    "scope": "project_specific"
+  },
+  "remediation_note": "Reviewer round 1: (1) MenuList wrapped in Portal and an e2e elementFromPoint assertion added (verified red without Portal, green with); (2) docs/behavior/groups.md reduced to one state-level sentence; (3) ProfileSummary name VStack/Box minW=0 + overflowWrap=anywhere, long single-word nickname case added (third member); (4) e2e extended: Open Direct Chat opens the contact chat, non-admin at 412 px sees only chat on others' rows and no menu on own row; (5) source-scan unit test removed; (6) color danger.500 replaced by the dangerText semantic token. Counts now 483 tests / 108 files (relay 405/89, 351 group tests in 67 files).",
+  "gate": "make test-unit: 470/471 files, only relayBackup.test.ts (baseline); make test-e2e-fast: 71 passed, 2 failed (baseline); make test-e2e: 381 passed, 4 failed (all baseline; dm-message-edit-delete passed this run)"
+}

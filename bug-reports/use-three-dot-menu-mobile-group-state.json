@@ -1,0 +1,67 @@
+{
+  "bug_name": "use-three-dot-menu-mobile-group",
+  "bug_report_file": "bug-reports/use-three-dot-menu-mobile-group-report.md",
+  "created_at": "2026-12-06T19:24:55Z",
+  "updated_at": "2026-12-06T23:12:38Z",
+  "consumer_sha": "36f999f0cc8f432c2b6842e582b9c93f10b50cbf",
+  "complexity": "medium",
+  "phase": "ACCEPTED",
+  "phase_history": [
+    {
+      "phase": "INITIALIZED",
+      "timestamp": "2026-12-06T19:24:55Z",
+      "trigger": "workflow_start"
+    },
+    {
+      "phase": "FIX_READY",
+      "timestamp": "2026-12-06T23:12:38Z",
+      "trigger": "fixer"
+    },
+    {
+      "phase": "REMEDIATING",
+      "timestamp": "2026-12-06T23:12:38Z",
+      "trigger": "reviewer_reject_menu_stacking"
+    },
+    {
+      "phase": "ACCEPTED",
+      "timestamp": "2026-12-06T23:12:38Z",
+      "trigger": "remediation_verified_by_lead+gate_baseline_only"
+    }
+  ],
+  "remediation_round": 1,
+  "review_rounds": 1,
+  "pre_existing_dirty_files": [
+    ".clauded.yaml",
+    "BACKLOG.json",
+    "app/src/types/index.ts",
+    ".agents/skills/mutation-matrix-refactor/",
+    ".agents/verification-results.jsonl",
+    "REVIEW-2b42346.md",
+    "bug-reports/aspen-mobile-join-request.md",
+    "bug-reports/aspen-mobile-join-request.png",
+    "bug-reports/contact-card-chat-relay-confirmation.md",
+    "bug-reports/live-demo-follow-up-checks.md",
+    "bug-reports/unread-group-message-reconnect.md",
+    "package.json.copy",
+    "relay-root.crt",
+    "relay-service-url.txt"
+  ],
+  "verification_questions": [
+    {
+      "id": "Q1",
+      "question": "At 412 px, are member names fully readable on admin devices, with actions only in a labelled three-dot menu (no separate profile button), red before / green after in a groups-* e2e?"
+    },
+    {
+      "id": "Q2",
+      "question": "Does the menu offer Open Direct Chat (to the member's DM), Make Admin only when permitted, and Remove last in danger style, each preserving the existing confirmations?"
+    },
+    {
+      "id": "Q3",
+      "question": "Is desktop (md+) unchanged, the own row menu-free and pending rows unchanged?"
+    },
+    {
+      "id": "Q4",
+      "question": "Are all new strings in i18n (en+de), the trigger accessible (aria-label), design rules followed, docs/behavior and CLAUDE.md e2e counts updated?"
+    }
+  ]
+}

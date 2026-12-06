@@ -92,6 +92,11 @@ export const ICON_SETS: Record<string, Record<IconSetName, string>> = {
     filled: 'ph:phone-fill',
     pixel: 'pixelarticons:phone',
   },
+  more: {
+    line: 'lucide:ellipsis-vertical',
+    filled: 'ph:dots-three-outline-vertical-fill',
+    pixel: 'pixelarticons:more-vertical',
+  },
   video: {
     line: 'lucide:video',
     filled: 'ph:video-camera-fill',

@@ -90,6 +90,7 @@ describe('MemberList admin-UI i18n keys (S4)', () => {
 
 import {
   computeShowMakeAdmin,
+  hasMemberActionMenu,
   isRowAdmin as computeIsRowAdmin,
   selectMemberRowAffordance,
 } from '@/src/components/groups/MemberList';
@@ -457,5 +458,24 @@ describe('MemberList Remove Member data-testid naming contract', () => {
   it('confirm button testid follows remove-member-confirm-{prefix} pattern, distinct from cancel-invite-confirm', () => {
     expect(`remove-member-confirm-${prefix}`).toMatch(/^remove-member-confirm-[0-9a-f]{8}$/);
     expect(`remove-member-confirm-${prefix}`).not.toBe(`cancel-invite-confirm-${prefix}`);
+  });
+});
+
+describe('MemberList three-dot action menu gating (mobile)', () => {
+  it.each([
+    { isYou: false, isPending: false, menu: true },
+    { isYou: true, isPending: false, menu: false },
+    { isYou: false, isPending: true, menu: false },
+    { isYou: true, isPending: true, menu: false },
+  ])('isYou=$isYou isPending=$isPending -> menu=$menu', ({ isYou, isPending, menu }) => {
+    expect(hasMemberActionMenu({ isYou, isPending })).toBe(menu);
+  });
+
+  it('menu copy exists in en and de, labelled per member', async () => {
+    const { getCopy } = await import('@/src/lib/i18n');
+    expect(getCopy('en').groups.memberActions('Sam')).toBe('Actions for Sam');
+    expect(getCopy('de').groups.memberActions('Sam')).toBe('Aktionen für Sam');
+    expect(getCopy('en').groups.openDirectChat).toBe('Open Direct Chat');
+    expect(getCopy('de').groups.openDirectChat).toBe('Direktchat öffnen');
   });
 });

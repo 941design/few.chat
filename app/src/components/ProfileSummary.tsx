@@ -78,11 +78,12 @@ export default function ProfileSummary({
       </Box>
 
       {!hideName && (
-        <VStack align="start" spacing={0}>
-          <Box>
+        <VStack align="start" spacing={0} minW={0}>
+          <Box minW={0}>
             <Text
               fontWeight="bold"
               fontSize={nameSize}
+              overflowWrap="anywhere"
               data-testid={nameTestId}
             >
               {displayName}

@@ -248,6 +248,10 @@ export type Copy = {
     memberPending: string;
     memberRequestedBadge: string;
     memberYou: string;
+    /** Accessible label of a member row's action menu trigger. */
+    memberActions: (name: string) => string;
+    /** Member action menu item: open the member's direct chat. */
+    openDirectChat: string;
     cancelInviteButton: string;
     cancelInviteTitle: string;
     cancelInviteBody: string;
@@ -1000,6 +1004,8 @@ const copy: Record<LanguageCode, Copy> = {
       memberPending: 'Pending',
       memberRequestedBadge: 'Requested to join',
       memberYou: 'You',
+      memberActions: (name: string) => `Actions for ${name}`,
+      openDirectChat: 'Open Direct Chat',
       cancelInviteButton: 'Cancel Invite',
       cancelInviteTitle: 'Cancel Pending Invitation',
       cancelInviteBody: 'Cancel this pending invitation? They will be removed from the group permanently.',
@@ -1638,6 +1644,8 @@ const copy: Record<LanguageCode, Copy> = {
       memberPending: 'Ausstehend',
       memberRequestedBadge: 'Beitritt angefragt',
       memberYou: 'Du',
+      memberActions: (name: string) => `Aktionen für ${name}`,
+      openDirectChat: 'Direktchat öffnen',
       cancelInviteButton: 'Einladung zurückziehen',
       cancelInviteTitle: 'Ausstehende Einladung zurückziehen',
       cancelInviteBody: 'Diese ausstehende Einladung zurückziehen? Das Mitglied wird dauerhaft aus der Gruppe entfernt.',
