@@ -50,6 +50,7 @@ import { getEffectiveRelays, saveRelays, isValidRelayUrl } from '@/src/lib/relay
 import { applyRelayChangesToPool, getNdk } from '@/src/lib/ndkClient';
 import { useMarmot } from '@/src/context/MarmotContext';
 import { NDKRelayStatus } from '@nostr-dev-kit/ndk';
+import { relayStatusFor, relayStatusCategory } from '@/src/lib/relayStatus';
 import { resetAllData } from '@/src/lib/storage';
 import type { BackupLookup } from '@/src/lib/backup/relayBackup';
 import {
@@ -119,10 +120,11 @@ function relayStatusLabel(
   status: NDKRelayStatus | undefined,
   copy: { statusConnected: string; statusConnecting: string; statusDisconnected: string },
 ): { label: string; colorScheme: string } {
-  if (status === NDKRelayStatus.CONNECTED) {
+  const category = relayStatusCategory(status);
+  if (category === 'connected') {
     return { label: copy.statusConnected, colorScheme: 'green' };
   }
-  if (status === NDKRelayStatus.CONNECTING || status === NDKRelayStatus.RECONNECTING) {
+  if (category === 'connecting') {
     return { label: copy.statusConnecting, colorScheme: 'yellow' };
   }
   return { label: copy.statusDisconnected, colorScheme: 'gray' };
@@ -207,8 +209,7 @@ export default function SettingsPage() {
       if (!ndk) return;
       const statuses: Record<string, NDKRelayStatus | undefined> = {};
       for (const url of relayList) {
-        const relay = ndk.pool.relays.get(url);
-        statuses[url] = relay?.status;
+        statuses[url] = relayStatusFor(ndk.pool.relays, url);
       }
       setRelayStatuses(statuses);
     }

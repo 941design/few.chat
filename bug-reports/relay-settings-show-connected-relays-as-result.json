@@ -1,0 +1,43 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "settings.tsx pollStatuses read ndk.pool.relays.get(url) with the URL as configured (no trailing slash), but NDK keys pool relays by the normalized URL (trailing slash), so the lookup missed and status was undefined, rendered as Disconnected. Second cause: relayStatusLabel mapped only status 5 to Connected, so NIP-42 AUTH states 6-8 also displayed Disconnected.",
+  "fix": "Extracted relayStatusFor(pool, url) in app/src/lib/relayStatus.ts: looks up the tryNormalizeRelayUrl(url) key, falls back to the raw key, returns undefined for unnormalizable input. pollStatuses now uses it. It is the only place reading pool relay status by configured URL (ndkClient.ts:109 iterates pool keys directly and ndkClient.ts:82 already normalizes). Plus relayStatusCategory(status) used by relayStatusLabel.",
+  "files_changed": [
+    "app/src/lib/relayStatus.ts",
+    "app/pages/settings.tsx",
+    "app/tests/unit/relayStatus.test.ts"
+  ],
+  "tests_added": [
+    "app/tests/unit/relayStatus.test.ts (15 tests: relayStatusFor x5, relayStatusCategory for all 9 enum values + undefined)"
+  ],
+  "baseline": {
+    "files": "467 (1 failed)",
+    "tests": "9433 passed, 1 failed (relayBackup, known), 1 skipped"
+  },
+  "final": {
+    "unit": "make test-unit: 468 files (467 passed, 1 failed), 9448 passed, 1 failed, 1 skipped; failing file is the known relayBackup baseline failure",
+    "relayStatus.test.ts": "15/15 pass",
+    "tsc": "no errors in relayStatus.ts or settings.tsx"
+  },
+  "docs": "docs/behavior/ has no topic describing relay connection status display; no doc change needed.",
+  "verification_answers": {
+    "Q1": "Yes. With the helper reduced to raw pool.get(url), 2 of 5 tests fail (normalized-key Connected case and disconnected passthrough); with the fix all 5 pass.",
+    "Q2": "Yes. Lookup key mismatch fixed with NDK's tryNormalizeRelayUrl (both spellings, tested); the second cause (status 6-8 displayed Disconnected) fixed via relayStatusCategory, failing-first for AUTH_REQUESTED/AUTHENTICATING/AUTHENTICATED.",
+    "Q3": "Yes. A genuinely disconnected status (DISCONNECTED/DISCONNECTING), a relay not in the pool, undefined status and unnormalizable URLs all still map to disconnected without throwing (tested).",
+    "Q4": "Yes. The change is one small helper plus a one-line call-site swap; settings.tsx was the only configured-URL pool status lookup.",
+    "Q5": "Yes. Final make test-unit: 9448 passed, 1 failed (the known relayBackup baseline failure only), 1 skipped; no tsc errors in changed files."
+  },
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine bug fix",
+    "scope": "project_specific",
+    "harder_than_needed": "",
+    "surprised_by": "",
+    "absorbed_from": [],
+    "lead_clarifications": [],
+    "outcome": "merged"
+  },
+  "remediation_note": "Round 1 (lead review): second cause of the same symptom. relayStatusLabel treated only NDKRelayStatus.CONNECTED (5) as Connected, so relays in AUTH_REQUESTED/AUTHENTICATING/AUTHENTICATED (6-8) showed Disconnected. Extracted relayStatusCategory into app/src/lib/relayStatus.ts (>= CONNECTED connected; CONNECTING/RECONNECTING/FLAPPING connecting; rest/undefined disconnected); settings.tsx relayStatusLabel uses it and keeps copy/colour mapping."
+}

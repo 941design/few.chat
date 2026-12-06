@@ -1,0 +1,21 @@
+{
+  "story_id": "S1",
+  "scope": "Settings > Advanced relay status poll must resolve pool relays by NDK's normalized URL.",
+  "files": [
+    "app/src/lib/relayStatus.ts",
+    "app/pages/settings.tsx",
+    "app/tests/unit/relayStatus.test.ts"
+  ],
+  "constraints": [
+    "Normalize with tryNormalizeRelayUrl from @nostr-dev-kit/ndk (same helper NDK uses)",
+    "Fall back to the raw configured key",
+    "Unnormalizable input yields undefined (Disconnected), never throws",
+    "No change to configured relay list storage or display text",
+    "relayStatusCategory(status) is the single status->category mapping: 5..8 connected (incl. NIP-42 AUTH states), CONNECTING/RECONNECTING/FLAPPING connecting, rest/undefined disconnected"
+  ],
+  "non_goals": [
+    "Touching app/src/types/index.ts DEFAULT_RELAYS or relayBackup test",
+    "Changing relay status labels or polling cadence",
+    "E2E suite changes"
+  ]
+}
