@@ -86,7 +86,7 @@ export default function DeprecatedGroupDetail({ group, view }: { group: Group; v
           </Text>
         )}
         {!view.deleteOffered && waitingForLease && (
-          <Text fontSize="sm" color="textMuted" mb={4} data-testid="deprecated-group-lease-held">{copy.groups.activeInAnotherTab}</Text>
+          <Text fontSize="sm" color="textMuted" mb={4} data-testid="deprecated-group-lease-held">{copy.groups.leaseHeldElsewhere}</Text>
         )}
 
         <VStack spacing={6} align="stretch">

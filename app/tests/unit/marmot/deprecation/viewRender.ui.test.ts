@@ -79,7 +79,9 @@ describe.each([
 ])('deprecated detail while $state (H3)', ({ patch, deletable, state }) => {
   it('renders the read-only history view, never the availability screen', () => {
     Object.assign(marmot, patch);
-    const ids = testids(page());
+    const html = page();
+    const ids = testids(html);
+    expect(html.includes(en.groups.leaseHeldElsewhere)).toBe(state === 'waiting for the lease');
     expect(ids.has('deprecated-group-detail')).toBe(true);
     expect(ids.has('deprecated-group-notice')).toBe(true);
     expect(ids.has('deprecated-group-badge')).toBe(true);

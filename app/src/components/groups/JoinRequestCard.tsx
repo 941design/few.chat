@@ -19,6 +19,7 @@ import { useProfile } from '@/src/context/ProfileContext';
 import { npubToPubkeyHex } from '@/src/lib/nostrKeys';
 import { hasShareableName } from '@/src/lib/shareCard';
 import WelcomeInvite from '@/src/components/WelcomeInvite';
+import GroupsLeaseHeldAlert from '@/src/components/groups/GroupsLeaseHeldAlert';
 
 type JoinRequestCardProps = {
   nonce: string;
@@ -114,10 +115,7 @@ export default function JoinRequestCard({ nonce, adminNpub, groupName, linkKey, 
   }
 
   const leaseStatus = waitingForLease ? (
-    <Alert status="info" borderRadius="md" maxW="md" mx="auto" data-testid="groups-lease-held">
-      <AlertIcon />
-      <AlertDescription>{copy.groups.activeInAnotherTab}</AlertDescription>
-    </Alert>
+    <GroupsLeaseHeldAlert borderRadius="md" maxW="md" mx="auto" />
   ) : startupAlert ?? (!ready ? <Text textAlign="center" color="textMuted">{copy.groups.loading}</Text> : null);
 
   if (alreadyMemberGroupId) {

@@ -35,6 +35,7 @@ import MemberList from '@/src/components/groups/MemberList';
 import InviteMemberModal from '@/src/components/groups/InviteMemberModal';
 import GenerateInviteLinkModal from '@/src/components/groups/GenerateInviteLinkModal';
 import ManageInviteLinksModal from '@/src/components/groups/ManageInviteLinksModal';
+import GroupsLeaseHeldAlert from '@/src/components/groups/GroupsLeaseHeldAlert';
 import JoinRequestCard from '@/src/components/groups/JoinRequestCard';
 import InviteAwaitingBanner from '@/src/components/groups/InviteAwaitingBanner';
 import { resolveInviteLinkKey } from '@/src/lib/inviteBannerState';
@@ -621,7 +622,7 @@ function GroupDetailView({ id }: { id: string }) {
     return (
       <VStack align="stretch" spacing={3}>
         {group && <Heading size="md">{group.name}</Heading>}
-        <Alert status="info" data-testid="groups-lease-held"><AlertIcon />{copy.groups.activeInAnotherTab}</Alert>
+        <GroupsLeaseHeldAlert />
       </VStack>
     );
   }
@@ -954,9 +955,7 @@ function InvitationPreviewView({ id }: { id: string }) {
           ← {copy.groups.backToGroups}
         </Button>
         {waitingForLease ? (
-          <Alert status="info" mb={4} data-testid="groups-lease-held">
-            <AlertIcon />{copy.groups.activeInAnotherTab}
-          </Alert>
+          <GroupsLeaseHeldAlert mb={4} />
         ) : (unavailableReason || unsupported) ? (
           <GroupsUnavailableAlert reason={unavailableReason} unsupported={unsupported} />
         ) : !invitation && !ready ? (
@@ -1165,11 +1164,7 @@ export default function GroupsPage() {
 
         <GroupsUnavailableAlert reason={unavailableReason} unsupported={unsupported} />
 
-        {waitingForLease && (
-          <Alert status="info" data-testid="groups-lease-held">
-            <AlertIcon />{copy.groups.activeInAnotherTab}
-          </Alert>
-        )}
+        {waitingForLease && <GroupsLeaseHeldAlert />}
 
         {!ready && !unsupported && !unavailableReason && !waitingForLease && (
           <Box py={8} textAlign="center" color="textMuted">

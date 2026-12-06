@@ -10,11 +10,15 @@ re-creation) — with the reasoning and failure modes the product deliberately a
 ## One active tab per account
 
 In the same browser, one tab at a time sends and processes group activity for an
-account. Other tabs report that groups are active in another tab and show the locally
-saved group list for reference. Group changes do not live-sync into the waiting tab. It uses the saved list for
-DM reachability.
+account. Other tabs of the same browser say that Few is already open in another tab or
+window and that closing it there makes groups usable here, and they show the locally
+saved group list for reference. Groups, invitations and invite links cannot be used
+in a waiting tab; an invite link opened there cannot send its join request until the
+active tab releases access. Group changes do not live-sync into the waiting tab. It
+uses the saved list for DM reachability.
 When the active tab releases access, a waiting tab takes over automatically without a
-reload. See [Contacts & direct messages](contacts-and-direct-messages.md#7-direct-messages)
+reload; an invite link already open there then completes without reopening the link. A
+waiting tab offers no way to take access over itself. See [Contacts & direct messages](contacts-and-direct-messages.md#7-direct-messages)
 for the separate DM behaviour. Deprecated groups (§9) are listed read-only in every tab;
 only the active tab can delete or recreate one.
 

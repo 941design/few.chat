@@ -119,7 +119,7 @@ export type Copy = {
     heading: string;
     /** Shown when the account's signer cannot do NIP-44 (group features are unsupported; no fallback encryption). */
     unsupportedNip44: string;
-    activeInAnotherTab: string;
+    leaseHeldElsewhere: string;
     groupDisbanded: (name: string) => string;
     groupFenced: (name: string) => string;
     /** Deprecated (read-only) group: list marker, notice sentences, local delete (AC-VIEW-1/3/4). */
@@ -871,7 +871,7 @@ const copy: Record<LanguageCode, Copy> = {
     groups: {
       pageTitle: 'Groups',
       heading: 'Groups',
-      activeInAnotherTab: 'Groups are active in another tab.',
+      leaseHeldElsewhere: 'Few is already open in another tab or window. Close it there to use groups here.',
       groupDisbanded: (name) => `${name} has been disbanded.`,
       groupFenced: (name) => `${name} is unavailable on this device. The encrypted group state can no longer be verified.`,
       deprecatedBadge: 'Unavailable',
@@ -1509,7 +1509,7 @@ const copy: Record<LanguageCode, Copy> = {
     groups: {
       pageTitle: 'Gruppen',
       heading: 'Gruppen',
-      activeInAnotherTab: 'Gruppen sind in einem anderen Tab aktiv.',
+      leaseHeldElsewhere: 'Few ist bereits in einem anderen Tab oder Fenster geöffnet. Schließe es dort, um Gruppen hier zu nutzen.',
       groupDisbanded: (name) => `${name} wurde aufgelöst.`,
       groupFenced: (name) => `${name} ist auf diesem Gerät nicht verfügbar. Der verschlüsselte Gruppenzustand kann nicht mehr überprüft werden.`,
       deprecatedBadge: 'Nicht verfügbar',

@@ -1,0 +1,62 @@
+{
+  "bug_name": "group-invitation-shows-unclear-other-tab",
+  "bug_report_file": "bug-reports/group-invitation-shows-unclear-other-tab-report.md",
+  "created_at": "2026-12-06T17:40:58Z",
+  "updated_at": "2026-12-06T20:58:45Z",
+  "consumer_sha": "87455e3cb66211db6035f395c2ccc0f0cd853cc5",
+  "complexity": "medium",
+  "phase": "ACCEPTED",
+  "phase_history": [
+    {
+      "phase": "INITIALIZED",
+      "timestamp": "2026-12-06T17:40:58Z",
+      "trigger": "workflow_start"
+    },
+    {
+      "phase": "FIX_READY",
+      "timestamp": "2026-12-06T20:58:45Z",
+      "trigger": "fixer"
+    },
+    {
+      "phase": "ACCEPTED",
+      "timestamp": "2026-12-06T20:58:45Z",
+      "trigger": "reviewer_accept+lead_nits+gate_baseline_only"
+    }
+  ],
+  "remediation_round": 0,
+  "review_rounds": 1,
+  "pre_existing_dirty_files": [
+    ".clauded.yaml",
+    "BACKLOG.json",
+    "app/src/types/index.ts",
+    ".agents/skills/mutation-matrix-refactor/",
+    ".agents/verification-results.jsonl",
+    "REVIEW-2b42346.md",
+    "bug-reports/aspen-mobile-join-request.md",
+    "bug-reports/aspen-mobile-join-request.png",
+    "bug-reports/contact-card-chat-relay-confirmation.md",
+    "bug-reports/live-demo-follow-up-checks.md",
+    "bug-reports/unread-group-message-reconnect.md",
+    "package.json.copy",
+    "relay-root.crt",
+    "relay-service-url.txt"
+  ],
+  "verification_questions": [
+    {
+      "id": "Q1",
+      "question": "Do all lease-held surfaces (groups list, detail, invite/join, join-request card, deprecated detail) render the one shared alert with the new en/de copy and the unchanged testid?"
+    },
+    {
+      "id": "Q2",
+      "question": "Does no untranslated English lease error from MarmotContext reach the UI?"
+    },
+    {
+      "id": "Q3",
+      "question": "Does the e2e prove that an invitation opened in a waiting tab completes after the holder tab closes, without reopening the link?"
+    },
+    {
+      "id": "Q4",
+      "question": "Are docs/behavior/groups.md and affected unit tests updated, with no takeover/handoff behaviour added?"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 0,
+  "root_cause": "The per-account group-client Web Lock notice said only 'Groups are active in another tab.' It named neither the cause (Few open in another tab/window) nor the way out, and was duplicated across four surfaces (groups list, detail, invite preview, JoinRequestCard) plus a text variant in DeprecatedGroupDetail. The lease itself, the waiting-tab takeover and the invite flow already worked; only the copy was unclear.",
+  "repro": "groups-multi-tab.spec.ts reproduces the warning with two tabs of one account. A new e2e opens an invite link in a second tab of the invitee account while the first tab holds the lease. The recovery assertion (invite request becomes sendable and completes after the holder tab closes, no reload or link reopen) was ALREADY GREEN on unchanged code (run with the copy assertion relaxed); the copy assertion is red by construction on old code.",
+  "fix": "Added shared GroupsLeaseHeldAlert (keeps data-testid=groups-lease-held) and used it in groups.tsx (list, detail, invite preview) and JoinRequestCard. DeprecatedGroupDetail keeps its Text and its own testid but uses the new copy. Replaced i18n key activeInAnotherTab with leaseHeldElsewhere (en/de, exact report copy). No takeover button. The English Errors at MarmotContext ~869/884 are thrown inside wipeLocalGroups and are caught in settings.tsx, which only console.warn()s and shows the translated wipeError toast, so they never reach the UI; left unchanged. Updated docs/behavior/groups.md section 'One active tab per account' (index needs no change), and e2e counts in CLAUDE.md and Makefile.",
+  "files_changed": [
+    "app/src/components/groups/GroupsLeaseHeldAlert.tsx",
+    "app/pages/groups.tsx",
+    "app/src/components/groups/JoinRequestCard.tsx",
+    "app/src/components/groups/DeprecatedGroupDetail.tsx",
+    "app/src/lib/i18n.ts",
+    "app/tests/unit/pages/groups-availability.test.ts",
+    "app/tests/unit/marmot/deprecation/viewRender.ui.test.ts",
+    "app/tests/e2e/groups-multi-tab.spec.ts",
+    "docs/behavior/groups.md",
+    "CLAUDE.md",
+    "Makefile"
+  ],
+  "tests_added": [
+    "app/tests/e2e/groups-multi-tab.spec.ts: an invite link opened in a waiting tab completes after the holder tab closes, without reopening the link (join request sent, admin approves, invitee lands in group)",
+    "groups-availability.test.ts and viewRender.ui.test.ts: assert the new copy (waiting vs holding) alongside the unchanged testids"
+  ],
+  "verification_answers": {
+    "Q1": "Yes. groups list, detail, invite preview and JoinRequestCard render GroupsLeaseHeldAlert with testid groups-lease-held; DeprecatedGroupDetail renders the same en/de copy in its Text with its existing deprecated-group-lease-held testid. Unit tests cover list/detail/preview/join-invite/deprecated; grep finds no remaining activeInAnotherTab.",
+    "Q2": "Yes. The English Errors in MarmotContext wipeLocalGroups are caught in pages/settings.tsx, logged via console.warn and replaced by the translated wipeError toast; no change needed.",
+    "Q3": "Yes. The new groups-multi-tab e2e opens the invite in a waiting tab, asserts the new alert and disabled request button, closes the holder, and in the same document (marker preserved) the alert disappears, the request is sent, the admin approves and the group card appears. Passed with the fix; recovery part was already green on unchanged code.",
+    "Q4": "Yes. docs/behavior/groups.md updated; unit tests updated; no takeover or handoff behaviour added."
+  },
+  "final": "Vitest groups-availability and viewRender plus tests/unit/pages and deprecation pass; tsc clean; groups-multi-tab e2e 2/2 pass on a freshly wiped relay. Full e2e gate not run (subset only). Counts now 479 tests / 107 files (non-relay 78/19, relay 401/88).",
+  "retrospective": {
+    "outcome": "merged",
+    "skipped": true,
+    "reason": "routine copy fix; only friction was an own test bug (invite modal left open) found on first run"
+  },
+  "gate": "make test-unit: 470/471 files, only relayBackup.test.ts (baseline); make test-e2e-fast: 71 passed, 2 failed (baseline); make test-e2e: 376 passed, 5 failed (all baseline)",
+  "lead_cleanup": "after review: docs/behavior/groups.md reworded to state terms, blind 1 s wait removed from groups-multi-tab, preview-route unit case asserts the new copy"
+}

@@ -73,6 +73,7 @@ describe('groups while waiting for the lease', () => {
     const html = renderPage();
     expect(html).toContain('data-testid="groups-lease-held"');
     expect(html).toContain('Garden club');
+    expect(html).toContain(copy.groups.leaseHeldElsewhere);
     expect(html).not.toContain('group-detail-loading');
     expect(html).not.toContain('group-detail-not-found');
   });
@@ -82,6 +83,7 @@ describe('groups while waiting for the lease', () => {
     const html = renderPage();
     expect(html).toContain('data-testid="invitation-preview"');
     expect(html).toContain('data-testid="groups-lease-held"');
+    expect(html).toContain(copy.groups.leaseHeldElsewhere);
     expect(html).toContain(copy.groups.backToGroups);
     expect(html).not.toContain('invitation-preview-accept');
   });
@@ -111,6 +113,7 @@ describe('groups while waiting for the lease', () => {
     const waiting = renderPage();
     expect(waiting).toContain('groups-lease-held');
     expect(waiting).toContain('Garden club');
+    expect(waiting).toContain(copy.groups.leaseHeldElsewhere);
     expect(waiting).not.toContain(copy.identity.notReady);
     expect(button(waiting, action)).toContain('disabled=""');
 
