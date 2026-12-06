@@ -148,6 +148,8 @@ describe('startup order (AC-BOOT-1)', () => {
       'keyPackages.create:{"lastResort":true,"profile":"current"}',
       'keyPackages.create:{"lastResort":true,"profile":"legacy"}',
       'inboxRelayList.ensure:wss://relay.example',
+      // The key-package coverage repair starts last, in the background: it reads the slots it may republish.
+      'keyPackages.list',
     ]);
     expect([APP_INBOX_KINDS.joinRequest, APP_INBOX_KINDS.inviteContext, APP_INBOX_KINDS.adminChannel, APP_INBOX_KINDS.admissionProof]).toEqual([21059, 21064, 21065, 21066]);
   });

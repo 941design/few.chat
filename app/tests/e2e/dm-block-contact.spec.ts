@@ -100,6 +100,17 @@ async function sendDm(fromPage: Page, toPubkeyHex: string, content: string): Pro
  * `kind` recorded. Returns an accessor so the test can inspect frames sent
  * strictly AFTER the spy was attached.
  */
+/**
+ * Boot-time key-package coverage repair (kind 30443, unrelated to block/unblock) may publish once after a
+ * page becomes ready when the device has no coverage record yet. Wait until the record exists so the
+ * zero-publish baselines below only see traffic caused by the action under test.
+ */
+async function waitForKeyPackageCoverage(page: Page): Promise<void> {
+  await page
+    .waitForFunction(() => Object.keys(localStorage).some((k) => k.startsWith('few-key-package-coverage:')), null, { timeout: 20_000 })
+    .catch(() => {});
+}
+
 function attachPublishSpy(page: Page): { publishedKinds: number[] } {
   const state = { publishedKinds: [] as number[] };
   page.on('websocket', (ws: PwWebSocket) => {
@@ -186,6 +197,7 @@ test.describe.serial('Block contact: blocked view, confirm dialog, block action,
   });
 
   test('AC-CONFIRM-2 / AC-VIEW-14 / AC-PRIV-1/2/3: confirming block wipes history, bumps the gate, races an inbound DM, and produces zero Nostr publishes', async () => {
+    await waitForKeyPackageCoverage(alicePage);
     publishSpy = attachPublishSpy(alicePage);
 
     await alicePage.getByTestId('profile-archive').click();
@@ -296,6 +308,7 @@ test.describe.serial('Block contact: blocked view, confirm dialog, block action,
     await alicePage
       .waitForFunction(() => (window as unknown as { __fewSweepFired?: boolean }).__fewSweepFired === true, null, { timeout: 3_000 })
       .catch(() => {});
+    await waitForKeyPackageCoverage(alicePage);
     const beforeUnblockClick = publishSpy.publishedKinds.length;
 
     await alicePage.getByTestId('profile-archive').click();

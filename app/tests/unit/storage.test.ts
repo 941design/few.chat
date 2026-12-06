@@ -1,3 +1,4 @@
+import { KEY_PACKAGE_COVERAGE_PREFIX } from '@/src/lib/marmot/client/keyPackageCoverage';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   readSettings,
@@ -180,8 +181,12 @@ describe('resetAllData', () => {
     store[FOREIGN_INBOX_RELAY_LIST_PREFIX + 'bob'] = 'list';
     store['few:group-send:alice:group:message'] = 'unfinished message';
     store['unrelated-origin-setting'] = 'keep';
+    store[KEY_PACKAGE_COVERAGE_PREFIX + 'alice'] = '{"relays":[],"slotIds":[]}';
+    store[KEY_PACKAGE_COVERAGE_PREFIX + 'bob'] = '{"relays":[],"slotIds":[]}';
 
     await resetAllData();
+
+    expect(Object.keys(store).filter((key) => key.startsWith(KEY_PACKAGE_COVERAGE_PREFIX))).toEqual([]);
 
     expect(Object.keys(store).filter((key) => key.startsWith('lp_marmotInboxDiscovery:'))).toEqual([]);
     expect(Object.keys(store).filter((key) => key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX))).toEqual([]);

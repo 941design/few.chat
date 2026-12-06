@@ -10,6 +10,7 @@ import { DEFAULT_THEME_NAME, normalizeThemeName } from '@/src/lib/theme';
 import { AVATAR_BROWSER_CONFIG, capNickname } from '@/src/config/profile';
 import { postAccountChanged } from '@/src/lib/crossTab';
 import { FOREIGN_INBOX_RELAY_LIST_PREFIX } from '@/src/lib/marmot/client/inboxRelayOwnership';
+import { KEY_PACKAGE_COVERAGE_PREFIX } from '@/src/lib/marmot/client/keyPackageCoverage';
 
 // ============================
 // localStorage availability check
@@ -147,7 +148,8 @@ export async function resetAllData(deps: ResetAllDataDeps = {}): Promise<void> {
   if (!isStorageAvailable()) return;
   const scopedKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
     .filter((key): key is string => !!key &&
-      (key.startsWith(INTERRUPTED_TEXT_PREFIX) || key.startsWith('lp_marmotInboxDiscovery:') || key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX)));
+      (key.startsWith(INTERRUPTED_TEXT_PREFIX) || key.startsWith('lp_marmotInboxDiscovery:') || key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX) ||
+        key.startsWith(KEY_PACKAGE_COVERAGE_PREFIX)));
   for (const key of [...Object.values(STORAGE_KEYS), ...scopedKeys]) {
     try {
       localStorage.removeItem(key);

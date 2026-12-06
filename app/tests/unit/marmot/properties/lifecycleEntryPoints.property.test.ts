@@ -337,7 +337,7 @@ function mountPage(options: { listGate?: Promise<void>; storage?: StorageBackend
       inbox: { start: async () => { client.events.push('inbox'); } },
       keyPackages: {
         count: async () => 1,
-        list: async () => [{ id: 'kp' }],
+        list: async () => [{ id: 'kp', kind: 30443, pubkey: opened.pubkey }],
         rotate: async () => { record('key package rotation', opened); client.events.push('rotate'); },
       },
       dispose: () => { client.events.push('dispose'); },
@@ -534,7 +534,7 @@ async function run(ops: readonly Operation[]) {
         if (op === 'signer-change') expect(page.attempts.slice(attemptsBefore)).toEqual([account]);
         if (op === 'relay-save') {
           expect(client.events).toContain('rotate');
-          expect(ports.publish).toHaveBeenLastCalledWith(relays, expect.objectContaining({
+          expect(ports.publish).toHaveBeenCalledWith(relays, expect.objectContaining({
             kind: 10050, pubkey: account, tags: expect.arrayContaining(relays.map((relay) => ['relay', relay])),
           }), expect.anything());
           expect(ports.toast).toHaveBeenLastCalledWith(expect.objectContaining({

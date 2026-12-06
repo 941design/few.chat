@@ -46,7 +46,22 @@ Being invitable to groups requires publishing small **cryptographic key packages
 relays. These contain public cryptographic material and reveal nothing about your name
 or avatar. The app tries to create a reusable package when group startup finds none.
 Saving new relay settings rebuilds the group connection and attempts to rotate the
-listed packages onto the new relays.
+listed packages onto the new relays. Afterwards the app checks each relay in the new
+set individually: a relay that does not accept the current packages (it refuses them
+or does not answer) is reported as an incomplete relay update through the same warning
+and retry path as any other failed step, and the save is not silently treated as done. When the rotation itself fails, that failure
+is the reported problem; the per-relay check is then left to the retry or the next startup.
+
+The device remembers locally which relays have acknowledged the current packages; this
+record never leaves the device and is cleared with a device reset. Each time group
+startup completes with this device holding the account, it compares the record with the
+configured relays. A relay missing from the record (for example after a save that was
+interrupted before the packages were sent) receives the existing packages again; no
+new packages are created or rotated for this. When every configured relay is recorded
+and the packages are unchanged, nothing is sent. A relay that still refuses is retried
+at the next startup. Guarantee: coverage is recorded only from real acknowledgements,
+so a relay can still lose a package later without the device noticing until the
+packages next change.
 
 The app advertises its configured inbox relays when it finds no inbox list or finds
 one it owns. If another client owns your inbox list, the app uses those inbox relays

@@ -1,0 +1,122 @@
+{
+  "bug_name": "key-package-missing-after-adding-relay",
+  "bug_report_file": "bug-reports/key-package-missing-after-adding-relay-report.md",
+  "created_at": "2026-12-06T15:13:14Z",
+  "updated_at": "2026-12-06T17:31:18Z",
+  "phase": "ACCEPTED",
+  "complexity": "high",
+  "verification_questions": [
+    {
+      "id": "Q1",
+      "category": "TEST",
+      "question": "Do harness-level reproduction tests fail on pre-fix code and pass after, for (a) a rebuild where one target relay refuses kind 30443 while another acks, and (b) a boot with a configured relay that never received the current key packages (interrupted Save)?"
+    },
+    {
+      "id": "Q2",
+      "category": "SPEC",
+      "question": "After a saved relay change, does every relay in the resulting set receive (or is reported as not having received) the current key package for each supported profile (current + legacy), with uncovered relays surfaced through the existing warning path?"
+    },
+    {
+      "id": "Q3",
+      "category": "SPEC",
+      "question": "On boot with the lease held, are relays missing coverage repaired by republishing the existing slot events only (no rotate/create churn), and is a fully covered state a zero-publish no-op?"
+    },
+    {
+      "id": "Q4",
+      "category": "SECURITY",
+      "question": "Privacy invariant: does the new code publish only the user's own kind-30443 events (kind and pubkey asserted), never kind 0 or other profile data, and keep the coverage record local-only?"
+    },
+    {
+      "id": "Q5",
+      "category": "ARCHITECTURE",
+      "question": "Is the fix app-side only (no node_modules patch), respecting the lease (no publish without lease / when aborted), per-pubkey record isolation, and the existing rotation/ensureKeyPackage semantics?"
+    },
+    {
+      "id": "Q6",
+      "category": "QUALITY",
+      "question": "Is the change minimal and focused, with a pure, unit-tested coverage module and no unrelated refactors?"
+    },
+    {
+      "id": "Q7",
+      "category": "TEST",
+      "question": "Do the unit suite (excluding known baseline relayBackup.test.ts), marmot type-check, and existing relaySettingsRebuild/bootstrap harness tests stay green?"
+    },
+    {
+      "id": "Q8",
+      "category": "SPEC",
+      "question": "Is docs/behavior/ updated for the user-visible behaviour change (relay change warning / key-package availability), following the behavior-docs writing rules?"
+    }
+  ],
+  "pre_existing_dirty_files": [
+    ".agents/skills/mutation-matrix-refactor/SKILL.md",
+    ".agents/skills/mutation-matrix-refactor/references/evaluation.md",
+    ".agents/skills/mutation-matrix-refactor/references/matrix-harness.md",
+    ".agents/skills/mutation-matrix-refactor/references/rationale.md",
+    ".agents/skills/mutation-matrix-refactor/references/tiers-and-rubric.md",
+    ".agents/skills/mutation-matrix-refactor/scripts/analyze.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/baseline.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/import_report.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/replay.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/state.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/__init__.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests.json",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart_misplaced.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_god.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_internal.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing_copy.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_regression.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_story.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_touch.py",
+    ".agents/skills/mutation-matrix-refactor/tests/test_scripts.py",
+    ".agents/verification-results.jsonl",
+    ".clauded.yaml",
+    "BACKLOG.json",
+    "REVIEW-2b42346.md",
+    "app/src/types/index.ts",
+    "bug-reports/aspen-mobile-join-request.md",
+    "bug-reports/aspen-mobile-join-request.png",
+    "bug-reports/contact-card-chat-relay-confirmation.md",
+    "bug-reports/live-demo-follow-up-checks.md",
+    "bug-reports/unread-group-message-reconnect.md",
+    "package.json.copy",
+    "relay-root.crt",
+    "relay-service-url.txt"
+  ],
+  "plugin_sha": "unknown",
+  "consumer_sha": "ca57fa0c97b8c1484ad305a5ced583754766400f",
+  "models": {
+    "lead": "opus",
+    "examiner": "unknown",
+    "implementer": "sonnet"
+  },
+  "baseline": null,
+  "fix": null,
+  "review_rounds": [],
+  "remediation_round": 0,
+  "phase_history": [
+    {
+      "phase": "INITIALIZED",
+      "timestamp": "2026-12-06T15:13:14Z",
+      "trigger": "workflow_start"
+    },
+    {
+      "phase": "FIX_READY",
+      "timestamp": "2026-12-06T17:31:18Z",
+      "trigger": "fixer"
+    },
+    {
+      "phase": "REMEDIATING",
+      "timestamp": "2026-12-06T17:31:18Z",
+      "trigger": "reviewer_partial_q6"
+    },
+    {
+      "phase": "ACCEPTED",
+      "timestamp": "2026-12-06T17:31:18Z",
+      "trigger": "reviewer_accept+e2e_baseline_only"
+    }
+  ]
+}

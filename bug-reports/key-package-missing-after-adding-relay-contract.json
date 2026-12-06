@@ -1,0 +1,35 @@
+{
+  "story_id": "S1",
+  "scope": "App-side key-package coverage: after a saved relay change report every relay that did not accept the current kind-30443 slot events, and on every ready boot (lease held) republish existing slot events to configured relays missing from a local per-pubkey coverage record.",
+  "files": [
+    "app/src/lib/marmot/client/keyPackageCoverage.ts (new, pure module + localStorage record)",
+    "app/src/lib/marmot/client/relaySettingsRebuild.ts",
+    "app/src/lib/marmot/client/createClient.ts",
+    "app/src/lib/storage.ts (device reset clears the record prefix)",
+    "app/tests/unit/marmot/client/keyPackageCoverage.test.ts",
+    "app/tests/unit/marmot/client/keyPackageCoverage.harness.test.ts",
+    "app/tests/unit/marmot/client/bootstrap.sequence.test.ts (expected step list)",
+    "app/tests/unit/marmot/client/bootstrap.harness.test.ts (dedupe by id)",
+    "docs/behavior/profiles-and-identity.md",
+    "app/tests/unit/storage.test.ts",
+    "app/tests/e2e/dm-block-contact.spec.ts (waits for coverage record before zero-publish baselines)"
+  ],
+  "constraints": [
+    "Only own kind-30443 events are published; kind and pubkey asserted before any publish; never kind 0 or profile data",
+    "Coverage record is local-only (localStorage few-key-package-coverage:<pubkey>), written only from real acks (ok:true or duplicate:), per pubkey, cleared by resetAllData",
+    "No publish and no record write when the signal is aborted or the lease is not held",
+    "ensureKeyPackage semantics and the rotation flow are unchanged; boot repair republishes only (no rotate/create)",
+    "Full coverage with unchanged slot ids is a zero-publish no-op; one bounded retry per relay",
+    "Do not modify node_modules or the user's pre-existing dirty files",
+    "Rounds publish slots in parallel; only relays that answered ok:false are retried",
+    "Relays de-duplicated by canonical URL",
+    "Boot pass skips the record write when slot ids changed during publishing"
+  ],
+  "non_goals": [
+    "Reproducing the live symptom",
+    "Patching marmot's any-ack publish classification",
+    "Updating marmot's slot relays bookkeeping for relays covered only by a boot republish",
+    "Verifying relay contents by querying (acks only)",
+    "New UI or i18n strings (reuses the existing incomplete-relay-update warning path)"
+  ]
+}

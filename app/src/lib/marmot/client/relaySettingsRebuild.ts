@@ -1,6 +1,7 @@
 import { bootstrapAccountClient, type AccountClient, type BootstrapInput, type BootstrapResult } from './createClient';
 import { ensureInboxRelayList } from './inboxRelayList';
 import { ensureKeyPackage } from './keyPackageEnsure';
+import { ensureKeyPackageCoverage } from './keyPackageCoverage';
 
 interface RelayRebuildResult {
   bootstrap: BootstrapResult;
@@ -70,6 +71,28 @@ export async function rebuildAccountForRelays(
     rotationErrors.push(error);
   } finally {
     rotatingKeyPackages = false;
+  }
+
+  // The library accepts a key-package publish when ANY relay acks, so a refusing relay in the new set is skipped
+  // silently. Verify every relay and report each one that still lacks the slots. A failed rotation is already
+  // reported (and retried) through rotationErrors, so it is not second-guessed here.
+  if (!rotationErrors.length && isLive()) {
+    try {
+      const { uncovered } = await ensureKeyPackageCoverage({
+        pubkey: account.handle.pubkey,
+        relays: input.relays,
+        slots: await keyPackages.list(),
+        publish: account.transport.publish,
+        isLive,
+        mode: 'save',
+        signal: input.signal,
+      });
+      for (const relay of uncovered) {
+        rotationErrors.push(new Error(`Relay ${relay} did not accept the key packages`));
+      }
+    } catch (error) {
+      rotationErrors.push(error);
+    }
   }
 
   if (input.signal?.aborted || !account.handle.leaseHeld()) {

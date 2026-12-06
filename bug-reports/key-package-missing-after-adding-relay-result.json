@@ -1,0 +1,65 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "The live symptom (no key package on the MacBook relay after adding it) was NOT reproduced; saved add/remove published fine. Two silent gaps were inferred from code and reproduced at harness level: (A) marmot accepts a key-package publish when ANY relay acks, so a refusing/silent new relay in a saved relay set produced no error and no retry; (B) the rotation intent is in-memory only, so a Save interrupted before rotation (lease waiting, signer resolving, reload) leaves a persisted relay set whose new relay never receives packages, and plain boot (ensureKeyPackage) never repairs it.",
+  "fix": "New pure module keyPackageCoverage.ts republishes the existing kind-30443 slot events per relay (ok:true or 'duplicate:' counts as covered; one bounded retry), asserts kind 30443 and own pubkey, and keeps a local per-pubkey record (localStorage few-key-package-coverage:<pubkey>, written only from real acks, cleared by resetAllData). rebuildAccountForRelays runs it in 'save' mode after the rotation loop (only when rotation had no errors) and pushes one error per uncovered relay into rotationErrors (existing warning/retry path). bootstrapAccountClient runs it in 'boot' mode in the background after readiness on non-rebuild boots (exposed as optional AccountClient.keyPackageCoverageSettled): only relays missing from the record, everything if slot ids changed or record absent, nothing if fully covered. Lease/abort checked before every publish and before the record write.",
+  "files_changed": [
+    "app/src/lib/marmot/client/keyPackageCoverage.ts (new)",
+    "app/src/lib/marmot/client/relaySettingsRebuild.ts",
+    "app/src/lib/marmot/client/createClient.ts",
+    "app/src/lib/storage.ts",
+    "app/tests/unit/marmot/client/bootstrap.sequence.test.ts (expected step list gains trailing keyPackages.list)",
+    "app/tests/unit/marmot/client/bootstrap.harness.test.ts (rotation test compares stored 30443 events by id: FakeRelay keeps duplicate republishes)",
+    "app/tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts (fake slot now a valid own 30443 event; 10050 asserted via toHaveBeenCalledWith instead of LastCalledWith)",
+    "docs/behavior/profiles-and-identity.md",
+    "bug-reports/key-package-missing-after-adding-relay-contract.json",
+    "app/tests/unit/storage.test.ts",
+    "app/tests/e2e/dm-block-contact.spec.ts"
+  ],
+  "tests_added": [
+    "app/tests/unit/marmot/client/keyPackageCoverage.test.ts (22 tests)",
+    "app/tests/unit/marmot/client/keyPackageCoverage.harness.test.ts (5 tests)",
+    "app/tests/unit/storage.test.ts (reset removes coverage records)"
+  ],
+  "baseline": {
+    "command": "make test-unit",
+    "test_files": "1 failed | 467 passed (468)",
+    "tests": "1 failed | 9448 passed | 1 skipped (9450)",
+    "failing": "tests/unit/backup/relayBackup.test.ts (known, user's DEFAULT_RELAYS change)"
+  },
+  "final": {
+    "command": "make test-unit (single foreground run)",
+    "test_files": "1 failed | 469 passed (470)",
+    "tests": "1 failed | 9475 passed | 1 skipped (9477)",
+    "failing": "tests/unit/backup/relayBackup.test.ts only (known baseline)",
+    "type_check": "marmot tsc + exports check passed in make step; tsc --noEmit clean for changed files",
+    "e2e": "make test-e2e-fast: 69 passed, 2 failed (AC-RELAY-4, contact-card-deeplink: baseline); make test-e2e: 375 passed, 5 failed (dm-message-edit-delete AC-ORDER, dm-pairing-expired-grace, dm-pairing-sender-binding, groups-direct-chat-no-duplicates, groups-migration-recreation: all baseline)",
+    "post_gate_edit": "comment-only correction in keyPackageCoverage.ts (timeout responses are ok:false and are retried); no behaviour change"
+  },
+  "repro": {
+    "pre_fix_failures": "keyPackageCoverage.harness.test.ts: 4 of 5 failed on pre-fix code for the right reasons: refusing relay B -> rotationErrors empty (expected 1); retry case and boot repair -> relay B holds no key-package events; absent record -> no publish attempts. 'zero publishes on full coverage' passes pre-fix by design (regression guard).",
+    "post_fix": "5/5 pass"
+  },
+  "verification_answers": {
+    "Q1": "Yes. Harness repro tests failed pre-fix (4/5) for (a) refusing new relay silently accepted (no rotationErrors, nothing recorded) and (b) boot with a configured relay that never received the packages (relay stays empty), and pass after the fix.",
+    "Q2": "Yes. After a saved change every relay in the new set gets the slot events republished with one retry; each relay still without an ack yields an error naming it in rotationErrors, which feeds the existing incomplete-update warning/retry path. Caveat: skipped when the rotation itself already errored (that is already reported).",
+    "Q3": "Yes. Boot with lease held republishes existing slot events only to relays missing from the record (all when absent/ids changed); no rotate/create; full coverage with unchanged ids makes zero publishes (harness-verified).",
+    "Q4": "Yes. Only own kind-30443 events are published (kind and pubkey asserted, throws before any publish), never kind 0; the record is local localStorage only and cleared by device reset.",
+    "Q5": "Yes. App-side only; no node_modules change; lease and abort checked before each publish and before record write; record keyed per pubkey; ensureKeyPackage and the rotation flow are untouched. Caveat: marmot's own slot relays bookkeeping does not learn of relays covered only by a boot republish.",
+    "Q6": "Yes. One pure module plus small hooks; the reset path is now tested (fail-first demonstrated), relay de-duplication, parallel/ok:false-only retry and stale-slot write skip are unit-tested; existing-test edits are limited to expectations changed by the new step.",
+    "Q7": "Yes. Final make test-unit: only the known relayBackup baseline failure; marmot type-check green; touched files and the dm-block-contact e2e spec pass individually.",
+    "Q8": "Yes. docs/behavior/profiles-and-identity.md key-package section updated (per-relay check after save, local record, boot repair, honest guarantee); README index already lists key packages under that topic, no change needed."
+  },
+  "retrospective": {
+    "skipped": false,
+    "reason": "",
+    "scope": "project_specific",
+    "harder_than_needed": "Several existing fake-client tests encode exact startup/publish sequences and fake slot shapes, so a new post-ready step surfaced as failures in three unrelated tests; the full suite takes ~12 min so these showed up late.",
+    "surprised_by": "FakeRelay stores duplicate events by id (no dedupe), unlike real relays, so idempotent republishing breaks raw storedEvents-count assertions.",
+    "absorbed_from": [],
+    "lead_clarifications": [],
+    "outcome": "merged"
+  },
+  "remediation_note": "Round 1: storage.test.ts asserts resetAllData removes the coverage records (fail-first shown by temporarily removing the prefix clause: 1 failure, restored); coverage rounds publish all slots in parallel and retry only relays that answered ok:false; relays de-duplicated by canonicalRelayUrl (record comparison also canonical); boot pass skips the record write if keyPackages.list() ids changed during publishing (slotIdsStillCurrent); docs note rotation-failure case; harness test tidy and header fix; e2e dm-block-contact.spec.ts now waits for the coverage record before its zero-publish baselines (assertions unchanged); single spec run 5/5 passed."
+}

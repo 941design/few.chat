@@ -739,7 +739,10 @@ it.each([true, false])('rotation uses the new relay acknowledgments when old NIP
     if (result.bootstrap.status !== 'ready') throw new Error('Rebuild failed');
     const account = result.bootstrap.account;
     opened.push(account);
-    const replacements = b.storedEvents.filter((event) => event.kind === 30443);
+    // Compare by id: the coverage pass re-sends each slot to every relay (idempotent on a real relay;
+    // FakeRelay keeps the duplicates).
+    const replacements = [...new Map(b.storedEvents.filter((event) => event.kind === 30443)
+      .map((event) => [event.id, event])).values()];
     if (acceptNew) {
       expect(result.rotationErrors).toEqual([]);
       expect(replacements).toHaveLength(originals.length);

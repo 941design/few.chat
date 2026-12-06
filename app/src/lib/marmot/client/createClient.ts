@@ -70,6 +70,7 @@ import { openAccountStores, type OpenStoresResult } from './storage';
 import { createJobQueue, INBOX_CALLBACK, type ClientJobQueue, type JobQueue } from './fifo';
 import { groupPeerRecovery } from './peerRecovery';
 import { ensureKeyPackage, type KeyPackageEnsureOutcome } from './keyPackageEnsure';
+import { ensureKeyPackageCoverage } from './keyPackageCoverage';
 import { createTeardown } from './lifecycle';
 import {
   INBOX_RELAY_LIST_KIND,
@@ -134,6 +135,7 @@ export type BootstrapStep =
   | 'historySweep'
   | 'inbox.start'
   | 'keyPackageEnsure'
+  | 'keyPackageCoverage'
   | 'inboxRelayListEnsure'
   | 'listener'
   | 'queuedJob';
@@ -212,6 +214,12 @@ export interface AccountClient {
   ensure: { keyPackage: KeyPackageEnsureOutcome | 'failed'; inboxRelayList: 'ok' | 'failed' };
   /** Available after an initial failure. Rejects on failure and updates ensure on recovery. */
   retryInboxRelayList?: () => Promise<void>;
+  /**
+   * Boot-time repair of key-package coverage (republishes existing slot events to configured relays that
+   * lack them). Runs after readiness so a dead relay cannot delay startup; never rejects. Absent on a
+   * relay-settings rebuild, which verifies coverage itself.
+   */
+  keyPackageCoverageSettled?: Promise<void>;
   /** A historical ownership lookup needs an explicit retry before Few may publish kind 10050. */
   readonly legacyInboxDiscoveryPending?: boolean;
   retryLegacyInboxDiscovery?: () => Promise<void>;
@@ -730,6 +738,29 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       }
     }
 
+    // 10b. key-package coverage (non-fatal, background): a relay in the configured set that never received the
+    // current slot events (an interrupted relay-settings save, a refusing relay) gets them republished. A rebuild
+    // does this itself right after its rotation, so only a plain boot repairs here.
+    const keyPackageCoverageSettled = rebuild ? undefined : (async () => {
+      try {
+        await ensureKeyPackageCoverage({
+          pubkey,
+          relays: input.relays,
+          slots: await liveClient.keyPackages.list(),
+          publish: ensureTransport.publish,
+          isLive: () => !aborted() && handle.leaseHeld(),
+          mode: 'boot',
+          signal,
+          slotIdsStillCurrent: async (ids) => {
+            const now = (await liveClient.keyPackages.list()).map(({ id }) => id);
+            return now.length === ids.length && now.every((id) => ids.includes(id));
+          },
+        });
+      } catch (error) {
+        if (isActive()) reportError('keyPackageCoverage', error);
+      }
+    })();
+
     const account: AccountClient = {
       handle,
       stores,
@@ -737,6 +768,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       groups,
       ensure,
       retryInboxRelayList,
+      keyPackageCoverageSettled,
       get legacyInboxDiscoveryPending() { return legacyDiscovery.pending; },
       retryLegacyInboxDiscovery,
       attachGroup,
