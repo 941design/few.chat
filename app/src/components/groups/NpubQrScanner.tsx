@@ -34,6 +34,97 @@ export function classifyCameraError(err: unknown): 'permission-denied' | 'unavai
   return denied ? 'permission-denied' : 'unavailable';
 }
 
+/**
+ * Pure decision for "a Camera-not-found rejection / hasCamera() === false: was the
+ * camera really missing, or is it blocked?" `qr-scanner` swallows every getUserMedia
+ * rejection into the bare string "Camera not found." (and `QrScanner.hasCamera()` reports
+ * false when device enumeration is empty), which `classifyCameraError` can only call
+ * 'unavailable'. A missing camera is reported as a block only when the Permissions API
+ * state is explicitly 'denied' (or, via `needsPermissionProbe`, a direct getUserMedia
+ * probe reports not-allowed). 'prompt', 'granted' and an unknown state (API unsupported
+ * or query threw: `undefined`) keep 'unavailable' here.
+ */
+export function resolveCameraFailure(
+  base: 'permission-denied' | 'unavailable',
+  permissionState: PermissionState | undefined,
+): 'permission-denied' | 'unavailable' {
+  return base === 'unavailable' && permissionState === 'denied' ? 'permission-denied' : base;
+}
+
+/** Whether a rejection is qr-scanner's "Camera not found." string/Error (permission-ambiguous). */
+export function isCameraNotFound(err: unknown): boolean {
+  const text = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
+  return text.toLowerCase().includes('camera not found');
+}
+
+/**
+ * True when the Permissions API did not settle the question (state undefined, 'prompt' or
+ * 'granted' — it is unsupported on older Safari/Firefox and stays 'prompt' after a dismissed
+ * prompt) and a direct getUserMedia probe is needed to learn the real rejection.
+ */
+export function needsPermissionProbe(
+  base: 'permission-denied' | 'unavailable',
+  permissionState: PermissionState | undefined,
+): boolean {
+  return base === 'unavailable' && permissionState !== 'denied';
+}
+
+/**
+ * Side-effectful: resolves the verdict for a permission-ambiguous "camera not found".
+ * Permissions API first; if it is inconclusive, probe getUserMedia once and classify its
+ * real DOMException. A probe that succeeds (camera is usable) has its tracks stopped and
+ * keeps 'unavailable'.
+ */
+async function diagnoseCameraNotFound(): Promise<'permission-denied' | 'unavailable'> {
+  const state = await queryCameraPermission();
+  if (!needsPermissionProbe('unavailable', state)) return resolveCameraFailure('unavailable', state);
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    stream.getTracks().forEach((t) => t.stop());
+    return 'unavailable';
+  } catch (probeErr) {
+    return classifyCameraError(probeErr);
+  }
+}
+
+async function queryCameraPermission(): Promise<PermissionState | undefined> {
+  try {
+    const status = await navigator.permissions.query({ name: 'camera' as PermissionName });
+    return status.state;
+  } catch {
+    // Unsupported in some browsers (e.g. Safari, older Firefox): unknown, not an error.
+    return undefined;
+  }
+}
+
+/**
+ * Scan region handed to qr-scanner (`calculateScanRegion`): the full centred square of the
+ * video's shorter side, downscaled to ~800 px. qr-scanner's default is the centre 2/3 downscaled
+ * to 400 px, which clips a dense invitation code held close to the camera and leaves it too few
+ * pixels per module. Pure so it is unit-testable; the downscale never exceeds the square (no
+ * upscaling) and is always a positive integer.
+ */
+export const SCAN_DOWNSCALE_TARGET = 800;
+export function computeScanRegion(videoWidth: number, videoHeight: number): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  downScaledWidth: number;
+  downScaledHeight: number;
+} {
+  const side = Math.max(1, Math.floor(Math.min(videoWidth, videoHeight)) || 1);
+  const down = Math.min(SCAN_DOWNSCALE_TARGET, side);
+  return {
+    x: Math.round((videoWidth - side) / 2),
+    y: Math.round((videoHeight - side) / 2),
+    width: side,
+    height: side,
+    downScaledWidth: down,
+    downScaledHeight: down,
+  };
+}
+
 type NpubQrScannerProps = {
   invalidPayloadMessage: string;
   permissionDeniedMessage: string;
@@ -126,7 +217,8 @@ export default function NpubQrScanner({
 
         const hasCamera = await QrScanner.hasCamera();
         if (!hasCamera) {
-          setError(unavailableMessage);
+          const verdict = await diagnoseCameraNotFound();
+          setError(verdict === 'permission-denied' ? permissionDeniedMessage : unavailableMessage);
           setStarting(false);
           return;
         }
@@ -159,6 +251,7 @@ export default function NpubQrScanner({
             onDecodeError: () => {},
             preferredCamera: 'environment',
             highlightScanRegion: true,
+            calculateScanRegion: (v: HTMLVideoElement) => computeScanRegion(v.videoWidth, v.videoHeight),
             returnDetailedScanResult: true,
             maxScansPerSecond: 8,
           }
@@ -175,7 +268,11 @@ export default function NpubQrScanner({
 
         setStarting(false);
       } catch (err) {
-        const classification = classifyCameraError(err);
+        const base = classifyCameraError(err);
+        // qr-scanner reports some denied permissions as the string "Camera not found.".
+        const classification = isCameraNotFound(err)
+          ? await diagnoseCameraNotFound()
+          : base;
         setError(classification === 'permission-denied' ? permissionDeniedMessage : unavailableMessage);
         setStarting(false);
       }

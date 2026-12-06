@@ -1,0 +1,84 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "qr-scanner 1.4.2 decodes only its default scan region: the centre 2/3 of the video's shorter side, downscaled to 400 px. A production invitation URL (nonce + admin npub + name + link-key npub, 221 chars) is a 61-module QR; when it fills most of the frame (user holding the phone close) the region clips the code (finder patterns/quiet zone fall outside) so decode never succeeds. The phone's own camera app decodes the whole frame. Contributing factors fixed too: invite QR rendered at ECC M, 220 px and smoothed; and a permission-denied failure surfaced by qr-scanner as the string 'Camera not found.' was misreported as 'unavailable'. CAVEAT: the root cause is proven in emulation only (fake y4m camera in chromium); device confirmation on the physical phone is still pending.",
+  "repro": {
+    "red_before_fix": true,
+    "command": "cd /Users/mrother/Projects/941design/quizzl/app && PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/playwright-few node scripts/run-e2e.mjs qr-scan-invite-camera",
+    "note": "Run via app/scripts/run-e2e.mjs (the script lives in app/, not repo root; the dev server is started by the runner). Spec feeds a real buildInviteUrl QR (ECC M, 61 modules, url length 221) as 1280x720 y4m through --use-file-for-fake-video-capture.",
+    "pre_fix_output": "[qr-scan] url length=221, QR modules=61, occupancy=0.9 -> FAILED (22.0s) TimeoutError: page.waitForURL: Timeout 20000ms exceeded; [qr-scan] occupancy=0.35 -> PASSED (2.3s); '1 failed, 1 passed'",
+    "post_fix_output": "occupancy=0.9 PASSED (2.4s); occupancy=0.35 PASSED (2.6s); mobile-qr-scanner-fab.spec 4/4 PASSED; '6 passed (17.9s)'"
+  },
+  "fix": "NpubQrScanner: exported pure computeScanRegion (full centred min-dimension square, downScaled ~800 capped at the square) passed as calculateScanRegion; exported pure resolveCameraFailure/isCameraNotFound plus a try/catch-guarded navigator.permissions.query({name:'camera'}) so a 'Camera not found.' rejection AND a QrScanner.hasCamera()===false result (same symptom path: empty device enumeration under a denied permission) report the permission-denied message only when the permission state is 'denied'; prompt/granted/unsupported keep 'unavailable'. GenerateInviteLinkModal: invite QR now ECC L at 640 px raster, maxW 300px, image-rendering pixelated; qr.ts generateQrDataUrl gained an optional width param (default 320, so NpubQrModal and existing tests are unchanged). CLAUDE.md and Makefile e2e counts updated. No docs/behavior topic covers the in-app scanner (grep scan/camera/scanner found only contact-pairing mentions), so none was edited; a scanner topic doc is a candidate for a later /behavior-docs run.",
+  "files_changed": [
+    "app/src/components/groups/NpubQrScanner.tsx",
+    "app/src/components/groups/GenerateInviteLinkModal.tsx",
+    "app/src/lib/qr.ts",
+    "app/tests/unit/qr.test.ts",
+    "app/tests/unit/groups/scanRegionAndCameraFailure.test.ts",
+    "app/tests/e2e/qr-scan-invite-camera.spec.ts",
+    "CLAUDE.md",
+    "Makefile",
+    "app/tests/e2e/mobile-qr-scanner-fab.spec.ts"
+  ],
+  "files_modified": [
+    "app/src/components/groups/NpubQrScanner.tsx",
+    "app/src/components/groups/GenerateInviteLinkModal.tsx",
+    "app/src/lib/qr.ts",
+    "app/tests/unit/qr.test.ts",
+    "CLAUDE.md",
+    "Makefile",
+    "app/tests/e2e/mobile-qr-scanner-fab.spec.ts"
+  ],
+  "files_created": [
+    "app/tests/unit/groups/scanRegionAndCameraFailure.test.ts",
+    "app/tests/e2e/qr-scan-invite-camera.spec.ts"
+  ],
+  "modules_touched": [
+    "app/src/components/groups/NpubQrScanner.tsx",
+    "app/src/components/groups/GenerateInviteLinkModal.tsx",
+    "app/src/lib/qr.ts"
+  ],
+  "tests_added": [
+    "app/tests/unit/groups/scanRegionAndCameraFailure.test.ts (computeScanRegion properties over several frame sizes, isCameraNotFound, resolveCameraFailure truth table)",
+    "app/tests/unit/qr.test.ts: explicit raster width case",
+    "app/tests/e2e/qr-scan-invite-camera.spec.ts (non-relay bucket; 90% and 35% occupancy)"
+  ],
+  "verification_answers": [
+    {
+      "id": "Q1",
+      "answer": "Yes. The spec builds the URL with the app's buildInviteUrl (nonce, admin npub, name, link-key npub; 221 chars, 61 modules, ECC M as the pre-fix generator), renders a 1280x720 y4m and launches its own chromium with --use-file-for-fake-video-capture. Red on pre-fix code at 90% (waitForURL timeout after 22 s), green at 35% on pre-fix code, both green after the fix."
+    },
+    {
+      "id": "Q2",
+      "answer": "Yes. computeScanRegion(videoWidth, videoHeight) is pure, exported and unit-tested: full centred min-dimension square, downScaled 800 capped at the square, safe for a 0x0 video. Wired via calculateScanRegion."
+    },
+    {
+      "id": "Q3",
+      "answer": "Yes. Invite QR uses ECC L, width 640 raster, maxW 300px and sx imageRendering pixelated. Existing tests keep green (qr.test.ts, groups-invite-link.spec asserts only testid/alt/data:image/png src which are unchanged; relay-bucket spec itself not run here)."
+    },
+    {
+      "id": "Q4",
+      "answer": "Yes. 'Camera not found.' (string or Error) and hasCamera()===false now consult navigator.permissions.query (try/catch) and show the permission-denied message only when state is 'denied'; prompt/granted/unsupported stay 'unavailable'. Truth table unit-tested via resolveCameraFailure. The query itself is not e2e-reachable (fake-ui auto-grants), so only the pure decision is covered. Round 1: inconclusive Permissions API states now trigger a single getUserMedia probe whose real DOMException is classified."
+    },
+    {
+      "id": "Q5",
+      "answer": "Yes. CLAUDE.md now says 478 tests in 107 spec files, non-relay 78 tests in 19 files (npx playwright test --list: 78 in 19 non-relay, 400 in 88 with E2E_GROUPS=1). Makefile counts updated too. The spec is named qr-scan-invite-camera.spec.ts, so it matches neither groups-* nor dm-* and runs in the non-relay bucket. Note the previous documented non-relay count (74) was already 2 below the true 76."
+    }
+  ],
+  "final": {
+    "unit": "npx vitest run tests/unit/groups tests/unit/qr.test.ts -> 5 files, 72 tests passed",
+    "tsc": "cd app && npx tsc --noEmit -p . filtered for changed files -> no errors in them",
+    "e2e": "cd app && PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/playwright-few node scripts/run-e2e.mjs qr-scan-invite-camera mobile-qr-scanner-fab -> 6 passed",
+    "gate": "make test-unit: 470/471 files pass, only relayBackup.test.ts (baseline); make test-e2e-fast: 71 passed, 2 failed (AC-RELAY-4, contact-card-deeplink: baseline); make test-e2e: 375 passed, 5 failed (all baseline)"
+  },
+  "retrospective": {
+    "outcome": "merged",
+    "skipped": false,
+    "harder_than_needed": "The brief gave the run-e2e path as repo-root scripts/run-e2e.mjs; it lives in app/scripts and must be run from app/. The documented non-relay test count (74) was already stale (true value 76 before this change).",
+    "surprised_by": "",
+    "scope": "project_specific"
+  },
+  "remediation_note": "Round 1: when qr-scanner reports Camera not found (rejection or hasCamera()===false) and the Permissions API state is not denied (undefined/prompt/granted), the component now probes navigator.mediaDevices.getUserMedia({video:true}) once: a rejection is classified by classifyCameraError from its real DOMException; a success stops all tracks and keeps unavailable. Pure needsPermissionProbe added and unit-tested; docstring softened and bug slug dropped; mobile-qr-scanner-fab.spec header now points at qr-scan-invite-camera.spec.ts; invite-camera spec gained setTimeout(60s), failure screenshot attach + invite URL log, and a no-scan-error assertion before waitForURL; 0x0 unit test pins x/y/height."
+}

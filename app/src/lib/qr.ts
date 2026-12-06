@@ -272,12 +272,13 @@ export type QrErrorCorrectionLevel = 'L' | 'M';
 export async function generateQrDataUrl(
   value: string,
   errorCorrectionLevel: QrErrorCorrectionLevel = 'M',
+  width = 320,
 ): Promise<string> {
   const { default: QRCode } = await import('qrcode');
   return QRCode.toDataURL(value, {
     errorCorrectionLevel,
     margin: 2,
-    width: 320,
+    width,
   });
 }
 

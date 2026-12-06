@@ -47,6 +47,11 @@ describe('generateQrDataUrl', () => {
     expect(toDataURL).toHaveBeenCalledWith(inviteUrl, { errorCorrectionLevel: 'M', margin: 2, width: 320 });
   });
 
+  it('honours an explicit raster width (invite QR renders larger than the default)', async () => {
+    await generateQrDataUrl(inviteUrl, 'L', 640);
+    expect(toDataURL).toHaveBeenCalledWith(inviteUrl, { errorCorrectionLevel: 'L', margin: 2, width: 640 });
+  });
+
   it('honours an explicit ECC-L for long payloads (contact card share URLs)', async () => {
     await generateQrDataUrl('https://few.chat/add#c=longpayload', 'L');
     expect(toDataURL).toHaveBeenCalledWith(

@@ -7,9 +7,8 @@ import { test, expect } from '@playwright/test';
  * spec runs on `next dev` alone (see CLAUDE.md's E2E gate section).
  *
  * The real camera decode -> resolveScanDestination -> navigate path (AC-
- * SCAN-2/AC-SCAN-3) is manual-only (MV-1, per stories.json) — Playwright
- * cannot feed a synthetic QR image through the fake camera device, so it is
- * not attempted here.
+ * SCAN-2) is covered by qr-scan-invite-camera.spec.ts, which feeds a real
+ * invite QR through a y4m fake camera; it is not repeated here.
  *
  * AC-SCAN-1's negative branches (camera unavailable / permission denied)
  * are ALSO not exercised here, despite the story brief's expectation that

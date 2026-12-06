@@ -1,0 +1,71 @@
+{
+  "bug_name": "app-scanner-fails-open-group-invitation",
+  "bug_report_file": "bug-reports/app-scanner-fails-open-group-invitation-report.md",
+  "created_at": "2026-12-06T17:32:05Z",
+  "updated_at": "2026-12-06T19:17:14Z",
+  "consumer_sha": "87455e3cb66211db6035f395c2ccc0f0cd853cc5",
+  "complexity": "medium",
+  "phase": "ACCEPTED",
+  "phase_history": [
+    {
+      "phase": "INITIALIZED",
+      "timestamp": "2026-12-06T17:32:05Z",
+      "trigger": "workflow_start"
+    },
+    {
+      "phase": "FIX_READY",
+      "timestamp": "2026-12-06T19:17:14Z",
+      "trigger": "fixer"
+    },
+    {
+      "phase": "REMEDIATING",
+      "timestamp": "2026-12-06T19:17:14Z",
+      "trigger": "reviewer_partial_q4"
+    },
+    {
+      "phase": "ACCEPTED",
+      "timestamp": "2026-12-06T19:17:14Z",
+      "trigger": "remediation_applied+gate_baseline_only"
+    }
+  ],
+  "remediation_round": 1,
+  "review_rounds": 2,
+  "pre_existing_dirty_files": [
+    ".clauded.yaml",
+    "BACKLOG.json",
+    "app/src/types/index.ts",
+    ".agents/skills/mutation-matrix-refactor/",
+    ".agents/verification-results.jsonl",
+    "REVIEW-2b42346.md",
+    "bug-reports/aspen-mobile-join-request.md",
+    "bug-reports/aspen-mobile-join-request.png",
+    "bug-reports/contact-card-chat-relay-confirmation.md",
+    "bug-reports/live-demo-follow-up-checks.md",
+    "bug-reports/unread-group-message-reconnect.md",
+    "package.json.copy",
+    "relay-root.crt",
+    "relay-service-url.txt"
+  ],
+  "verification_questions": [
+    {
+      "id": "Q1",
+      "question": "Does the new e2e feed a real buildInviteUrl QR (with link key) through a fake camera, and was it shown red on the pre-fix code (or is the outcome honestly reported as not reproduced)?"
+    },
+    {
+      "id": "Q2",
+      "question": "Is the scan region the full min-dimension square with a downscaled width large enough (~800) to decode a dense invite QR at high frame occupancy, via a pure exported, unit-tested function?"
+    },
+    {
+      "id": "Q3",
+      "question": "Is the invite QR rendered with lower ECC, larger and crisp (pixelated), without breaking existing invite-link QR tests?"
+    },
+    {
+      "id": "Q4",
+      "question": "Is a Camera-not-found failure with camera permission denied now reported with the permission-denied message, without misclassifying a genuinely missing camera?"
+    },
+    {
+      "id": "Q5",
+      "question": "Are CLAUDE.md e2e counts updated and is the new spec in the non-relay bucket?"
+    }
+  ]
+}

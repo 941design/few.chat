@@ -132,7 +132,7 @@ export default function GenerateInviteLinkModal({
       setQrError(null);
 
       try {
-        const dataUrl = await generateQrDataUrl(inviteUrl);
+        const dataUrl = await generateQrDataUrl(inviteUrl, 'L', 640);
         if (!cancelled) setQrDataUrl(dataUrl);
       } catch (err) {
         if (!cancelled) {
@@ -248,9 +248,10 @@ export default function GenerateInviteLinkModal({
                   <Image
                     src={qrDataUrl}
                     alt={inviteUrl}
-                    maxW="220px"
+                    maxW="300px"
                     w="100%"
                     h="auto"
+                    sx={{ imageRendering: 'pixelated' }}
                     data-testid="invite-link-qr-image"
                   />
                 )}
