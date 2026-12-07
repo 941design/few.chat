@@ -185,8 +185,16 @@ come from someone else.
   delivered message into a duplicate on resend. A message sent while the conversation is
   still loading its history stays visible; the loaded history is merged in around it.
   Switching to another conversation and back while a message still waits for its
-  acknowledgement keeps it visible. A conversation only ever shows its own messages,
-  including just after switching from another one.
+  acknowledgement keeps it visible. A text message is also kept on the device from the
+  moment it is sent: if the page is reloaded or the tab is closed before a relay
+  acknowledges it, it reappears in the conversation the next time the app starts and is sent
+  again (the recipient never sees it twice). If that second attempt fails too, the message
+  stays in the conversation marked as failed, with a retry; it is not dropped, and is tried
+  again after the next reload as well. Deleting such a message cancels its resend, and a kept
+  message to a contact who has since been blocked or is no longer reachable is discarded
+  instead of sent. Image messages are not covered by this.
+  A conversation only ever shows its own messages, including just after switching from
+  another one.
 - **Receiving** is filtered: a message from someone outside the walled garden (§8) is
   dropped before it is stored or counted; a message from a pending contact surfaces nothing
   until they are confirmed; a message from a blocked peer is rejected.

@@ -1,0 +1,73 @@
+{
+  "story_id": "S1",
+  "remediation_rounds": 1,
+  "status": "done",
+  "root_cause": "ContactChat.sendMessage stored an own DM (appendMessage) only after the relay ack; until then the row existed only in the in-memory pendingOwnSends registry, so a reload/tab close inside the ack window lost it permanently (not shown, not resent).",
+  "fix": "Durable device-local send record (localStorage few:dm-send:<account>:<peer>:<rumorId>, full unsigned rumor + thread) written synchronously right after buildChatRumor, cleared after persistOwnSend or on live failure (text returns to composer, contract unchanged). A session-start effect in MarmotContext (recoverBrowserDmSends) re-registers every record not yet stored as a pending own send, republishes the SAME rumor (fresh wrap, recipient dedupes by id), persists via persistOwnSend (incl. buffered edit/delete resolution) and clears the record; on failure the row stays with status failed and the record is kept. ContactChat wires rowStatuses/retryMessage into ChatBox (existing failed/retry UI) and retry republishes the same rumor. Records are wiped by device reset (storage.ts prefix), wipeSinglePeerHistory (block) and purgeStrangerDmThreads. Docs updated.",
+  "files_changed": [
+    "app/src/lib/dmInterruptedSend.ts",
+    "app/src/lib/dmSendRecovery.ts",
+    "app/src/lib/dmSendRecoveryRuntime.ts",
+    "app/src/components/contacts/ContactChat.tsx",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/lib/storage.ts",
+    "app/src/lib/marmot/chatPersistence.ts",
+    "docs/behavior/contacts-and-direct-messages.md",
+    "app/tests/unit/dmSendRecovery.test.ts",
+    "app/tests/e2e/groups-direct-chat-no-duplicates.spec.ts"
+  ],
+  "tests_added": [
+    "app/tests/unit/dmSendRecovery.test.ts (17 tests: record store, recovery, retry, wipe, source guards)",
+    "e2e groups-direct-chat-no-duplicates: IDB-poll workaround replaced by real reload before the ack",
+    "dmSendRecovery.test.ts grew to 25 tests (integrity, peer status, vanished-record, double retry, real registry, delete guard)",
+    "chatPersistence-purge.test.ts: stranger records dropped without thread key",
+    "e2e groups-direct-chat-no-duplicates: deterministic hold-until-reload with record/IDB assertions"
+  ],
+  "baseline": {
+    "unit_passed": 9510,
+    "unit_skipped": 1,
+    "note": "lead-reported at HEAD a4e727b; not re-run here"
+  },
+  "final": {
+    "unit": "9536 passed, 1 skipped (472 files)",
+    "e2e": "groups-direct-chat-no-duplicates 2/2 passed, run twice on a wiped relay after remediation; tsc --noEmit and tsconfig.tests-marmot.json clean; next lint not configured"
+  },
+  "verification_answers": {
+    "Q1": "Deterministic e2e reproduction: outbound kind-1059 EVENT frames are held in the page until the reload, so the send is unacknowledged; right before reload the spec asserts 0 stored rows (readIdbRecord) and exactly one few:dm-send:<alice>:<bob>: localStorage key, and after reload that the text shows once, the IDB row count becomes 1, the key is gone and Bob sees it once. Reproduction proof: with rememberDmSend temporarily made a no-op (file restored byte-identical, cmp verified) the spec FAILS at the record assertion (expected length 1, received 0, spec line 157) — i.e. without the fix no durable record exists and the message cannot survive; with the fix it passes (2 runs). Unit tests additionally model reload with a fresh registry.",
+    "Q2": "recoverInterruptedDmSends test: published equals the stored rumor (same id), row registered before publish settles, stored once, record cleared, status confirmed. E2E: after real reload the text shows once and Bob receives it once.",
+    "Q3": "Tests 'keeps a failed republish...' (status failed, pending kept, record kept, no throw) and retryInterruptedDmSend (failed->sending->confirmed, same rumor, stored, record cleared; failing retry rejects and stays failed). ContactChat passes rowStatuses/retryMessage to ChatBox. Remediation: a failed republish or retry whose record has vanished settles as forgotten/confirmed instead of leaving an unretryable failed row; a retry on a missing record no longer throws; double-click retry while sending is ignored.",
+    "Q4": "ContactChat source-guard test: rememberDmSend (localStorage.setItem, sync) occurs after buildChatRumor and before the first await in sendMessage.",
+    "Q5": "Stored-before-reload -> record dropped without republish; overlapping passes and live in-flight skipped via isPending; persist is appendMessage insert-if-absent by id; thread wiped/other tab stored meanwhile handled by record check before persist. Cross-tab double republish is possible on the wire but dedupes by rumor id; never a second row. E2E asserts exactly one bubble after reload. Remediation: retry re-checks the record after publish; deleting an unacked own send drops its record and pending row (not resent on next start).",
+    "Q6": "sendMessage catch/finally path unchanged apart from forgetDmSend in finally; persistOwnSend (with resolvePendingSignalsForSlot) moved to dmSendRecoveryRuntime and re-exported from ContactChat; existing contactChat unit tests pass.",
+    "Q7": "Record is localStorage only, keyed per account, holds just the user's own message rumor (already sent to its addressed recipient), no profile data, no new publish. Wiped by resetAllData (DM_SEND_PREFIX), wipeSinglePeerHistory and purgeStrangerDmThreads (forgetDmSendsForPeer); covered by unit tests and source guards. Remediation: records are rejected unless rumor.pubkey is the account and the p tag is the peer in the key; recovery forgets records of blocked/disallowed peers before publishing (kept while the allow-list is unknown, i.e. no groups loaded); purgeStrangerDmThreads also drops records of disallowed peers even without a thread key.",
+    "Q8": "Mirrors interruptedText.ts marker pattern; behavior doc updated; e2e workaround replaced by real reload. Image sends intentionally unchanged."
+  },
+  "retrospective": {
+    "skipped": false,
+    "reason": "",
+    "scope": "project_specific",
+    "harder_than_needed": "app/node_modules was darwin-arm64 on a Linux VM; make ensure-deps wiped it and failed on the ssh ink dependency until an https+token git rewrite was set temporarily (known memory note), costing time before any test could run.",
+    "surprised_by": "A one-time e2e pass cannot prove the reload happened strictly before the ack (reload at ~5 s vs ack ~7 s); timing-based, not asserted.",
+    "absorbed_from": [],
+    "lead_clarifications": [
+      "Remediation round 1: reviewer rejected timing-only e2e; fixed as above."
+    ],
+    "outcome": "merged"
+  },
+  "remediation_notes": [
+    "1 (blocking) e2e made deterministic and proven a reproduction (see Q1).",
+    "2 delete of an unacked own send: forgetDmSend + forgetOwnRowStatus after publishDirectDelete succeeds (removes the pending entry as not persisted and any status); source-guard unit test.",
+    "3 dmSendRecovery: failed publish with record gone -> forgotten/confirmed; retryInterruptedDmSend takes threadId and settles on missing record instead of throwing.",
+    "4 recovery gains peerStatus dep (browserPeerStatus: blocked via blockedPeers, allowed via groups+knownPeers); blocked/disallowed -> record forgotten, unknown (no groups loaded yet) -> kept and skipped; MarmotContext effect re-runs when groups change (idempotent, skips rows already in this document). Deviation: 'unknown' is not forgotten, to avoid losing a legitimate message before the allow-list is loaded; purgeStrangerDmThreads forgets stale ones with the full whitelist.",
+    "5 retry re-checks the record after publish and ignores a retry while status is sending.",
+    "6 parse rejects pubkey/p-tag mismatches.",
+    "7 unit tests with real pendingOwnSends functions as deps (failed -> pendingOwnSendsFor/ownRowStatusesFor report failed; retry settles as persisted; recovery settles persisted).",
+    "8 The contract's dmInterruptedSend.test.ts cases live in app/tests/unit/dmSendRecovery.test.ts (record store + recovery + retry in one file). Purge case added to chatPersistence-purge.test.ts."
+  ],
+  "gate": {
+    "unit": "9536 passed, 1 skipped",
+    "e2e_fast": "77 passed, 1 skipped",
+    "e2e_relay": "386 passed, 19 skipped",
+    "e2e_gate": "passed"
+  }
+}

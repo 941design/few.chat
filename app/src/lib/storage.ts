@@ -4,6 +4,7 @@ import type {
   UserProfile,
 } from '@/src/types';
 import { INTERRUPTED_TEXT_PREFIX } from './marmot/send/interruptedText';
+import { DM_SEND_PREFIX } from './dmInterruptedSend';
 import { suspendBackups } from '@/src/lib/backup/suspension';
 import { STORAGE_KEYS } from '@/src/types';
 import { DEFAULT_THEME_NAME, normalizeThemeName } from '@/src/lib/theme';
@@ -148,7 +149,7 @@ export async function resetAllData(deps: ResetAllDataDeps = {}): Promise<void> {
   if (!isStorageAvailable()) return;
   const scopedKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
     .filter((key): key is string => !!key &&
-      (key.startsWith(INTERRUPTED_TEXT_PREFIX) || key.startsWith('lp_marmotInboxDiscovery:') || key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX) ||
+      (key.startsWith(INTERRUPTED_TEXT_PREFIX) || key.startsWith(DM_SEND_PREFIX) || key.startsWith('lp_marmotInboxDiscovery:') || key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX) ||
         key.startsWith(KEY_PACKAGE_COVERAGE_PREFIX)));
   for (const key of [...Object.values(STORAGE_KEYS), ...scopedKeys]) {
     try {

@@ -8,11 +8,14 @@ import { reconcileMessagesWithStorage } from '@/src/context/ChatStoreContext';
 import {
   beginPendingOwnSendAction,
   endPendingOwnSendAction,
+  forgetOwnRowStatus,
   pendingOwnSendsFor,
+  ownRowStatusesFor,
   registerPendingOwnSend,
   replacePendingOwnSend,
   setPendingOwnSendHidden,
   settlePendingOwnSend,
+  subscribeOwnRowStatus,
   subscribePendingOwnSendChanged,
   subscribePendingOwnSendSettled,
   updatePendingOwnSend,
@@ -41,6 +44,8 @@ import {
   shouldIngestRumor,
   CHAT_MESSAGE_KIND,
 } from '@/src/lib/directMessages';
+import { persistOwnSend, retryBrowserDmSend } from '@/src/lib/dmSendRecoveryRuntime';
+import { forgetDmSend, rememberDmSend } from '@/src/lib/dmInterruptedSend';
 import { openDmPlaneRumor } from '@/src/lib/dmPlaneRumor';
 import type { ChatMediaAttachment } from '@/src/lib/media/imageMessage';
 import { markDirectMessagesRead } from '@/src/lib/unreadStore';
@@ -145,20 +150,7 @@ export function overlayPendingSends(rows: ChatMessage[], threadId: string, pendi
   return out;
 }
 
-/**
- * Stores an acknowledged own send, then applies a delete or edit made while it was
- * unacked: those signals wait for a stored row (AC-ORDER-1) and no echo of an own
- * send ever arrives to resolve them. Resolving is best effort; the row is stored
- * either way, and a throw means it was not.
- */
-export async function persistOwnSend(threadId: string, peerPubkeyHex: string, msg: ChatMessage): Promise<void> {
-  await appendMessage(threadId, msg);
-  try {
-    await resolvePendingSignalsForSlot({ kind: 'dm', peerPubkeyHex }, msg.id, msg.senderPubkey);
-  } catch (err) {
-    dmLogger.info('dm:own-send-resolve-failed', { id: msg.id.slice(0, 8), error: String(err) });
-  }
-}
+export { persistOwnSend };
 
 /**
  * Applies a change of a pending own send (pendingOwnSends) to the rendered rows:
@@ -1035,6 +1027,9 @@ export default function ContactChat({
     // pass no extraTags, so their rumor keeps only the ["p", peer] tag.
     const extraTags = isFeedback ? feedbackMarkerTags() : undefined;
     const rumor = buildChatRumor({ privateKeyHex, peerPubkeyHex, content, extraTags });
+    // Durable before any await: a reload or closed tab before the relay ack must not lose
+    // the message (it is republished with this same rumor id on the next start).
+    rememberDmSend(pubkeyHex, peerPubkeyHex, threadId, rumor);
     const optimistic = toMessage(threadId, {
       id: rumor.id,
       pubkey: pubkeyHex,
@@ -1054,9 +1049,25 @@ export default function ContactChat({
       setMessages((prev) => prev.filter((msg) => msg.id !== rumor.id));
       throw err;
     } finally {
+      // Stored, or handed back to the composer by the failure: the record has done its job.
+      forgetDmSend(pubkeyHex, peerPubkeyHex, rumor.id);
       settlePendingOwnSend(pubkeyHex, optimistic.id, persisted);
     }
   }, [peerPubkeyHex, privateKeyHex, pubkeyHex, threadId, upsertMessages, isFeedback]);
+
+  // Own sends the previous page load left unacknowledged and the session start republished:
+  // a failed one keeps its row with a retry (same rumor id, so the recipient never sees two).
+  const [rowStatuses, setRowStatuses] = useState<Map<string, 'sending' | 'failed' | 'confirmed'>>(new Map());
+  useEffect(() => {
+    const refresh = () => setRowStatuses(new Map(ownRowStatusesFor(pubkeyHex, threadId).map(({ id, status }) => [id, status])));
+    const unsubscribe = subscribeOwnRowStatus(pubkeyHex, threadId, refresh);
+    refresh();
+    return unsubscribe;
+  }, [pubkeyHex, threadId]);
+  const retryMessage = useCallback(
+    (id: string) => retryBrowserDmSend(pubkeyHex, privateKeyHex, peerPubkeyHex, id, threadId),
+    [peerPubkeyHex, privateKeyHex, pubkeyHex, threadId],
+  );
 
   const sendImageMessage = useCallback(async (file: File, caption: string) => {
     const now = Math.floor(Date.now() / 1000);
@@ -1237,6 +1248,11 @@ export default function ContactChat({
       // that race triggers no state fixup, leaving the "deleted" message
       // resurrected and visible for the rest of the session.
       setMessages((prev) => applyOptimisticDeleteView(prev, messageId));
+      // A deleted unacked send must neither be shown nor resent by the next start.
+      if (trackedPending) {
+        forgetDmSend(pubkeyHex, peerPubkeyHex, messageId);
+        forgetOwnRowStatus(pubkeyHex, messageId, threadId);
+      }
     } catch (err) {
       // AC-DEL-2: restore the prior visible state on publish failure.
       setMessages((prev) => rollbackOptimisticDeleteView(prev, snapshot));
@@ -1245,7 +1261,7 @@ export default function ContactChat({
     } finally {
       if (trackedPending) endPendingOwnSendAction(pubkeyHex, messageId);
     }
-  }, [peerPubkeyHex, privateKeyHex, pubkeyHex]);
+  }, [peerPubkeyHex, privateKeyHex, pubkeyHex, threadId]);
 
   /**
    * S4: DM edit handler — the DM half of the MessageActionHandlers seam. Signature
@@ -1352,6 +1368,8 @@ export default function ContactChat({
       historyError={historyFailure && describeRelayFailure(copy, historyFailure)}
       onRetryHistory={() => setHistoryAttempt(n => n + 1)}
       sendMessage={sendMessage}
+      rowStatuses={rowStatuses}
+      retryMessage={retryMessage}
       sendImageMessage={sendImageMessage}
       decryptMedia={decryptMedia}
       allowPollMessages={false}

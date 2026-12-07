@@ -86,6 +86,20 @@ afterEach(() => {
 // ─── AC-TEST-3(a): purgeStrangerDmThreads ────────────────────────────────────
 
 describe('purgeStrangerDmThreads', () => {
+  it('drops unsent own-message records of a stranger even when no thread key exists, keeps a member\'s', async () => {
+    const record = (peer: string, id: string) => JSON.stringify({
+      threadId: `dm:${peer}`,
+      rumor: { id, kind: 14, pubkey: OWN_HEX, created_at: 1, tags: [['p', peer]], content: '{}' },
+    });
+    lsStore.set(`few:dm-send:${OWN_HEX}:${STRANGER_HEX}:s1`, record(STRANGER_HEX, 's1'));
+    lsStore.set(`few:dm-send:${OWN_HEX}:${MEMBER_HEX}:m1`, record(MEMBER_HEX, 'm1'));
+
+    await purgeStrangerDmThreads(getWhitelist);
+
+    expect(lsStore.has(`few:dm-send:${OWN_HEX}:${STRANGER_HEX}:s1`)).toBe(false);
+    expect(lsStore.has(`few:dm-send:${OWN_HEX}:${MEMBER_HEX}:m1`)).toBe(true);
+  });
+
   it('removes stranger DM thread key and keeps member DM thread key', async () => {
     const strangerKey = `few:messages:dm:${STRANGER_HEX}`;
     const memberKey = `few:messages:dm:${MEMBER_HEX}`;

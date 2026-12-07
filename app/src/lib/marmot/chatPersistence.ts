@@ -12,6 +12,7 @@ import * as walledGarden from '@/src/lib/walledGarden';
 import { clearDirectMessageContact } from '@/src/lib/unreadStore';
 import { isInformativeAnnouncementContent } from '@/src/lib/marmot/announcementFamily';
 import { postStoreChanged } from '@/src/lib/crossTab';
+import { forgetDmSendsForPeer, listDmSends } from '@/src/lib/dmInterruptedSend';
 
 /** MLS application-message kind discriminator for chat messages. */
 export const CHAT_MESSAGE_KIND = 9;
@@ -1080,6 +1081,9 @@ export interface HistoryWipeResult {
 export async function wipeSinglePeerHistory(peerPubkeyHex: string): Promise<HistoryWipeResult> {
   const threadId = directConversationId(peerPubkeyHex);
 
+  // An own send still waiting for its ack must not be republished into the wiped thread.
+  forgetDmSendsForPeer(peerPubkeyHex);
+
   let threadCleared = false;
   try {
     await clearMessages(threadId);
@@ -1184,6 +1188,13 @@ export async function purgeStrangerDmThreads(
     }
   }
 
+  // Unsent own messages to a peer who is no longer allowed go with it, even when no thread key exists yet.
+  if (ownPubkeyHex) {
+    for (const peer of new Set(listDmSends(ownPubkeyHex).map((record) => record.peerPubkeyHex))) {
+      if (!isAllowedDmSender(peer, groups, knownPeers, ownPubkeyHex)) forgetDmSendsForPeer(peer);
+    }
+  }
+
   // Optimization guard: delMany([]) is a no-op; this guard avoids the call.
   if (strangerKeys.length > 0) {
     // Keep the thread key discoverable until its edit state has been cleared.
@@ -1209,6 +1220,7 @@ export async function purgeStrangerDmThreads(
       appendQueues.delete(key);
     }
     await delMany(strangerKeys);
+    for (const key of strangerKeys) forgetDmSendsForPeer(key.slice(dmPrefix.length));
 
   }
 

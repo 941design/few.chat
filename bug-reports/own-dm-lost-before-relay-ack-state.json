@@ -1,0 +1,157 @@
+{
+  "bug_name": "own-dm-lost-before-relay-ack",
+  "bug_report_file": "bug-reports/own-dm-lost-before-relay-ack-report.md",
+  "created_at": "2026-12-07T09:01:56Z",
+  "updated_at": "2026-12-07T11:29:39Z",
+  "phase": "ACCEPTED",
+  "complexity": "medium",
+  "verification_questions": [
+    {
+      "id": "Q1",
+      "category": "TEST",
+      "question": "Does a reproduction test fail on the pre-fix code because an own DM sent before the relay ack is gone after a reload/remount with a fresh in-memory registry, and pass after the fix?"
+    },
+    {
+      "id": "Q2",
+      "category": "SPEC",
+      "question": "After a reload in the ack window, is the own message shown again in its thread and republished with the SAME rumor id (so the recipient dedupes), then stored once on ack, with the durable record cleared?"
+    },
+    {
+      "id": "Q3",
+      "category": "SPEC",
+      "question": "If the republish after reload fails, is the message kept visibly as failed with a working retry (not silently dropped), and does retry deliver it?"
+    },
+    {
+      "id": "Q4",
+      "category": "TEST",
+      "question": "Is the durable record written synchronously before any await in the send path (so a tab close immediately after the click cannot lose it)?"
+    },
+    {
+      "id": "Q5",
+      "category": "QUALITY",
+      "question": "Are duplicates impossible: no double row in the thread or store when the original publish actually landed before the reload, when the ack arrives, or across a second open tab?"
+    },
+    {
+      "id": "Q6",
+      "category": "ARCHITECTURE",
+      "question": "Is the live (no-reload) path's documented contract preserved (10 s timeout -> row removed, text back to composer, notice), with the durable record cleared in that case and on success; and do edit/delete buffered for an unacked send still apply?"
+    },
+    {
+      "id": "Q7",
+      "category": "SECURITY",
+      "question": "Does the durable record stay device-local (no profile data, nothing published beyond the user's own message to its addressed recipient), scoped per account, and is it wiped by account/device reset and by blocking/purging the peer thread?"
+    },
+    {
+      "id": "Q8",
+      "category": "QUALITY",
+      "question": "Is the change minimal and consistent with the group precedent (interruptedText marker), with docs/behavior/contacts-and-direct-messages.md updated and the groups-direct-chat-no-duplicates e2e workaround replaced by a real reload-before-ack assertion?"
+    }
+  ],
+  "pre_existing_dirty_files": [
+    ".agents/skills/mutation-matrix-refactor/SKILL.md",
+    ".agents/skills/mutation-matrix-refactor/references/evaluation.md",
+    ".agents/skills/mutation-matrix-refactor/references/matrix-harness.md",
+    ".agents/skills/mutation-matrix-refactor/references/rationale.md",
+    ".agents/skills/mutation-matrix-refactor/references/tiers-and-rubric.md",
+    ".agents/skills/mutation-matrix-refactor/scripts/analyze.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/baseline.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/import_report.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/replay.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/state.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/__init__.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests.json",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart_misplaced.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_god.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_internal.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing_copy.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_regression.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_story.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_touch.py",
+    ".agents/skills/mutation-matrix-refactor/tests/test_scripts.py",
+    ".agents/verification-results.jsonl",
+    ".clauded.yaml",
+    "BACKLOG.json",
+    "REVIEW-2b42346.md",
+    "app/src/types/index.ts",
+    "bug-reports/aspen-mobile-join-request.md",
+    "bug-reports/aspen-mobile-join-request.png",
+    "bug-reports/contact-card-chat-relay-confirmation.md",
+    "bug-reports/live-demo-follow-up-checks.md",
+    "bug-reports/unread-group-message-reconnect.md",
+    "package.json.copy",
+    "relay-root.crt",
+    "relay-service-url.txt"
+  ],
+  "plugin_sha": "unknown",
+  "consumer_sha": "a4e727b16b431f71a7308c5bb2ae5ce1ebd2e721",
+  "models": {
+    "lead": "opus",
+    "examiner": "unknown",
+    "implementer": "unknown"
+  },
+  "baseline": {
+    "unit": "9510 passed, 1 skipped"
+  },
+  "fix": null,
+  "review_rounds": [
+    {
+      "round": 1,
+      "verdict": "REJECTED",
+      "blocking": [
+        "e2e reload-before-ack timing-only, no pre-fix proof"
+      ],
+      "recommended": 7
+    },
+    {
+      "round": 2,
+      "verdict": "ACCEPTED",
+      "caveats": [
+        "delete cleanup covered by source guard only",
+        "recipient two-wrap dedupe not exercised e2e",
+        "live-failure text in memory only (documented)",
+        "images not covered"
+      ]
+    }
+  ],
+  "remediation_round": 1,
+  "phase_history": [
+    {
+      "phase": "INITIALIZED",
+      "timestamp": "2026-12-07T09:01:56Z",
+      "trigger": "workflow_start"
+    },
+    {
+      "phase": "FIX_READY",
+      "timestamp": "2026-12-07T09:20:30Z",
+      "trigger": "fixer_done"
+    },
+    {
+      "phase": "REVIEWING",
+      "timestamp": "2026-12-07T09:20:30Z",
+      "trigger": "reviewer_spawned"
+    },
+    {
+      "phase": "REMEDIATING",
+      "timestamp": "2026-12-07T09:24:15Z",
+      "trigger": "reviewer_rejected"
+    },
+    {
+      "phase": "FINAL_GATE",
+      "timestamp": "2026-12-07T09:48:16Z",
+      "trigger": "reviewer_accepted"
+    },
+    {
+      "phase": "ACCEPTED",
+      "timestamp": "2026-12-07T11:29:39Z",
+      "trigger": "e2e_gate_passed"
+    }
+  ],
+  "final_tests": {
+    "unit": "9536/1 skipped",
+    "e2e": "77+386 passed"
+  }
+}

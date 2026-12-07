@@ -2,8 +2,8 @@ import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { suppressErrorOverlay } from './helpers/dismiss-error-overlay';
-import { readIdbRecord } from './helpers/idb-record';
 import { createGroupAndInvite } from './helpers/group-setup';
+import { readIdbRecord } from './helpers/idb-record';
 
 // USER_B is configured as the maintainer in the e2e test environment
 // (NEXT_PUBLIC_MAINTAINER_NPUBS in run-e2e.mjs). Navigating to
@@ -110,23 +110,15 @@ test.describe.serial('Direct chat: no duplicate messages on send', () => {
     // ONE message increases the count by exactly 1, not that the absolute count is 1.
     const baselineBubbleCount = await pageA.locator('[data-testid^="msg-"]').count();
 
-    // Force the race deterministically. NDK dispatches a just-published event
-    // into matching local subscriptions synchronously inside event.publish()
-    // (before the relay round-trip resolves). Without the fix, ContactChat
-    // adds an optimistic message under a tempId, then later swaps tempId→realId
-    // — so if the echo's decrypt+upsert wins the race against the swap, the
-    // state ends up with two entries (tempId optimistic + realId echo) for the
-    // same logical message. With localhost strfry the round-trip is normally
-    // faster than the echo's microtask chain and the race doesn't fire; slow
-    // down the outbound EVENT frame so the ordering holds reliably.
+    // Hold every outbound gift-wrap EVENT frame (kind 1059) for the rest of this document: the relay never sees the
+    // message, so it stays unacknowledged until the reload below, deterministically. NDK still dispatches the just-published
+    // event into matching local subscriptions (the optimistic echo race this spec guards). The override dies with the
+    // document, so the app's republish after the reload goes out normally. Other frames pass untouched.
     await pageA.evaluate(() => {
-      const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
       const origSend = WebSocket.prototype.send;
       (WebSocket.prototype as unknown as { send: (data: unknown) => unknown }).send =
-        async function (this: WebSocket, data: unknown) {
-          if (typeof data === 'string' && data.startsWith('["EVENT"')) {
-            await sleep(800);
-          }
+        function (this: WebSocket, data: unknown) {
+          if (typeof data === 'string' && data.startsWith('["EVENT"') && data.includes('"kind":1059')) return undefined;
           return origSend.call(this, data as string);
         };
     });
@@ -138,8 +130,9 @@ test.describe.serial('Direct chat: no duplicate messages on send', () => {
     // Wait for the message to appear at least once on Alice's side …
     await expect(pageA.getByText(uniqueText)).toBeVisible({ timeout: 30_000 });
 
-    // … then give the relay echo (own-author subscription) time to round-trip.
-    await pageA.waitForTimeout(5_000);
+    // … and give a would-be duplicate echo time to show up. Kept well under the 10 s publish timeout: the reload
+    // below must happen while the send is still pending.
+    await pageA.waitForTimeout(2_000);
 
     // The unique text must appear exactly once (no duplicate rendering).
     await expect(pageA.getByText(uniqueText)).toHaveCount(1);
@@ -152,24 +145,19 @@ test.describe.serial('Direct chat: no duplicate messages on send', () => {
     const bubbleCountAfterSend = await pageA.locator('[data-testid^="msg-"]').count();
     expect(bubbleCountAfterSend).toBe(baselineBubbleCount + 1);
 
-    // An own DM is persisted only AFTER its relay ack (ContactChat.sendMessage: publishPrebuiltRumor, then persistOwnSend),
-    // and this spec delays every outbound EVENT frame by 800 ms, so the ack — and with it the stored row — lands several
-    // seconds after the optimistic bubble (measured ~7 s, i.e. later than the 5 s wait above). Reloading before that drops
-    // the unacked row (the optimistic overlay is in-memory only), which this test used to do. Wait for the stored row first
-    // so the reload really exercises "persisted log + relay refetch dedupe".
+    // Before the reload the message is NOT acknowledged: no stored row yet, but a durable send record exists.
     const threadKey = `few:messages:dm:${USER_B.pubkeyHex.toLowerCase()}`;
-    await expect
-      .poll(
-        async () => {
-          const rows = await readIdbRecord<Array<{ content: string }>>(pageA, 'keyval-store', 'keyval', threadKey);
-          return rows?.filter((row) => row.content === uniqueText).length ?? 0;
-        },
-        { message: 'the sent message is persisted once the relay acked it', timeout: 60_000, intervals: [250] },
-      )
-      .toBe(1);
+    const recordPrefix = `few:dm-send:${USER_A.pubkeyHex.toLowerCase()}:${USER_B.pubkeyHex.toLowerCase()}:`;
+    const storedRows = async () =>
+      (await readIdbRecord<Array<{ content: string }>>(pageA, 'keyval-store', 'keyval', threadKey))
+        ?.filter((row) => row.content === uniqueText).length ?? 0;
+    const sendRecords = () =>
+      pageA.evaluate((prefix) => Object.keys(localStorage).filter((key) => key.startsWith(prefix)), recordPrefix);
+    expect(await storedRows()).toBe(0);
+    expect(await sendRecords()).toHaveLength(1);
 
-    // Reloading the page must not double the message either: the persisted
-    // log + the relay refetch must dedupe. We check that uniqueText appears
+    // Reloading the page must not double the message either: the recovered send,
+    // the persisted log and the relay refetch must dedupe. We check that uniqueText appears
     // exactly once after reload; the total bubble count is NOT checked against
     // bubbleCountAfterSend because the relay may deliver gift-wrapped messages
     // from concurrent/prior test runs between the send and the reload, making the
@@ -179,6 +167,10 @@ test.describe.serial('Direct chat: no duplicate messages on send', () => {
     await expect(pageA.getByText(uniqueText)).toBeVisible({ timeout: 30_000 });
     await pageA.waitForTimeout(3_000);
     await expect(pageA.getByText(uniqueText)).toHaveCount(1);
+
+    // The recovered send is acknowledged and stored once; its record is gone.
+    await expect.poll(storedRows, { message: 'stored once after the republish ack', timeout: 60_000, intervals: [250] }).toBe(1);
+    await expect.poll(sendRecords, { message: 'record cleared after the ack', timeout: 30_000, intervals: [250] }).toEqual([]);
 
     // And exactly once on the receiver's screen.
     await expect(pageB.getByText(uniqueText)).toBeVisible({ timeout: 30_000 });

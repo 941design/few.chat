@@ -19,6 +19,7 @@ import {
 } from '@/src/lib/marmot/client';
 import { isInviteUndelivered, readLiveMembers } from '@/src/lib/marmot/membership';
 import { buildInvitationCardViewModels } from '@/src/lib/marmot/invitations';
+import { recoverBrowserDmSends } from '@/src/lib/dmSendRecoveryRuntime';
 import { createGroupSessionHistory } from '@/src/lib/marmot/groupSessionHistory';
 import { createGroupSessionMembership } from '@/src/lib/marmot/groupSessionMembership';
 import { createGroupProfileActions } from '@/src/lib/marmot/groupSessionProfile';
@@ -701,6 +702,14 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       closing.current = lifecycle.stop().catch(console.warn);
     };
   }, [privateKeyHex, pubkeyHex, signerMode, signerAccountPubkey, signerAvailable, hydrated, relays, lifecycleRevision, deviceResetGeneration, bumpChat, bumpGroups, bumpPolls, bumpProfiles, bumpReactions]);
+
+  // Own direct messages the last page load left unacknowledged are shown again and republished
+  // (same rumor id) at session start, whichever thread the user opens first.
+  useEffect(() => {
+    if (!hydrated || !pubkeyHex || !privateKeyHex) return;
+    // Re-run when the groups load: peers are judged against them. A pass skips sends already in this document.
+    void recoverBrowserDmSends(pubkeyHex, privateKeyHex, groups).catch(console.warn);
+  }, [hydrated, pubkeyHex, privateKeyHex, groups]);
 
   useEffect(() => {
     if (process.env.NODE_ENV === 'production') return;

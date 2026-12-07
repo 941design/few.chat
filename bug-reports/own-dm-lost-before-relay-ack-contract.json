@@ -1,0 +1,24 @@
+{
+  "story_id": "S1",
+  "scope": "Own text DMs survive a reload/closed tab before the relay ack: durable device-local marker written synchronously at send, recovered (re-shown, republished with the same rumor id, persisted on ack) at session start, failed rows keep a retry.",
+  "files": [
+    "app/src/lib/dmInterruptedSend.ts (new: marker store)",
+    "app/src/lib/dmSendRecovery.ts (new: recover/retry logic with injectable deps)",
+    "app/src/components/contacts/ContactChat.tsx (write marker, clear on settle, rowStatuses/retryMessage)",
+    "app/src/context/MarmotContext.tsx (session-start recovery hook)",
+    "app/src/lib/storage.ts (reset wipes markers)",
+    "app/src/lib/marmot/chatPersistence.ts (peer wipe / stranger purge clear markers)",
+    "docs/behavior/contacts-and-direct-messages.md",
+    "app/tests/unit/dmInterruptedSend.test.ts, app/tests/unit/dmSendRecovery.test.ts",
+    "app/tests/e2e/groups-direct-chat-no-duplicates.spec.ts"
+  ],
+  "constraints": [
+    "Marker is localStorage, device-local, per account; no profile data; no extra publish",
+    "Marker written before any await in sendMessage",
+    "Live-path contract unchanged (10 s timeout -> row removed, text to composer, notice)",
+    "ChatMessage gets no status field",
+    "No new user-visible strings (existing failed/retry UI reused)",
+    "Do not touch pre-existing dirty files; no commits"
+  ],
+  "non_goals": ["Image DM sends (follow-up)", "Self-copy of DMs", "Group send path"]
+}
