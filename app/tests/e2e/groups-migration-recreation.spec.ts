@@ -265,26 +265,35 @@ test.describe.serial('Legacy migration and group recreation with two profiles (A
 
   test('deleting a deprecated group is local only: its card is gone after a reload and nothing is published', async () => {
     // Group messages (445) and gift wraps (1059) are signed by ephemeral keys, so an author filter cannot see them: compare
-    // the ids of this spec's such events instead (see ownTraffic). Bob stays idle on a quiet page; first wait until the
-    // relay set has settled.
+    // the ids of this spec's such events instead (see ownTraffic).
     const wireIds = async () => new Set((await ownTraffic(alice)).map((event) => event.id));
-    await bob.goto('/groups/');
+    // A full page load starts a session, which by design publishes a link-sync-request gift wrap to the other admin, and it can
+    // do so several seconds AFTER the page looks ready (measured: ~7-10 s). A wire-level "nothing was published" check must
+    // therefore (1) take bob out of the picture (his context is not needed any more, and a closed page cannot publish), (2) do
+    // alice's only full load BEFORE the baseline and wait until that session-start wrap has actually reached the relay, then
+    // for a quiet relay (a baseline taken a moment earlier read the late wrap as "the delete published"), and (3) run the
+    // delete and the assertions with no full page load in between. The persistence reload comes last.
+    await bobCtx.close();
+    const beforeLoad = (await wireIds()).size;
+    await alice.goto(detailUrl(GAMMA));
+    await expect(alice.getByTestId('deprecated-group-detail')).toBeVisible({ timeout: 60_000 });
+    // Best effort, not a requirement (the wrap may already have been published before the page looked ready): give the late
+    // session-start wrap up to 20 s to show up, then insist on a quiet relay below.
+    for (let waited = 0; waited < 20_000 && (await wireIds()).size <= beforeLoad; waited += 1_000) await alice.waitForTimeout(1_000);
     let previous = -1;
-    await expect.poll(async () => { const size = (await wireIds()).size; const settled = size === previous; previous = size; return settled; }, { timeout: 30_000, intervals: [1_500] }).toBe(true);
+    let stableSamples = 0;
+    await expect.poll(async () => {
+      const size = (await wireIds()).size;
+      stableSamples = size === previous ? stableSamples + 1 : 0;
+      previous = size;
+      return stableSamples >= 3;
+    }, { timeout: 45_000, intervals: [1_500] }).toBe(true);
     const before = await wireIds();
     const authoredBefore = (await queryRelayForEvents(alice, { authors: [ALICE] })).length;
 
-    await alice.goto(detailUrl(GAMMA));
-    await expect(alice.getByTestId('deprecated-group-detail')).toBeVisible({ timeout: 60_000 });
     await alice.getByTestId('delete-deprecated-group-btn').click();
     await alice.getByTestId('delete-deprecated-group-confirm-btn').click();
     await expect(alice.getByTestId('deprecated-group-detail')).toHaveCount(0, { timeout: 30_000 });
-    await alice.goto('/groups/');
-    await expect(cardOf(alice, ALPHA)).toBeVisible({ timeout: 60_000 });
-    await expect(cardOf(alice, GAMMA)).toHaveCount(0);
-    await alice.reload();
-    await expect(cardOf(alice, ALPHA)).toBeVisible({ timeout: 60_000 });
-    await expect(cardOf(alice, GAMMA)).toHaveCount(0);
     // The set of wire events does not grow, now and for a few seconds after (a late publish would show up here).
     for (let round = 0; round < 4; round++) {
       const added = [...(await wireIds())].filter((id) => !before.has(id));
@@ -292,6 +301,13 @@ test.describe.serial('Legacy migration and group recreation with two profiles (A
       await alice.waitForTimeout(1_000);
     }
     expect((await queryRelayForEvents(alice, { authors: [ALICE] })).length).toBe(authoredBefore);
+    // Persistence: after a full reload (last, since it starts a session) the deleted card stays gone.
+    await alice.goto('/groups/');
+    await expect(cardOf(alice, ALPHA)).toBeVisible({ timeout: 60_000 });
+    await expect(cardOf(alice, GAMMA)).toHaveCount(0);
+    await alice.reload();
+    await expect(cardOf(alice, ALPHA)).toBeVisible({ timeout: 60_000 });
+    await expect(cardOf(alice, GAMMA)).toHaveCount(0);
     // Only the deleted group went: the other legacy groups and their history are untouched.
     await expect(cardOf(alice, BETA)).toBeVisible();
   });

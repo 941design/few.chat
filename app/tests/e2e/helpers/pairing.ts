@@ -43,7 +43,11 @@ export function extractV2PairingFields(cardB64Url: string): { nonceHex: string; 
   if (bytes.length < 57) return null;
   const header = bytes[0];
   const version = (header >> 6) & 0x03;
-  if (version !== 1) return null; // not a v2 (pairing) card
+  // v2 (0x60) and v3 avatar cards (0xb0, packSignedV2 with an avatarId) share
+  // the same fixed prefix, so expires_at / nonce sit at identical offsets.
+  // contactCard.ts keeps its header constants module-private; mirrored here.
+  const HEADER_SIGNED_AVATAR = 0xb0;
+  if (version !== 1 && header !== HEADER_SIGNED_AVATAR) return null; // not a pairing card
   const expiresAt = bytes.readUInt32BE(37);
   const nonceHex = bytes.subarray(41, 57).toString('hex');
   return { nonceHex, expiresAt };

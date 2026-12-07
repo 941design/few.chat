@@ -25,7 +25,10 @@ import { injectIdentity, USER_A } from './helpers/auth-helpers';
 // so we must call it in beforeAll.
 import { computeTestKeypairs } from './helpers/auth-helpers';
 
-const DEFAULT_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol'];
+// Single-sourced from the app so the list never drifts from the product default.
+import { DEFAULT_RELAYS as APP_DEFAULT_RELAYS } from '../../src/types';
+
+const DEFAULT_RELAYS: readonly string[] = APP_DEFAULT_RELAYS;
 
 test.describe.serial('Advanced Settings', () => {
   test.beforeAll(async () => {
@@ -111,21 +114,22 @@ test.describe.serial('Advanced Settings', () => {
 
     await page.getByTestId('advanced-settings-toggle').click();
 
-    // Remove relays until one remains — start by removing one
-    const firstRelayUrl = DEFAULT_RELAYS[0];
-    const firstRelayTestId = firstRelayUrl.replace(/[^a-zA-Z0-9]/g, '-');
-    await page.getByTestId(`remove-relay-btn-${firstRelayTestId}`).click();
+    // Remove every default relay except the last, waiting for each row to go.
+    const testIdOf = (url: string) => url.replace(/[^a-zA-Z0-9]/g, '-');
+    for (const url of DEFAULT_RELAYS.slice(0, -1)) {
+      await page.getByTestId(`remove-relay-btn-${testIdOf(url)}`).click();
+      await expect(page.getByTestId(`relay-row-${testIdOf(url)}`)).toHaveCount(0);
+    }
 
     // Now only one relay remains — try to remove it
-    const secondRelayUrl = DEFAULT_RELAYS[1];
-    const secondRelayTestId = secondRelayUrl.replace(/[^a-zA-Z0-9]/g, '-');
-    await page.getByTestId(`remove-relay-btn-${secondRelayTestId}`).click();
+    const lastRelayTestId = testIdOf(DEFAULT_RELAYS[DEFAULT_RELAYS.length - 1]);
+    await page.getByTestId(`remove-relay-btn-${lastRelayTestId}`).click();
 
     // An error message should appear explaining removal is blocked
     await expect(page.locator('text=one relay')).toBeVisible();
 
     // The relay should still be in the list
-    await expect(page.getByTestId(`relay-row-${secondRelayTestId}`)).toBeVisible();
+    await expect(page.getByTestId(`relay-row-${lastRelayTestId}`)).toBeVisible();
   });
 
   // -------------------------------------------------------------------------

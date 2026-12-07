@@ -89,7 +89,9 @@ test.describe('/add deep link (AC-UX-3 / AC-UX-7)', () => {
     const visitor = await bootIdentity(browser, USER_A, 'Ben');
     try {
       await visitor.page.goto(`/add#c=${extractCardPayload(cardLink)}`);
-      await expect(visitor.page.getByTestId('contact-detail-avatar').locator('img')).toHaveAttribute('src', avatar!);
+      // A named visitor with a v2 pairing code awaits connectNdk + sendPairingAck (up to ~10 s with no relay) before
+      // add.tsx redirects to /contacts?id=…, so the default 5 s expect timeout is too short.
+      await expect(visitor.page.getByTestId('contact-detail-avatar').locator('img')).toHaveAttribute('src', avatar!, { timeout: 45_000 });
     } finally {
       await visitor.context.close();
     }

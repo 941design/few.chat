@@ -573,10 +573,7 @@ describe('fetchBackup — only the user\'s own, newest backup is restored', () =
     expect(vi.mocked(NDKRelaySet.fromRelayUrls).mock.calls[0][0]).toEqual(['wss://given.example']);
 
     await fetchBackup(makeMockSigner(), 'deadbeef', mockNdk as never);
-    expect(vi.mocked(NDKRelaySet.fromRelayUrls).mock.calls[1][0]).toEqual([
-      'wss://relay.damus.io',
-      'wss://nos.lol',
-    ]);
+    expect(vi.mocked(NDKRelaySet.fromRelayUrls).mock.calls[1][0]).toEqual([...DEFAULT_RELAYS]);
   });
 
   it('picks the newest backup regardless of the order relays return events in', async () => {

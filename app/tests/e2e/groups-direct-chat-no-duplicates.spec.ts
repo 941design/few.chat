@@ -2,6 +2,7 @@ import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { suppressErrorOverlay } from './helpers/dismiss-error-overlay';
+import { readIdbRecord } from './helpers/idb-record';
 import { createGroupAndInvite } from './helpers/group-setup';
 
 // USER_B is configured as the maintainer in the e2e test environment
@@ -150,6 +151,22 @@ test.describe.serial('Direct chat: no duplicate messages on send', () => {
     // held, a single sent message can only ever add exactly one match.
     const bubbleCountAfterSend = await pageA.locator('[data-testid^="msg-"]').count();
     expect(bubbleCountAfterSend).toBe(baselineBubbleCount + 1);
+
+    // An own DM is persisted only AFTER its relay ack (ContactChat.sendMessage: publishPrebuiltRumor, then persistOwnSend),
+    // and this spec delays every outbound EVENT frame by 800 ms, so the ack — and with it the stored row — lands several
+    // seconds after the optimistic bubble (measured ~7 s, i.e. later than the 5 s wait above). Reloading before that drops
+    // the unacked row (the optimistic overlay is in-memory only), which this test used to do. Wait for the stored row first
+    // so the reload really exercises "persisted log + relay refetch dedupe".
+    const threadKey = `few:messages:dm:${USER_B.pubkeyHex.toLowerCase()}`;
+    await expect
+      .poll(
+        async () => {
+          const rows = await readIdbRecord<Array<{ content: string }>>(pageA, 'keyval-store', 'keyval', threadKey);
+          return rows?.filter((row) => row.content === uniqueText).length ?? 0;
+        },
+        { message: 'the sent message is persisted once the relay acked it', timeout: 60_000, intervals: [250] },
+      )
+      .toBe(1);
 
     // Reloading the page must not double the message either: the persisted
     // log + the relay refetch must dedupe. We check that uniqueText appears
