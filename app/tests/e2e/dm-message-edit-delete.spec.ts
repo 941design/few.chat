@@ -26,6 +26,7 @@ import { test, expect, BrowserContext, Page } from '@playwright/test';
 import path from 'node:path';
 import { USER_A, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
+import { queryRelayForEvents } from './helpers/relay-query';
 import { suppressErrorOverlay } from './helpers/dismiss-error-overlay';
 import { createGroupAndInvite } from './helpers/group-setup';
 
@@ -386,6 +387,11 @@ test.describe.serial('DM message edit & delete — S7', () => {
       pageB.getByTestId('groups-empty-state').or(pageB.getByTestId('groups-list')),
     ).toBeVisible({ timeout: 30_000 });
 
+    // Gift wraps addressed to Bob before this test's sends. Wraps are backdated, so count by #p, not since.
+    const wrapsForBob = async () =>
+      (await queryRelayForEvents(pageA, { kinds: [1059], '#p': [USER_B.pubkeyHex], limit: 500 })).length;
+    const baselineWraps = await wrapsForBob();
+
     const content = `order-proxy-${Date.now()}`;
     const id = await sendDmAndGetMessageId(pageA, content);
     await deleteMessageViaUi(pageA, id);
@@ -401,17 +407,12 @@ test.describe.serial('DM message edit & delete — S7', () => {
     const controlContent = `order-proxy-control-${Date.now()}`;
     const controlId = await sendDmAndGetMessageId(pageA, controlContent);
 
-    // Residual fixed wait: gives the relay a moment to have the original
-    // rumor, the delete signal, and the control message all resolvable
-    // before Bob's first-ever open of this thread — Playwright cannot poll
-    // "is this event resolvable on the relay for a not-yet-subscribed
-    // client" (no readiness marker for that exists), so unlike a state poll
-    // this wait exists purely to reduce the test's own false-negative risk
-    // (Bob subscribing before the events are even queryable), not to gate a
-    // correctness assertion. Same allowance as the AC-60 relay-propagation
-    // precedent (groups-dm-reactions.spec.ts) — if this ever flakes, widen
-    // the allowance rather than re-litigating the approach.
-    await pageA.waitForTimeout(3_000);
+    // Wait until the original, its delete signal and the control message are all on the relay before Bob's
+    // first open, so his historical fetch ingests them together. Alice's UI returns from send/delete before
+    // the publish lands (seconds later on a slow host); without this wait Bob received the original live,
+    // ahead of the delete, and correctly rendered it until the delete arrived, which this test then
+    // misread as a flash. Read-only relay query; nothing is published from the test process.
+    await expect.poll(wrapsForBob, { timeout: 60_000 }).toBeGreaterThanOrEqual(baselineWraps + 3);
 
     // Install a MutationObserver on Bob's NEXT navigation (runs before the
     // page's own scripts, via addInitScript) that latches `true` the moment
