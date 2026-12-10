@@ -153,7 +153,10 @@ test.describe.serial('Group Reactions — story-06', () => {
   });
 
   test('Alice sends a chat message and Bob sees it (baseline connectivity)', async () => {
-    await pageA.getByTestId('chat-input').fill('Hello from Alice!');
+    await pageA.setViewportSize({ width: 412, height: 839 });
+    await pageB.setViewportSize({ width: 412, height: 839 });
+    const message = ['Hello from Alice!', ...Array.from({ length: 28 }, (_, line) => `History line ${line + 1}`)];
+    await pageA.getByTestId('chat-input').fill(message.join('\n'));
     await pageA.getByTestId('chat-send-btn').click();
 
     // Alice sees the message
@@ -167,6 +170,16 @@ test.describe.serial('Group Reactions — story-06', () => {
   });
 
   test('Bob reacts to Alice\'s message — Alice sees the badge (AC-40)', async () => {
+    const histories = [pageA, pageB].map((page) => page.getByTestId('chat-scroll-container'));
+    const before = await Promise.all(histories.map(async (history) => {
+      await expect(history).toHaveAttribute('aria-busy', 'false');
+      await expect.poll(() => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+      const { scrollHeight, clientHeight } = await history.evaluate((el) => ({
+        scrollHeight: el.scrollHeight, clientHeight: el.clientHeight,
+      }));
+      expect(scrollHeight).toBeGreaterThan(clientHeight);
+      return scrollHeight;
+    }));
     // Bob sends a 👍 reaction via the bridge
     await sendReactionViaBridge(pageB, sharedGroupId, sharedMessageId, '👍');
 
@@ -179,6 +192,13 @@ test.describe.serial('Group Reactions — story-06', () => {
     await expect(
       pageA.getByTestId(`reaction-badge-${sharedMessageId}-👍`),
     ).toBeVisible({ timeout: 30_000 });
+
+    for (const [index, history] of histories.entries()) {
+      await expect.poll(() => history.evaluate((el) => el.scrollHeight)).toBeGreaterThan(before[index]);
+      await expect.poll(() => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight), { timeout: 5000 })
+        .toBeLessThanOrEqual(1);
+      await expect(history.getByTestId('new-messages-badge')).toBeHidden();
+    }
   });
 
   test('Multi-emoji: Bob adds a second emoji without removing the first (D2, AC-40)', async () => {

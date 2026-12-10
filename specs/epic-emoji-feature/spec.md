@@ -84,6 +84,8 @@ Slack and iMessage use this pattern.
 - Tapping/clicking on a badge in a 1:1 chat with a single reactor may omit
   the count.
 - Tooltip on hover lists the reactors (npubs / display names).
+- A reaction that changes the history height keeps a chat pinned to the bottom
+  if it was already there. A reader scrolled up stays with the visible messages.
 
 **Toggle / replace semantics.** This is a UX policy decision and the two
 sensible options are:

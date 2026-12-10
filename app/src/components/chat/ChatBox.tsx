@@ -3,6 +3,7 @@ import EmojiComposerPicker, { type EmojiComposerPickerHandle } from '@/src/compo
 import EmojiReactionPicker from '@/src/components/chat/EmojiReactionPicker';
 import ReactionBadgeRow from '@/src/components/chat/ReactionBadgeRow';
 import { insertAtCursor } from '@/src/lib/reactions/composeInsert';
+import type { ReactionAggregate } from '@/src/lib/reactions/api';
 import {
   Box,
   Button,
@@ -125,7 +126,7 @@ type ChatBoxProps = {
    * When absent, ChatBox falls back to useChatStore().reactionsByMessageId
    * (group surface). AC-55, arch §3 rule 3.
    */
-  reactionsByMessageId?: Map<string, import('@/src/lib/reactions/api').ReactionAggregate[]>;
+  reactionsByMessageId?: Map<string, ReactionAggregate[]>;
   /**
    * Optional override for the composer placeholder. Defaults to the generic
    * group chat placeholder. The feedback surface supplies a feedback-specific
@@ -191,6 +192,61 @@ type ChatBoxProps = {
   /** Fill the conversation area in the mobile contact thread. */
   fillMobileViewport?: boolean;
 };
+
+type MessageListProps = {
+  threadId: string;
+  reactions: ReadonlyMap<string, ReactionAggregate[]>;
+  scrollRef: React.RefObject<HTMLDivElement>;
+  children: React.ReactNode;
+};
+
+type ReactionScrollSnapshot = {
+  viewport: HTMLDivElement;
+  visibleRow: { element: Element; offset: number } | null;
+};
+
+class ChatMessageList extends React.Component<MessageListProps, unknown, ReactionScrollSnapshot | null> {
+  private readonly contentRef = React.createRef<HTMLDivElement>();
+
+  getSnapshotBeforeUpdate(previous: MessageListProps): ReactionScrollSnapshot | null {
+    const { threadId, reactions, scrollRef } = this.props;
+    const viewport = scrollRef.current;
+    if (!viewport || previous.threadId !== threadId || previous.reactions === reactions) return null;
+    const distanceFromBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    if (distanceFromBottom <= 1) return { viewport, visibleRow: null };
+    if (globalThis.CSS?.supports('overflow-anchor', 'auto')) return null;
+
+    // On browsers without scroll anchoring, record the first visible message
+    // before React changes the reaction badges and shifts the rows below them.
+    const { top, bottom } = viewport.getBoundingClientRect();
+    for (const element of this.contentRef.current?.children ?? []) {
+      const bounds = element.getBoundingClientRect();
+      if (bounds.bottom > top && bounds.top < bottom) {
+        return { viewport, visibleRow: { element, offset: bounds.top - top } };
+      }
+    }
+    return null;
+  }
+
+  componentDidUpdate(_previous: MessageListProps, _state: unknown, snapshot: ReactionScrollSnapshot | null) {
+    if (!snapshot) return;
+    const { viewport, visibleRow } = snapshot;
+    if (!visibleRow) {
+      viewport.scrollTop = viewport.scrollHeight;
+      return;
+    }
+    if (this.contentRef.current?.contains(visibleRow.element)) {
+      const offset = visibleRow.element.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      if (Math.abs(offset - visibleRow.offset) >= 0.5) {
+        viewport.scrollTop += offset - visibleRow.offset;
+      }
+    }
+  }
+
+  render() {
+    return <VStack ref={this.contentRef} spacing={0} align="stretch">{this.props.children}</VStack>;
+  }
+}
 
 export default function ChatBox({
   rowStatuses,
@@ -790,7 +846,6 @@ export default function ChatBox({
         py={3}
         sx={fillMobileViewport ? {
           contain: { base: 'size', md: 'none' },
-          overflowAnchor: { base: 'none', md: 'auto' },
           maskImage: { base: 'linear-gradient(transparent, black 6px)', md: 'none' },
         } : undefined}
         aria-busy={loading}
@@ -811,7 +866,11 @@ export default function ChatBox({
             <Text fontSize="sm" color="textMuted">{copy.groups.chatEmpty}</Text>
           </Flex>
         ) : (
-          <VStack spacing={0} align="stretch">
+          <ChatMessageList
+            threadId={threadId}
+            reactions={reactionsByMessageId}
+            scrollRef={scrollRef}
+          >
             {visibleMessages.map((msg, i) => {
               const prev = visibleMessages[i - 1];
               const grouped = prev ? isGrouped(prev, msg) : false;
@@ -1037,7 +1096,7 @@ export default function ChatBox({
                 </Flex>
               );
             })}
-          </VStack>
+          </ChatMessageList>
         )}
 
         {showBadge && (

@@ -180,6 +180,8 @@ come from someone else.
 On mobile, an open contact thread fills the visible space down to the bottom navigation.
 The scrollable history fades over its top few pixels. When the keyboard reduces the
 visible area, the history contracts to leave the composer accessible.
+In both contact and group chats, adding a reaction keeps a chat pinned to the bottom
+if it was already there and preserves the visible messages when someone is reading back.
 
 - **Sending** is available to any reachable contact who is not blocked — but not to a
   *pending* contact, whose conversation stays inert until you confirm them (§3).

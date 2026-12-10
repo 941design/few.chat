@@ -234,6 +234,7 @@ test.describe('DM reactions — outbound and inbound (AC-46)', () => {
   });
 
   test('Alice sends a DM reaction; Bob sees the badge; Alice removes it; badge disappears', async ({ browser }) => {
+    await computeTestKeypairs({ perTest: true });
     const aliceKeys = USER_A;
     const bobKeys = USER_B;
 
@@ -249,9 +250,18 @@ test.describe('DM reactions — outbound and inbound (AC-46)', () => {
     await createGroupAndInvite(alicePage, bobKeys.npub, bobPage, 'AC-46 Reactions Group');
 
     // Alice opens the DM with Bob and sends a message
+    await alicePage.setViewportSize({ width: 412, height: 720 });
+    await bobPage.setViewportSize({ width: 412, height: 720 });
     await openDmWithPeer(alicePage, bobKeys.pubkeyHex);
+    const olderMessage = `Earlier message ${Date.now()}`;
+    await sendDmViaComposer(alicePage, olderMessage);
+    await expect(alicePage.getByText(olderMessage, { exact: true })).toBeVisible();
+    // The relay's message timestamps have second precision. Keep the two rows ordered on both peers.
+    const firstSecond = Math.floor(Date.now() / 1000);
+    await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(firstSecond);
     const msgContent = `Hello Bob from Alice ${Date.now()}`;
-    await sendDmViaComposer(alicePage, msgContent);
+    const message = [msgContent, ...Array.from({ length: 32 }, (_, line) => `History line ${line + 1}`)];
+    await sendDmViaComposer(alicePage, message.join('\n'));
 
     // Wait for Alice's message to appear
     await expect(
@@ -262,11 +272,25 @@ test.describe('DM reactions — outbound and inbound (AC-46)', () => {
     await openDmWithPeer(bobPage, aliceKeys.pubkeyHex);
     const bobMsgBubble = bobPage.locator('[data-testid^="msg-"]').filter({ hasText: msgContent }).first();
     await expect(bobMsgBubble).toBeVisible({ timeout: 30_000 });
+    const olderBubble = bobPage.locator('[data-testid^="msg-"]').filter({ hasText: olderMessage });
+    await expect(olderBubble).toHaveCount(1);
+    const olderMessageId = (await olderBubble.getAttribute('data-testid'))!.slice('msg-'.length);
 
     // Get the message id from Bob's perspective (the inner rumor id)
     const bobBubbleTestId = await bobMsgBubble.getAttribute('data-testid');
     const messageId = bobBubbleTestId?.replace('msg-', '') ?? '';
     expect(messageId).toBeTruthy();
+
+    const aliceHistory = alicePage.getByTestId('chat-scroll-container');
+    const bobHistory = bobPage.getByTestId('chat-scroll-container');
+    const histories = [aliceHistory, bobHistory];
+    const before = await Promise.all(histories.map(async (history) => {
+      await expect(history).toHaveAttribute('aria-busy', 'false');
+      await expect.poll(() => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+      const dimensions = await history.evaluate((el) => ({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight }));
+      expect(dimensions.scrollHeight).toBeGreaterThan(dimensions.clientHeight);
+      return dimensions.scrollHeight;
+    }));
 
     // Bob reacts to the message via the bridge
     await sendDmReactionViaBridge(bobPage, aliceKeys.pubkeyHex, messageId, '👍');
@@ -284,6 +308,11 @@ test.describe('DM reactions — outbound and inbound (AC-46)', () => {
     // reaction arrives after a post-navigation reload clears the subscription.
     const aliceBadge = alicePage.getByTestId(`reaction-badge-${messageId}-👍`);
     await expect(aliceBadge).toBeVisible({ timeout: 30_000 });
+    for (const [index, history] of histories.entries()) {
+      await expect.poll(() => history.evaluate((el) => el.scrollHeight)).toBeGreaterThan(before[index]);
+      await expect.poll(() => history.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight), { timeout: 5000 })
+        .toBeLessThanOrEqual(1);
+    }
 
     // Re-open the DM to confirm the badge persists (loaded from IDB, AC-45 steady state).
     await openDmWithPeer(alicePage, bobKeys.pubkeyHex);
@@ -297,6 +326,51 @@ test.describe('DM reactions — outbound and inbound (AC-46)', () => {
 
     // Alice sees the badge disappear (inbound removal, AC-46)
     await expect(aliceBadge).not.toBeVisible({ timeout: 30_000 });
+
+    // A reader a little above the tail keeps that position when another badge arrives.
+    await expect(aliceHistory).toHaveAttribute('aria-busy', 'false');
+    await expect.poll(() => aliceHistory.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+    const readingPosition = await aliceHistory.evaluate(async (el) => {
+      // Simulate a reaction render before the UI receives the reader's scroll event.
+      el.addEventListener('scroll', (event) => event.stopImmediatePropagation(), { capture: true, once: true });
+      el.scrollTop = el.scrollHeight - el.clientHeight - 60;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      return el.scrollTop;
+    });
+    expect(await aliceHistory.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeCloseTo(60, 0);
+    await sendDmReactionViaBridge(bobPage, aliceKeys.pubkeyHex, messageId, '❤️');
+    await expect(aliceHistory.getByTestId(`reaction-badge-${messageId}-❤️`)).toBeVisible({ timeout: 30_000 });
+    expect(await aliceHistory.evaluate((el) => el.scrollTop)).toBe(readingPosition);
+    await expect(aliceHistory.getByTestId('new-messages-badge')).toBeHidden();
+
+    // A badge above the scrollport must not move the message currently being read.
+    const visibleMessageTop = () => aliceHistory.evaluate((el, id) => {
+      const message = el.querySelector(`[data-testid="msg-${id}"]`)!;
+      return message.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    }, messageId);
+    const earlier = (await aliceHistory.getByTestId(`msg-${olderMessageId}`).boundingBox())!;
+    expect(earlier.y + earlier.height).toBeLessThan((await aliceHistory.boundingBox())!.y);
+    const topBefore = await visibleMessageTop();
+    await sendDmReactionViaBridge(bobPage, aliceKeys.pubkeyHex, olderMessageId, '🎉');
+    await expect(aliceHistory.getByTestId(`reaction-badge-${olderMessageId}-🎉`)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(visibleMessageTop, { timeout: 5000 }).toBeCloseTo(topBefore, 0);
+
+    await sendDmReactionViaBridge(bobPage, aliceKeys.pubkeyHex, olderMessageId, '🎉', true);
+    await expect(aliceHistory.getByTestId(`reaction-badge-${olderMessageId}-🎉`)).toBeHidden();
+    await expect.poll(visibleMessageTop, { timeout: 5000 }).toBeCloseTo(topBefore, 0);
+
+    // Older browsers do not move the scroll offset when a row grows above the scrollport.
+    await aliceHistory.evaluate((el) => {
+      (el as HTMLElement).style.overflowAnchor = 'none';
+      const supports = CSS.supports.bind(CSS);
+      CSS.supports = (property, value?: string) => {
+        if (property === 'overflow-anchor') return false;
+        return value === undefined ? supports(property) : supports(property, value);
+      };
+    });
+    await sendDmReactionViaBridge(bobPage, aliceKeys.pubkeyHex, olderMessageId, '✨');
+    await expect(aliceHistory.getByTestId(`reaction-badge-${olderMessageId}-✨`)).toBeVisible({ timeout: 30_000 });
+    await expect.poll(visibleMessageTop, { timeout: 5000 }).toBeCloseTo(topBefore, 0);
   });
 
   test('AC-60: only kind-1059 events on the wire — no kind-7 plaintext', async ({ browser }) => {
