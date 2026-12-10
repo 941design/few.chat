@@ -208,6 +208,7 @@ export type Copy = {
     inviteLinkCopied: string;
     inviteLinkCopyError: string;
     inviteLinkSaveError: string;
+    inviteLinkLabelSaveError: string;
     inviteLinkPublishError: string;
     inviteLinkLabelField: string;
     inviteLinkLabelPlaceholder: string;
@@ -489,6 +490,7 @@ export type Copy = {
     shareCardTitle: string;
     copyCardLink: string;
     copiedCardLink: string;
+    copyCardLinkError: string;
     shareCardError: string;
     shareCardSignerMismatchError: string;
     sendDm: string;
@@ -965,6 +967,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLinkCopied: 'Link copied to clipboard',
       inviteLinkCopyError: 'Failed to copy link',
       inviteLinkSaveError: 'Could not save the invitation link. Please close this dialog and try again.',
+      inviteLinkLabelSaveError: 'Could not save the invitation label.',
       inviteLinkPublishError: 'No relay accepted the invitation link. Check your connection, then close this dialog and try again.',
       inviteLinkLabelField: 'Label (optional)',
       inviteLinkLabelPlaceholder: 'e.g. Sent to class chat',
@@ -1158,6 +1161,7 @@ const copy: Record<LanguageCode, Copy> = {
       shareCardTitle: 'Share Contact Card',
       copyCardLink: 'Copy card link',
       copiedCardLink: 'Copied!',
+      copyCardLinkError: 'Could not copy the card link. You can copy the selected URL manually.',
       shareCardError: 'Failed to build the share card. Please try again.',
       shareCardSignerMismatchError:
         'Your signer holds a different identity than this profile. Reconnect a signer for this identity or switch back to the local key.',
@@ -1606,6 +1610,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLinkCopied: 'Link in Zwischenablage kopiert',
       inviteLinkCopyError: 'Link konnte nicht kopiert werden',
       inviteLinkSaveError: 'Der Einladungslink konnte nicht gespeichert werden. Bitte schließe diesen Dialog und versuche es erneut.',
+      inviteLinkLabelSaveError: 'Die Bezeichnung der Einladung konnte nicht gespeichert werden.',
       inviteLinkPublishError: 'Kein Relay hat den Einladungslink angenommen. Prüfe deine Verbindung, schließe dann diesen Dialog und versuche es erneut.',
       inviteLinkLabelField: 'Bezeichnung (optional)',
       inviteLinkLabelPlaceholder: 'z. B. An Klassen-Chat gesendet',
@@ -1798,6 +1803,7 @@ const copy: Record<LanguageCode, Copy> = {
       shareCardTitle: 'Kontaktkarte teilen',
       copyCardLink: 'Kartenlink kopieren',
       copiedCardLink: 'Kopiert!',
+      copyCardLinkError: 'Der Kartenlink konnte nicht kopiert werden. Du kannst die markierte URL manuell kopieren.',
       shareCardError: 'Kartenerstellung fehlgeschlagen. Bitte erneut versuchen.',
       shareCardSignerMismatchError:
         'Dein Signierer gehört zu einer anderen Identität als dieses Profil. Verbinde einen Signierer für diese Identität oder wechsle zurück zum lokalen Schlüssel.',

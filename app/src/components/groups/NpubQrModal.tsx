@@ -1,24 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import {
-  Alert,
-  AlertDescription,
-  AlertIcon,
-  Box,
-  Button,
-  Code,
-  Image,
-  Modal,
-  ModalBody,
-  ModalCloseButton,
-  ModalContent,
-  ModalHeader,
-  ModalOverlay,
-  Spinner,
-  Text,
-  VStack,
-} from '@chakra-ui/react';
+import React from 'react';
+import { Modal, ModalBody, ModalCloseButton, ModalContent, ModalHeader, ModalOverlay, Text, VStack } from '@chakra-ui/react';
 import NpubQrScanner from '@/src/components/groups/NpubQrScanner';
-import { generateQrDataUrl } from '@/src/lib/qr';
+import QrCodeDisplay from '@/src/components/QrCodeDisplay';
 
 /**
  * S5 (epic: contact-pairing-code, AC-UI-1) — the validity-hint render gate.
@@ -47,7 +30,7 @@ type NpubQrModalProps = {
    * `encodeCard`/`buildShareUrl` — see `@/src/lib/shareCard`). When present
    * it takes priority over `npub` for BOTH the QR payload (encoded at ECC-L
    * instead of the bare-npub ECC-M) and the displayed/copyable text, and a
-   * translated Copy button renders below the QR. This component never
+   * translated Copy control renders beside the abbreviated display. This component never
    * builds or parses that value itself — it only ever receives the
    * finished string, per the story's hard boundary (no signer/codec inside
    * NpubQrModal). When omitted, display mode falls back to the original
@@ -59,6 +42,7 @@ type NpubQrModalProps = {
   copyButtonLabel?: string;
   /** Translated label shown briefly after a successful copy. */
   copiedButtonLabel?: string;
+  copyErrorLabel?: string;
   /**
    * Translated copy communicating the shared code's limited validity window
    * (epic: contact-pairing-code, story S5, AC-UI-1 — e.g. "This code works
@@ -94,6 +78,7 @@ export default function NpubQrModal({
   shareUrl,
   copyButtonLabel,
   copiedButtonLabel,
+  copyErrorLabel,
   validityHint,
   qrErrorMessage,
   invalidPayloadMessage,
@@ -102,70 +87,7 @@ export default function NpubQrModal({
   scannerHint,
   onScan,
 }: NpubQrModalProps) {
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
-  const [loadingQr, setLoadingQr] = useState(false);
-  const [qrError, setQrError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
   const displayValue = shareUrl ?? npub;
-
-  useEffect(() => {
-    if (!isOpen || mode !== 'display' || !displayValue) {
-      setQrDataUrl(null);
-      setLoadingQr(false);
-      setQrError(null);
-      return;
-    }
-
-    let cancelled = false;
-    const qrValue = displayValue;
-    const eccLevel = shareUrl ? 'L' : 'M';
-
-    async function generateQrCode() {
-      setLoadingQr(true);
-      setQrError(null);
-
-      try {
-        const dataUrl = await generateQrDataUrl(qrValue, eccLevel);
-
-        if (!cancelled) {
-          setQrDataUrl(dataUrl);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setQrError(qrErrorMessage);
-          console.error('[NpubQrModal] QR generation failed:', err);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoadingQr(false);
-        }
-      }
-    }
-
-    void generateQrCode();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, mode, displayValue, shareUrl, qrErrorMessage]);
-
-  // Reset the transient "copied" flag whenever the modal is (re)opened or
-  // the value it would copy changes.
-  useEffect(() => {
-    setCopied(false);
-  }, [isOpen, shareUrl]);
-
-  const handleCopy = useCallback(async () => {
-    if (!shareUrl) return;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Fallback: do nothing silently — the value is still visible/selectable in the Code block.
-    }
-  }, [shareUrl]);
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} isCentered size="md">
@@ -176,66 +98,26 @@ export default function NpubQrModal({
         <ModalBody pb={6}>
           {mode === 'display' ? (
             <VStack spacing={4} align="stretch">
-              {qrError && (
-                <Alert status="error" borderRadius="md">
-                  <AlertIcon />
-                  <AlertDescription>{qrError}</AlertDescription>
-                </Alert>
-              )}
-
-              <Box
-                minH="280px"
-                borderRadius="lg"
-                borderWidth="1px"
-                borderColor="borderSubtle"
-                bg="surfaceMutedBg"
-                display="flex"
-                alignItems="center"
-                justifyContent="center"
-                p={4}
-              >
-                {loadingQr && <Spinner />}
-                {!loadingQr && qrDataUrl && (
-                  <Image
-                    src={qrDataUrl}
-                    alt={displayValue ?? 'npub QR code'}
-                    maxW="280px"
-                    w="100%"
-                    h="auto"
-                    data-testid="npub-qr-image"
-                  />
-                )}
-              </Box>
-
               {displayValue && (
-                <>
-                  <Code
-                    fontSize="xs"
-                    whiteSpace="pre-wrap"
-                    wordBreak="break-all"
-                    p={3}
-                    borderRadius="md"
-                    bg="surfaceMutedBg"
-                    data-testid="npub-qr-modal-value"
-                  >
-                    {displayValue}
-                  </Code>
-                  {shareUrl && copyButtonLabel && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => void handleCopy()}
-                      data-testid="npub-qr-modal-copy-btn"
-                    >
-                      {copied ? (copiedButtonLabel ?? copyButtonLabel) : copyButtonLabel}
-                    </Button>
-                  )}
-                  {shouldShowValidityHint(shareUrl, validityHint) && (
-                    <Text fontSize="xs" color="textMuted" data-testid="npub-qr-modal-validity-hint">
-                      {validityHint}
-                    </Text>
-                  )}
-                </>
+                <QrCodeDisplay
+                  key={displayValue}
+                  value={displayValue}
+                  isLink={Boolean(shareUrl)}
+                  qrErrorMessage={qrErrorMessage}
+                  imageTestId="npub-qr-image"
+                  valueTestId="npub-qr-modal-value"
+                  copy={shareUrl && copyButtonLabel ? {
+                    label: copyButtonLabel,
+                    copiedLabel: copiedButtonLabel,
+                    errorLabel: copyErrorLabel,
+                    testId: 'npub-qr-modal-copy-btn',
+                  } : undefined}
+                />
+              )}
+              {shouldShowValidityHint(shareUrl, validityHint) && (
+                <Text fontSize="xs" color="textMuted" data-testid="npub-qr-modal-validity-hint">
+                  {validityHint}
+                </Text>
               )}
             </VStack>
           ) : (

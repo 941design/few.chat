@@ -210,6 +210,8 @@ admins (§4.3); it is permission to *ask*, not an open door.
 - **Creating a link needs a relay to accept its public relay list.** If no relay
   acknowledges it, creation fails visibly instead of producing a link no one could
   answer.
+- After creation, the share dialog shows a QR code and an abbreviated, single-line URL.
+  The QR and the copy button both use the complete invitation link.
 - A link records how many people have **joined through it** — an approval tally, not a
   count of who is currently a member (someone who joined and later left still counts).
 - **A link cannot be recalled — only ignored.** Once shared, a link is out in the

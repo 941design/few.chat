@@ -149,6 +149,7 @@ export default function ShareContactCard({
         shareUrl={shareUrl ?? undefined}
         copyButtonLabel={copy.profile.copyCardLink}
         copiedButtonLabel={copy.profile.copiedCardLink}
+        copyErrorLabel={copy.profile.copyCardLinkError}
         validityHint={copy.profile.shareCardValidityHint}
         qrErrorMessage={copy.identity.qrGenerationError}
       />

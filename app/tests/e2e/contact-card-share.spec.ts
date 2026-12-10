@@ -32,14 +32,12 @@ test.describe('Share contact card (AC-UX-4)', () => {
     await page.getByTestId('profile-share-card-btn').click();
 
     await expect(page.getByTestId('npub-qr-modal-display')).toBeVisible();
-    // NpubQrModal encodes `shareUrl` (the full onboarding URL) at ECC-L
-    // whenever a shareUrl is supplied, instead of the bare-npub/ECC-M
-    // fallback — see its `eccLevel = shareUrl ? 'L' : 'M'`. Rendering the QR
-    // image at all confirms QRCode.toDataURL accepted the produced value.
     await expect(page.getByTestId('npub-qr-image')).toBeVisible();
 
     const valueEl = page.getByTestId('npub-qr-modal-value');
     await expect(valueEl).toBeVisible();
+    await expect(valueEl).toHaveCSS('white-space', 'nowrap');
+    await expect(valueEl).toHaveCSS('text-overflow', 'ellipsis');
     const cardLink = (await valueEl.textContent())?.trim() ?? '';
     // Full onboarding URL, not the bare payload (AC-UX-4).
     expect(cardLink).toMatch(/^https:\/\/few\.chat\/add#c=[A-Za-z0-9_-]+$/);
@@ -47,9 +45,17 @@ test.describe('Share contact card (AC-UX-4)', () => {
     // The Copy button actually writes the link to the clipboard — read it
     // back via the Clipboard API rather than trusting only the UI label.
     await page.getByTestId('npub-qr-modal-copy-btn').click();
-    await expect(page.getByTestId('npub-qr-modal-copy-btn')).toHaveText('Copied!');
+    await expect(page.getByTestId('npub-qr-modal-copy-btn')).toHaveAccessibleName('Copied!');
     const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
     expect(clipboardText).toBe(cardLink);
+
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new DOMException('Clipboard denied', 'NotAllowedError'); };
+    });
+    await page.getByTestId('npub-qr-modal-copy-btn').click();
+    await expect(page.getByTestId('npub-qr-modal-display').getByRole('alert'))
+      .toHaveText('Could not copy the card link. You can copy the selected URL manually.');
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(cardLink);
 
     await context.close();
   });

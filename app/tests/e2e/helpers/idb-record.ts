@@ -56,7 +56,7 @@ export async function readIdbRecord<T = unknown>(
   page: Page,
   dbName: string,
   storeName: string,
-  key: string,
+  key: IDBValidKey,
 ): Promise<T | null> {
   return page.evaluate(
     ({ dbName: db, storeName: store, key: k }) =>

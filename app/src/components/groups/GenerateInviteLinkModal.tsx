@@ -7,15 +7,11 @@ import {
   ModalBody,
   ModalFooter,
   ModalCloseButton,
-  Box,
   Button,
   FormControl,
   FormLabel,
-  Image,
   Input,
-  Spinner,
   VStack,
-  Text,
   Alert,
   AlertIcon,
   AlertDescription,
@@ -27,7 +23,7 @@ import { generateNonce } from '@/src/lib/marmot/inviteLinkGeneration';
 import { updateInviteLinkLabel } from '@/src/lib/marmot/inviteLinkStorage';
 import { LinkKeyPublishError } from '@/src/lib/marmot/linkAdmission/linkKey';
 import { decideLinkCreation, isLinkCreationStillAllowed } from '@/src/lib/marmot/linkAdmission/creationDecision';
-import { generateQrDataUrl } from '@/src/lib/qr';
+import QrCodeDisplay from '@/src/components/QrCodeDisplay';
 
 type GenerateInviteLinkModalProps = {
   isOpen: boolean;
@@ -53,12 +49,7 @@ export default function GenerateInviteLinkModal({
   const [created, setCreated] = useState<{ nonce: string; url: string; ownerPubkey: string } | null>(null);
   const [saveError, setSaveError] = useState(false);
   const [publishError, setPublishError] = useState(false);
-  // Transient label shown on the Copy button itself after a copy attempt —
-  // replaces the former floating toast. Auto-reverts to 'idle' after 2s.
-  const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
-  const [loadingQr, setLoadingQr] = useState(false);
-  const [qrError, setQrError] = useState<string | null>(null);
+  const [labelSaveError, setLabelSaveError] = useState(false);
 
   const nonce = useMemo(() => (isOpen ? generateNonce() : ''), [isOpen]);
 
@@ -112,66 +103,16 @@ export default function GenerateInviteLinkModal({
       });
   }, [isOpen, nonce, npub, ownerPubkey, groupId, groupName, sessionReady]);
 
-  // Render the invite link as a QR so it can be handed over in person by
-  // scanning, without routing it through a messenger — the same affordance the
-  // contact card gets in NpubQrModal. The URL stays visible below the QR: it
-  // is what the Copy button puts on the clipboard, and it is the only usable
-  // form of the link when QR generation fails.
-  useEffect(() => {
-    if (!isOpen || !inviteUrl || !ready) {
-      setQrDataUrl(null);
-      setLoadingQr(false);
-      setQrError(null);
-      return;
-    }
-
-    let cancelled = false;
-
-    async function generate() {
-      setLoadingQr(true);
-      setQrError(null);
-
-      try {
-        const dataUrl = await generateQrDataUrl(inviteUrl, 'L', 640);
-        if (!cancelled) setQrDataUrl(dataUrl);
-      } catch (err) {
-        if (!cancelled) {
-          setQrError(copy.groups.qrGenerationError);
-          console.error('[GenerateInviteLinkModal] QR generation failed:', err);
-        }
-      } finally {
-        if (!cancelled) setLoadingQr(false);
-      }
-    }
-
-    void generate();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, inviteUrl, ready, copy.groups.qrGenerationError]);
-
   // Safe outside the session: a label write is local presentation state of an already-stored record and touches no link key
   // material or admission state, so it needs no lease-guarded session action.
   async function persistLabel() {
     if (ready && ownerPubkey) await updateInviteLinkLabel(nonce, label.trim() || undefined, ownerPubkey);
   }
 
-  // Revert the button's transient copied/error label back to its resting state
-  // a couple seconds after a copy attempt.
-  useEffect(() => {
-    if (copyFeedback === 'idle') return;
-    const timer = setTimeout(() => setCopyFeedback('idle'), 2000);
-    return () => clearTimeout(timer);
-  }, [copyFeedback]);
-
-  async function handleCopy() {
-    try {
-      await persistLabel();
-      await navigator.clipboard.writeText(inviteUrl);
-      setCopyFeedback('copied');
-    } catch {
-      setCopyFeedback('error');
+  async function saveLabelAfterCopy() {
+    setLabelSaveError(false);
+    try { await persistLabel(); } catch {
+      if (currentNonce.current === nonce) setLabelSaveError(true);
     }
   }
 
@@ -180,7 +121,7 @@ export default function GenerateInviteLinkModal({
       console.error('[GenerateInviteLinkModal] Failed to save label:', error instanceof Error ? error.name : 'unknown');
     }
     setLabel('');
-    setCopyFeedback('idle');
+    setLabelSaveError(false);
     onClose();
   }
 
@@ -208,14 +149,13 @@ export default function GenerateInviteLinkModal({
                 data-testid="invite-link-label-input"
                 bg="surfaceBg"
               />
+              {labelSaveError && (
+                <Alert status="error" borderRadius="md" mt={2}>
+                  <AlertIcon />
+                  <AlertDescription>{copy.groups.inviteLinkLabelSaveError}</AlertDescription>
+                </Alert>
+              )}
             </FormControl>
-
-            {qrError && (
-              <Alert status="error" borderRadius="md">
-                <AlertIcon />
-                <AlertDescription>{qrError}</AlertDescription>
-              </Alert>
-            )}
 
             {publishError && (
               <Alert status="error" borderRadius="md" data-testid="invite-link-publish-error">
@@ -232,62 +172,28 @@ export default function GenerateInviteLinkModal({
             )}
 
             {inviteUrl && ready && (
-              <Box
-                minH="240px"
-                borderRadius="lg"
-                borderWidth="1px"
-                borderColor="borderSubtle"
-                bg="surfaceMutedBg"
-                display="flex"
-                alignItems="center"
-                justifyContent="center"
-                p={4}
-              >
-                {loadingQr && <Spinner />}
-                {!loadingQr && qrDataUrl && (
-                  <Image
-                    src={qrDataUrl}
-                    alt={inviteUrl}
-                    maxW="300px"
-                    w="100%"
-                    h="auto"
-                    sx={{ imageRendering: 'pixelated' }}
-                    data-testid="invite-link-qr-image"
-                  />
-                )}
-              </Box>
+              <QrCodeDisplay
+                key={inviteUrl}
+                value={inviteUrl}
+                isLink
+                qrErrorMessage={copy.groups.qrGenerationError}
+                qrWidth={640}
+                imageTestId="invite-link-qr-image"
+                valueTestId="invite-link-url"
+                copy={{
+                  label: copy.groups.inviteLinkCopy,
+                  copiedLabel: copy.groups.inviteLinkCopied,
+                  errorLabel: copy.groups.inviteLinkCopyError,
+                  testId: 'invite-link-copy-btn',
+                  onCopy: () => void saveLabelAfterCopy(),
+                }}
+              />
             )}
-
-            {ready && <Text
-              fontSize="xs"
-              wordBreak="break-all"
-              p={2}
-              bg="surfaceBg"
-              borderRadius="md"
-              data-testid="invite-link-url"
-            >
-              {inviteUrl}
-            </Text>}
           </VStack>
         </ModalBody>
         <ModalFooter>
-          <Button
-            variant="ghost"
-            mr={3}
-            onClick={() => void handleClose()}
-          >
+          <Button variant="ghost" onClick={() => void handleClose()}>
             {copy.groups.cancel}
-          </Button>
-          <Button
-            onClick={() => void handleCopy()}
-            isDisabled={!ready || !inviteUrl}
-            data-testid="invite-link-copy-btn"
-          >
-            {copyFeedback === 'copied'
-              ? copy.groups.inviteLinkCopied
-              : copyFeedback === 'error'
-                ? copy.groups.inviteLinkCopyError
-                : copy.groups.inviteLinkCopy}
           </Button>
         </ModalFooter>
       </ModalContent>

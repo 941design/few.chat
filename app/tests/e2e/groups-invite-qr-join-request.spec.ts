@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { suppressErrorOverlay } from './helpers/dismiss-error-overlay';
+import { readIdbRecord } from './helpers/idb-record';
 
 test('a request sent while the invite QR is displayed reaches the group admin', async ({ browser }) => {
   test.setTimeout(120_000);
@@ -29,25 +30,66 @@ test('a request sent while the invite QR is displayed reaches the group admin', 
     await hostPage.getByTestId('invite-link-btn').click();
     const modal = hostPage.getByTestId('generate-invite-link-modal');
     await expect(modal).toBeVisible();
-    const inviteUrl = await hostPage.getByTestId('invite-link-url').innerText();
+    const label = modal.getByTestId('invite-link-label-input');
+    await label.fill('Printed invitation');
+    const urlField = modal.getByTestId('invite-link-url');
+    await expect(urlField).toHaveCSS('white-space', 'nowrap');
+    await expect(urlField).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await urlField.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+    const inviteUrl = await urlField.innerText();
     expect(inviteUrl).toContain('/groups/?join=');
+    const qr = modal.getByTestId('invite-link-qr-image');
+    await expect(qr).toBeVisible();
+    await hostPage.addScriptTag({ path: require.resolve('qr-scanner/qr-scanner.legacy.min.js') });
+    const decoded = await qr.evaluate(async (image) => {
+      const { QrScanner } = window as Window & { QrScanner: typeof import('qr-scanner').default };
+      return (await QrScanner.scanImage((image as HTMLImageElement).src, { returnDetailedScanResult: true })).data;
+    });
+    expect(decoded).toBe(inviteUrl);
 
     // Scanning a QR does not close the host's dialog or press Copy Link.
     const guestPage = await guest.newPage();
-    const url = new URL(inviteUrl);
+    const url = new URL(decoded);
     await guestPage.goto(url.pathname + url.search);
     await expect(guestPage.getByTestId('invite-awaiting-banner')).toBeVisible({ timeout: 30_000 });
     await guestPage.getByTestId('invite-awaiting-request-btn').click();
     const nonce = url.searchParams.get('join');
     expect(nonce).toBeTruthy();
     await expect(guestPage.getByTestId(`outbound-request-card-${nonce!.slice(0, 6)}`)).toBeVisible({ timeout: 30_000 });
+    const request = hostPage.locator('[data-testid^="pending-request-row-"]', { hasText: 'Guest' });
+    await expect(request).toBeAttached({ timeout: 30_000 });
     await expect(modal).toBeVisible();
 
-    // Allow the host's live inbox to process the delivered request while the QR is open.
-    await hostPage.waitForTimeout(5_000);
+    await admin.grantPermissions(['clipboard-read', 'clipboard-write']);
+    const copyLink = modal.getByTestId('invite-link-copy-btn');
+    await expect(copyLink).toHaveAccessibleName('Copy Link');
+    await expect(copyLink).toHaveText('');
+    await expect(copyLink.locator('svg')).toBeVisible();
+    await copyLink.click();
+    await expect(copyLink).toHaveAccessibleName('Link copied to clipboard');
+    expect(await hostPage.evaluate(() => navigator.clipboard.readText())).toBe(inviteUrl);
+    await expect.poll(async () => {
+      const link = await readIdbRecord<{ label?: string }>(hostPage, 'few-invite-links', 'links', [USER_A.pubkeyHex, nonce!]);
+      return link?.label;
+    }).toBe('Printed invitation');
+    await hostPage.evaluate(async () => {
+      await navigator.clipboard.writeText('stale clipboard');
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (this.name === 'links' && value?.label === 'Label that fails to save') {
+          throw new DOMException('Test write failure', 'QuotaExceededError');
+        }
+        return put.call(this, value, key);
+      };
+    });
+    await label.fill('Label that fails to save');
+    await copyLink.click();
+    await expect(modal.getByRole('alert')).toHaveText('Could not save the invitation label.');
+    await expect(copyLink).toHaveAccessibleName('Link copied to clipboard');
+    await expect.poll(() => hostPage.evaluate(() => navigator.clipboard.readText())).toBe(inviteUrl);
+    await label.fill('Final printed invitation');
     // Close the QR and check that the host can act on the pending request.
     await modal.getByRole('button', { name: 'Close' }).click();
-    const request = hostPage.locator('[data-testid^="pending-request-row-"]', { hasText: 'Guest' });
     await expect(request).toBeVisible({ timeout: 30_000 });
     const name = request.getByText('Guest', { exact: true });
     const badge = request.locator('[data-testid^="member-requested-"]');
@@ -70,6 +112,8 @@ test('a request sent while the invite QR is displayed reaches the group admin', 
     await expect(request).not.toContainText('npub');
     await approve.click({ trial: true });
     await deny.click({ trial: true });
+    await hostPage.getByTestId('manage-links-btn').click();
+    await expect(hostPage.getByTestId(`invite-link-row-${nonce}`).getByText('Final printed invitation')).toBeVisible();
   } finally {
     await admin.close();
     await guest.close();
