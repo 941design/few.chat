@@ -59,14 +59,16 @@ test.describe('Pairing: single-scan mutual admission (AC-ADMIT-6)', () => {
   test(
     'A shares one code; B scans it once; both directions of DM work with no second scan',
     async ({ browser }) => {
+      const issuerAvatar = '//few.chat/assets/01000f37-a015-4997-8923-43b40c9ee182.png';
+      const scannerAvatar = '//few.chat/assets/21dc06ce-15ca-432e-8404-3cbb8fc48de9.png';
       // ── 1. A (issuer) shares a real v2 pairing code ─────────────────────
-      const a = await bootIdentity(browser, USER_A, 'Alice-Pairing');
+      const a = await bootIdentity(browser, USER_A, 'Alice-Pairing', { avatarUrl: issuerAvatar });
       const cardLink = await getShareCardLink(a.page);
       const payload = extractCardPayload(cardLink);
 
       // ── 2. B (scanner), already named, opens the code via the real /add
       // deep-link entry point — this is the ONE scan the whole test performs. ──
-      const b = await bootIdentity(browser, USER_B, 'Bob-Pairing');
+      const b = await bootIdentity(browser, USER_B, 'Bob-Pairing', { avatarUrl: scannerAvatar });
       await b.page.goto(`/add#c=${payload}`);
 
       // B's one-directional add completes immediately (existing behavior),
@@ -102,6 +104,8 @@ test.describe('Pairing: single-scan mutual admission (AC-ADMIT-6)', () => {
       await a.page.goto(`/contacts?id=${USER_B.pubkeyHex}`);
       await expect(a.page.getByTestId('contact-detail-page')).toBeVisible({ timeout: 15_000 });
       await expect(a.page.getByTestId('chat-input')).toBeVisible({ timeout: 20_000 });
+      await expect(a.page.getByTestId('contact-detail-avatar').getByAltText('Bob-Pairing')).toHaveAttribute('src', scannerAvatar);
+      await expect(b.page.getByTestId('contact-detail-avatar').getByAltText('Alice-Pairing')).toHaveAttribute('src', issuerAvatar);
 
       // Keep the scanner on the original deep-link destination. A message
       // the scanner sends doesn't establish that the issuer has replied.

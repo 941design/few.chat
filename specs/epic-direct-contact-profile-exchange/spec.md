@@ -549,6 +549,11 @@ tally + `make test-e2e-all`.
   request from B. (AC-PROF-11b)
 - **Pairing instant profile:** immediately after a real pairing, each side has the
   other's avatar without waiting a backoff interval. (AC-PROF-11b)
+  The encrypted acknowledgement carries the opener's selected avatar URL so the
+  issuer can cache it during admission even if the separate profile announce is
+  dropped or arrives before admission. Older acknowledgements and invalid avatar
+  URLs preserve any cached avatar. The normal profile timestamp and block rules
+  apply to the issuer's cache write.
 - **Strict unwrap (unit):** forged `rumor.pubkey ≠ seal.pubkey` → dropped.
   (AC-PROF-5)
 - **No chat/bell surface:** a delivered request/announce produces no bubble in

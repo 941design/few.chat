@@ -255,7 +255,7 @@ function OwnProfileSection() {
     const ctx: PendingIntentSendContext = {
       ownPubkeyHex,
       ownPrivateKeyHex,
-      ownProfile: { nickname: savedProfile.nickname, createdAt: Math.floor(Date.now() / 1000) },
+      ownProfile: { ...savedProfile, createdAt: Math.floor(Date.now() / 1000) },
       resolveSendDeps: async () => {
         const [{ connectNdk }, { activeEventSignerOverride, createPrivateKeySigner }] = await Promise.all([
           import('@/src/lib/ndkClient'),
@@ -273,7 +273,7 @@ function OwnProfileSection() {
       // held intent's failure can never surface as an uncaught profile-page
       // error.
     });
-  }, [savedProfile.nickname, pubkeyHex, privateKeyHex]);
+  }, [savedProfile, pubkeyHex, privateKeyHex]);
 
   // Tracks the nickname value as of the last broadcast so a blur that didn't
   // change the text doesn't re-broadcast a profile-update to every group.

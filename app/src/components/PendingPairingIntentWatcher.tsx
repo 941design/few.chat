@@ -36,7 +36,7 @@ export default function PendingPairingIntentWatcher() {
       return {
         ownPubkeyHex,
         ownPrivateKeyHex,
-        ownProfile: { nickname: profile.nickname, createdAt: Math.floor(Date.now() / 1000) },
+        ownProfile: { ...profile, createdAt: Math.floor(Date.now() / 1000) },
         resolveSendDeps: async () => {
           const [{ connectNdk }, { activeEventSignerOverride, createPrivateKeySigner }] = await Promise.all([
             import('@/src/lib/ndkClient'),
@@ -64,7 +64,7 @@ export default function PendingPairingIntentWatcher() {
     return () => {
       window.removeEventListener('online', drain);
     };
-  }, [hydrated, pubkeyHex, privateKeyHex, profile.nickname]);
+  }, [hydrated, pubkeyHex, privateKeyHex, profile]);
 
   return null;
 }

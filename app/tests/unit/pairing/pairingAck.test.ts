@@ -41,6 +41,7 @@ import { isAllowedDmSender } from '@/src/lib/walledGarden';
 // above), so these regression tests exercise the real read/write seam.
 import { readContactEntry, writeContactEntryNeutralized } from '@/src/lib/contactCache';
 import { STORAGE_KEYS } from '@/src/types';
+import { saveStoredIdentity } from '@/src/lib/nostrKeys';
 import { DM_PROFILE_ANNOUNCE_KIND, parseProfileAnnounce } from '@/src/lib/dmProfile/kinds';
 import {
   getOrMintActiveNonce,
@@ -115,7 +116,8 @@ vi.mock('@/src/lib/knownPeers', () => ({
   },
 }));
 
-vi.mock('@/src/lib/contacts', () => ({
+vi.mock('@/src/lib/contacts', async (importOriginal) => ({
+  indexContactProfiles: (await importOriginal<typeof import('@/src/lib/contacts')>()).indexContactProfiles,
   // Retained as a no-op stand-in — contactCache.ts imports this name (used
   // only by its non-neutralized `writeContactEntry`, which none of
   // handlePairingAck's exercised code paths ever call), but production
@@ -214,8 +216,8 @@ async function buildGiftWrap(params: {
   );
 }
 
-function ackContent(nonce: string, card: string): string {
-  return JSON.stringify({ type: 'pairing-ack', nonce, card } satisfies PairingAckContent);
+function ackContent(nonce: string, card: string, avatarUrl?: string): string {
+  return JSON.stringify({ type: 'pairing-ack', nonce, card, avatarUrl } satisfies PairingAckContent);
 }
 
 beforeEach(async () => {
@@ -229,6 +231,7 @@ beforeEach(async () => {
   _resetActiveNonceForTests();
   _resetPairingAckAdmissionsForTests();
   clearLocalUserProfile();
+  localStorageMock.removeItem(STORAGE_KEYS.nostrIdentity);
 });
 
 // ── AC-SEC-3 — kind sentinel isolation ──────────────────────────────────
@@ -950,7 +953,7 @@ describe('handlePairingAck — content-shape rejection (mutation gate)', () => {
 // Together these two tests kill mutants 89 / 123 / 139 / 141 / 142.
 describe('handlePairingAck — opts omission + outer-catch fallback (mutation gate)', () => {
   it('admits normally when opts is omitted entirely — opts?.nowSec falls through to Date.now(), opts?.ndk falls through to no-push', async () => {
-    // Both `opts?.nowSec` (Step 4) and `opts?.ndk` (Step 10) are guarded with
+    // Both `opts?.nowSec` and `opts?.ndk` are guarded with
     // optional chaining precisely because the whole `opts` object is optional
     // (per the function signature and its doc comment). Under Stryker, replacing
     // either chain with a plain member access (`opts.nowSec` / `opts.ndk`)
@@ -978,7 +981,7 @@ describe('handlePairingAck — opts omission + outer-catch fallback (mutation ga
     const result = await handlePairingAck(wrap as never, issuer.privHex);
 
     expect(result).toEqual({ status: 'admitted', senderPubkeyHex: scanner.pubHex });
-    // No ndk supplied → the Step 10 push-announce block is skipped, so no
+    // No ndk supplied → the push-announce block is skipped, so no
     // publish ever happens on this path.
     expect(publishSpy).not.toHaveBeenCalled();
   });
@@ -1026,11 +1029,13 @@ describe('handlePairingAck — opts omission + outer-catch fallback (mutation ga
 // fail these tests, mirroring this file's existing AC-PRIV-1 discipline.
 
 describe('sendPairingAck — push trigger, scanner side (AC-PROF-11b)', () => {
-  it('also fires an immediate profile-announce to the issuer when the scanner has a shareable local profile cached', async () => {
+  it.each([false, true])('announces the edited profile only if the identity still matches (replaced: %s)', async (replaceIdentity) => {
     const issuer = makeIdentity();
     const scanner = makeIdentity();
     const echoedNonceHex = 'ab'.repeat(16);
-    setLocalUserProfile({ nickname: 'Bob', avatar: { imageUrl: 'https://example.test/a.png' } });
+    const avatar = { imageUrl: 'https://example.test/a.png' };
+    setLocalUserProfile({ nickname: 'Bob', avatar });
+    saveStoredIdentity({ pubkeyHex: scanner.pubHex, privateKeyHex: scanner.privHex });
 
     const published: NDKEvent[] = [];
     vi.spyOn(NDKEvent.prototype, 'publish').mockImplementation(async function (this: NDKEvent) {
@@ -1044,13 +1049,22 @@ describe('sendPairingAck — push trigger, scanner side (AC-PROF-11b)', () => {
       echoedNonceHex,
       ownPubkeyHex: scanner.pubHex,
       ownPrivateKeyHex: scanner.privHex,
-      ownProfile: { nickname: 'Bob', createdAt: T0 },
-      signEvent: scanner.signer.signEvent,
+      ownProfile: { nickname: 'Bob', createdAt: T0, avatar },
+      signEvent: async (event) => {
+        if (replaceIdentity) {
+          const replacement = makeIdentity();
+          saveStoredIdentity({ pubkeyHex: replacement.pubHex, privateKeyHex: replacement.privHex });
+        }
+        setLocalUserProfile({ nickname: 'Bob Renamed', avatar: { imageUrl: 'https://example.test/updated.png' } });
+        return scanner.signer.signEvent(event);
+      },
     });
 
     expect(result.result).toBe('sent');
-    // Exactly two gift wraps: the pairing-ack itself, then the push-trigger announce.
-    expect(published).toHaveLength(2);
+    expect(published).toHaveLength(replaceIdentity ? 1 : 2);
+    const ack = await unwrapAndOpen(published[0].rawEvent() as never, issuer.privHex);
+    expect(JSON.parse(ack.content).avatarUrl).toBe(avatar.imageUrl);
+    if (replaceIdentity) return;
 
     const announceWrap = (published[1] as unknown as { rawEvent: () => { kind: number; pubkey: string; tags: string[][] } }).rawEvent();
     expect(announceWrap.kind).toBe(1059);
@@ -1065,7 +1079,8 @@ describe('sendPairingAck — push trigger, scanner side (AC-PROF-11b)', () => {
     const parsed = parseProfileAnnounce(recoveredRumor.content);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) {
-      expect(parsed.value.nickname).toBe('Bob');
+      expect(parsed.value.nickname).toBe('Bob Renamed');
+      expect(parsed.value.avatar).toEqual({ imageUrl: 'https://example.test/updated.png' });
     }
   });
 
@@ -1078,6 +1093,7 @@ describe('sendPairingAck — push trigger, scanner side (AC-PROF-11b)', () => {
     });
     const issuer = makeIdentity();
     const scanner = makeIdentity();
+    saveStoredIdentity({ pubkeyHex: scanner.pubHex, privateKeyHex: scanner.privHex });
 
     const result = await sendPairingAck({
       ndk: {} as never,
@@ -1093,29 +1109,37 @@ describe('sendPairingAck — push trigger, scanner side (AC-PROF-11b)', () => {
     expect(published).toHaveLength(1); // only the ack itself
   });
 
-  it('a failed announce publish never turns a successfully-sent ack into "queued-for-retry"', async () => {
-    setLocalUserProfile({ nickname: 'Bob', avatar: null });
-    let callCount = 0;
-    vi.spyOn(NDKEvent.prototype, 'publish').mockImplementation(async function () {
-      callCount += 1;
-      if (callCount === 2) throw new Error('announce publish failed (e.g. offline)');
+  it('admits the scanner with their selected avatar even when the separate announce never arrives', async () => {
+    const avatar = { imageUrl: 'https://example.test/blueberry.png' };
+    setLocalUserProfile({ nickname: 'Bob', avatar });
+    const published: NDKEvent[] = [];
+    vi.spyOn(NDKEvent.prototype, 'publish').mockImplementation(async function (this: NDKEvent) {
+      published.push(this);
+      if (published.length === 2) throw new Error('announce publish failed (e.g. offline)');
       return new Set() as never;
     });
     const issuer = makeIdentity();
     const scanner = makeIdentity();
+    saveStoredIdentity({ pubkeyHex: scanner.pubHex, privateKeyHex: scanner.privHex });
+    const minted = await getOrMintActiveNonce(T0);
 
     const result = await sendPairingAck({
       ndk: {} as never,
       issuerPubkeyHex: issuer.pubHex,
-      echoedNonceHex: 'cd'.repeat(16),
+      echoedNonceHex: minted.nonce,
       ownPubkeyHex: scanner.pubHex,
       ownPrivateKeyHex: scanner.privHex,
-      ownProfile: { nickname: 'Bob', createdAt: T0 },
+      ownProfile: { nickname: 'Bob', createdAt: T0, avatar },
       signEvent: scanner.signer.signEvent,
     });
 
     expect(result.result).toBe('sent');
-    expect(callCount).toBe(2); // the announce WAS attempted, and it did fail
+    expect(published).toHaveLength(2);
+    expect(await handlePairingAck(published[0].rawEvent() as never, issuer.privHex, { nowSec: T0 + 5 }))
+      .toEqual({ status: 'admitted', senderPubkeyHex: scanner.pubHex });
+    expect(readContactEntry(scanner.pubHex)).toEqual({
+      nickname: 'Bob', avatar, updatedAt: new Date(T0 * 1000).toISOString(),
+    });
   });
 });
 
@@ -1264,7 +1288,7 @@ describe('handlePairingAck — §10.1 name-drop fix (AC-CARD-1)', () => {
     expect(cached?.updatedAt).toBe(new Date(T0 * 1000).toISOString());
   });
 
-  it('preserves a pre-existing contactCache avatar (a name-only import must never null it out)', async () => {
+  it.each([undefined, 'http://example.test/invalid.png'])('preserves the cached avatar when the acknowledgement supplies %s', async (avatarUrl) => {
     const issuer = makeIdentity();
     const scanner = makeIdentity();
     const minted = await getOrMintActiveNonce(T0);
@@ -1273,7 +1297,7 @@ describe('handlePairingAck — §10.1 name-drop fix (AC-CARD-1)', () => {
       senderIdentity: scanner,
       recipientPubHex: issuer.pubHex,
       kind: PAIRING_ACK_KIND,
-      content: ackContent(minted.nonce, card),
+      content: ackContent(minted.nonce, card, avatarUrl),
     });
 
     // Seed a pre-existing cache entry with an avatar and an OLDER updatedAt,
@@ -1292,7 +1316,7 @@ describe('handlePairingAck — §10.1 name-drop fix (AC-CARD-1)', () => {
     expect(cached?.avatar).toEqual({ imageUrl: 'https://example.test/existing.png' });
   });
 
-  it("still fires story 06's announce-on-pair AND persists the name in the SAME admission (additive fix, not a revert of story 06)", async () => {
+  it('caches the scanner profile before publishing the issuer profile', async () => {
     const issuer = makeIdentity();
     const scanner = makeIdentity();
     const minted = await getOrMintActiveNonce(T0);
@@ -1307,7 +1331,9 @@ describe('handlePairingAck — §10.1 name-drop fix (AC-CARD-1)', () => {
 
     setLocalUserProfile({ nickname: 'Alice', avatar: null });
     const published: NDKEvent[] = [];
+    let cachedNameAtPublish: string | undefined;
     vi.spyOn(NDKEvent.prototype, 'publish').mockImplementation(async function (this: NDKEvent) {
+      cachedNameAtPublish = readContactEntry(scanner.pubHex)?.nickname;
       published.push(this);
       return new Set() as never;
     });
@@ -1315,14 +1341,11 @@ describe('handlePairingAck — §10.1 name-drop fix (AC-CARD-1)', () => {
     const result = await handlePairingAck(wrap as never, issuer.privHex, { nowSec: T0 + 5, ndk: {} as never });
     expect(result).toEqual({ status: 'admitted', senderPubkeyHex: scanner.pubHex });
 
-    // Story 06's announce still fires (not reordered/removed by this story).
     expect(published).toHaveLength(1);
     const announceWrap = (published[0] as unknown as { rawEvent: () => { kind: number } }).rawEvent();
     expect(announceWrap.kind).toBe(1059);
 
-    // Story 07's name persistence also happened, in the SAME admission.
-    const cached = readContactEntry(scanner.pubHex);
-    expect(cached?.nickname).toBe(scannerName);
+    expect(cachedNameAtPublish).toBe(scannerName);
   });
 
   it('does not persist (or corrupt) the cached name a second time on an already-admitted replay', async () => {
@@ -1368,16 +1391,15 @@ describe('handlePairingAck — §10.1 name-drop fix (AC-CARD-1)', () => {
 });
 
 // ── Gate-remediation finding 1 (2026-07-14): blocked-sender privacy gate ────
-// Outbound signals (profile-announce, name-cache write) fired from Steps
-// 10/11 of a fresh admission must never reach a sender who is already a
-// blocked peer (StoredContact.archivedAt set) — spec §7 "blocked peer
+// Profile exchange excludes senders who are already blocked
+// (StoredContact.archivedAt set) — spec §7 "blocked peer
 // receives no signal", DD-2 "full cut-off, both directions". Admission
 // itself (Step 9, ADR-005 ordering) is unaffected either way — nonce
 // possession alone is the pre-existing re-admission decision, and Step 9
 // deliberately preserves archivedAt rather than clearing it.
 
 describe('handlePairingAck — privacy gate for a blocked re-pairing sender (gate-remediation finding 1)', () => {
-  it('admits a re-pairing sender who is already blocked (keeps archivedAt), but sends NO profile-announce and caches NO name', async () => {
+  it('preserves the existing block and skips profile exchange for a re-pairing sender', async () => {
     const issuer = makeIdentity();
     const scanner = makeIdentity();
     const minted = await getOrMintActiveNonce(T0);
@@ -1386,7 +1408,7 @@ describe('handlePairingAck — privacy gate for a blocked re-pairing sender (gat
       senderIdentity: scanner,
       recipientPubHex: issuer.pubHex,
       kind: PAIRING_ACK_KIND,
-      content: ackContent(minted.nonce, card),
+      content: ackContent(minted.nonce, card, 'https://example.test/blocked.png'),
     });
 
     // Seed the sender as an already-blocked contact (as if the issuer had
@@ -1402,7 +1424,7 @@ describe('handlePairingAck — privacy gate for a blocked re-pairing sender (gat
     setLocalUserProfile({ nickname: 'Alice', avatar: null });
     const publishSpy = vi.spyOn(NDKEvent.prototype, 'publish').mockResolvedValue(new Set() as never);
 
-    // opts.ndk provided so, absent the fix, Step 10 WOULD attempt a publish.
+    // A configured NDK would allow a publish for an unblocked contact.
     const result = await handlePairingAck(wrap as never, issuer.privHex, { nowSec: T0 + 5, ndk: {} as never });
 
     // Admission (Step 9) is unaffected — the re-pairing sender is still
@@ -1413,10 +1435,10 @@ describe('handlePairingAck — privacy gate for a blocked re-pairing sender (gat
     // archivedAt is PRESERVED, never cleared by admission.
     expect(contactsState[scanner.pubHex].archivedAt).toBe(blockedAt);
 
-    // Step 10: no outbound gift-wrapped profile-announce to the blocked sender.
+    // No outbound gift-wrapped profile-announce to the blocked sender.
     expect(publishSpy).not.toHaveBeenCalled();
 
-    // Step 11: no name/avatar persisted into contactCache from this sender.
+    // No name/avatar persisted into contactCache from this sender.
     expect(readContactEntry(scanner.pubHex)).toBeUndefined();
   });
 
@@ -1569,7 +1591,7 @@ describe('handlePairingAck — AC-SEC-1: pending state never gates Steps 10-11 (
     expect(result).toEqual({ status: 'admitted', senderPubkeyHex: scanner.pubHex });
     // The admitted entry IS pending...
     expect(contactsState[scanner.pubHex].pendingConfirmationSince).toBeTruthy();
-    // ...but Step 10 (profile-announce) and Step 11 (name-drop cache write)
+    // ...but the profile-announce and the profile cache write
     // fired exactly as they would for any other fresh, unblocked admission —
     // no new gate on pending state was introduced at these call sites, and
     // no kind-0 was published (AC-SEC-1's "no public metadata" half).

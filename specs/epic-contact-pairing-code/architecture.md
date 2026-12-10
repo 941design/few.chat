@@ -42,10 +42,12 @@ v2 closes this:
   join-request `21059`, verified **not** to collide with the sentinels the three kind-1059
   consumers already check (444, 21059, 5, 7, 14). Architect confirms no other in-repo use of
   `21060` before locking it.
-- Rumor content shape: `{ type: 'pairing-ack', nonce: <echoedNonceHex>, card: <b64url v2-or-identity card> }`.
+- Rumor content shape: `{ type: 'pairing-ack', nonce: <echoedNonceHex>, card: <b64url identity card>, avatarUrl?: string }`.
   The **enclosed card is identity-only (no nonce)** — reuse the codec to emit an identity card
-  (or a v2 card whose nonce is ignored by the handler); the handler reads only pubkey+name+sig
-  from it and binds to the gift-wrap sender.
+  (or a v2 card whose nonce is ignored by the handler). The handler verifies its signature,
+  binds its pubkey to the gift-wrap sender, and uses the signed name and timestamp for caching.
+  The optional avatar URL belongs to that same sender and is carried only in the sealed
+  acknowledgement. Receivers ignore a missing or invalid URL and preserve any cached avatar.
 - **No ack-of-ack.** Receiving a pairing-ack **never** triggers a further echo. Repeat acks
   from the same sender are idempotent (`knownPeers`/contacts are sets).
 - Gift-wrapped (kind-1059) to the issuer's pubkey with an ephemeral sender key — reuse

@@ -57,7 +57,7 @@
 import { createStore, get, set, del, entries } from 'idb-keyval';
 import type NDK from '@nostr-dev-kit/ndk';
 import type { EventSigner } from 'applesauce-core';
-import { sendPairingAck } from '@/src/lib/pairing/pairingAck';
+import { sendPairingAck, type SendPairingAckParams } from '@/src/lib/pairing/pairingAck';
 import { hasShareableName } from '@/src/lib/shareCard';
 import { createLogger } from '@/src/lib/logger';
 // Privacy gate (gate-remediation finding 2, epic: block-contact DD-1). Reused
@@ -143,7 +143,7 @@ export function isIntentInWindow(intent: PendingPairingIntent, nowSec: number): 
 export type PendingIntentSendContext = {
   ownPubkeyHex: string;
   ownPrivateKeyHex: string;
-  ownProfile: { nickname: string; createdAt: number };
+  ownProfile: SendPairingAckParams['ownProfile'];
   resolveSendDeps: () => Promise<{ ndk: NDK; signEvent: EventSigner['signEvent'] }>;
 };
 

@@ -33,7 +33,7 @@ export async function bootIdentity(
   browser: Browser,
   user: typeof USER_A,
   nickname?: string,
-  options?: { grantClipboard?: boolean },
+  options?: { grantClipboard?: boolean; avatarUrl?: string },
 ): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({ baseURL: BASE_URL });
   await suppressErrorOverlay(context);
@@ -41,13 +41,14 @@ export async function bootIdentity(
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE_URL });
   }
   await context.addInitScript(
-    ({ privateKeyHex, pubkeyHex, seedHex, nickname }) => {
+    ({ privateKeyHex, pubkeyHex, seedHex, nickname, avatarUrl }) => {
       localStorage.setItem(
         'lp_nostrIdentity_v1',
         JSON.stringify({ privateKeyHex, pubkeyHex, seedHex }),
       );
       if (nickname) {
-        localStorage.setItem('lp_userProfile_v1', JSON.stringify({ nickname, avatar: null }));
+        const avatar = avatarUrl ? { imageUrl: avatarUrl } : null;
+        localStorage.setItem('lp_userProfile_v1', JSON.stringify({ nickname, avatar }));
       }
     },
     {
@@ -55,6 +56,7 @@ export async function bootIdentity(
       pubkeyHex: user.pubkeyHex,
       seedHex: user.seedHex,
       nickname: nickname ?? '',
+      avatarUrl: options?.avatarUrl,
     },
   );
   const page = await context.newPage();

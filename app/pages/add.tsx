@@ -31,6 +31,7 @@ import { isBlockedPeer, loadBlockedPeers } from '@/src/lib/blockedPeers';
 import { connectNdk } from '@/src/lib/ndkClient';
 import { sendProfileRequest } from '@/src/lib/dmProfile/send';
 import WelcomeInvite from '@/src/components/WelcomeInvite';
+import type { UserProfile } from '@/src/types';
 
 /**
  * Builds the lazy NDK/signer-resolving send context `attemptOrQueuePairingEcho`
@@ -42,12 +43,12 @@ import WelcomeInvite from '@/src/components/WelcomeInvite';
 function buildPendingIntentSendContext(
   ownPubkeyHex: string,
   ownPrivateKeyHex: string,
-  nickname: string,
+  profile: UserProfile,
 ): PendingIntentSendContext {
   return {
     ownPubkeyHex,
     ownPrivateKeyHex,
-    ownProfile: { nickname, createdAt: Math.floor(Date.now() / 1000) },
+    ownProfile: { ...profile, createdAt: Math.floor(Date.now() / 1000) },
     resolveSendDeps: async () => {
       const [{ connectNdk }, { activeEventSignerOverride, createPrivateKeySigner }] = await Promise.all([
         import('@/src/lib/ndkClient'),
@@ -231,7 +232,7 @@ export default function AddPage(): JSX.Element {
       // effect ever awaits the network.
       const pairingEcho = result.pairingEcho;
       if (pairingEcho && pubkeyHex && privateKeyHex) {
-        const ctx = buildPendingIntentSendContext(pubkeyHex, privateKeyHex, profile.nickname);
+        const ctx = buildPendingIntentSendContext(pubkeyHex, privateKeyHex, profile);
         void attemptOrQueuePairingEcho(pairingEcho, ctx)
           .catch(() => 'queued-for-retry' as const)
           .then((status) => {
@@ -276,7 +277,7 @@ export default function AddPage(): JSX.Element {
       // for exactly this branch (processContactInput.ts).
       const pairingEcho = result.blocked ? undefined : result.pairingEcho;
       if (pairingEcho && pubkeyHex && privateKeyHex) {
-        const ctx = buildPendingIntentSendContext(pubkeyHex, privateKeyHex, profile.nickname);
+        const ctx = buildPendingIntentSendContext(pubkeyHex, privateKeyHex, profile);
         void attemptOrQueuePairingEcho(pairingEcho, ctx)
           .catch(() => 'queued-for-retry' as const)
           .then((status) => {
@@ -298,7 +299,7 @@ export default function AddPage(): JSX.Element {
       }
       return;
     }
-  }, [hydrated, pubkeyHex, privateKeyHex, profile.nickname, notifyKnownPeersChanged, router, showContactWelcome]);
+  }, [hydrated, pubkeyHex, privateKeyHex, profile, notifyKnownPeersChanged, router, showContactWelcome]);
 
   function getErrorMessage(errorCode: string | undefined): string {
     switch (errorCode) {

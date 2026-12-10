@@ -73,7 +73,7 @@
  * `handlePairingAck`'s admission path used to call `rememberKnownPeers` and
  * `rememberContact` but silently DISCARD `decoded.profile`, so the issuer
  * never persisted the scanner's submitted name. This is now fixed at the same
- * admission point, directly below story 06's announce block: the decoded
+ * admission point, before the best-effort profile announcement. The decoded
  * card's `{nickname, createdAt}` is converted to contactCache's
  * `{nickname, updatedAt}` shape (`updatedAt` derived from the card's own
  * `created_at` — never an answer-time stamp, so this is immune to the §B2
@@ -104,7 +104,7 @@ import { rememberKnownPeers } from '@/src/lib/knownPeers';
 // preserved exactly, mirroring the archivedAt-preservation precedent
 // immediately below this import.
 import { rememberPendingContact } from '@/src/lib/contacts';
-import { hexToBytes, derivePublicKeyHex } from '@/src/lib/nostrKeys';
+import { hexToBytes, derivePublicKeyHex, loadStoredIdentity } from '@/src/lib/nostrKeys';
 // §10.1 fix seam (epic: direct-contact-profile-exchange, story 07; AC-CARD-1)
 // — reuses story 04's already-landed neutralized cache-write primitive
 // verbatim (architecture.md "Cache-write seam": the one deliberately-shared
@@ -120,7 +120,9 @@ import { loadBlockedPeers, isBlockedPeer } from '@/src/lib/blockedPeers';
 // Push-trigger seam (epic: direct-contact-profile-exchange, story 06;
 // AC-PROF-11b) — reused verbatim, never re-implemented (see file header).
 import { sendProfileAnnounce } from '@/src/lib/dmProfile/send';
+import { isAllowedAvatarImageUrl } from '@/src/lib/dmProfile/kinds';
 import { readUserProfile } from '@/src/lib/storage';
+import type { ProfileAvatar } from '@/src/types';
 
 const logger = createLogger('pairing-ack');
 
@@ -155,6 +157,8 @@ export type PairingAckContent = {
   nonce: string;
   /** Base64url identity-only card (contactCard.ts#encodeCard output) — never a v2/pairing card. */
   card: string;
+  /** Scanner's selected avatar, authenticated by the recipient-addressed seal. */
+  avatarUrl?: string;
 };
 
 function isPairingAckContent(value: unknown): value is PairingAckContent {
@@ -196,8 +200,8 @@ export type SendPairingAckParams = {
    * `publishDirectMessage`/`directMessageNotifications.ts` already have.
    */
   ownPrivateKeyHex: string;
-  /** The scanner's own profile, used to sign the enclosed identity card. */
-  ownProfile: { nickname: string; createdAt: number };
+  /** The profile snapshot belonging to the scanner's captured identity. */
+  ownProfile: { nickname: string; createdAt: number; avatar?: ProfileAvatar | null };
   /**
    * The scanner's active signer's `signEvent` — used only to sign the
    * enclosed identity-only card via `contactCard.ts#encodeCard`. Caller
@@ -250,10 +254,12 @@ export async function sendPairingAck(params: SendPairingAckParams): Promise<Pair
     // Identity-only card — encodeCard (never encodeCardV2), so the enclosed
     // card structurally cannot carry a `pairing` field (AC-ACK-1).
     const card = await encodeCard(params.ownPubkeyHex, params.ownProfile, params.signEvent);
+    const avatarUrl = params.ownProfile.avatar?.imageUrl;
     const content: PairingAckContent = {
       type: 'pairing-ack',
       nonce: params.echoedNonceHex,
       card,
+      avatarUrl: isAllowedAvatarImageUrl(avatarUrl) ? avatarUrl : undefined,
     };
     const rumor = createRumor(
       {
@@ -276,15 +282,19 @@ export async function sendPairingAck(params: SendPairingAckParams): Promise<Pair
     // nickname/avatar at once rather than after the first ~1h backoff
     // floor. Swallowed independently of the ack send above: a failure here
     // must never turn a successfully-sent ack into 'queued-for-retry'.
-    try {
-      await sendProfileAnnounce({
-        ndk: params.ndk,
-        recipientPubkeyHex: params.issuerPubkeyHex,
-        keys: { ownPubkeyHex: params.ownPubkeyHex, ownPrivateKeyHex: params.ownPrivateKeyHex },
-        localProfile: readUserProfile(),
-      });
-    } catch {
-      // Never let the push-announce affect the ack's own result.
+    // The local profile may have changed during publish. Only read it if
+    // its stored identity still belongs to the sender of this ack.
+    if (loadStoredIdentity()?.pubkeyHex === params.ownPubkeyHex) {
+      try {
+        await sendProfileAnnounce({
+          ndk: params.ndk,
+          recipientPubkeyHex: params.issuerPubkeyHex,
+          keys: { ownPubkeyHex: params.ownPubkeyHex, ownPrivateKeyHex: params.ownPrivateKeyHex },
+          localProfile: readUserProfile(),
+        });
+      } catch {
+        // Never let the push-announce affect the ack's own result.
+      }
     }
 
     return { issuerPubkeyHex: params.issuerPubkeyHex, echoedNonceHex: params.echoedNonceHex, result: 'sent' };
@@ -357,12 +367,12 @@ export type GiftWrapEventLike = {
  * been updated to pass their own in-scope `ndk` keep working unchanged.
  *
  * §10.1 name-drop fix (epic: direct-contact-profile-exchange, story 07;
- * AC-CARD-1): on that SAME fresh admission, directly after the announce
- * block above, the scanner's decoded name is persisted into `contactCache`
+ * AC-CARD-1): on that same fresh admission, the scanner's decoded name is
+ * persisted into `contactCache`
  * via `contactCache.ts#writeContactEntryNeutralized` (story 04's seam, reused
- * verbatim — no local LWW/neutralization re-implementation). Any existing
- * avatar for this sender is preserved (a name-only import must never null out
- * an avatar populated by group profile sync).
+ * verbatim — no local LWW/neutralization re-implementation). The sealed
+ * acknowledgement can supply the avatar even if a separate announce misses
+ * admission. A name-only acknowledgement preserves any existing avatar.
  *
  * Never throws for any input, malformed or adversarial (mirrors
  * `decodeCard`/`unwrapAndOpen`'s own never-throw-on-bad-input discipline at
@@ -451,22 +461,25 @@ export async function handleAuthenticatedPairingAck(
     rememberPendingContact(senderHex);
     pairingAckAdmissions.set(senderHex, payload.nonce);
 
-    // Privacy gate (gate-remediation finding 1, epic: block-contact DD-1):
-    // Step 9 above deliberately PRESERVES a re-pairing sender's existing
-    // `archivedAt` (rememberPendingContact never clears it, exactly like
-    // rememberContact before it) — a blocked peer who
-    // still possesses a live nonce is re-admitted as a known-but-blocked
-    // contact, not un-blocked. Steps 10/11 below are OUTBOUND signals (a
-    // gift-wrapped profile-announce, and a cache write derived from THIS
-    // sender's own submitted data) and must both be skipped for a blocked
-    // sender — sending either one would leak profile data to, or persist
-    // untrusted data received from, a peer the user has explicitly cut off
-    // (spec §7 "blocked peer receives no signal", DD-2 "full cut-off, both
-    // directions"). Checked once, immediately after admission, and reused by
-    // both gates below.
+    // Admission preserves a blocked sender's archived state. Skip both
+    // directions of profile exchange for that sender.
     const senderIsBlocked = isBlockedPeer(senderHex, loadBlockedPeers());
 
-    // Step 10 (story 06, AC-PROF-11b, issuer-side push trigger): fire an
+    // Cache the authenticated profile before any outbound network wait. Use
+    // the signed card timestamp for LWW. Older acknowledgements and invalid
+    // avatar URLs preserve the cached avatar.
+    if (!senderIsBlocked) {
+      const avatar = isAllowedAvatarImageUrl(payload.avatarUrl)
+        ? { imageUrl: payload.avatarUrl }
+        : readContactEntry(senderHex)?.avatar ?? null;
+      writeContactEntryNeutralized(senderHex, {
+        nickname: decoded.profile.nickname,
+        avatar,
+        updatedAt: new Date(decoded.profile.createdAt * 1000).toISOString(),
+      });
+    }
+
+    // Issuer-side push trigger (AC-PROF-11b): fire an
     // immediate profile-announce to the freshly-admitted sender so their
     // avatar/nickname appears at once. Additive, best-effort, and gated on
     // the caller having supplied a live NDK instance (see this function's
@@ -485,35 +498,6 @@ export async function handleAuthenticatedPairingAck(
       } catch {
         // Never let a push-announce failure affect admission.
       }
-    }
-
-    // Step 11 (story 07, §10.1 issuer name-drop fix, AC-CARD-1): persist the
-    // scanner's submitted name. `decoded.profile` was decoded and sender-
-    // bound above (Steps 6-7) but, before this fix, was discarded here. The
-    // contact was ALREADY legitimately admitted a few lines above
-    // (rememberKnownPeers/rememberPendingContact, Step 9) — nonce possession is
-    // itself the authorization decision for this flow (see this module's
-    // header) — so reusing the NEUTRALIZED write (no further rememberContact
-    // side effect) here is correct and avoids a redundant second injection
-    // call; this is NOT the stranger-injection concern the announce receive
-    // path (S04) guards against. Reuses story 04's already-landed seam
-    // verbatim — no local LWW/neutralization re-implementation. Also gated
-    // on `!senderIsBlocked` (gate-remediation finding 1) — a blocked
-    // sender's submitted name/avatar is never cached.
-    //
-    // decodeCard's `profile.createdAt` is unix seconds, not the ISO-8601
-    // `updatedAt` contactCache expects — converted exactly like
-    // contactCard.ts#parseContactCard's own createdAt->updatedAt conversion,
-    // so this is immune to the §B2 answer-time-stamp trap (spec §10.1).
-    // Any existing avatar is preserved (a name-only import must never null
-    // out an avatar populated by group profile sync).
-    if (!senderIsBlocked) {
-      const existingCacheEntry = readContactEntry(senderHex);
-      writeContactEntryNeutralized(senderHex, {
-        nickname: decoded.profile.nickname,
-        avatar: existingCacheEntry?.avatar ?? null,
-        updatedAt: new Date(decoded.profile.createdAt * 1000).toISOString(),
-      });
     }
 
     return { status: 'admitted', senderPubkeyHex: senderHex };
