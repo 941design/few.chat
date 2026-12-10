@@ -98,6 +98,9 @@ test.describe.serial('Abandon last-member group', () => {
   // Step 3 + 4: activate abandon, land back on the group list, reload, and
   // confirm the group stays gone (AC-FLOW-1, AC-FLOW-2).
   test('activating abandon purges the group and arrives at the group list', async () => {
+    const groupId = new URL(pgA.url()).searchParams.get('id');
+    expect(groupId).toBeTruthy();
+    const card = pgA.getByTestId(`group-card-${groupId}`);
     await pgA.getByTestId('abandon-group-confirm-btn').click();
 
     // Anchored against pathname + search (not Playwright's toHaveURL, which
@@ -115,13 +118,25 @@ test.describe.serial('Abandon last-member group', () => {
     await expect(
       pgA.getByTestId('groups-empty-state').or(pgA.getByTestId('groups-list')),
     ).toBeVisible({ timeout: 30_000 });
-    await expect(pgA.getByText(GROUP_NAME)).not.toBeVisible();
+    // Reproduce a live region that still carries the previous route's title after navigation.
+    await pgA.evaluate((previousTitle) => {
+      const announcer = document.createElement('p');
+      announcer.setAttribute('role', 'alert');
+      announcer.setAttribute('aria-live', 'assertive');
+      announcer.dataset.testid = 'stale-route-announcement';
+      announcer.style.cssText = 'position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0)';
+      announcer.textContent = previousTitle;
+      document.body.append(announcer);
+    }, GROUP_NAME);
+    await expect(pgA.getByTestId('stale-route-announcement')).toBeVisible();
+    await expect(pgA.getByTestId('stale-route-announcement')).toHaveText(GROUP_NAME);
+    await expect(card).toHaveCount(0);
 
     // Reload to discriminate a real purge from a render-state-only removal.
     await pgA.reload();
     await expect(
       pgA.getByTestId('groups-empty-state').or(pgA.getByTestId('groups-list')),
     ).toBeVisible({ timeout: 60_000 });
-    await expect(pgA.getByText(GROUP_NAME)).not.toBeVisible();
+    await expect(card).toHaveCount(0);
   });
 });

@@ -594,20 +594,6 @@
       "success_signal": "grep -r VQ- app/src is empty"
     },
     {
-      "slug": "leave-rename-e2e-checks-use-getbytext",
-      "scope": "any",
-      "anchor": {
-        "path": "app/tests/e2e/groups-admin.spec.ts",
-        "line": 333
-      },
-      "text": "Leave/rename e2e checks use getByText on a group name that Next's route announcer also holds",
-      "created_at": "2026-11-25",
-      "motivation": "A not.toBeVisible on getByText(name) fails at once with a strict-mode violation whenever the detail heading and the route announcer both still hold the name; two such checks already failed deterministically once leave got slightly slower.",
-      "behavior": "groups-admin.spec.ts:333/409, groups-abandon-last-member.spec.ts:118/125 and groups-rename.spec.ts:161/173 still assert absence via getByText(name).",
-      "approach": "Assert on group-detail-page / the group card testid instead, as done in groups-lifecycle and groups-poll-after-leave.",
-      "success_signal": "grep for getByText(GROUP_NAME)).not.toBeVisible in tests/e2e is empty"
-    },
-    {
       "slug": "member-admitted-announcement-c-flakes-under",
       "scope": "any",
       "anchor": {

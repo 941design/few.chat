@@ -108,6 +108,7 @@ test.describe.serial('Group rename – admin renames, member sees the new name +
   let ctxB: BrowserContext;
   let pageA: Page;
   let pageB: Page;
+  let groupId: string;
 
   test.beforeAll(async ({ browser }) => {
     await computeTestKeypairs();
@@ -126,6 +127,8 @@ test.describe.serial('Group rename – admin renames, member sees the new name +
     await openGroupDetail(pageA, ORIGINAL_NAME);
     await inviteMember(pageA, USER_B.npub);
     await waitForGroupAndOpen(pageB, ORIGINAL_NAME);
+    groupId = new URL(pageB.url()).searchParams.get('id') ?? '';
+    expect(groupId).not.toBe('');
   });
 
   test('AC-RENAME-1: non-admin B does NOT see the rename affordance', async () => {
@@ -157,8 +160,9 @@ test.describe.serial('Group rename – admin renames, member sees the new name +
   test('AC-RENAME-2: the new name appears on A’s group list card', async () => {
     await pageA.goto('/groups/');
     await expect(pageA.getByTestId('groups-list')).toBeVisible({ timeout: 60_000 });
-    await expect(pageA.getByText(RENAMED_NAME)).toBeVisible({ timeout: 30_000 });
-    await expect(pageA.getByText(ORIGINAL_NAME)).not.toBeVisible();
+    const card = pageA.getByTestId(`group-card-${groupId}`);
+    await expect(card.getByText(RENAMED_NAME, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(card.getByText(ORIGINAL_NAME, { exact: true })).toHaveCount(0);
   });
 
   test('AC-RENAME-3: the rename propagates to B’s group list card', async () => {
@@ -169,8 +173,9 @@ test.describe.serial('Group rename – admin renames, member sees the new name +
     // wait for the invite button to enable after a metadata commit propagates).
     await pageB.goto('/groups/');
     await expect(pageB.getByTestId('groups-list')).toBeVisible({ timeout: 60_000 });
-    await expect(pageB.getByText(RENAMED_NAME)).toBeVisible({ timeout: 120_000 });
-    await expect(pageB.getByText(ORIGINAL_NAME)).not.toBeVisible({ timeout: 15_000 });
+    const card = pageB.getByTestId(`group-card-${groupId}`);
+    await expect(card.getByText(RENAMED_NAME, { exact: true })).toBeVisible({ timeout: 120_000 });
+    await expect(card.getByText(ORIGINAL_NAME, { exact: true })).toHaveCount(0, { timeout: 15_000 });
   });
 
   test('AC-RENAME-3 & AC-RENAME-4: B’s header shows the new name and the chat shows the rename notice', async () => {

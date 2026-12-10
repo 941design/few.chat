@@ -317,6 +317,8 @@ test.describe.serial('Scenario 2 – Last-admin leave is blocked; second admin u
     // Allow propagation of the UpdateMetadata commit
     await pageA.waitForTimeout(3_000);
     await openGroupDetail(pageA, GROUP_NAME);
+    const groupId = new URL(pageA.url()).searchParams.get('id');
+    expect(groupId).toBeTruthy();
 
     await pageA.getByTestId('leave-group-btn').click();
 
@@ -330,7 +332,7 @@ test.describe.serial('Scenario 2 – Last-admin leave is blocked; second admin u
     await expect(
       pageA.getByTestId('groups-empty-state').or(pageA.getByTestId('groups-list')),
     ).toBeVisible({ timeout: 30_000 });
-    await expect(pageA.getByText(GROUP_NAME)).not.toBeVisible({ timeout: 15_000 });
+    await expect(pageA.getByTestId(`group-card-${groupId}`)).toHaveCount(0, { timeout: 15_000 });
   });
 });
 
@@ -395,6 +397,8 @@ test.describe.serial('Scenario 3 – Pending-removal badge and leave liveness', 
   test('AC-PENDING-1: B leaves with no admin finalization blocking the exit', async () => {
     // Close A's context to simulate "no admin online" — B's leave must not wait for A
     await ctxA.close();
+    const groupId = new URL(pageB.url()).searchParams.get('id');
+    expect(groupId).toBeTruthy();
 
     // B clicks Leave and confirms — the leave must complete (group purged locally)
     await pageB.getByTestId('leave-group-btn').click();
@@ -406,7 +410,7 @@ test.describe.serial('Scenario 3 – Pending-removal badge and leave liveness', 
       pageB.getByTestId('groups-empty-state').or(pageB.getByTestId('groups-list')),
     ).toBeVisible({ timeout: 30_000 });
     // The group must no longer appear in B's list
-    await expect(pageB.getByText(GROUP_NAME)).not.toBeVisible({ timeout: 15_000 });
+    await expect(pageB.getByTestId(`group-card-${groupId}`)).toHaveCount(0, { timeout: 15_000 });
   });
 
 
