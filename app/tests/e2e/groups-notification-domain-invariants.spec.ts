@@ -95,7 +95,7 @@ test.describe.serial('Notification pills — domain invariants', () => {
   let bobPage: Page;
 
   test.beforeAll(async ({ browser }) => {
-    await computeTestKeypairs();
+    await computeTestKeypairs({ perTest: true });
     ({ context: aliceCtx, page: alicePage } = await bootUserOnGroups(browser, USER_A, 'Alice'));
     ({ context: bobCtx, page: bobPage } = await bootUserOnGroups(browser, USER_B, 'Bob'));
   });
@@ -133,12 +133,17 @@ test.describe.serial('Notification pills — domain invariants', () => {
     expect(await badgeCount(alicePage, 'groups-nav-badge')).toBe(baseline);
   });
 
-  test('INV-1: a group message while Alice is on the LIST raises the Groups pill', async () => {
+  test('INV-1: a group message on the list updates the preview and unread pill', async () => {
     // Alice leaves the detail for the list — no group is the active view now.
     await alicePage.goto('/groups/');
     await expect(alicePage.getByTestId('groups-list')).toBeVisible({ timeout: 60_000 });
     await waitForBridge(alicePage);
     const baseline = await badgeCount(alicePage, 'groups-nav-badge');
+    const card = alicePage.locator('[data-testid^="group-card-"]', {
+      has: alicePage.getByText(GROUP_NAME, { exact: true }),
+    });
+    const preview = card.locator('[data-testid^="group-card-preview-"]');
+    await expect(preview).toContainText('group-inv2-');
 
     const content = `group-inv1-${Date.now()}`;
     await bobPage.getByTestId('chat-input').fill(content);
@@ -154,6 +159,10 @@ test.describe.serial('Notification pills — domain invariants', () => {
       baseline,
       { timeout: 30_000 },
     );
+    await expect(preview).toContainText(content);
+    await card.getByRole('link', { name: GROUP_NAME }).click();
+    await expect(alicePage.locator('[data-testid^="msg-"]').filter({ hasText: content })).toBeVisible();
+    await expect.poll(() => badgeCount(alicePage, 'groups-nav-badge')).toBe(baseline);
   });
 
   test('INV-2: a DM while that thread is OPEN renders in the thread but does NOT raise the Contacts pill', async () => {

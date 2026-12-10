@@ -11,6 +11,7 @@ import {
 import NextLink from 'next/link';
 import type { Group } from '@/src/types';
 import { useCopy } from '@/src/context/LanguageContext';
+import { useMarmot } from '@/src/context/MarmotContext';
 import { loadMessages } from '@/src/lib/marmot/chatPersistence';
 import { formatThreadPreviewText } from '@/src/lib/messageEdits/messageActionUi';
 import { useUnreadCounts } from '@/src/lib/unreadStore';
@@ -25,6 +26,7 @@ type GroupCardProps = {
 
 export default function GroupCard({ group }: GroupCardProps) {
   const copy = useCopy();
+  const { chatVersion } = useMarmot();
   // Group card pill = unread messages + pending join requests + invite-link
   // expiries for this group (epic: obsolete-notification-bell, AC-CARD-3). This
   // is a net-new aggregate — the card previously showed only the `counts`
@@ -39,12 +41,8 @@ export default function GroupCard({ group }: GroupCardProps) {
   const memberCount = group.memberPubkeys.length;
   const nearLimit = memberCount >= 45;
 
-  // S6 (epic-feature-request-message-edit-and-delete): AC-LIST-1/AC-LIST-2 —
-  // the group list preview reflects an edit to the thread's last message and
-  // falls back past a deleted last message (or to the empty state). Loaded
-  // once per mount (mirrors AC-LIST-1's DM-ingest-on-open relaxation: this
-  // list has no live chatVersion subscription, so the preview refreshes on
-  // next view of the groups list, not live while it's open).
+  // The session increments chatVersion after persisting group chat changes.
+  // Reread the preview even while the list is already open.
   const [previewText, setPreviewText] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -63,7 +61,7 @@ export default function GroupCard({ group }: GroupCardProps) {
     return () => {
       cancelled = true;
     };
-  }, [group.id, copy.groups.listPreviewEmpty, copy.groups.listPreviewPhoto, copy.groups.listPreviewStructured]);
+  }, [group.id, chatVersion, copy.groups.listPreviewEmpty, copy.groups.listPreviewPhoto, copy.groups.listPreviewStructured]);
 
   return (
     <LinkBox
