@@ -67,6 +67,7 @@
  */
 import { addContactByNpub } from '@/src/lib/contacts';
 import { isBlockedPeer, loadBlockedPeers } from '@/src/lib/blockedPeers';
+import { rememberKnownPeer } from '@/src/lib/knownPeers';
 import { parseContactCard, UNSUPPORTED_VERSION_ERROR } from '@/src/lib/contactCard';
 import { importCard } from '@/src/lib/contactCardImport';
 import { pubkeyToNpub } from '@/src/lib/nostrKeys';
@@ -144,6 +145,11 @@ export function processContactInput(
   // Use the same block set as DM transport, including an archived case variant.
   const blocked = alreadyExists && isBlockedPeer(parsed.pubkeyHex, loadBlockedPeers());
   const shouldImportProfile = addResult.ok || (alreadyExists && !blocked);
+  if (alreadyExists && !blocked) {
+    // Opening the card explicitly admits this peer, even if an older contact
+    // row predates the known-peer registry used by startup cleanup.
+    rememberKnownPeer(parsed.pubkeyHex);
+  }
   let cachedNickname = false;
   if (shouldImportProfile && 'profile' in parsed && parsed.profile) {
     const importResult = importCard(parsed.pubkeyHex, parsed.profile, { profileOnly: alreadyExists });

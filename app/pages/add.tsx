@@ -208,6 +208,7 @@ export default function AddPage(): JSX.Element {
     // Pairing already triggers an exchange, and the background watcher handles retries.
     const peer = result.ok || (result.error === 'already_exists' && !result.blocked)
       ? result.pubkeyHex : undefined;
+    if (peer) notifyKnownPeersChanged();
     if (peer && !result.pairingEcho && pubkeyHex && privateKeyHex && !readContactEntry(peer)?.avatar) {
       void connectNdk(privateKeyHex).then(ndk => {
         if (!isBlockedPeer(peer, loadBlockedPeers())) {
@@ -221,11 +222,6 @@ export default function AddPage(): JSX.Element {
     }
 
     if (result.ok) {
-      // Mirrors AddContactModal.tsx's handleAdd — bump the revision so the
-      // always-mounted watchers refresh their cached knownPeers ref
-      // immediately instead of waiting for an unrelated change.
-      notifyKnownPeersChanged();
-
       // Epic: contact-pairing-code, story S4 (RD-7). A v2 code with an
       // unexpired pairing field carries a reciprocation candidate —
       // `processContactInput`'s pure decision, computed above. Route it

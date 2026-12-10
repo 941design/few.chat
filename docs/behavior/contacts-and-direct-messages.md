@@ -78,6 +78,8 @@ skipped.
 
 However a relationship begins, the other person becomes an **ever-known peer** of yours
 (§8.2) — which is what lets the two of you keep messaging even if you never share a group.
+Opening an existing, unblocked contact's card also registers them as an ever-known peer
+when their contact record predates that registry.
 
 Adding someone by a link you opened is an act of **unilateral trust**: you are asserting
 "I want to talk to this person," with no verification that their key is real, reachable, or

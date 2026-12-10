@@ -30,6 +30,7 @@ import { encodeCard, encodeCardV2 } from '@/src/lib/contactCard';
 import { createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
 import { addContactByNpub, archiveContact, getContact, readStoredContacts, rememberContact } from '@/src/lib/contacts';
 import { readContactEntry, writeContactEntry } from '@/src/lib/contactCache';
+import { loadKnownPeers } from '@/src/lib/knownPeers';
 import { pubkeyToNpub } from '@/src/lib/nostrKeys';
 import { processContactInput } from '@/src/lib/processContactInput';
 
@@ -114,6 +115,7 @@ describe('processContactInput — blocked re-add cut-off (AC-VIEW-13)', () => {
 
     expect(result).toEqual({ ok: false, error: 'already_exists', blocked: true, pubkeyHex });
     expect((result as { pairingEcho?: unknown }).pairingEcho).toBeUndefined();
+    expect(loadKnownPeers().has(pubkeyHex)).toBe(false);
     expect(readContactEntry(pubkeyHex)?.nickname).toBe('OldCachedName');
   });
 

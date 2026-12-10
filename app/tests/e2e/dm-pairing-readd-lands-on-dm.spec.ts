@@ -30,6 +30,8 @@ import { test, expect } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { bootIdentity, getShareCardLink, extractCardPayload } from './helpers/contact-card';
 import { readContactPubkeys } from './helpers/pairing';
+import { encodeCard } from '../../src/lib/contactCard';
+import { createPrivateKeySigner } from '../../src/lib/marmot/signerAdapter';
 
 test.describe('Re-add of an existing contact lands on the DM page (not a dead-end error)', () => {
   // Fresh identities per test execution: no relay history from earlier tests,
@@ -40,6 +42,31 @@ test.describe('Re-add of an existing contact lands on the DM page (not a dead-en
 
   test.afterEach(async ({ browser }) => {
     await Promise.all(browser.contexts().map((c) => c.close()));
+  });
+
+  test('an explicitly rescanned legacy contact remains in Contacts after startup cleanup', async ({ context, page }) => {
+    const peer = USER_B.pubkeyHex;
+    const storedAt = '2021-06-01T10:00:00.000Z';
+    const obsolete = 'f'.repeat(64);
+    await context.addInitScript(({ identity, peer, obsolete, storedAt }) => {
+      localStorage.setItem('lp_nostrIdentity_v1', JSON.stringify(identity));
+      localStorage.setItem('lp_userProfile_v1', JSON.stringify({ nickname: 'Ben', avatar: null }));
+      if (localStorage.getItem('lp_contacts_v1') !== null) return;
+      localStorage.setItem('lp_contacts_v1', JSON.stringify({
+        [peer]: { pubkeyHex: peer, firstSeenAt: storedAt, lastSeenAt: storedAt },
+        [obsolete]: { pubkeyHex: obsolete, firstSeenAt: storedAt, lastSeenAt: storedAt },
+      }));
+    }, { identity: USER_A, peer, obsolete, storedAt });
+    const card = await encodeCard(peer, { nickname: 'Mara', createdAt: Math.floor(Date.now() / 1000) },
+      createPrivateKeySigner(USER_B.privateKeyHex).signEvent);
+
+    await page.goto(`/add/#c=${card}`);
+    await expect(page).toHaveURL(new RegExp(`id=${peer}&exists=1`));
+    await expect(page.getByTestId('contact-already-exists-info')).toHaveText('Mara was already in your contacts.');
+    await page.waitForFunction(() => localStorage.getItem('lp_knownPeersMigrated_v2') === '1');
+    expect(await readContactPubkeys(page)).not.toContain(obsolete);
+    await page.goto('/contacts/');
+    await expect(page.getByTestId(`contact-card-${peer}`)).toContainText('Mara');
   });
 
   test('a NAMED scanner opening the same card twice lands on the contact DM both times — with the "Contact added" banner on the first add and the informative "already in your contacts" banner on the re-add', async ({ browser }) => {
