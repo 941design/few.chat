@@ -75,6 +75,11 @@ export const ICON_SETS: Record<string, Record<IconSetName, string>> = {
     filled: 'ph:address-book-fill',
     pixel: 'pixelarticons:contact',
   },
+  mail: {
+    line: 'lucide:mail',
+    filled: 'ph:envelope-simple-fill',
+    pixel: 'pixelarticons:mail',
+  },
   groups: {
     line: 'lucide:users',
     filled: 'ph:users-three-fill',

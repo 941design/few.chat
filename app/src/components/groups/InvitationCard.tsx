@@ -1,23 +1,17 @@
 import { acceptErrorKind } from '@/src/lib/marmot/inviteAcceptError';
 import React, { useState } from 'react';
 import {
-  Box,
-  HStack,
-  VStack,
   Text,
-  Badge,
   Button,
   Alert,
   AlertDescription,
-  LinkBox,
-  LinkOverlay,
 } from '@chakra-ui/react';
-import NextLink from 'next/link';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useMarmot } from '@/src/context/MarmotContext';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { resolveInviterLabel } from '@/src/lib/pubkeyDisplay';
-import { BADGE_ACCENT } from '@/src/lib/badgeAccent';
+import ThumbnailCard from '@/src/components/ThumbnailCard';
+import GroupThumbnail from '@/src/components/groups/GroupThumbnail';
 import type { InvitationView } from '@/src/context/MarmotContext';
 import type { InvitationCardViewModel } from '@/src/lib/marmot/invitations';
 
@@ -79,60 +73,17 @@ export default function InvitationCard({ invitation, viewModel }: InvitationCard
   }
 
   return (
-    <LinkBox
-      as="article"
-      p={4}
-      borderWidth="1px"
-      borderRadius="lg"
-      borderColor="borderSubtle"
-      bg="surfaceBg"
-      cursor="pointer"
-      _hover={{ borderColor: 'brand.400', bg: 'surfaceMutedBg' }}
-      transition="all 0.15s"
-      data-testid={`invitation-card-${invitation.id}`}
-    >
-      <HStack justify="space-between" align="flex-start" flexWrap="wrap" gap={2}>
-        {/* Legacy compatibility hook: ~19 peripheral e2e spec files plus
-            helpers/group-setup.ts's invite-accept helper poll
-            `[data-testid^="pending-invitation-row-"]` as a readiness gate
-            before interacting with an invitation card. Kept alongside the
-            new `invitation-card-*` testid on the outer LinkBox above — do
-            not remove. */}
-        <VStack
-          align="flex-start"
-          spacing={1}
-          flex={1}
-          minW={0}
-          data-testid={`pending-invitation-row-${invitation.id}`}
-        >
-          <NextLink href={`/groups?invite=${invitation.id}`} passHref legacyBehavior>
-            <LinkOverlay>
-              <HStack spacing={2} align="center">
-                <Text fontWeight="semibold" fontSize="md" noOfLines={1}>
-                  {displayName}
-                </Text>
-                <Badge colorScheme={BADGE_ACCENT.invitation} variant="subtle">
-                  {copy.groups.pendingInvitations.badge}
-                </Badge>
-              </HStack>
-            </LinkOverlay>
-          </NextLink>
-          <Text fontSize="xs" color="textMuted" noOfLines={1}>
-            {copy.groups.pendingInvitations.invitedBy(inviterLabel)}
-          </Text>
-        </VStack>
-        {/* position/zIndex keep these controls clickable above LinkOverlay's
-            full-card ::before overlay when the card is a link. */}
-        <HStack spacing={2} flexShrink={0} position="relative" zIndex={1}>
-          <Button
-            size="sm"
-            colorScheme="success"
-            onClick={() => void handleAccept()}
-            isLoading={accepting}
-            data-testid={`accept-invitation-${invitation.id}`}
-          >
-            {copy.groups.pendingInvitations.acceptBtn}
-          </Button>
+    <ThumbnailCard
+      thumbnail={<GroupThumbnail />}
+      title={displayName}
+      href={`/groups?invite=${invitation.id}`}
+      cardTestId={`invitation-card-${invitation.id}`}
+      // Older invitation flows wait on this hook before clicking the card.
+      headingTestId={`pending-invitation-row-${invitation.id}`}
+      subline={<Text overflowWrap="anywhere">{copy.groups.pendingInvitations.invitedBy(inviterLabel)}</Text>}
+      stackActions
+      actions={(
+        <>
           <Button
             size="sm"
             variant="ghost"
@@ -142,9 +93,18 @@ export default function InvitationCard({ invitation, viewModel }: InvitationCard
           >
             {copy.groups.pendingInvitations.declineBtn}
           </Button>
-        </HStack>
-      </HStack>
-      {error && (
+          <Button
+            size="sm"
+            colorScheme="success"
+            onClick={() => void handleAccept()}
+            isLoading={accepting}
+            data-testid={`accept-invitation-${invitation.id}`}
+          >
+            {copy.groups.pendingInvitations.acceptBtn}
+          </Button>
+        </>
+      )}
+      footer={error ? (
         <Alert status="error" mt={1} borderRadius="md" py={1} px={3}>
           <AlertDescription fontSize="xs">
             {error === 'retry'
@@ -152,7 +112,7 @@ export default function InvitationCard({ invitation, viewModel }: InvitationCard
               : copy.groups.pendingInvitations.acceptError}
           </AlertDescription>
         </Alert>
-      )}
-    </LinkBox>
+      ) : undefined}
+    />
   );
 }

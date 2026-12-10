@@ -4,7 +4,6 @@ import {
   HStack,
   Image,
   Text,
-  VStack,
 } from '@chakra-ui/react';
 import type { UserProfile } from '@/src/types';
 
@@ -48,49 +47,56 @@ export default function ProfileSummary({
 
   return (
     <HStack spacing={size === 'sm' ? 2 : 4} align="center">
-      <Box
-        w={avatarSize}
-        h={avatarSize}
-        borderRadius="full"
-        overflow="hidden"
-        bg="surfaceMutedBg"
-        display="flex"
-        alignItems="center"
-        justifyContent="center"
-        borderWidth="1px"
-        borderColor="borderSubtle"
-        flexShrink={0}
-        data-testid={avatarTestId}
-      >
-        {profile.avatar ? (
-          <Image
-            src={profile.avatar.imageUrl}
-            alt={displayName}
-            w="100%"
-            h="100%"
-            objectFit="cover"
-          />
-        ) : (
-          <Text fontWeight="bold" color="textMuted" fontSize={size === 'sm' ? 'sm' : 'lg'}>
-            {displayName.slice(0, 1).toUpperCase()}
-          </Text>
-        )}
-      </Box>
-
+      <ProfileAvatarThumb
+        avatar={profile.avatar}
+        displayName={displayName}
+        size={avatarSize}
+        fontSize={nameSize}
+        testId={avatarTestId}
+      />
       {!hideName && (
-        <VStack align="start" spacing={0} minW={0}>
-          <Box minW={0}>
-            <Text
-              fontWeight="bold"
-              fontSize={nameSize}
-              overflowWrap="anywhere"
-              data-testid={nameTestId}
-            >
-              {displayName}
-            </Text>
-          </Box>
-        </VStack>
+        <Text minW={0} fontWeight="bold" fontSize={nameSize} overflowWrap="anywhere" data-testid={nameTestId}>
+          {displayName}
+        </Text>
       )}
     </HStack>
+  );
+}
+
+export function ProfileAvatarThumb({
+  avatar,
+  displayName,
+  size,
+  fontSize = 'lg',
+  testId = 'profile-avatar-thumb',
+}: {
+  avatar: UserProfile['avatar'];
+  displayName: string;
+  size: string;
+  fontSize?: 'sm' | 'lg';
+  testId?: string;
+}) {
+  return (
+    <Box
+      boxSize={size}
+      borderRadius="full"
+      overflow="hidden"
+      bg="surfaceMutedBg"
+      display="flex"
+      alignItems="center"
+      justifyContent="center"
+      borderWidth="1px"
+      borderColor="borderSubtle"
+      flexShrink={0}
+      data-testid={testId}
+    >
+      {avatar ? (
+        <Image src={avatar.imageUrl} alt={displayName} boxSize="full" objectFit="cover" />
+      ) : (
+        <Text fontWeight="bold" color="textMuted" fontSize={fontSize}>
+          {displayName.slice(0, 1).toUpperCase()}
+        </Text>
+      )}
+    </Box>
   );
 }

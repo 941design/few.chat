@@ -23,11 +23,13 @@
  */
 
 import { useState } from 'react';
-import { Box, Badge, Button, HStack, VStack, Text } from '@chakra-ui/react';
+import { Badge, Button } from '@chakra-ui/react';
 import type { OutboundJoinRequestRecord } from '@/src/lib/marmot/outboundJoinRequests';
 import { cancelOutboundJoinRequest } from '@/src/lib/marmot/outboundJoinRequests';
 import { useCopy } from '@/src/context/LanguageContext';
 import { BADGE_ACCENT } from '@/src/lib/badgeAccent';
+import ThumbnailCard from '@/src/components/ThumbnailCard';
+import GroupThumbnail from '@/src/components/groups/GroupThumbnail';
 
 type OutboundJoinRequestCardProps = {
   record: OutboundJoinRequestRecord;
@@ -56,26 +58,18 @@ export default function OutboundJoinRequestCard({ record }: OutboundJoinRequestC
   }
 
   return (
-    <Box
-      p={4}
-      borderWidth="1px"
-      borderRadius="lg"
-      borderColor="borderSubtle"
-      bg="surfaceBg"
+    <ThumbnailCard
+      thumbnail={<GroupThumbnail />}
+      title={record.groupName}
+      cardTestId={`outbound-request-card-${nonce6}`}
       opacity={0.6}
-      data-testid={`outbound-request-card-${nonce6}`}
-    >
-      <HStack justify="space-between" align="center" flexWrap="wrap" gap={2}>
-        <VStack align="flex-start" spacing={1} flex={1} minW={0}>
-          <HStack spacing={2} align="center">
-            <Text fontWeight="semibold" fontSize="md" noOfLines={1}>
-              {record.groupName}
-            </Text>
-            <Badge colorScheme={BADGE_ACCENT.awaiting} variant="subtle">
-              {copy.groups.awaitingBadgeLabel}
-            </Badge>
-          </HStack>
-        </VStack>
+      subline={(
+        <Badge colorScheme={BADGE_ACCENT.awaiting} variant="subtle">
+          {copy.groups.awaitingBadgeLabel}
+        </Badge>
+      )}
+      stackActions
+      actions={(
         <Button
           size="sm"
           variant="outline"
@@ -86,7 +80,7 @@ export default function OutboundJoinRequestCard({ record }: OutboundJoinRequestC
         >
           {copy.groups.cancelOutboundRequestLabel}
         </Button>
-      </HStack>
-    </Box>
+      )}
+    />
   );
 }

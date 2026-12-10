@@ -3,15 +3,13 @@
  * the notification bell's flat total with per-domain and per-entity pill
  * counts (epic: obsolete-notification-bell).
  *
- * These assert the actual computed sums and the two-level count parity
- * (AC-PARITY-1/2): each domain total equals the sum of its per-entity totals,
- * with the one documented exception that pending invitations are counted
- * directly at the Groups nav level (they have no group card).
+ * These assert unread message counts on cards and the combined totals in
+ * navigation, where contact requests and group invitations also contribute.
  */
 import { describe, it, expect } from 'vitest';
 import {
   groupCardTotal,
-  contactCardTotal,
+  contactUnreadCount,
   contactsDomainTotal,
   groupsDomainTotal,
   type NotificationSlices,
@@ -45,22 +43,22 @@ describe('groupCardTotal (AC-CARD-1)', () => {
   });
 });
 
-describe('contactCardTotal (AC-CARD-2, OIN-2 fold)', () => {
-  it('folds DM unread + pending into one number (2 DMs + pending = 3)', () => {
+describe('contactUnreadCount', () => {
+  it('counts unread DMs separately from the contact request', () => {
     const s = slices({ directMessages: { peer: 2 }, pendingContacts: { peer: 1 } });
-    expect(contactCardTotal(s, 'peer')).toBe(3);
+    expect(contactUnreadCount(s, 'peer')).toBe(2);
   });
 
   it('counts DMs alone when not pending', () => {
-    expect(contactCardTotal(slices({ directMessages: { peer: 5 } }), 'peer')).toBe(5);
+    expect(contactUnreadCount(slices({ directMessages: { peer: 5 } }), 'peer')).toBe(5);
   });
 
-  it('counts a pending-only contact as its pending value', () => {
-    expect(contactCardTotal(slices({ pendingContacts: { peer: 1 } }), 'peer')).toBe(1);
+  it('returns zero unread messages for a contact request alone', () => {
+    expect(contactUnreadCount(slices({ pendingContacts: { peer: 1 } }), 'peer')).toBe(0);
   });
 
   it('returns 0 for an unknown peer', () => {
-    expect(contactCardTotal(empty, 'unknown')).toBe(0);
+    expect(contactUnreadCount(empty, 'unknown')).toBe(0);
   });
 });
 
@@ -98,19 +96,6 @@ describe('groupsDomainTotal (AC-NAV-2)', () => {
 });
 
 describe('count parity (INV-C)', () => {
-  it('AC-PARITY-1: contactsDomainTotal == sum of every contact card total', () => {
-    const s = slices({
-      directMessages: { a: 2, b: 3, c: 0 },
-      pendingContacts: { a: 1, d: 1 },
-    });
-    const peers = new Set([
-      ...Object.keys(s.directMessages),
-      ...Object.keys(s.pendingContacts),
-    ]);
-    const summedCards = [...peers].reduce((acc, p) => acc + contactCardTotal(s, p), 0);
-    expect(summedCards).toBe(contactsDomainTotal(s));
-  });
-
   it('AC-PARITY-2: groupsDomainTotal == sum of group card totals + pending invitations', () => {
     const s = slices({
       counts: { g1: 5 },

@@ -61,14 +61,6 @@ describe('InvitationCard.tsx — delegates to S1 seams', () => {
   });
 });
 
-// ── Badge sourcing ───────────────────────────────────────────────────────────
-
-describe('InvitationCard.tsx — badge accent', () => {
-  it('references BADGE_ACCENT.invitation', () => {
-    expect(CARD_SOURCE).toMatch(/BADGE_ACCENT\.invitation/);
-  });
-});
-
 // ── Testids (load-bearing template literals) ────────────────────────────────
 
 describe('InvitationCard.tsx — testids', () => {

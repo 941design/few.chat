@@ -919,6 +919,15 @@ export default function ChatBox({
                               <Text fontSize="xs" color="red.500" whiteSpace="nowrap">
                                 {copy.groups.msgDeleteConfirmPrompt}
                               </Text>
+                              <CloseButton
+                                data-testid={`action-delete-cancel-${msg.id}`}
+                                size="sm"
+                                aria-label={copy.groups.cancel}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPendingDeleteId(null);
+                                }}
+                              />
                               <IconButton
                                 data-testid={`action-delete-confirm-${msg.id}`}
                                 aria-label={copy.groups.msgDeleteConfirmButton}
@@ -929,15 +938,6 @@ export default function ChatBox({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleDeleteClick(msg.id);
-                                }}
-                              />
-                              <CloseButton
-                                data-testid={`action-delete-cancel-${msg.id}`}
-                                size="sm"
-                                aria-label={copy.groups.cancel}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setPendingDeleteId(null);
                                 }}
                               />
                             </Flex>

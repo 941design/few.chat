@@ -34,7 +34,7 @@ import { useProfile } from '@/src/context/ProfileContext';
 import { buildDmProfileMap, commonGroups, confirmContact, getContact, listContacts, rememberContactsFromGroups } from '@/src/lib/contacts';
 import { isBlockedPeer, loadBlockedPeers } from '@/src/lib/blockedPeers';
 import { useUnreadCounts, clearPendingContact, reconcileConfirmedContactDirectMessageCount } from '@/src/lib/unreadStore';
-import { contactCardTotal } from '@/src/lib/notificationCounts';
+import { contactUnreadCount } from '@/src/lib/notificationCounts';
 import { isMaintainerPubkey } from '@/src/config/maintainer';
 import { createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
 import { pubkeyToNpub, truncateNpub } from '@/src/lib/nostrKeys';
@@ -174,6 +174,34 @@ function ContactListView() {
               const isBlocked = contact.isArchived;
               const isPending = !isBlocked && contact.isPendingConfirmation;
               const restricted = isBlocked || isPending;
+              const unreadCount = contactUnreadCount(unreadSlices, contact.pubkeyHex.toLowerCase());
+              const unreadBadge = unreadCount > 0 ? (
+                <Flex
+                  align="center"
+                  color="textMuted"
+                  role="img"
+                  aria-label={copy.layout.unreadMessages(unreadCount)}
+                  data-testid={`contact-unread-mail-${contact.pubkeyHex}`}
+                >
+                  <ThemeIcon name="mail" size={22} />
+                  <Box alignSelf="start" ml="-1" mt="-1">
+                    <UnreadCountBadge count={unreadCount} testId={`contact-unread-badge-${contact.pubkeyHex}`} />
+                  </Box>
+                </Flex>
+              ) : null;
+              const profileButton = (
+                <IconButton
+                  aria-label={copy.profile.viewProfile}
+                  icon={<ThemeIcon name="person" size={18} />}
+                  variant="ghost"
+                  size="sm"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    router.push(`/profile?pubkey=${contact.pubkeyHex}`);
+                  }}
+                />
+              );
               return (
                 <UserCard
                   key={contact.pubkeyHex}
@@ -181,100 +209,63 @@ function ContactListView() {
                   fallbackName={fallbackName}
                   href={restricted ? undefined : `/contacts?id=${contact.pubkeyHex}`}
                   cardTestId={`contact-card-${contact.pubkeyHex}`}
-                  subline={sharedGroupNames.length > 0 ? (
-                    <Text
-                      mt={1}
-                      fontSize="xs"
-                      color="textMuted"
-                      noOfLines={1}
-                      data-testid={`contact-common-groups-${contact.pubkeyHex}`}
-                    >
-                      {copy.contacts.commonGroups(sharedGroupNames)}
-                    </Text>
-                  ) : null}
-                  actions={
+                  nameBadge={isPending ? undefined : unreadBadge}
+                  headerActions={profileButton}
+                  subline={isPending || sharedGroupNames.length > 0 ? (
                     <>
-                      {/* Contact card pill = unread DMs + pending-contact flag
-                          folded into one number (epic: obsolete-notification-bell,
-                          AC-CARD-4, OIN-2). A pending contact with 2 unread DMs
-                          shows 3 — no separate pending marker. */}
-                      <UnreadCountBadge
-                        count={contactCardTotal(unreadSlices, contact.pubkeyHex.toLowerCase())}
-                        testId={`contact-unread-badge-${contact.pubkeyHex}`}
-                      />
-                      {/* Blocked wins over pending (spec.md Design Decision 9):
-                          the blocked row shows the Hidden badge + an inline
-                          Unblock button — the sole unblock affordance now that
-                          the detail-page Blocked banner is gone. A contact can
-                          be both pending and blocked at once (blocking IS this
-                          epic's decline mechanism), and DD-9 names that as the
-                          expected post-decline state, so the blocked branch is
-                          checked first and the pending branch never shows a
-                          live Confirm for an already-blocked contact. */}
-                      {isBlocked ? (
-                        <>
-                          <Badge colorScheme="neutral">{copy.contacts.hiddenBadge}</Badge>
-                          <BlockContactButton
-                            peerPubkeyHex={contact.pubkeyHex}
-                            isArchived
-                            size="sm"
-                            onChanged={() => setContactsRevision((r) => r + 1)}
-                            testId={`contact-unblock-${contact.pubkeyHex}`}
-                          />
-                        </>
-                      ) : isPending ? (
-                        <>
-                          {/* Epic: pending-contact-notification (AC-BADGE-1,
-                              DD-3): the recipient's pending row shows Confirm +
-                              Reject only — the buttons already make the state and
-                              required action obvious, so the orange "Pending"
-                              badge was removed as redundant. The blocked branch
-                              (checked first) is untouched. */}
-                          <ConfirmButton
-                            data-testid={`contact-pending-confirm-${contact.pubkeyHex}`}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              void handleConfirmFromList(contact.pubkeyHex);
-                            }}
-                          >
-                            {copy.contacts.pendingConfirmButton}
-                          </ConfirmButton>
-                          {/* Reject IS block (reject-is-block; spec.md
-                              Non-Goals — no separate mechanism): clicking opens
-                              the block confirm modal that spells out the
-                              consequences before anything is actioned. */}
-                          <BlockContactButton
-                            peerPubkeyHex={contact.pubkeyHex}
-                            isArchived={false}
-                            label={copy.contacts.pendingRejectButton}
-                            danger
-                            size="sm"
-                            onChanged={() => {
-                              // Reject-is-block: clear the pending-contact bell
-                              // entry so no stranded contribution remains in the
-                              // badge total (epic: pending-contact-notification,
-                              // AC-LIFE-4).
-                              clearPendingContact(contact.pubkeyHex);
-                              setContactsRevision((r) => r + 1);
-                            }}
-                            testId={`contact-pending-reject-${contact.pubkeyHex}`}
-                          />
-                        </>
-                      ) : null}
-                      <IconButton
-                        aria-label={copy.profile.viewProfile}
-                        icon={<ThemeIcon name="person" size={18} />}
-                        variant="ghost"
+                      {isPending && <Text>{copy.contacts.pendingCaption}</Text>}
+                      {sharedGroupNames.length > 0 && (
+                        <Text noOfLines={1} data-testid={`contact-common-groups-${contact.pubkeyHex}`}>
+                          {sharedGroupNames.join(', ')}
+                        </Text>
+                      )}
+                    </>
+                  ) : null}
+                  actions={isBlocked ? (
+                    <>
+                      <Badge colorScheme="neutral">{copy.contacts.hiddenBadge}</Badge>
+                      <BlockContactButton
+                        peerPubkeyHex={contact.pubkeyHex}
+                        isArchived
                         size="sm"
+                        onChanged={() => setContactsRevision((r) => r + 1)}
+                        testId={`contact-unblock-${contact.pubkeyHex}`}
+                      />
+                    </>
+                  ) : isPending ? (
+                    <>
+                      {/* Reject IS block (reject-is-block; spec.md
+                          Non-Goals — no separate mechanism): clicking opens
+                          the block confirm modal that spells out the
+                          consequences before anything is actioned. */}
+                      <BlockContactButton
+                        peerPubkeyHex={contact.pubkeyHex}
+                        isArchived={false}
+                        label={copy.contacts.pendingRejectButton}
+                        danger
+                        size="sm"
+                        onChanged={() => {
+                          // Reject-is-block: clear the pending-contact bell
+                          // entry so no stranded contribution remains in the
+                          // badge total (epic: pending-contact-notification,
+                          // AC-LIFE-4).
+                          clearPendingContact(contact.pubkeyHex);
+                          setContactsRevision((r) => r + 1);
+                        }}
+                        testId={`contact-pending-reject-${contact.pubkeyHex}`}
+                      />
+                      <ConfirmButton
+                        data-testid={`contact-pending-confirm-${contact.pubkeyHex}`}
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          router.push(`/profile?pubkey=${contact.pubkeyHex}`);
+                          void handleConfirmFromList(contact.pubkeyHex);
                         }}
-                      />
+                      >
+                        {copy.contacts.pendingConfirmButton}
+                      </ConfirmButton>
                     </>
-                  }
+                  ) : undefined}
                 />
               );
             })}

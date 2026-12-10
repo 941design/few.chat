@@ -205,13 +205,6 @@ function PendingRequestRow({
           >
             {copy.groups.memberRequestedBadge}
           </Badge>
-          <ConfirmButton
-            onClick={() => onApprove?.(request)}
-            isLoading={approving}
-            data-testid={`approve-request-${request.eventId}`}
-          >
-            {copy.groups.pendingRequestsApprove}
-          </ConfirmButton>
           <RejectButton
             onClick={() => onDeny?.(request)}
             isDisabled={approving}
@@ -219,6 +212,13 @@ function PendingRequestRow({
           >
             {copy.groups.pendingRequestsDeny}
           </RejectButton>
+          <ConfirmButton
+            onClick={() => onApprove?.(request)}
+            isLoading={approving}
+            data-testid={`approve-request-${request.eventId}`}
+          >
+            {copy.groups.pendingRequestsApprove}
+          </ConfirmButton>
         </>
       }
       footer={error ? (

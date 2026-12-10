@@ -1,14 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Box,
   HStack,
-  VStack,
   Text,
   Badge,
-  LinkBox,
-  LinkOverlay,
 } from '@chakra-ui/react';
-import NextLink from 'next/link';
 import type { Group } from '@/src/types';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useMarmot } from '@/src/context/MarmotContext';
@@ -16,6 +11,8 @@ import { loadMessages } from '@/src/lib/marmot/chatPersistence';
 import { formatThreadPreviewText } from '@/src/lib/messageEdits/messageActionUi';
 import { useUnreadCounts } from '@/src/lib/unreadStore';
 import UnreadCountBadge from '@/src/components/UnreadCountBadge';
+import ThumbnailCard from '@/src/components/ThumbnailCard';
+import GroupThumbnail from '@/src/components/groups/GroupThumbnail';
 import { groupCardTotal } from '@/src/lib/notificationCounts';
 import { BADGE_ACCENT } from '@/src/lib/badgeAccent';
 import { isDeprecated } from '@/src/lib/marmot/deprecatedRow';
@@ -64,35 +61,18 @@ export default function GroupCard({ group }: GroupCardProps) {
   }, [group.id, chatVersion, copy.groups.listPreviewEmpty, copy.groups.listPreviewPhoto, copy.groups.listPreviewStructured]);
 
   return (
-    <LinkBox
-      as="article"
-      p={4}
-      borderWidth="1px"
-      borderRadius="lg"
-      borderColor="borderSubtle"
-      bg="surfaceBg"
-      cursor="pointer"
-      _hover={{ borderColor: 'brand.400', bg: 'surfaceMutedBg' }}
-      transition="all 0.15s"
-      data-testid={`group-card-${group.id}`}
+    <ThumbnailCard
+      thumbnail={<GroupThumbnail />}
+      title={group.name}
+      href={`/groups?id=${group.id}`}
+      cardTestId={`group-card-${group.id}`}
       opacity={deprecated ? 0.7 : undefined}
-    >
-      <HStack justify="space-between" align="flex-start" flexWrap="wrap" gap={2}>
-        <VStack align="flex-start" spacing={1} flex={1} minW={0}>
-          <NextLink href={`/groups?id=${group.id}`} passHref legacyBehavior>
-            <LinkOverlay>
-              <HStack spacing={2} align="center">
-                <Text fontWeight="semibold" fontSize="md" noOfLines={1}>
-                  {group.name}
-                </Text>
-                <UnreadCountBadge
-                  count={unreadCount}
-                  testId={`group-unread-badge-${group.id}`}
-                />
-              </HStack>
-            </LinkOverlay>
-          </NextLink>
-          <HStack spacing={2}>
+      titleBadge={unreadCount > 0 ? (
+        <UnreadCountBadge count={unreadCount} testId={`group-unread-badge-${group.id}`} />
+      ) : undefined}
+      subline={(
+        <>
+          <HStack spacing={2} maxW="full" flexWrap="wrap">
             {deprecated && (
               <Badge colorScheme="gray" variant="subtle" data-testid={`group-deprecated-badge-${group.id}`}>
                 {copy.groups.deprecatedBadge}
@@ -106,23 +86,21 @@ export default function GroupCard({ group }: GroupCardProps) {
               {copy.groups.memberCount(memberCount)}
             </Badge>
             {nearLimit && (
-              <Text fontSize="xs" color="textMuted">
+              <Text>
                 {copy.groups.softLimitWarning}
               </Text>
             )}
           </HStack>
           {previewText !== null && (
             <Text
-              fontSize="xs"
-              color="textMuted"
               noOfLines={1}
               data-testid={`group-card-preview-${group.id}`}
             >
               {previewText}
             </Text>
           )}
-        </VStack>
-      </HStack>
-    </LinkBox>
+        </>
+      )}
+    />
   );
 }

@@ -155,11 +155,11 @@ export default function PollCard({ poll, votes, pubkey, profileMap }: PollCardPr
       {isCreator && confirmClose && (
         <Flex mt={2} gap={2} align="center">
           <Text fontSize="xs" color="textMuted">{copy.polls.closeConfirm}</Text>
-          <Button size="xs" colorScheme="danger" onClick={() => void handleClose()} isLoading={isClosing}>
-            {copy.polls.confirm}
-          </Button>
           <Button size="xs" variant="ghost" onClick={() => setConfirmClose(false)}>
             {copy.polls.cancel}
+          </Button>
+          <Button size="xs" colorScheme="danger" onClick={() => void handleClose()} isLoading={isClosing}>
+            {copy.polls.confirm}
           </Button>
         </Flex>
       )}

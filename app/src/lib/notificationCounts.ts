@@ -50,18 +50,14 @@ export function groupCardTotal(slices: NotificationSlices, groupId: string): num
   );
 }
 
-/**
- * Per-contact card total: unread DMs + pending-contact flag for one peer,
- * folded into a single number (OIN-2). A peer with 2 unread DMs who is also a
- * pending contact totals 3 — there is deliberately no separate pending marker.
- */
-export function contactCardTotal(slices: NotificationSlices, peer: string): number {
-  return (slices.directMessages[peer] || 0) + (slices.pendingContacts[peer] || 0);
+/** Unread direct messages shown on a contact card. */
+export function contactUnreadCount(slices: NotificationSlices, peer: string): number {
+  return slices.directMessages[peer] ?? 0;
 }
 
 /**
  * Contacts nav domain total: every peer's DM unread plus every pending-contact
- * flag. Equals the sum of every contact card's pill (INV-C parity).
+ * flag. Contact cards show requests as text and reserve numeric badges for messages.
  */
 export function contactsDomainTotal(slices: NotificationSlices): number {
   return sumValues(slices.directMessages) + sumValues(slices.pendingContacts);

@@ -104,19 +104,11 @@ export default function PendingConfirmationPrompt({
         </Box>
       </Alert>
       <Box mt={4}>
-        <HStack spacing={3} align="center" flexWrap="wrap">
-          <Button
-            colorScheme="success"
-            onClick={() => void handleConfirm()}
-            isLoading={isConfirming}
-            data-testid="pending-confirmation-confirm-btn"
-          >
-            {copy.contacts.pendingConfirmButton}
-          </Button>
+        <HStack spacing={3} align="center" flexWrap="wrap" justify="flex-end">
           {/*
            * The prompt asks a yes/no question ("Confirm this contact?"), so it
            * offers a first-class "Reject" button next to Confirm — mirroring
-           * the group join-request `[Approve] [Deny]` layout, which is the
+           * the group join-request `[Deny] [Approve]` layout, which is the
            * symmetry this affordance was promoted to provide. Reject is NOT a
            * new mechanism: per spec.md Non-Goals, declining a pending contact
            * reuses the existing block/archive flow (there is no separate
@@ -150,6 +142,14 @@ export default function PendingConfirmationPrompt({
             testId="pending-confirmation-block-btn"
             isDisabled={isConfirming}
           />
+          <Button
+            colorScheme="success"
+            onClick={() => void handleConfirm()}
+            isLoading={isConfirming}
+            data-testid="pending-confirmation-confirm-btn"
+          >
+            {copy.contacts.pendingConfirmButton}
+          </Button>
         </HStack>
       </Box>
     </Box>

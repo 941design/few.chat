@@ -1217,6 +1217,18 @@ export default function SettingsPage() {
                               >
                                 Copy URI
                               </Button>
+                            </VStack>
+                          )}
+                          <HStack spacing={2} flexWrap="wrap" justify="flex-end">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => { setNip46ConnectMethod(null); setNip46QrDataUrl(null); setNip46QrUri(null); setNip46ConnectError(null); }}
+                              data-testid="nip46-cancel-btn"
+                            >
+                              {copy.advanced.dangerZone.wipeCancel}
+                            </Button>
+                            {nip46QrDataUrl && (
                               <Button
                                 size="sm"
                                 onClick={() => void handleConfirmNostrConnect()}
@@ -1225,16 +1237,8 @@ export default function SettingsPage() {
                               >
                                 {copy.advanced.nip46.confirmConnectBtn}
                               </Button>
-                            </VStack>
-                          )}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => { setNip46ConnectMethod(null); setNip46QrDataUrl(null); setNip46QrUri(null); setNip46ConnectError(null); }}
-                            data-testid="nip46-cancel-btn"
-                          >
-                            {copy.advanced.dangerZone.wipeCancel}
-                          </Button>
+                            )}
+                          </HStack>
                         </VStack>
                       )}
 
@@ -1258,19 +1262,19 @@ export default function SettingsPage() {
                           <HStack spacing={2}>
                             <Button
                               size="sm"
+                              variant="ghost"
+                              onClick={() => { setNip46ConnectMethod(null); setNip46PasteUri(''); setNip46ConnectError(null); }}
+                            >
+                              {copy.advanced.dangerZone.wipeCancel}
+                            </Button>
+                            <Button
+                              size="sm"
                               onClick={() => void handleConnectBunkerUri()}
                               isLoading={nip46Connecting}
                               isDisabled={!nip46PasteUri.trim()}
                               data-testid="nip46-connect-bunker-btn"
                             >
                               {copy.advanced.nip46.connectBtn}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => { setNip46ConnectMethod(null); setNip46PasteUri(''); setNip46ConnectError(null); }}
-                            >
-                              {copy.advanced.dangerZone.wipeCancel}
                             </Button>
                           </HStack>
                         </VStack>
@@ -1536,6 +1540,16 @@ export default function SettingsPage() {
                       <HStack spacing={2}>
                         <Button
                           size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            wipeDisclosure.onClose();
+                            setWipeConfirmInput('');
+                          }}
+                        >
+                          {copy.advanced.dangerZone.wipeCancel}
+                        </Button>
+                        <Button
+                          size="sm"
                           colorScheme="danger"
                           isDisabled={wipeConfirmInput !== copy.advanced.dangerZone.wipeConfirmWord}
                           onClick={async () => {
@@ -1561,16 +1575,6 @@ export default function SettingsPage() {
                           data-testid="danger-zone-confirm-btn"
                         >
                           {copy.advanced.dangerZone.wipeConfirmBtn}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            wipeDisclosure.onClose();
-                            setWipeConfirmInput('');
-                          }}
-                        >
-                          {copy.advanced.dangerZone.wipeCancel}
                         </Button>
                       </HStack>
                     </VStack>

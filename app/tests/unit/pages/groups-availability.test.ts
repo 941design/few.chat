@@ -7,6 +7,7 @@ import type { useMarmot } from '@/src/context/MarmotContext';
 import { getCopy } from '@/src/lib/i18n';
 import { pubkeyToNpub } from '@/src/lib/nostrKeys';
 import type { OutboundJoinRequestRecord } from '@/src/lib/marmot/outboundJoinRequests';
+import { AppThemeProvider } from '@/src/hooks/useMoodTheme';
 
 type Marmot = ReturnType<typeof useMarmot>;
 
@@ -45,7 +46,9 @@ vi.mock('@/src/hooks/useOutboundJoinRequests', () => ({
 }));
 
 function renderPage() {
-  return renderToStaticMarkup(createElement(ChakraProvider, null, createElement(GroupsPage)));
+  return renderToStaticMarkup(
+    createElement(AppThemeProvider, { children: createElement(ChakraProvider, null, createElement(GroupsPage)) }),
+  );
 }
 
 function button(html: string, testId: string) {

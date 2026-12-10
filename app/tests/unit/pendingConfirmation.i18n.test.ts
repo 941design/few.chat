@@ -10,9 +10,6 @@
  * that the two languages are not copy-pasted from one another.
  *
  * Every key below is referenced via `useCopy()` at its call site:
- *   - `contacts.pendingBadge` — the contacts-list pending badge and the
- *     `ContactDetailView` mount decision's implicit trigger
- *     (`contact.isPendingConfirmation`), `app/pages/contacts.tsx`.
  *   - `contacts.pendingConfirmHeading` / `pendingConfirmBody` —
  *     `PendingConfirmationPrompt.tsx`'s confirmation-prompt copy.
  *   - `contacts.pendingConfirmButton` — the confirm action label, reused by
@@ -33,7 +30,7 @@ type RequiredKey = {
 };
 
 const REQUIRED_KEYS: RequiredKey[] = [
-  { section: 'contacts', key: 'pendingBadge', kind: 'string' },
+  { section: 'contacts', key: 'pendingCaption', kind: 'string' },
   { section: 'contacts', key: 'pendingConfirmHeading', kind: 'string' },
   { section: 'contacts', key: 'pendingConfirmBody', kind: 'fn', sampleArg: 'Alice' },
   { section: 'contacts', key: 'pendingConfirmButton', kind: 'string' },
@@ -82,15 +79,6 @@ describe('epic pending-contact-confirmation, story S2 — i18n completeness (AC-
     }
   });
 
-  it('pendingBadge is distinct from the existing hiddenBadge (blocked) copy in both locales', () => {
-    // AC-UX-1: the pending indicator must be visibly distinct from the
-    // existing archived/blocked badge, not a relabeled reuse of it.
-    const en = getCopy('en').contacts;
-    const de = getCopy('de').contacts;
-    expect(en.pendingBadge).not.toBe(en.hiddenBadge);
-    expect(de.pendingBadge).not.toBe(de.hiddenBadge);
-  });
-
   it('pendingConfirmBody includes the supplied contact name in both locales', () => {
     const en = getCopy('en').contacts;
     const de = getCopy('de').contacts;
@@ -101,12 +89,12 @@ describe('epic pending-contact-confirmation, story S2 — i18n completeness (AC-
   it('spot-checks the exact S2 pending-confirmation copy (this story\'s own new keys)', () => {
     const en = getCopy('en').contacts;
     const de = getCopy('de').contacts;
-    expect(en.pendingBadge).toBe('Pending');
     expect(en.pendingConfirmHeading).toBe('Confirm this contact?');
-    expect(en.pendingConfirmButton).toBe('Confirm contact');
-    expect(de.pendingBadge).toBe('Ausstehend');
+    expect(en.pendingCaption).toBe('Via contact card');
+    expect(en.pendingConfirmButton).toBe('Connect');
     expect(de.pendingConfirmHeading).toBe('Diesen Kontakt bestätigen?');
-    expect(de.pendingConfirmButton).toBe('Kontakt bestätigen');
+    expect(de.pendingCaption).toBe('Über Kontaktkarte');
+    expect(de.pendingConfirmButton).toBe('Verbinden');
   });
 
   it('spot-checks the exact Reject-button copy', () => {

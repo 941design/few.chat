@@ -98,7 +98,7 @@ test.describe('Pending contact confirmation — message hold, notification-count
   });
 
   test(
-    'a pending contact\'s messages raise no unread count (AC-OBS-1); the contacts-list confirm action clears the pending badge (AC-UX-1); no message is lost and the notification count correctly clears once the thread is opened post-confirm (AC-MSG-1, AC-OBS-2)',
+    'a pending contact’s messages raise no unread count; confirming from Contacts reveals held messages and opening the thread clears the notification count',
     async ({ browser }) => {
       // ── 1. A (issuer) shares a code; B (scanner) scans it once. B is
       // admitted immediately (unaffected by this epic); A ends up with a
@@ -116,22 +116,13 @@ test.describe('Pending contact confirmation — message hold, notification-count
       const admitted = await waitForAdmission(a.page, USER_B.pubkeyHex, 90_000);
       expect(admitted, 'A must auto-admit B from the pairing-ack (as a PENDING contact)').toBe(true);
 
-      // ── 2. AC-BADGE-1 (epic: pending-contact-notification): the contacts
-      // list shows B with Confirm + Reject and NO "Pending" badge (removed as
-      // redundant). AC-E2E-1: A's pending contact surfaces as a count;
-      // AC-E2E-2: that count is the pending flag only, no DM. ──────────────
+      // ── 2. The card exposes the request actions. The Contacts nav count
+      // includes the request while the card reserves its unread count for messages.
       await a.page.reload();
       await expect(a.page.getByTestId(`contact-pending-confirm-${USER_B.pubkeyHex}`)).toBeVisible({ timeout: 15_000 });
       await expect(a.page.getByTestId(`contact-pending-reject-${USER_B.pubkeyHex}`)).toBeVisible();
-      await expect(a.page.getByTestId(`contact-pending-badge-${USER_B.pubkeyHex}`)).toHaveCount(0);
-
-      // AC-E2E-1: the pending contact registers as a count — B's card pill
-      // (`contact-unread-badge`) shows 1 (the pending flag, folded into the
-      // per-contact number) and the Contacts-domain nav pill total is 1.
-      // AC-E2E-2: that 1 is the pending flag ONLY — no DM has been counted yet.
-      // (The old notification bell + its per-item dropdown rows were removed and
-      // replaced by these count pills.)
-      await expect(a.page.getByTestId(`contact-unread-badge-${USER_B.pubkeyHex}`)).toHaveText('1', { timeout: 15_000 });
+      await expect(a.page.getByTestId(`contact-card-${USER_B.pubkeyHex}`).getByText('Contact request', { exact: true })).toHaveCount(0);
+      await expect(a.page.getByTestId(`contact-unread-badge-${USER_B.pubkeyHex}`)).toHaveCount(0);
       expect(await readBadgeCount(a.page)).toBe(1);
 
       const baselineLastSeenAt = await readContactLastSeenAt(a.page, USER_B.pubkeyHex);
@@ -162,10 +153,8 @@ test.describe('Pending contact confirmation — message hold, notification-count
         async () => readContactLastSeenAt(a.page, USER_B.pubkeyHex),
         { timeout: 30_000 },
       ).not.toBe(baselineLastSeenAt);
-      // AC-DM-1 / AC-E2E-2: B's held DMs were NOT counted while pending — B's
-      // card pill stays at 1 (the pending flag only, never climbing to fold in
-      // the two held DMs) and the Contacts nav-pill total stays 1.
-      await expect(a.page.getByTestId(`contact-unread-badge-${USER_B.pubkeyHex}`)).toHaveText('1');
+      // The card still shows a request only, and the Contacts nav total stays at 1.
+      await expect(a.page.getByTestId(`contact-unread-badge-${USER_B.pubkeyHex}`)).toHaveCount(0);
       expect(await readBadgeCount(a.page)).toBe(1);
 
       // ── 5. AC-BADGE-1 / AC-DM-3: confirm from the LIST row. B becomes an
@@ -236,11 +225,8 @@ test.describe('Pending contact confirmation — message hold, notification-count
       await expect(a.page.getByTestId('pending-confirmation-prompt')).toHaveCount(0);
       await expect(a.page.getByTestId('chat-input')).toHaveCount(0);
 
-      // The pending row is present with an inline Confirm (and Reject) and NO
-      // "Pending" badge (AC-BADGE-1); the card itself is NOT a link (a
-      // non-linked UserCard renders no anchor).
+      // The request and its actions are present on a card without a chat link.
       await expect(a.page.getByTestId(`contact-pending-confirm-${USER_B.pubkeyHex}`)).toBeVisible({ timeout: 15_000 });
-      await expect(a.page.getByTestId(`contact-pending-badge-${USER_B.pubkeyHex}`)).toHaveCount(0);
       await expect(a.page.getByTestId(`contact-card-${USER_B.pubkeyHex}`).locator('a')).toHaveCount(0);
 
       // Confirm inline from the list row — the Confirm control clears.
@@ -276,11 +262,8 @@ test.describe('Pending contact confirmation — message hold, notification-count
       expect(admitted).toBe(true);
       await a.page.reload();
 
-      // The pending row carries an inline Confirm + Reject and NO "Pending"
-      // badge (AC-BADGE-1). AC-E2E-1: the pending contact registered as a count
-      // (Contacts nav-pill total is 1 — the pending flag, no DMs in this flow).
+      // The request actions appear on the card, and the request contributes to the nav count.
       await expect(a.page.getByTestId(`contact-pending-confirm-${USER_B.pubkeyHex}`)).toBeVisible({ timeout: 15_000 });
-      await expect(a.page.getByTestId(`contact-pending-badge-${USER_B.pubkeyHex}`)).toHaveCount(0);
       await expect.poll(async () => readBadgeCount(a.page), { timeout: 15_000 }).toBe(1);
       const rejectBtn = a.page.getByTestId(`contact-pending-reject-${USER_B.pubkeyHex}`);
       await expect(rejectBtn).toBeVisible();

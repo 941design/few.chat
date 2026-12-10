@@ -382,7 +382,6 @@ export type Copy = {
     profileNameFallback: string;
     backToContacts: string;
     contactNotFound: string;
-    commonGroups: (names: string[]) => string;
     // addContact* success/error copy is retained for the /add contact-card
     // deep-link page (the manual "add by npub" modal was removed).
     addContactSuccess: string;
@@ -424,9 +423,9 @@ export type Copy = {
      * `hiddenBadge` (blocked) indicator, per Design Decision 9's
      * "blocked always wins over pending" precedence.
      */
-    pendingBadge: string;
     /** Confirmation-prompt heading shown in place of the chat thread while pending. */
     pendingConfirmHeading: string;
+    pendingCaption: string;
     /** Confirmation-prompt body, naming the pending contact. */
     pendingConfirmBody: (name: string) => string;
     /** Confirm action label, reused by both the contacts-list row and the detail-view prompt. */
@@ -1112,7 +1111,6 @@ const copy: Record<LanguageCode, Copy> = {
       profileNameFallback: 'Unnamed contact',
       backToContacts: 'Back to Contacts',
       contactNotFound: 'Contact not found.',
-      commonGroups: (names: string[]) => `Groups: ${names.join(', ')}`,
       addContactSuccess: 'Contact added',
       addContactPairingInFlight: 'Contact added — they should see you shortly.',
       addContactErrorInvalidNpub: "That doesn't look like a valid npub. Please check and try again.",
@@ -1123,10 +1121,10 @@ const copy: Record<LanguageCode, Copy> = {
       addContactErrorGeneric: "Couldn't add this contact. Please try again.",
       addContactErrorUnsupportedVersion: 'This contact card needs a newer version of the app. Please update and try again.',
       pairingAdmissionDigest: (count: number) => `${count} people paired with your code`,
-      pendingBadge: 'Pending',
       pendingConfirmHeading: 'Confirm this contact?',
+      pendingCaption: 'Via contact card',
       pendingConfirmBody: (name: string) => `${name} scanned your contact card. Their messages are held until you confirm you recognize them.`,
-      pendingConfirmButton: 'Confirm contact',
+      pendingConfirmButton: 'Connect',
       pendingRejectButton: 'Reject',
     },
     add: {
@@ -1753,7 +1751,6 @@ const copy: Record<LanguageCode, Copy> = {
       profileNameFallback: 'Kontakt ohne Namen',
       backToContacts: 'Zurück zu Kontakten',
       contactNotFound: 'Kontakt nicht gefunden.',
-      commonGroups: (names: string[]) => `Gruppen: ${names.join(', ')}`,
       addContactSuccess: 'Kontakt hinzugefügt',
       addContactPairingInFlight: 'Kontakt hinzugefügt — du solltest in Kürze bei ihnen erscheinen.',
       addContactErrorInvalidNpub: 'Das sieht nicht nach einem gültigen Npub aus. Bitte überprüfe die Eingabe.',
@@ -1764,10 +1761,10 @@ const copy: Record<LanguageCode, Copy> = {
       addContactErrorGeneric: 'Der Kontakt konnte nicht hinzugefügt werden. Bitte versuche es erneut.',
       addContactErrorUnsupportedVersion: 'Diese Kontaktkarte benötigt eine neuere Version der App. Bitte aktualisiere die App und versuche es erneut.',
       pairingAdmissionDigest: (count: number) => `${count} Personen haben sich über deinen Code verbunden`,
-      pendingBadge: 'Ausstehend',
       pendingConfirmHeading: 'Diesen Kontakt bestätigen?',
+      pendingCaption: 'Über Kontaktkarte',
       pendingConfirmBody: (name: string) => `${name} hat deine Kontaktkarte gescannt. Ihre Nachrichten werden zurückgehalten, bis du bestätigst, dass du sie kennst.`,
-      pendingConfirmButton: 'Kontakt bestätigen',
+      pendingConfirmButton: 'Verbinden',
       pendingRejectButton: 'Ablehnen',
     },
     add: {

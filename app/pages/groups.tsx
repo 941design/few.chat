@@ -711,16 +711,6 @@ function GroupDetailView({ id }: { id: string }) {
                 />
                 <Button
                   size="sm"
-                  onClick={() => void handleRename()}
-                  isLoading={renaming}
-                  isDisabled={!nameDraft.trim() || nameDraft.trim() === group.name}
-                  aria-label={copy.groups.renameGroupSave}
-                  data-testid="rename-group-save"
-                >
-                  ✓
-                </Button>
-                <Button
-                  size="sm"
                   variant="ghost"
                   onClick={cancelRename}
                   isDisabled={renaming}
@@ -728,6 +718,16 @@ function GroupDetailView({ id }: { id: string }) {
                   data-testid="rename-group-cancel"
                 >
                   ✕
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => void handleRename()}
+                  isLoading={renaming}
+                  isDisabled={!nameDraft.trim() || nameDraft.trim() === group.name}
+                  aria-label={copy.groups.renameGroupSave}
+                  data-testid="rename-group-save"
+                >
+                  ✓
                 </Button>
               </HStack>
             ) : (
@@ -1007,7 +1007,15 @@ function InvitationPreviewView({ id }: { id: string }) {
             )}
 
             <Divider />
-            <HStack spacing={2}>
+            <HStack spacing={2} flexWrap="wrap" justify="flex-end">
+              <Button
+                variant="ghost"
+                onClick={() => void handleDecline()}
+                isDisabled={!ready || accepting}
+                data-testid="invitation-preview-decline"
+              >
+                {copy.groups.pendingInvitations.declineBtn}
+              </Button>
               <Button
                 colorScheme="success"
                 onClick={() => void handleAccept()}
@@ -1016,14 +1024,6 @@ function InvitationPreviewView({ id }: { id: string }) {
                 data-testid="invitation-preview-accept"
               >
                 {copy.groups.pendingInvitations.acceptBtn}
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => void handleDecline()}
-                isDisabled={!ready || accepting}
-                data-testid="invitation-preview-decline"
-              >
-                {copy.groups.pendingInvitations.declineBtn}
               </Button>
             </HStack>
           </VStack>

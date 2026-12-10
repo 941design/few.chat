@@ -71,6 +71,7 @@ test.describe('Contacts list unread badge', () => {
     await injectDirectMessageCount(page, PEER.pubkeyHex, 2);
     await expect(contactBadge(page, PEER.pubkeyHex)).toBeVisible();
     await expect(contactBadge(page, PEER.pubkeyHex)).toHaveText('2');
+    await expect(page.getByRole('img', { name: '2 new messages' })).toBeVisible();
 
     await context.close();
   });

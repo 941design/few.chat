@@ -871,14 +871,7 @@ export default function ProfilePage() {
               contacts overview shows. Reject IS the block flow relabelled, so
               no separate Block button is offered while pending. */}
           {contact && isPending ? (
-            <HStack spacing={3} align="center" flexWrap="wrap" data-testid="profile-pending-actions">
-              <ConfirmButton
-                size="md"
-                onClick={() => void handleConfirmPending()}
-                data-testid="profile-pending-confirm"
-              >
-                {copy.contacts.pendingConfirmButton}
-              </ConfirmButton>
+            <HStack spacing={3} align="center" flexWrap="wrap" justify="flex-end" data-testid="profile-pending-actions">
               <BlockContactButton
                 peerPubkeyHex={contact.pubkeyHex}
                 isArchived={false}
@@ -894,6 +887,13 @@ export default function ProfilePage() {
                 }}
                 testId="profile-pending-reject"
               />
+              <ConfirmButton
+                size="md"
+                onClick={() => void handleConfirmPending()}
+                data-testid="profile-pending-confirm"
+              >
+                {copy.contacts.pendingConfirmButton}
+              </ConfirmButton>
             </HStack>
           ) : contact ? (
             <BlockContactButton
