@@ -69,11 +69,15 @@ export interface ExpiredStubPort {
   pruneExpired(now: number): Promise<number>;
 }
 
-export const linkRecordStubPort: ExpiredStubPort = {
-  list: (groupId) => listExpiredStubs(groupId),
-  remove: (nonce) => removeExpiredStub(nonce),
-  pruneExpired: (now) => pruneExpiredStubs(now),
-};
+function makeStubPort(account?: string): ExpiredStubPort {
+  return {
+    list: (groupId) => listExpiredStubs(groupId, account),
+    remove: (nonce) => removeExpiredStub(nonce, account),
+    pruneExpired: (now) => pruneExpiredStubs(now, account),
+  };
+}
+
+export const linkRecordStubPort = makeStubPort();
 
 export interface NewTombstone {
   kind: TombstoneKind;
@@ -158,7 +162,7 @@ export interface TombstoneStoreDeps {
 
 /** The production store of one account over IndexedDB. */
 export function createAccountTombstoneStore(account: string, overrides: Partial<Omit<TombstoneStoreDeps, 'port'>> = {}): TombstoneStore {
-  return createTombstoneStore({ port: createIdbTombstonePort(account), ...overrides });
+  return createTombstoneStore({ port: createIdbTombstonePort(account), stubs: makeStubPort(account), ...overrides });
 }
 
 function identity(t: Pick<Tombstone, 'kind' | 'nonce' | 'requester'>): string {

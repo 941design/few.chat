@@ -123,8 +123,10 @@ export default function ManageInviteLinksModal({
   groupId,
 }: ManageInviteLinksModalProps) {
   const copy = useCopy();
-  const { removeInviteLink } = useMarmot();
-  const [links, setLinks] = useState<InviteLinkView[]>([]);
+  const { accountPubkey, removeInviteLink } = useMarmot();
+  const scope = accountPubkey ? `${accountPubkey}:${groupId}` : null;
+  const [loaded, setLoaded] = useState<{ scope: string; links: InviteLinkView[] }>();
+  const links = loaded?.scope === scope ? loaded.links : [];
   const [now, setNow] = useState<number>(() => Date.now());
   const [confirmingNonce, setConfirmingNonce] = useState<string | null>(null);
   // Nonces whose deletion is running. The ref blocks a double click synchronously (state would only update
@@ -134,12 +136,15 @@ export default function ManageInviteLinksModal({
   const [failedNonces, setFailedNonces] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
-    if (isOpen) {
-      void loadInviteLinks(groupId).then((loaded) => setLinks(loaded.map(toKeyFreeLinkView)));
-    } else {
-      setConfirmingNonce(null);
+    let active = true;
+    setConfirmingNonce(null);
+    if (isOpen && accountPubkey && scope) {
+      void loadInviteLinks(groupId, accountPubkey).then((rows) => {
+        if (active) setLoaded({ scope, links: rows.map(toKeyFreeLinkView) });
+      }).catch(console.warn);
     }
-  }, [isOpen, groupId]);
+    return () => { active = false; };
+  }, [isOpen, groupId, accountPubkey, scope]);
 
   // AC-UI-8: while the modal is open, re-derive `now` on a local interval so
   // a row flips to the expired treatment in place, without remounting.
@@ -151,7 +156,7 @@ export default function ManageInviteLinksModal({
   }, [isOpen]);
 
   function dropRowLocally(nonce: string) {
-    setLinks((prev) => prev.filter((l) => l.nonce !== nonce));
+    setLoaded((prev) => prev && prev.scope === scope ? { ...prev, links: prev.links.filter((l) => l.nonce !== nonce) } : prev);
     setFailedNonces((prev) => nextDeleteFailures(prev, nonce, false));
     setConfirmingNonce((current) => (current === nonce ? null : current));
     // The deleted link may have contributed an unread expiry badge. Re-derive

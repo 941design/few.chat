@@ -1,7 +1,8 @@
 /**
  * IndexedDB-backed invite link storage using idb-keyval.
  *
- * Each invite link is keyed by its nonce in the 'few-invite-links' database.
+ * Link copies are keyed by receiving account and nonce. A legacy nonce key
+ * remains readable only by the owner recorded on it.
  */
 
 import { createStore, get, set, del, entries, clear, promisifyRequest } from 'idb-keyval';
@@ -15,7 +16,7 @@ export interface InviteLink {
   nonce: string;
   /** Group this link belongs to */
   groupId: string;
-  /** Account that created the link; absent on records predating account scoping. */
+  /** Local receiving account. The maker is recorded separately in `makerPubkey`. */
   ownerPubkey?: string;
   /** When the link was created (Unix ms) */
   createdAt: number;
@@ -102,6 +103,52 @@ export function isExpiredStub(link: Pick<InviteLink, 'expiredStub'>): boolean {
 // ---------------------------------------------------------------------------
 
 const inviteLinkStore = createStore('few-invite-links', 'links');
+
+type InviteLinkKey = string | [string, string];
+
+const linkKey = (nonce: string, account?: string): InviteLinkKey => account ? [account.toLowerCase(), nonce] : nonce;
+const belongsTo = (link: InviteLink | undefined, account: string) => link?.ownerPubkey?.toLowerCase() === account.toLowerCase();
+const expiredCopy = (link: InviteLink, expiresAt: number): ExpiredLinkStub => {
+  const { privateKey: _key, relays: _relays, relayListEventId: _event, ...rest } = link;
+  return { ...rest, expiresAt, expiredStub: true };
+};
+
+async function keyForStoredLink(nonce: string, account?: string): Promise<InviteLinkKey> {
+  const key = linkKey(nonce, account);
+  if (!account || await get<InviteLink>(key, inviteLinkStore)) return key;
+  return belongsTo(await get<InviteLink>(nonce, inviteLinkStore), account) ? nonce : key;
+}
+
+async function linkEntries(account?: string, includeShadowed = false): Promise<Array<[InviteLinkKey, InviteLink]>> {
+  const stored = await entries<InviteLinkKey, InviteLink>(inviteLinkStore);
+  if (!account) return stored.filter(([key]) => typeof key === 'string');
+  const owner = account.toLowerCase();
+  const scoped = stored.filter(([key]) => Array.isArray(key) && key[0] === owner);
+  const scopedNonces = new Set(scoped.map(([, record]) => record.nonce));
+  return [...scoped, ...stored.filter(([key, record]) => typeof key === 'string' && belongsTo(record, owner) && (includeShadowed || !scopedNonces.has(record.nonce)))];
+}
+
+/** Only this account's receipt of an unscoped request may use a legacy record's attribution. */
+export async function legacyInviteLinkOwners(groupId: string): Promise<Map<string, string | undefined>> {
+  return new Map((await loadInviteLinks(groupId)).map(({ nonce, ownerPubkey }) => [nonce, ownerPubkey?.toLowerCase()]));
+}
+
+/** Bind ownerless links once after verifying the account actively administers their group. */
+export async function claimOwnerlessInviteLinks(groupId: string, account: string, allowed: () => boolean): Promise<void> {
+  const ownerPubkey = account.toLowerCase();
+  await inviteLinkStore('readwrite', async (store) => {
+    const raw = await promisifyRequest<InviteLink[]>(store.getAll(IDBKeyRange.bound('', [], false, true)));
+    for (const link of raw) {
+      if (link.groupId !== groupId || link.ownerPubkey) continue;
+      const current = await promisifyRequest<InviteLink | undefined>(store.get(linkKey(link.nonce, account)));
+      if ((!current || current.groupId === groupId) && allowed()) {
+        const owned = { ...link, ownerPubkey };
+        store.put(current?.expiredStub ? expiredCopy(owned, current.expiresAt) : owned, link.nonce);
+      }
+    }
+    await promisifyRequest(store.transaction);
+  });
+}
 
 export function createInviteLinkStore() {
   return inviteLinkStore;
@@ -381,13 +428,14 @@ const nonceLocks = new Map<string, Promise<void>>();
  */
 let clearInFlight: Promise<void> | null = null;
 
-function withNonceLock<T>(nonce: string, fn: () => Promise<T>): Promise<T> {
+function withNonceLock<T>(nonce: string, fn: () => Promise<T>, account?: string): Promise<T> {
+  const lockKey = JSON.stringify(linkKey(nonce, account));
   const barrier = clearInFlight;
-  const prior = nonceLocks.get(nonce) ?? Promise.resolve();
+  const prior = nonceLocks.get(lockKey) ?? Promise.resolve();
   const gated = barrier ? Promise.all([prior, barrier]).then(() => undefined) : prior;
   const run = gated.then(fn, fn);
   nonceLocks.set(
-    nonce,
+    lockKey,
     run.then(
       () => undefined,
       () => undefined
@@ -438,40 +486,43 @@ function sameLinkIdentity(existing: InviteLink, incoming: InviteLink): boolean {
  * in `markInviteLinkExpiryNotified`: a caller whose account/session has gone
  * away returns false and nothing is written (`not-allowed`).
  */
-export async function insertLinkRecordIfAbsent(link: InviteLink, allowed: (link: InviteLink) => boolean = () => true): Promise<LinkInsertOutcome> {
+export async function insertLinkRecordIfAbsent(link: InviteLink, allowed: (link: InviteLink) => boolean = () => true, account?: string): Promise<LinkInsertOutcome> {
   return withNonceLock(link.nonce, async () => {
-    if (!allowed(link)) return 'not-allowed';
+    const record = account ? { ...link, ownerPubkey: account.toLowerCase() } : link;
+    const key = linkKey(record.nonce, account);
     let outcome: LinkInsertOutcome = 'inserted';
     // One readwrite transaction: get, then put only if absent. (idb-keyval's
     // `update()` is banned — it can leave its promise pending forever.)
-    await inviteLinkStore('readwrite', (store) => {
-      const read = store.get(link.nonce);
-      read.onsuccess = () => {
-        const existing = read.result as InviteLink | undefined;
-        if (existing) {
-          outcome = sameLinkIdentity(existing, link) ? 'exists-same' : 'exists-conflict';
-        } else {
-          outcome = 'inserted';
-          store.put(link, link.nonce);
-        }
-      };
-      return promisifyRequest(store.transaction);
+    await inviteLinkStore('readwrite', async (store) => {
+      let existing = await promisifyRequest<InviteLink | undefined>(store.get(key));
+      if (!existing && account) {
+        const legacy = await promisifyRequest<InviteLink | undefined>(store.get(record.nonce));
+        if (belongsTo(legacy, account)) existing = legacy;
+      }
+      if (!allowed(record)) outcome = 'not-allowed';
+      else if (existing) outcome = sameLinkIdentity(existing, record) ? 'exists-same' : 'exists-conflict';
+      else store.put(record, key);
+      await promisifyRequest(store.transaction);
     });
     return outcome;
-  });
+  }, account);
 }
 
 /** Insert-only stub write; never replaces a live record or an existing stub. Same atomicity and `allowed()` contract as `insertLinkRecordIfAbsent`. */
-export function insertExpiredStubIfAbsent(stub: ExpiredLinkStub, allowed: (link: InviteLink) => boolean = () => true): Promise<LinkInsertOutcome> {
-  return insertLinkRecordIfAbsent(stub, allowed);
+export function insertExpiredStubIfAbsent(stub: ExpiredLinkStub, allowed: (link: InviteLink) => boolean = () => true, account?: string): Promise<LinkInsertOutcome> {
+  return insertLinkRecordIfAbsent(stub, allowed, account);
 }
 
-export async function getInviteLink(nonce: string): Promise<InviteLink | undefined> {
-  return get<InviteLink>(nonce, inviteLinkStore);
+export async function getInviteLink(nonce: string, account?: string): Promise<InviteLink | undefined> {
+  if (!account) return get<InviteLink>(nonce, inviteLinkStore);
+  const scoped = await get<InviteLink>(linkKey(nonce, account), inviteLinkStore);
+  if (scoped) return scoped;
+  const legacy = await get<InviteLink>(nonce, inviteLinkStore);
+  return belongsTo(legacy, account) ? legacy : undefined;
 }
 
-export async function loadInviteLinks(groupId: string): Promise<InviteLink[]> {
-  const all = await entries<string, InviteLink>(inviteLinkStore);
+export async function loadInviteLinks(groupId: string, account?: string): Promise<InviteLink[]> {
+  const all = await linkEntries(account);
   return all
     .map(([, link]) => link)
     .filter((link) => link.groupId === groupId);
@@ -483,13 +534,13 @@ export async function loadInviteLinks(groupId: string): Promise<InviteLink[]> {
  */
 export async function groupHoldsKeyedLinks(groupId: string, ownerPubkey: string): Promise<boolean> {
   const owner = ownerPubkey.toLowerCase();
-  return (await loadInviteLinks(groupId)).some(
+  return (await loadInviteLinks(groupId, owner)).some(
     (link) => link.ownerPubkey?.toLowerCase() === owner && typeof link.privateKey === 'string' && link.privateKey.length > 0,
   );
 }
 
-export async function loadAllInviteLinks(): Promise<InviteLink[]> {
-  const all = await entries<string, InviteLink>(inviteLinkStore);
+export async function loadAllInviteLinks(account?: string): Promise<InviteLink[]> {
+  const all = await linkEntries(account);
   return all.map(([, link]) => link);
 }
 
@@ -508,13 +559,10 @@ export interface ExpiredStubRef {
  * The expired-record stubs (never a live record), optionally for one group. The tombstone store counts these toward
  * `MAX_TOMBSTONES_PER_GROUP` and prunes them by the tombstone lifetime rule, through this and the two functions below.
  *
- * Account scope: the link store is not keyed by account, so `listExpiredStubs`, `removeExpiredStub` and
- * `pruneExpiredStubs` operate across every local account. That is acceptable: pruning lapsed stubs globally is
- * harmless (a lapsed stub is dead for whichever account holds it), and the per-group cap count may include another
- * local account's stubs for the same group, which at worst evicts the oldest-expiring entry slightly earlier.
+ * Account-scoped calls count and prune only the receiving account's stubs.
  */
-export async function listExpiredStubs(groupId?: string): Promise<ExpiredStubRef[]> {
-  const all = await entries<string, InviteLink>(inviteLinkStore);
+export async function listExpiredStubs(groupId?: string, account?: string): Promise<ExpiredStubRef[]> {
+  const all = await linkEntries(account);
   return all
     .map(([, link]) => link)
     .filter((link) => link.expiredStub === true && (groupId === undefined || link.groupId === groupId))
@@ -526,21 +574,24 @@ export async function listExpiredStubs(groupId?: string): Promise<ExpiredStubRef
  * record (or no record) is left untouched, so cap eviction and pruning can never delete a link that is still in use.
  * Under the per-nonce lock, and the flag check and delete are one readwrite transaction (atomic across tabs).
  */
-export function removeExpiredStub(nonce: string): Promise<boolean> {
+export function removeExpiredStub(nonce: string, account?: string): Promise<boolean> {
   return withNonceLock(nonce, async () => {
+    const key = await keyForStoredLink(nonce, account);
     let removed = false;
-    await inviteLinkStore('readwrite', (store) => {
-      const read = store.get(nonce);
-      read.onsuccess = () => {
-        if ((read.result as InviteLink | undefined)?.expiredStub === true) {
-          store.delete(nonce);
-          removed = true;
+    await inviteLinkStore('readwrite', async (store) => {
+      const current = await promisifyRequest<InviteLink | undefined>(store.get(key));
+      if (current?.expiredStub === true) {
+        if (account && key !== nonce) {
+          const legacy = await promisifyRequest<InviteLink | undefined>(store.get(nonce));
+          if (legacy?.groupId === current.groupId && belongsTo(legacy, account)) store.delete(nonce);
         }
-      };
-      return promisifyRequest(store.transaction);
+        store.delete(key);
+        removed = true;
+      }
+      await promisifyRequest(store.transaction);
     });
     return removed;
-  });
+  }, account);
 }
 
 /**
@@ -555,38 +606,38 @@ export function expireLinkToStub(
   nonce: string,
   now: number = Date.now(),
   allowed: (link: InviteLink) => boolean = () => true,
+  account?: string,
 ): Promise<{ groupId: string; nonce: string; expiresAt: number } | undefined> {
   return withNonceLock(nonce, async () => {
+    const key = await keyForStoredLink(nonce, account);
     let result: { groupId: string; nonce: string; expiresAt: number } | undefined;
-    let refused = false;
-    await inviteLinkStore('readwrite', (store) => {
-      const read = store.get(nonce);
-      read.onsuccess = () => {
-        const existing = read.result as InviteLink | undefined;
-        if (!existing || existing.expiredStub === true || !isExpired(existing, now)) return;
-        if (!allowed(existing)) {
-          refused = true;
-          return;
+    await inviteLinkStore('readwrite', async (store) => {
+      const current = await promisifyRequest<InviteLink | undefined>(store.get(key));
+      if (current && !current.expiredStub && isExpired(current, now)) {
+        const legacy = account && key !== nonce ? await promisifyRequest<InviteLink | undefined>(store.get(nonce)) : undefined;
+        if (allowed(current)) {
+          const expiresAt = current.expiresAt ?? current.createdAt + DAY_MS;
+          store.put(expiredCopy(current, expiresAt), key);
+          if (account && legacy?.groupId === current.groupId && belongsTo(legacy, account)) {
+            store.put(expiredCopy(legacy, expiresAt), nonce);
+          }
+          result = { groupId: current.groupId, nonce, expiresAt };
         }
-        const { privateKey: _privateKey, relays: _relays, relayListEventId: _relayListEventId, ...rest } = existing;
-        const expiresAt = existing.expiresAt ?? existing.createdAt + DAY_MS;
-        store.put({ ...rest, expiresAt, expiredStub: true }, nonce);
-        result = { groupId: existing.groupId, nonce, expiresAt };
-      };
-      return promisifyRequest(store.transaction);
+      }
+      await promisifyRequest(store.transaction);
     });
-    return refused ? undefined : result;
-  });
+    return result;
+  }, account);
 }
 
 /**
  * Removes every stub whose lifetime is over (`now >= expiresAt + EXPIRED_STUB_RETENTION_MS`); resolves the count.
  * Live records are never touched, however old (turning them into stubs is the expiry sweep's job).
  */
-export async function pruneExpiredStubs(now: number): Promise<number> {
-  const lapsed = (await listExpiredStubs()).filter((stub) => now >= stub.expiresAt + EXPIRED_STUB_RETENTION_MS);
+export async function pruneExpiredStubs(now: number, account?: string): Promise<number> {
+  const lapsed = (await listExpiredStubs(undefined, account)).filter((stub) => now >= stub.expiresAt + EXPIRED_STUB_RETENTION_MS);
   let removed = 0;
-  for (const stub of lapsed) if (await removeExpiredStub(stub.nonce)) removed++;
+  for (const stub of lapsed) if (await removeExpiredStub(stub.nonce, account)) removed++;
   return removed;
 }
 
@@ -598,12 +649,13 @@ export async function updateInviteLinkMuted(nonce: string, muted: boolean): Prom
   });
 }
 
-export async function updateInviteLinkLabel(nonce: string, label: string | undefined): Promise<void> {
+export async function updateInviteLinkLabel(nonce: string, label: string | undefined, account?: string): Promise<void> {
   await withNonceLock(nonce, async () => {
-    const link = await get<InviteLink>(nonce, inviteLinkStore);
+    const key = await keyForStoredLink(nonce, account);
+    const link = await get<InviteLink>(key, inviteLinkStore);
     if (!link) return;
-    await set(nonce, { ...link, label }, inviteLinkStore);
-  });
+    await set(key, { ...link, label }, inviteLinkStore);
+  }, account);
 }
 
 /**
@@ -618,10 +670,19 @@ export async function updateInviteLinkLabel(nonce: string, label: string | undef
  * fully before the other starts, so a losing increment's `get()` always
  * observes the delete and no-ops (it already no-ops on a missing nonce).
  */
-export async function deleteInviteLink(nonce: string): Promise<void> {
+export async function deleteInviteLink(nonce: string, account?: string): Promise<void> {
   await withNonceLock(nonce, async () => {
-    await del(nonce, inviteLinkStore);
-  });
+    if (!account) { await del(nonce, inviteLinkStore); return; }
+    await inviteLinkStore('readwrite', async (store) => {
+      const key = linkKey(nonce, account);
+      const [current, legacy] = await Promise.all([
+        promisifyRequest<InviteLink | undefined>(store.get(key)), promisifyRequest<InviteLink | undefined>(store.get(nonce)),
+      ]);
+      if (belongsTo(legacy, account) && (!current || current.groupId === legacy?.groupId)) store.delete(nonce);
+      store.delete(key);
+      await promisifyRequest(store.transaction);
+    });
+  }, account);
 }
 
 /**
@@ -632,17 +693,31 @@ export async function deleteInviteLink(nonce: string): Promise<void> {
  * for one of this group's links and let a stale write resurrect it after a
  * group leave/abandon clears the group's links.
  */
-export async function clearInviteLinksForGroup(groupId: string): Promise<void> {
-  const all = await entries<string, InviteLink>(inviteLinkStore);
-  await Promise.all(
-    all
-      .filter(([, link]) => link.groupId === groupId)
-      .map(([nonce]) =>
-        withNonceLock(nonce, async () => {
-          await del(nonce, inviteLinkStore);
-        })
-      )
-  );
+export async function clearInviteLinksForGroup(groupId: string, account?: string): Promise<void> {
+  if (account) { await clearOwnedInviteLinkRows(account, groupId); return; }
+  const links = await loadInviteLinks(groupId, account);
+  await Promise.all(links.map(({ nonce }) => deleteInviteLink(nonce, account)));
+}
+
+async function clearOwnedInviteLinkRows(account: string, groupId?: string): Promise<void> {
+  const rows = (await linkEntries(account, true)).filter(([, link]) => groupId === undefined || link.groupId === groupId);
+  await Promise.all(rows.map(([key, link]) => withNonceLock(link.nonce, () => inviteLinkStore('readwrite', async (store) => {
+    const current = await promisifyRequest<InviteLink | undefined>(store.get(key));
+    if (current && (Array.isArray(key) || belongsTo(current, account)) && (groupId === undefined || current.groupId === groupId)) store.delete(key);
+    await promisifyRequest(store.transaction);
+  }), account)));
+}
+
+export const clearAccountInviteLinks = (account: string): Promise<void> => clearOwnedInviteLinkRows(account);
+
+export async function clearOwnerlessInviteLinks(groupId?: string): Promise<void> {
+  await inviteLinkStore('readwrite', async (store) => {
+    const raw = await promisifyRequest<InviteLink[]>(store.getAll(IDBKeyRange.bound('', [], false, true)));
+    for (const link of raw) {
+      if (!link.ownerPubkey && (groupId === undefined || link.groupId === groupId)) store.delete(link.nonce);
+    }
+    await promisifyRequest(store.transaction);
+  });
 }
 
 /**
@@ -706,12 +781,13 @@ export async function clearAllInviteLinks(): Promise<void> {
  * resolve to a stored record — the approve-join-request path must never be
  * blocked or crashed by a link that was deleted or already expired.
  */
-export async function incrementInviteLinkUsage(nonce: string): Promise<void> {
+export async function incrementInviteLinkUsage(nonce: string, account?: string): Promise<void> {
   await withNonceLock(nonce, async () => {
-    const link = await get<InviteLink>(nonce, inviteLinkStore);
+    const key = await keyForStoredLink(nonce, account);
+    const link = await get<InviteLink>(key, inviteLinkStore);
     if (!link) return;
-    await set(nonce, { ...link, usageCount: (link.usageCount ?? 0) + 1 }, inviteLinkStore);
-  });
+    await set(key, { ...link, usageCount: (link.usageCount ?? 0) + 1 }, inviteLinkStore);
+  }, account);
 }
 
 /**
@@ -725,13 +801,14 @@ export async function incrementInviteLinkUsage(nonce: string): Promise<void> {
  * or cleared between the caller's read and this write). The sweep uses the
  * return to avoid bumping the unread badge for a link that no longer exists.
  */
-export async function markInviteLinkExpiryNotified(nonce: string, allowed: (link: InviteLink) => boolean = () => true): Promise<boolean> {
+export async function markInviteLinkExpiryNotified(nonce: string, allowed: (link: InviteLink) => boolean = () => true, account?: string): Promise<boolean> {
   return withNonceLock(nonce, async () => {
-    const link = await get<InviteLink>(nonce, inviteLinkStore);
+    const key = await keyForStoredLink(nonce, account);
+    const link = await get<InviteLink>(key, inviteLinkStore);
     if (!link || !allowed(link)) return false;
-    await set(nonce, { ...link, expiryNotified: true }, inviteLinkStore);
+    await set(key, { ...link, expiryNotified: true }, inviteLinkStore);
     return true;
-  });
+  }, account);
 }
 
 /**
@@ -739,12 +816,13 @@ export async function markInviteLinkExpiryNotified(nonce: string, allowed: (link
  * `usageCount`, and `expiresAt` unchanged. Silent no-op when `nonce` does not
  * resolve.
  */
-export async function markInviteLinkExpiryAcknowledged(nonce: string, allowed: (link: InviteLink) => boolean = () => true): Promise<void> {
+export async function markInviteLinkExpiryAcknowledged(nonce: string, allowed: (link: InviteLink) => boolean = () => true, account?: string): Promise<void> {
   await withNonceLock(nonce, async () => {
-    const link = await get<InviteLink>(nonce, inviteLinkStore);
+    const key = await keyForStoredLink(nonce, account);
+    const link = await get<InviteLink>(key, inviteLinkStore);
     if (!link || !allowed(link)) return;
-    await set(nonce, { ...link, expiryAcknowledged: true }, inviteLinkStore);
-  });
+    await set(key, { ...link, expiryAcknowledged: true }, inviteLinkStore);
+  }, account);
 }
 
 // ---------------------------------------------------------------------------
@@ -830,7 +908,7 @@ function migrateRecord(link: LegacyInviteLink, now: number): InviteLink | null {
   return { ...link, expiresAt, usageCount, expiryNotified, expiryAcknowledged } as InviteLink;
 }
 
-let migrationInFlight: Promise<void> | null = null;
+const migrationInFlight = new Map<string | undefined, Promise<void>>();
 
 /**
  * Gate-remediation fix (Finding 2, epic invite-link-lifecycle): a prior
@@ -855,18 +933,18 @@ let migrationInFlight: Promise<void> | null = null;
  * feeding it the freshly re-read record is sufficient to preserve any field
  * a concurrent writer already set.
  */
-async function runMigration(now: number, belongsToSession: (groupId: string) => boolean, allowed: (link: LegacyInviteLink) => boolean): Promise<void> {
-  const all = await entries<string, LegacyInviteLink>(inviteLinkStore);
+async function runMigration(now: number, belongsToSession: (groupId: string) => boolean, allowed: (link: LegacyInviteLink) => boolean, account?: string): Promise<void> {
+  const all = await linkEntries(account);
   await Promise.all(
-    all.map(([nonce]) =>
+    all.map(([key, { nonce }]) =>
       withNonceLock(nonce, async () => {
-        const fresh = await get<LegacyInviteLink>(nonce, inviteLinkStore);
+        const fresh = await get<LegacyInviteLink>(key, inviteLinkStore);
         if (!fresh || !belongsToSession(fresh.groupId) || !allowed(fresh)) return;
         const migrated = migrateRecord(fresh, now);
         if (migrated) {
-          await set(nonce, migrated, inviteLinkStore);
+          await set(key, migrated, inviteLinkStore);
         }
-      })
+      }, account)
     )
   );
 }
@@ -881,11 +959,13 @@ async function runMigration(now: number, belongsToSession: (groupId: string) => 
  * startup calls) are deduplicated onto a single in-flight promise so two
  * simultaneous callers never walk the store independently.
  */
-export function migrateInviteLinks(now: number, belongsToSession: (groupId: string) => boolean = () => true, allowed: (link: LegacyInviteLink) => boolean = () => true): Promise<void> {
-  if (migrationInFlight) return migrationInFlight;
-  const run = runMigration(now, belongsToSession, allowed).finally(() => {
-    migrationInFlight = null;
+export function migrateInviteLinks(now: number, belongsToSession: (groupId: string) => boolean = () => true, allowed: (link: LegacyInviteLink) => boolean = () => true, account?: string): Promise<void> {
+  const scope = account?.toLowerCase();
+  const previous = migrationInFlight.get(scope);
+  if (previous) return previous;
+  const run = runMigration(now, belongsToSession, allowed, scope).finally(() => {
+    migrationInFlight.delete(scope);
   });
-  migrationInFlight = run;
+  migrationInFlight.set(scope, run);
   return run;
 }

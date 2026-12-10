@@ -13,10 +13,11 @@
  * that is either `invited` (its Add lost the fork) or `already-member`.
  */
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getPublicKey } from 'nostr-tools/pure';
 import { putPendingJoinRequest, loadPendingJoinRequests, type PendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
 import { saveOutboundJoinRequest } from '@/src/lib/marmot/outboundJoinRequests';
+import { getInviteLink } from '@/src/lib/marmot/inviteLinkStorage';
 import { DAVE, NONCE, buildWorld, npubOf, sleep, until, type World } from './helpers/realAdmissionWorld';
 import type { RealPeer } from './helpers/realSessionPeer';
 
@@ -108,6 +109,32 @@ const ALL: Interleaving[] = [true, false].flatMap((aHoldsB) => [true, false].fla
   (['a', 'b', 'both'] as const).flatMap((start) => (['a', 'b'] as const).map((releaseFirst) => ({ aHoldsB, bHoldsA, start, releaseFirst })))));
 
 describe('AC-ADM-9: simultaneous approval by two admins converges on one membership of R, one epoch, delivered messages, no rows, no errors', () => {
+  it.each(['a', 'b'] as const)('either admin sharing one device can approve a real link request (%s)', async (approver) => {
+    const w = (world = await buildWorld());
+    const { a, b, r, groupId } = w;
+    const created = await a.session.createLink({ groupId, groupName: 'Club', nonce: NONCE, adminNpub: npubOf(a) });
+    await created.replication;
+    await vi.waitFor(async () => {
+      expect(await getInviteLink(NONCE, a.pubkey)).toMatchObject({ ownerPubkey: a.pubkey, makerPubkey: a.pubkey });
+      expect(await getInviteLink(NONCE, b.pubkey)).toMatchObject({ ownerPubkey: b.pubkey, makerPubkey: a.pubkey });
+    }, { timeout: 3000 });
+    const url = new URL(created.url);
+    await r.session.sendJoinRequest({
+      adminPubkeyHex: a.pubkey, nonce: NONCE, groupName: 'Club', requesterName: 'Rae',
+      linkKey: url.searchParams.get('key')!, relayHint: url.searchParams.get('relay')!,
+    });
+    await until(async () => (await a.session.visiblePendingRequests(groupId)).length === 1 &&
+      (await b.session.visiblePendingRequests(groupId)).length === 1, 'both admins have their own pending row');
+    const [row] = await w[approver].session.visiblePendingRequests(groupId);
+    expect(await w[approver].session.approveJoinRequest(row)).toMatchObject({ ok: true, kind: 'invited' });
+    await until(async () => {
+      const groups = await r.account.handle.client.groups.list();
+      return groups.length === 1 && groups[0].id === groupId && groups[0].leaves(r.pubkey).length === 1;
+    }, 'the requester joins once');
+    await until(async () => (await a.session.visiblePendingRequests(groupId)).length === 0 &&
+      (await b.session.visiblePendingRequests(groupId)).length === 0, 'both pending lists converge');
+  }, 30_000);
+
   it('the staged race: both admins hold each other\'s commit, both approve in the same tick, then release', async () => {
     await run({ aHoldsB: true, bHoldsA: true, start: 'both', releaseFirst: 'a' });
   }, 240_000);

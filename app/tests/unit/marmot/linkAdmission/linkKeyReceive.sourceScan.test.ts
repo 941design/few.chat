@@ -108,7 +108,8 @@ describe('composition', () => {
     const b = body();
     expect(b).toMatch(/ownerPubkey: pubkey,/);
     expect(b).toMatch(/acceptance: joinRequestAcceptance,/);
-    expect(b).toMatch(/links: \{ get: sessionLinks\.get, loadAll: loadAllInviteLinks \},/);
+    expect(b).toMatch(/links: \{ get: sessionLinks\.get, loadAll: listSessionLinks \},/);
+    expect(membership).toMatch(/const listSessionLinks = \(\) => loadAllInviteLinks\(pubkey\)/);
     expect(b).toMatch(/seen: createLinkKeySeenStore\(pubkey, \{ allowed: sessionWritable \}\),/);
     expect(b).toMatch(/allowed: sessionWritable,/);
     expect(b).toMatch(/createTransport: deps\.createLinkKeyTransport \?\? createLinkKeyTransport,/);
@@ -122,8 +123,9 @@ describe('composition', () => {
   });
 
   it('the active-admin gate reads the live ACTIVE admin set, never the raw admin list', () => {
-    const b = body();
-    expect(b).toMatch(/activeAdmins\(\)/);
-    expect(b).not.toMatch(/\.admins\b/);
+    expect(body()).toMatch(/isActiveAdmin: holdsActiveAdmin,/);
+    const gate = callBody(membership, /const holdsActiveAdmin = \(id: string\) => \{/);
+    expect(gate).toMatch(/live\.get\(id\)\?\.activeAdmins\(\)/);
+    expect(gate).not.toMatch(/\.admins\b/);
   });
 });

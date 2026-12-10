@@ -227,12 +227,12 @@ describe('AC-HAND-6(c): an admin that missed a link-created holds the link after
     await t.session.start();
     await settle(t);
     expect(ofType(t, B, 'link-sync-request')).toHaveLength(1);
-    expect(await getInviteLink(nonce(2))).toBeUndefined();
+    expect(await getInviteLink(nonce(2), A)).toBeUndefined();
 
     // B answers (its own state holds both links): the handover reaches A through the real inbound handler.
     await t.deliver(B, handover([known.link, missed.link]), 'answer-1');
     await settle(t);
-    expect((await getInviteLink(nonce(2)))?.privateKey).toBe(missed.link.privateKey);
+    expect((await getInviteLink(nonce(2), A))?.privateKey).toBe(missed.link.privateKey);
     await vi.waitFor(() => expect(t.session.linkKeyReceive.activeNonces().sort()).toEqual([nonce(1), nonce(2)]));
     await finish(t);
   });
@@ -319,7 +319,7 @@ describe('answering a link-sync-request (AC-HAND-2)', () => {
     expect(outcome).toBe('resolved');
     // a later inbound message is still processed while the answer is stuck on the network
     await t.deliver(B, handover([keyedLink(2).link]), 'handover-while-held');
-    expect(await getInviteLink(nonce(2))).toBeDefined();
+    expect(await getInviteLink(nonce(2), A)).toBeDefined();
     expect(t.wraps).toEqual([]);
     release();
     await settle(t);
@@ -350,9 +350,9 @@ describe('answering a link-sync-request (AC-HAND-2)', () => {
     await clearAllInviteLinks();
     const receiver = await ready({ own: B, roster: { admins: [A, B], members: [A, B] } });
     await receiver.deliver(A, JSON.parse(answer.rumor.content) as AdminMessage, 'a1');
-    const once = await getInviteLink(nonce(1));
+    const once = await getInviteLink(nonce(1), A);
     await receiver.deliver(A, JSON.parse(answer.rumor.content) as AdminMessage, 'a2');
-    expect(await getInviteLink(nonce(1))).toEqual(once);
+    expect(await getInviteLink(nonce(1), A)).toEqual(once);
     await finish(receiver);
   });
 });

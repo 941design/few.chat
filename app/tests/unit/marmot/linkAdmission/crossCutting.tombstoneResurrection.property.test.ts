@@ -83,7 +83,7 @@ async function run(events: readonly Ev[], sabotage = false): Promise<string[]> {
   const observed = async () => {
     const rows = await rowsOf();
     const visible = (await t.session.visiblePendingRequests(GROUP)).filter((x) => x.nonce === LINK_NONCE);
-    const stored = await getInviteLink(LINK_NONCE);
+    const stored = await getInviteLink(LINK_NONCE, A);
     return {
       rows: rows.map((x) => wraps.findIndex((w) => w.requester === x.pubkeyHex)).sort(),
       rowCount: rows.length,

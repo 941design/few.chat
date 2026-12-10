@@ -227,7 +227,7 @@ describe('AC-DEP-8: library-dependent state is cleared by deprecation', () => {
       clearLinkAdmissionState: async () => { calls.push('admission'); },
     };
     await expect(deprecateAccountRows(A, 'incompatible', { statePorts: ports })).rejects.toThrow();
-    expect(calls.sort()).toEqual(['admission', 'contexts', 'requests', 'sponsor']);
+    expect(calls.sort()).toEqual(['admission', 'contexts', 'links', 'requests', 'sponsor']);
   });
 });
 

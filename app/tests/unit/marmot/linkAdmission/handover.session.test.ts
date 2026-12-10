@@ -62,7 +62,7 @@ const expiry = () => LAPSE;
 
 /** The receiver-comparable view of the stored state: no local fields, no account scope. */
 async function snapshot(session: Harness['session'], account: string) {
-  const records = (await loadInviteLinks(GROUP)).filter((r) => r.ownerPubkey === account);
+  const records = await loadInviteLinks(GROUP, account);
   return {
     links: records.filter((r) => !r.expiredStub).map((r) => ({ nonce: r.nonce, createdAt: r.createdAt, expiresAt: r.expiresAt, privateKey: r.privateKey, relays: r.relays, makerPubkey: r.makerPubkey })).sort((a, b) => a.nonce.localeCompare(b.nonce)),
     stubs: records.filter((r) => r.expiredStub).map((r) => ({ nonce: r.nonce, createdAt: r.createdAt, expiresAt: r.expiresAt, makerPubkey: r.makerPubkey })).sort((a, b) => a.nonce.localeCompare(b.nonce)),
@@ -88,7 +88,7 @@ describe('AC-HAND-1: an observing admin hands every newly promoted admin the who
     expect(handovers).toHaveLength(1);
     expect(adminMessagesTo(t, C)).toHaveLength(1);
     const { links, stubs, tombstones } = union(handovers);
-    expect(links).toEqual([{ nonce: nonce(1), createdAt: now - 60_000, expiresAt: now - 60_000 + DAY_MS, makerPubkey: A, privateKey: (await getInviteLink(nonce(1)))!.privateKey, relays: ['wss://relay.example', 'wss://second-1.example'] }]);
+    expect(links).toEqual([{ nonce: nonce(1), createdAt: now - 60_000, expiresAt: now - 60_000 + DAY_MS, makerPubkey: A, privateKey: (await getInviteLink(nonce(1), A))!.privateKey, relays: ['wss://relay.example', 'wss://second-1.example'] }]);
     for (const local of ['usageCount', 'label', 'muted', 'expiryNotified', 'expiryAcknowledged', 'ownerPubkey']) expect(links[0]).not.toHaveProperty(local);
     expect(stubs).toEqual([{ nonce: nonce(2), createdAt: now - 3 * DAY_MS, expiresAt: now - 2 * DAY_MS + 3_600_000, makerPubkey: B }]);
     expect(tombstones).toEqual(expect.arrayContaining([
@@ -245,12 +245,12 @@ describe('AC-HAND-1: two handovers merge as a union, and a repeat or a different
     const receiver = await ready({ own: A, roster: { admins: [A, B, D], members: [A, B, D] } });
     const first = await handoverOf(B, [1], []);
     await receiver.deliver(B, first[0], 'one');
-    const held = (await getInviteLink(nonce(1)))!;
+    const held = (await getInviteLink(nonce(1), A))!;
     const forged = JSON.parse(JSON.stringify(first[0])) as LinkHandoverMessage;
     forged.links[0].privateKey = 'ab'.repeat(32);
     forged.links[0].expiresAt += 1000;
     await receiver.deliver(D, forged, 'two');
-    expect(await getInviteLink(nonce(1))).toEqual(held);
+    expect(await getInviteLink(nonce(1), A)).toEqual(held);
     await finish(receiver);
   });
 });
@@ -276,8 +276,8 @@ describe('AC-RECV-8: requests on expired links are not handed over (live links o
     await clearAllPendingJoinRequests();
     const receiver = await ready({ own: C, roster: { admins: [A, B, C], members: [A, B, C] } });
     for (const wrap of wraps) await receiver.deliver(A, JSON.parse(wrap.rumor.content) as AdminMessage, wrap.rumor.id);
-    expect((await getInviteLink(nonce(2)))?.expiredStub).toBe(true);
-    expect((await getInviteLink(nonce(2)))?.privateKey).toBeUndefined();
+    expect((await getInviteLink(nonce(2), C))?.expiredStub).toBe(true);
+    expect((await getInviteLink(nonce(2), C))?.privateKey).toBeUndefined();
     expect(await receiver.session.visiblePendingRequests(GROUP)).toEqual([]);
     await vi.waitFor(() => expect(receiver.session.linkKeyReceive.activeNonces()).toEqual([nonce(1)]));
     expect(receiver.linkKeyNets.nets).toHaveLength(1);
@@ -487,7 +487,7 @@ describe('AC-HAND-6: delivery is best effort per recipient and never rolls back 
 
     expect(handoversTo(t, D)).toHaveLength(1);
     expect(handoversTo(t, C)).toEqual([]);
-    expect(await getInviteLink(nonce(1))).toBeDefined();
+    expect(await getInviteLink(nonce(1), A)).toBeDefined();
     expect(await t.session.tombstoneStore.isDeleted(GROUP, nonce(7))).toBe(true);
     const onError = t.deps.onError as unknown as { mock: { calls: unknown[][] } };
     const reported = onError.mock.calls.map(([error]) => `${(error as Error).message}|${(error as { code?: string }).code}`);

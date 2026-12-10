@@ -3,10 +3,8 @@
  * REAL session (`session.create`, `session.invite`, `session.accept`); R is a third real account that has not joined. Every
  * account runs the real composition root over a real library client and ONE `FakeRelay` (`helpers/realSessionPeer.ts`).
  *
- * The link and join-request stores are device-global by design (production: one account per device), so in this single-process
- * world B's replicated copy of a nonce cannot be stored beside A's: B's `link-created` is delivered and processed (the
- * inbound decision is a conflict) and B's approval reads the one record. The account-scoped stores (tombstones, parking,
- * overlay) are separate per account.
+ * Both administrators share the app's IndexedDB databases. Links, pending requests and decisions must remain independently
+ * usable in each account's scope.
  */
 import { FakeRelay } from '@941design/nostr-events/transport/contract/conformance';
 import type { MarmotGroup } from '@941design/marmot';

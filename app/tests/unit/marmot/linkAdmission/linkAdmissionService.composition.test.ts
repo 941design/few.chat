@@ -16,7 +16,7 @@ import { clearAllPendingJoinRequests } from '@/src/lib/marmot/joinRequestStorage
 import { deleteGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
 import { clearLinkAdmissionStateForGroup } from '@/src/lib/marmot/linkAdmission/admissionStateWipe';
 import type { AdminMessage } from '@/src/lib/marmot/linkAdmission/adminChannel';
-import { adminInboundLinkPort } from '@/src/lib/marmot/linkAdmission/adminChannelInbound';
+import * as linkStorage from '@/src/lib/marmot/inviteLinkStorage';
 import { A, B, GROUP, setup } from './helpers/sessionHarness';
 
 const nonce = (n: number) => n.toString(16).padStart(32, '0');
@@ -75,23 +75,23 @@ describe('AC-HAND-3: parked messages are re-evaluated on every admin-list change
     const handover = { type: 'link-handover', groupId: GROUP, links: [wireLink(1)], stubs: [], tombstones: [] };
 
     await t.deliver(B, handover, 'h1');
-    expect(await getInviteLink(nonce(1))).toBeUndefined();
+    expect(await getInviteLink(nonce(1), A)).toBeUndefined();
     expect(await t.session.parkingStore.listForGroup(GROUP)).toHaveLength(1);
     await t.jobs.idle();
-    expect(await getInviteLink(nonce(1))).toBeUndefined(); // still parked: nothing but an admin-list change releases it
+    expect(await getInviteLink(nonce(1), A)).toBeUndefined(); // still parked: nothing but an admin-list change releases it
 
     t.roster.admins = [A, B]; // the promotion is ingested
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
-    await vi.waitFor(async () => expect(await getInviteLink(nonce(1))).toMatchObject({ groupId: GROUP, ownerPubkey: A, makerPubkey: B }));
+    await vi.waitFor(async () => expect(await getInviteLink(nonce(1), A)).toMatchObject({ groupId: GROUP, ownerPubkey: A, makerPubkey: B }));
     await vi.waitFor(async () => expect(await t.session.parkingStore.listForGroup(GROUP)).toHaveLength(0));
 
     // Exactly once: later syncs (admin change again, roster change) apply nothing a second time.
-    const stored = await getInviteLink(nonce(1));
+    const stored = await getInviteLink(nonce(1), A);
     t.roster.members = [A, B, 'c3'.repeat(32)];
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
     t.roster.admins = [B];
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
-    expect(await loadInviteLinks(GROUP)).toEqual([stored]);
+    expect(await loadInviteLinks(GROUP, A)).toEqual([stored]);
     await t.session.dispose();
     t.jobs.dispose();
   });
@@ -102,12 +102,12 @@ describe('AC-HAND-3: parked messages are re-evaluated on every admin-list change
     await t.jobs.idle();
     await t.deliver(B, { type: 'link-created', groupId: GROUP, link: wireLink(2) }, 'c1');
     await t.jobs.idle();
-    expect(await getInviteLink(nonce(2))).toBeUndefined();
+    expect(await getInviteLink(nonce(2), A)).toBeUndefined();
     expect(await t.session.parkingStore.listForGroup(GROUP)).toHaveLength(1);
 
     t.roster.admins = [A, B];
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
-    await vi.waitFor(async () => expect(await getInviteLink(nonce(2))).toBeDefined());
+    await vi.waitFor(async () => expect(await getInviteLink(nonce(2), A)).toBeDefined());
     await t.session.dispose();
     t.jobs.dispose();
   });
@@ -119,7 +119,7 @@ describe('AC-HAND-3: parked messages are re-evaluated on every admin-list change
     t.roster.members = [A, B, 'c3'.repeat(32)];
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(await getInviteLink(nonce(3))).toBeUndefined();
+    expect(await getInviteLink(nonce(3), A)).toBeUndefined();
     expect(await t.session.parkingStore.listForGroup(GROUP)).toHaveLength(1);
     await t.session.dispose();
     t.jobs.dispose();
@@ -160,29 +160,28 @@ describe('AC-CHAN-4: createLink in one session reaches another session through t
     expect(maker.published.map((p) => p.kind)).toEqual([10050]);
 
     // The maker keeps its own notification state.
-    const makerRecord = await getInviteLink(nonce(9));
+    const makerRecord = await getInviteLink(nonce(9), A);
     expect(makerRecord).toMatchObject({ expiryNotified: false, expiryAcknowledged: false, usageCount: 0 });
     await maker.session.dispose();
     maker.jobs.dispose();
 
-    // Receiver B (same IndexedDB: the maker's copy is cleared first, as it lives on another device).
-    await clearAllInviteLinks();
+    // Receiver B shares the same IndexedDB and stores its own copy.
     const receiver = setup({ own: B, roster: { admins: [A, B], members: [A, B] } });
     await receiver.session.syncOverlay(receiver.group as unknown as MarmotGroup);
     await receiver.deliver(A, JSON.parse(maker.wraps[0].rumor.content) as AdminMessage, maker.wraps[0].rumor.id);
 
     // It appears in the co-admin's link management view (loadInviteLinks is what the manage dialog lists)...
-    const shown = (await loadInviteLinks(GROUP)).map((l) => l.nonce);
+    const shown = (await loadInviteLinks(GROUP, B)).map((l) => l.nonce);
     expect(shown).toEqual([nonce(9)]);
-    const stored = (await getInviteLink(nonce(9)))!;
+    const stored = (await getInviteLink(nonce(9), B))!;
     expect(stored).toMatchObject({ ownerPubkey: B, makerPubkey: A, privateKey: link.privateKey, usageCount: 0, muted: false });
     expect(stored.label).toBeUndefined();
     // ...but expiry notifications fire only on the maker: the replicated record is pre-stamped notified AND acknowledged,
     // so a sweep past its expiry neither stamps nor badges it.
     expect(stored).toMatchObject({ expiryNotified: true, expiryAcknowledged: true });
-    await runInviteExpirySweep(stored.expiresAt + 1000);
-    expect(await getInviteLink(nonce(9))).toEqual(stored);
-    await markInviteLinkExpiryAcknowledged(nonce(9));
+    await runInviteExpirySweep(stored.expiresAt + 1000, undefined, undefined, B);
+    expect(await getInviteLink(nonce(9), B)).toEqual(stored);
+    await markInviteLinkExpiryAcknowledged(nonce(9), undefined, B);
     await receiver.session.dispose();
     receiver.jobs.dispose();
   });
@@ -221,38 +220,32 @@ describe('deleteLink through the session', () => {
     await removed.replication;
 
     expect(onRemoved).toHaveBeenCalledTimes(1);
-    expect(await getInviteLink(nonce(7))).toBeUndefined();
+    expect(await getInviteLink(nonce(7), A)).toBeUndefined();
     expect(await t.session.tombstoneStore.isDeleted(GROUP, nonce(7))).toBe(true);
     expect(t.wraps.map((w) => JSON.parse(w.rumor.content))).toEqual([{ type: 'link-deleted', groupId: GROUP, nonce: nonce(7) }]);
 
     await t.deliver(B, { type: 'link-created', groupId: GROUP, link: wireLink(7) }, 'late');
-    expect(await getInviteLink(nonce(7))).toBeUndefined();
+    expect(await getInviteLink(nonce(7), A)).toBeUndefined();
     await t.session.dispose();
     t.jobs.dispose();
   });
 
   it('runs on the inbound serial chain: a delete issued while a real link-created delivery is in flight waits for it, then tombstones and removes the record', async () => {
-    // Hold the REAL inbound delivery of nonce N inside the link store write (the production port `insertLive`). The session
-    // copies the port object at construction, so the patch is in place before `setup()` and undone right after it.
-    const realInsert = adminInboundLinkPort.insertLive;
+    // Pause the account-scoped write until the delete is queued behind the inbound delivery.
+    const realInsert = linkStorage.insertLinkRecordIfAbsent;
     const reached = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    adminInboundLinkPort.insertLive = async (link, allowed) => {
+    const insert = vi.spyOn(linkStorage, 'insertLinkRecordIfAbsent').mockImplementationOnce(async (...args) => {
       reached.resolve();
       await release.promise;
-      return realInsert(link, allowed);
-    };
-    let t: ReturnType<typeof setup>;
-    try {
-      t = setup({ own: A, roster: { admins: [A, B], members: [A, B] } });
-    } finally {
-      adminInboundLinkPort.insertLive = realInsert;
-    }
+      return realInsert(...args);
+    });
+    const t = setup({ own: A, roster: { admins: [A, B], members: [A, B] } });
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
 
     const delivery = t.deliver(B, { type: 'link-created', groupId: GROUP, link: wireLink(21) }, 'inflight');
     await reached.promise; // the delivery holds the serial chain, mid-write
-    expect(await getInviteLink(nonce(21))).toBeUndefined();
+    expect(await getInviteLink(nonce(21), A)).toBeUndefined();
 
     let settled = false;
     const deleting = t.session.deleteLink({ nonce: nonce(21) }).finally(() => { settled = true; });
@@ -264,8 +257,9 @@ describe('deleteLink through the session', () => {
     release.resolve();
     await delivery;
     await deleting;
+    insert.mockRestore();
     // The delivery's insert landed first; the deletion then saw the record, tombstoned it and removed it.
-    expect(await getInviteLink(nonce(21))).toBeUndefined();
+    expect(await getInviteLink(nonce(21), A)).toBeUndefined();
     expect(await t.session.tombstoneStore.isDeleted(GROUP, nonce(21))).toBe(true);
     await t.session.dispose();
     t.jobs.dispose();
@@ -358,7 +352,7 @@ describe('a listed admin who holds no leaf is no admin (privacy: link private ke
     const t = leafless();
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
     await t.deliver(B, { type: 'link-created', groupId: GROUP, link: wireLink(11) }, 'leafless-1');
-    expect(await getInviteLink(nonce(11))).toBeUndefined();
+    expect(await getInviteLink(nonce(11), A)).toBeUndefined();
     expect(await t.session.parkingStore.listForGroup(GROUP)).toHaveLength(0);
     await t.session.dispose();
     t.jobs.dispose();
@@ -368,7 +362,7 @@ describe('a listed admin who holds no leaf is no admin (privacy: link private ke
     const t = leafless({ admins: [A, B], members: [A, B] });
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
     await t.deliver(B, { type: 'link-created', groupId: GROUP, link: wireLink(12) }, 'active-1');
-    expect(await getInviteLink(nonce(12))).toMatchObject({ groupId: GROUP, makerPubkey: B });
+    expect(await getInviteLink(nonce(12), A)).toMatchObject({ groupId: GROUP, makerPubkey: B });
     await t.session.dispose();
     t.jobs.dispose();
   });
@@ -377,7 +371,7 @@ describe('a listed admin who holds no leaf is no admin (privacy: link private ke
     const t = leafless();
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
     await t.deliver(B, { type: 'link-handover', groupId: GROUP, links: [wireLink(13)], stubs: [], tombstones: [] }, 'leafless-2');
-    expect(await getInviteLink(nonce(13))).toBeUndefined();
+    expect(await getInviteLink(nonce(13), A)).toBeUndefined();
     expect(await t.session.parkingStore.listForGroup(GROUP)).toHaveLength(0);
     await t.session.dispose();
     t.jobs.dispose();
@@ -387,7 +381,7 @@ describe('a listed admin who holds no leaf is no admin (privacy: link private ke
     const t = leafless({ members: [A, B] }); // B holds a leaf (member) but is not an active admin
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
     await t.deliver(B, { type: 'link-created', groupId: GROUP, link: wireLink(14) }, 'member-1');
-    expect(await getInviteLink(nonce(14))).toBeUndefined();
+    expect(await getInviteLink(nonce(14), A)).toBeUndefined();
     expect(await t.session.parkingStore.listForGroup(GROUP)).toHaveLength(1);
     await t.session.dispose();
     t.jobs.dispose();
@@ -397,7 +391,7 @@ describe('a listed admin who holds no leaf is no admin (privacy: link private ke
     const t = setup({ roster: { admins: [B], members: [B], listed: [A, B] } });
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
     await t.deliver(B, { type: 'link-created', groupId: GROUP, link: wireLink(15) }, 'receiver-1');
-    expect(await getInviteLink(nonce(15))).toBeUndefined();
+    expect(await getInviteLink(nonce(15), A)).toBeUndefined();
     await t.session.dispose();
     t.jobs.dispose();
   });

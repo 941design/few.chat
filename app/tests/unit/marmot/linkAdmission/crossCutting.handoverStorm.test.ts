@@ -57,7 +57,7 @@ async function filledAnswerer(admins: number) {
 describe('handover storm: a full group, N admins', () => {
   it('answers cost sends only: K askers get K x M wraps, a repeated ask adds none, the store is untouched', async () => {
     const { t, coAdmins } = await filledAnswerer(6);
-    const before = JSON.stringify({ links: await loadInviteLinks(GROUP), tombstones: await t.session.tombstoneStore.listForHandover(GROUP) });
+    const before = JSON.stringify({ links: await loadInviteLinks(GROUP, A), tombstones: await t.session.tombstoneStore.listForHandover(GROUP) });
     expect(JSON.parse(before).tombstones).toHaveLength(MAX_TOMBSTONES_PER_GROUP);
 
     let id = 0;
@@ -78,7 +78,7 @@ describe('handover storm: a full group, N admins', () => {
 
     await askAll(); // the same askers again, inside the answer interval
     expect(adminWraps(t)).toHaveLength(coAdmins.length * M);
-    expect(JSON.stringify({ links: await loadInviteLinks(GROUP), tombstones: await t.session.tombstoneStore.listForHandover(GROUP) })).toBe(before);
+    expect(JSON.stringify({ links: await loadInviteLinks(GROUP, A), tombstones: await t.session.tombstoneStore.listForHandover(GROUP) })).toBe(before);
     await t.session.dispose();
     t.jobs.dispose();
   }, 120_000);

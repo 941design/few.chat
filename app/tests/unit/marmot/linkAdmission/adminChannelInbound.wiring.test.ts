@@ -74,7 +74,7 @@ describe('session composition registers the real admin-channel inbound handler (
 
     await deliver(B, { type: 'link-created', groupId: GROUP, link: link(1) }, 'r1');
 
-    expect(await getInviteLink(nonce(1))).toMatchObject({ groupId: GROUP, ownerPubkey: OWN, makerPubkey: B });
+    expect(await getInviteLink(nonce(1), OWN)).toMatchObject({ groupId: GROUP, ownerPubkey: OWN, makerPubkey: B });
     await session.dispose();
     jobs.dispose();
   });
@@ -82,7 +82,7 @@ describe('session composition registers the real admin-channel inbound handler (
   it('a group the session does not hold at all (no live group, no overlay row) is dropped: nothing applies, the handler resolves', async () => {
     const { session, deliver, jobs } = setup();
     await deliver(B, { type: 'link-created', groupId: 'group-never-held', link: link(1) }, 'r1');
-    expect(await getInviteLink(nonce(1))).toBeUndefined();
+    expect(await getInviteLink(nonce(1), OWN)).toBeUndefined();
     await session.dispose();
     jobs.dispose();
   });
@@ -95,11 +95,11 @@ describe('session composition registers the real admin-channel inbound handler (
 
     const { session, group, deliver, jobs } = setup(); // new session: the group is held but not in `live`
     await expect(deliver(B, { type: 'link-created', groupId: GROUP, link: link(1) }, 'r1')).rejects.toThrow(/not attached/);
-    expect(await getInviteLink(nonce(1))).toBeUndefined();
+    expect(await getInviteLink(nonce(1), OWN)).toBeUndefined();
 
     await session.syncOverlay(group as unknown as MarmotGroup); // attach
     await deliver(B, { type: 'link-created', groupId: GROUP, link: link(1) }, 'r1'); // the redelivery
-    expect(await getInviteLink(nonce(1))).toMatchObject({ groupId: GROUP, makerPubkey: B });
+    expect(await getInviteLink(nonce(1), OWN)).toMatchObject({ groupId: GROUP, makerPubkey: B });
     await session.dispose();
     jobs.dispose();
   });
@@ -114,7 +114,7 @@ describe('session composition registers the real admin-channel inbound handler (
 
     const { session, deliver, jobs } = setup();
     await expect(deliver(B, { type: 'link-created', groupId: GROUP, link: link(1) }, 'r1')).resolves.toBeUndefined();
-    expect(await getInviteLink(nonce(1))).toBeUndefined();
+    expect(await getInviteLink(nonce(1), OWN)).toBeUndefined();
     await session.dispose();
     jobs.dispose();
   });
@@ -123,7 +123,7 @@ describe('session composition registers the real admin-channel inbound handler (
     const { session, group, roster, deliver, jobs } = setup();
     await session.syncOverlay(group as unknown as MarmotGroup);
     await deliver(M, { type: 'link-created', groupId: GROUP, link: link(2, M) }, 'r2');
-    expect(await getInviteLink(nonce(2))).toBeUndefined();
+    expect(await getInviteLink(nonce(2), OWN)).toBeUndefined();
     expect(await session.parkingStore.listForGroup(GROUP)).toHaveLength(1);
 
     // The first sync queued its own re-evaluation: let it finish under the old roster, or it could apply the message
@@ -131,7 +131,7 @@ describe('session composition registers the real admin-channel inbound handler (
     await jobs.idle();
     roster.admins = [OWN, B, M];
     expect(await session.adminInbound.reevaluateParked(GROUP)).toEqual({ applied: 1, rejected: 0, kept: 0 });
-    expect(await getInviteLink(nonce(2))).toMatchObject({ makerPubkey: M });
+    expect(await getInviteLink(nonce(2), OWN)).toMatchObject({ makerPubkey: M });
     expect(await session.parkingStore.listForGroup(GROUP)).toEqual([]);
     await session.dispose();
     jobs.dispose();
@@ -175,7 +175,7 @@ describe('session composition registers the real admin-channel inbound handler (
     loseLease();
     await expect(deliver(B, { type: 'link-created', groupId: GROUP, link: link(4) }, 'r4')).rejects.toMatchObject({ code: 'disposed' });
     await expect(deliver(B, { type: 'link-deleted', groupId: GROUP, nonce: nonce(5) }, 'r5')).rejects.toMatchObject({ code: 'disposed' });
-    expect(await getInviteLink(nonce(4))).toBeUndefined();
+    expect(await getInviteLink(nonce(4), OWN)).toBeUndefined();
     expect(await session.tombstoneStore.isDeleted(GROUP, nonce(5))).toBe(false);
     await session.dispose();
     jobs.dispose();

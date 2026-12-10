@@ -75,7 +75,7 @@ async function run(c: Case, sabotage = false): Promise<string[]> {
   await t.jobs.idle();
 
   const violations: string[] = [];
-  const after = await loadInviteLinks(GROUP);
+  const after = await loadInviteLinks(GROUP, A);
   const mine = after.filter((l) => l.nonce === MNONCE);
   if (mine.length !== 1) violations.push(`message applied ${mine.length} times in the store`);
   else if (mine[0].ownerPubkey !== A || mine[0].makerPubkey !== X) violations.push('applied record has the wrong owner or maker');
@@ -87,7 +87,7 @@ async function run(c: Case, sabotage = false): Promise<string[]> {
   await sync();
   t.roster.admins = t.roster.admins.slice(0, -1);
   await sync();
-  if (JSON.stringify(await loadInviteLinks(GROUP)) !== JSON.stringify(after)) violations.push('a later admin-list change altered the store');
+  if (JSON.stringify(await loadInviteLinks(GROUP, A)) !== JSON.stringify(after)) violations.push('a later admin-list change altered the store');
   if (added.length !== 1) violations.push(`onLinksChanged fired ${added.length} times in total`);
   void delivered;
   await t.session.dispose();
@@ -123,11 +123,11 @@ describe('AC-XINV-2: a message that fails the admin check, then passes it, is ap
     for (let i = 0; i < 260; i++) await t.deliver((0x40 + (i % 13)).toString(16).repeat(32), { type: 'link-created', groupId: GROUP, link: wire((i + 1).toString(16).padStart(32, '0'), X) }, `fl-${i}`);
     await t.jobs.idle();
     expect((await t.session.parkingStore.listForGroup(GROUP)).map((r) => r.author)).toEqual([X]);
-    expect(await loadInviteLinks(GROUP)).toEqual([]);
+    expect(await loadInviteLinks(GROUP, A)).toEqual([]);
     t.roster.admins = [Y, X, A];
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
     await t.jobs.idle();
-    expect((await loadInviteLinks(GROUP)).map((l) => l.nonce)).toEqual([MNONCE]);
+    expect((await loadInviteLinks(GROUP, A)).map((l) => l.nonce)).toEqual([MNONCE]);
     await t.session.dispose();
     t.jobs.dispose();
   }, 30_000);

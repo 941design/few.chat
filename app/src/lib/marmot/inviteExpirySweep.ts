@@ -38,12 +38,12 @@ import { incrementInviteExpiry, initInviteExpiries, captureInviteExpiryScope } f
 import type { InviteLink } from './inviteLinkStorage';
 import { isActiveView } from '@/src/lib/activeViewStore';
 
-let sweepInFlight: Promise<void> | null = null;
+const sweepInFlight = new Map<string | undefined, Promise<void>>();
 
-async function runSweep(now: number, belongsToSession: (groupId: string) => boolean, allowed: (link: InviteLink) => boolean): Promise<void> {
+async function runSweep(now: number, belongsToSession: (groupId: string) => boolean, allowed: (link: InviteLink) => boolean, account?: string): Promise<void> {
   let links: Awaited<ReturnType<typeof loadAllInviteLinks>>;
   try {
-    links = await loadAllInviteLinks();
+    links = await loadAllInviteLinks(account);
   } catch {
     // Non-fatal — invite-link store may not exist yet (fresh install).
     return;
@@ -57,7 +57,7 @@ async function runSweep(now: number, belongsToSession: (groupId: string) => bool
       // been deleted/cleared between loadAllInviteLinks() above and this write,
       // in which case markInviteLinkExpiryNotified no-ops and returns false —
       // bumping then would leave a phantom unread expiry for a link that is gone.
-      const stamped = await markInviteLinkExpiryNotified(link.nonce, (fresh) => belongsToSession(fresh.groupId) && allowed(fresh));
+      const stamped = await markInviteLinkExpiryNotified(link.nonce, (fresh) => belongsToSession(fresh.groupId) && allowed(fresh), account);
       if (stamped && belongsToSession(link.groupId) && allowed(link)) {
         // notification-domain-invariants (INV-2): if this link's group has its
         // detail open, the expiry surfaces in that view (manage-links) — so it
@@ -65,7 +65,7 @@ async function runSweep(now: number, belongsToSession: (groupId: string) => bool
         // stamp above) so initInviteExpiries' reload derivation stays clear.
         // Any other view rings the bell as before (INV-1).
         if (isActiveView('group', link.groupId)) {
-          await markInviteLinkExpiryAcknowledged(link.nonce, (fresh) => belongsToSession(fresh.groupId) && allowed(fresh));
+          await markInviteLinkExpiryAcknowledged(link.nonce, (fresh) => belongsToSession(fresh.groupId) && allowed(fresh), account);
         } else {
           incrementInviteExpiry(link.groupId, link.ownerPubkey);
         }
@@ -86,12 +86,14 @@ async function runSweep(now: number, belongsToSession: (groupId: string) => bool
  * latch and stamp-before-bump ordering guarantees that make repeated or
  * concurrent calls notify each link at most once.
  */
-export function runInviteExpirySweep(now: number = Date.now(), belongsToSession: (groupId: string) => boolean = () => true, allowed: (link: InviteLink) => boolean = () => true): Promise<void> {
-  if (sweepInFlight) return sweepInFlight;
-  const run = runSweep(now, belongsToSession, allowed).finally(() => {
-    sweepInFlight = null;
+export function runInviteExpirySweep(now: number = Date.now(), belongsToSession: (groupId: string) => boolean = () => true, allowed: (link: InviteLink) => boolean = () => true, account?: string): Promise<void> {
+  const scope = account?.toLowerCase();
+  const previous = sweepInFlight.get(scope);
+  if (previous) return previous;
+  const run = runSweep(now, belongsToSession, allowed, scope).finally(() => {
+    sweepInFlight.delete(scope);
   });
-  sweepInFlight = run;
+  sweepInFlight.set(scope, run);
   return run;
 }
 
@@ -207,8 +209,8 @@ export function startInviteExpirySweep(
       const scope = captureInviteExpiryScope();
       if (!scope) return Promise.resolve();
       return runInviteExpiryCycle(at, {
-        migrate: (now) => migrateInviteLinks(now, belongsToSession, scope.accepts),
-        sweep: (now) => runInviteExpirySweep(now, belongsToSession, scope.accepts),
+        migrate: (now) => migrateInviteLinks(now, belongsToSession, scope.accepts, scope.owner),
+        sweep: (now) => runInviteExpirySweep(now, belongsToSession, scope.accepts, scope.owner),
         derive: initInviteExpiries,
       });
     }

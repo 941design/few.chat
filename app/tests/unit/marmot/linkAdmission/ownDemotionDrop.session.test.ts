@@ -94,7 +94,7 @@ describe('on its own demotion the account drops what lets it read requests (AC-H
     await sync(t);
 
     // keys, records, subscriptions
-    const stored = await loadInviteLinks(GROUP);
+    const stored = await loadInviteLinks(GROUP, A);
     expect(stored.filter((r) => r.ownerPubkey === A && !r.expiredStub)).toEqual([]);
     // no record of A keeps a key (the stub that remains never had one), and neither key is anywhere in the store
     expect(stored.filter((r) => r.ownerPubkey === A).every((r) => r.privateKey === undefined && r.relays === undefined)).toBe(true);
@@ -114,8 +114,8 @@ describe('on its own demotion the account drops what lets it read requests (AC-H
     // kept: the stub, the tombstone, and the other local account's record and row
     expect(stored.filter((r) => r.expiredStub).map((r) => r.nonce)).toEqual([nonce(3)]);
     expect(await t.session.tombstoneStore.isDenied(GROUP, nonce(1), 'd4'.repeat(32))).toBe(true);
-    expect(await getInviteLink(nonce(4))).toMatchObject({ ownerPubkey: OTHER_ACCOUNT });
-    expect((await getInviteLink(nonce(4)))?.privateKey).toBeDefined();
+    expect(await getInviteLink(nonce(4), OTHER_ACCOUNT)).toMatchObject({ ownerPubkey: OTHER_ACCOUNT });
+    expect((await getInviteLink(nonce(4), OTHER_ACCOUNT))?.privateKey).toBeDefined();
     // a demotion sends nothing
     expect(t.wraps).toEqual([]);
     await finish(t);
@@ -142,14 +142,14 @@ describe('on its own demotion the account drops what lets it read requests (AC-H
     t.linkKeyNets.store.push(request.wrap);
     t.roster.admins = [B];
     await sync(t);
-    expect(await getInviteLink(nonce(1))).toBeUndefined();
+    expect(await getInviteLink(nonce(1), A)).toBeUndefined();
     const badgeDemoted = badge();
 
     t.roster.admins = [A, B];
     await sync(t);
     await t.deliver(B, handoverOf([one.link, two.link]), 'handover-after-repromotion');
     await settle(t);
-    expect((await getInviteLink(nonce(1)))?.privateKey).toBe(one.link.privateKey);
+    expect((await getInviteLink(nonce(1), A))?.privateKey).toBe(one.link.privateKey);
     await vi.waitFor(async () => expect((await t.session.visiblePendingRequests(GROUP)).map((r) => r.eventId)).toContain(request.rumorId));
     expect(badge()).toBe(badgeDemoted + 1);
     await finish(t);
@@ -163,15 +163,15 @@ describe('on its own demotion the account drops what lets it read requests (AC-H
     await t.jobs.idle();
     await t.session.start();
     await settle(t);
-    await vi.waitFor(async () => expect((await loadInviteLinks(GROUP)).filter((r) => !r.expiredStub)).toEqual([]));
-    expect((await getInviteLink(nonce(3)))?.expiredStub).toBe(true);
+    await vi.waitFor(async () => expect((await loadInviteLinks(GROUP, A)).filter((r) => !r.expiredStub)).toEqual([]));
+    expect((await getInviteLink(nonce(3), A))?.expiredStub).toBe(true);
     await finish(t);
   });
 
   it('an account that is an active admin again keeps its keys and records: a stale demotion edge drops nothing (the receive path\'s own stop is S3\'s)', async () => {
     const { t } = await adminWithState();
     await t.session.linkAdmission.onOwnDemotion(GROUP);
-    expect((await loadInviteLinks(GROUP)).filter((r) => r.ownerPubkey === A && !r.expiredStub)).toHaveLength(2);
+    expect((await loadInviteLinks(GROUP, A)).filter((r) => r.ownerPubkey === A && !r.expiredStub)).toHaveLength(2);
     await finish(t);
   });
 

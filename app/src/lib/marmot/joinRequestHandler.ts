@@ -196,9 +196,8 @@ export interface AcceptRequestDeps {
    */
   isRestorable?: (groupId: string, nonce: string, requester: string) => boolean;
   /**
-   * The session account (lowercase hex). When set, a link record whose `ownerPubkey` is set and differs is not this
-   * account's link (the invite-link store is shared by every local account, keyed by nonce) and rejects `unknown-link`.
-   * A record without an owner is accepted. Production always injects it.
+   * The session account (lowercase hex). When set, a link record whose `ownerPubkey` is set and differs rejects
+   * `unknown-link`. The session's storage port also enforces account ownership.
    */
   ownPubkey?: string;
   onError?: (error: unknown) => void;
@@ -542,7 +541,7 @@ export function createJoinRequestInboxHandler(deps: AcceptRequestDeps): InboxRum
  * at call time, so importing this module never reads a storage export eagerly.
  */
 export const joinRequestStorePorts = {
-  inviteLinks: { get: (nonce: string) => getInviteLink(nonce) },
+  inviteLinks: { get: (nonce: string, account?: string) => getInviteLink(nonce, account) },
   requests: {
     loadAll: (account: string) => loadAllPendingJoinRequests(account),
     save: (account: string, request: PendingJoinRequest) => putPendingJoinRequest(account, request),

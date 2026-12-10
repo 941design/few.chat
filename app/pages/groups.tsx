@@ -1055,7 +1055,7 @@ export default function GroupsPage() {
   const relayHint = joinLinkKey && isRelayUrl(relayHintQuery) ? relayHintQuery : undefined;
   const manageLinksParam = router.query.manageLinks as string | undefined;
   const copy = useCopy();
-  const { groups, activeGroups, ready, unsupported, unavailableReason, waitingForLease, pendingInvitations: invitations } = useMarmot();
+  const { accountPubkey, groups, activeGroups, ready, unsupported, unavailableReason, waitingForLease, pendingInvitations: invitations } = useMarmot();
   const { backedUp, isFreshIdentity, hydrated } = useNostrIdentity();
   const { records: storedOutboundRecords, loaded: outboundLoaded } = useOutboundJoinRequests();
   const outboundRecords = awaitingGroupRequests(storedOutboundRecords, activeGroups);
@@ -1146,7 +1146,7 @@ export default function GroupsPage() {
   // redirect above determined the target group is absent (AC-DEEPLINK-3), in
   // which case fall through to the plain groups list below.
   if (id && !redirectToGroupsList) {
-    return <GroupDetailView key={id} id={id} />;
+    return <GroupDetailView key={`${accountPubkey ?? ''}:${id}`} id={id} />;
   }
 
   return (

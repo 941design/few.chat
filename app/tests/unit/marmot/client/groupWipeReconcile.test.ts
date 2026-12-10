@@ -6,7 +6,7 @@ import { reconcileOverlayGroups } from '@/src/lib/marmot/client/reconcile';
 import { createAccountHistoryStore } from '@/src/lib/marmot/history';
 import { loadAllGroups, loadGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
 import { createSponsorDeclineMarkerStore } from '@/src/lib/marmot/pendingDirectInviteStorage';
-import { createInviteLinkStore } from '@/src/lib/marmot/inviteLinkStorage';
+import { buildNewInviteLink, createInviteLinkStore, getInviteLink, insertLinkRecordIfAbsent } from '@/src/lib/marmot/inviteLinkStorage';
 import { interruptedTexts, rememberText } from '@/src/lib/marmot/send/interruptedText';
 import { installLocalStorage } from '../handlers/realApp';
 
@@ -109,6 +109,10 @@ describe('group storage wipe', () => {
     await set('few:messages:shared-group', ['still held']);
     const outbound = createStore('few-outbound-join-requests', 'requests');
     const request = { nonce: 'shared-link', adminPubkeyHex: '34'.repeat(32), groupName: 'Invited group', sentAt: Date.now() };
+    for (const ownerPubkey of [account, other]) {
+      const link = buildNewInviteLink({ nonce: request.nonce, groupId: group.id, ownerPubkey, createdAt: Date.now() });
+      await insertLinkRecordIfAbsent(link, undefined, ownerPubkey);
+    }
     await set([account, request.nonce], { ...request, accountPubkey: account }, outbound);
     await set([other, request.nonce], { ...request, accountPubkey: other }, outbound);
     expect(await loadGroup(group.id, account)).toMatchObject({ name: 'First overlay' });
@@ -123,6 +127,8 @@ describe('group storage wipe', () => {
     expect(await get('few:messages:shared-group')).toEqual(['still held']);
     expect(await get([account, request.nonce], outbound)).toBeUndefined();
     expect(await get([other, request.nonce], outbound)).toMatchObject({ accountPubkey: other });
+    expect(await getInviteLink(request.nonce, account)).toBeUndefined();
+    expect(await getInviteLink(request.nonce, other)).toMatchObject({ ownerPubkey: other });
     expect(await wipedNotice()).toBeUndefined();
     expect(await keptNotice()).toMatchObject({ archived: true, marker: { sponsorPubkey: other } });
   });

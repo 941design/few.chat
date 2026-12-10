@@ -682,15 +682,16 @@ export function captureInviteExpiryScope() {
   const version = inviteExpiryScopeVersion;
   if (!owner) return null;
   return {
+    owner,
     accepts: (link: { groupId: string; ownerPubkey?: string }) =>
       version === inviteExpiryScopeVersion && inviteExpiryOwner === owner &&
-      inInviteExpiryScope(link.groupId) && link.ownerPubkey === owner,
+      inInviteExpiryScope(link.groupId) && link.ownerPubkey?.toLowerCase() === owner.toLowerCase(),
   };
 }
 
 function linkInInviteExpiryScope(link: { groupId: string; ownerPubkey?: string }): boolean {
   return inInviteExpiryScope(link.groupId) && (inviteExpiryOwner === undefined ||
-    (inviteExpiryOwner !== null && link.ownerPubkey === inviteExpiryOwner));
+    (inviteExpiryOwner !== null && link.ownerPubkey?.toLowerCase() === inviteExpiryOwner.toLowerCase()));
 }
 
 function inInviteExpiryScope(groupId: string): boolean {
@@ -726,10 +727,12 @@ export function scopeInviteExpiriesToGroups(groupIds: readonly string[]): void {
  */
 export async function initInviteExpiries(now: number = Date.now()): Promise<void> {
   const version = inviteExpiryScopeVersion;
+  const owner = inviteExpiryOwner;
+  if (owner === null) return;
   const { loadAllInviteLinks, isExpired } = await import('@/src/lib/marmot/inviteLinkStorage');
   let links: Awaited<ReturnType<typeof loadAllInviteLinks>>;
   try {
-    links = await loadAllInviteLinks();
+    links = await loadAllInviteLinks(owner);
   } catch {
     // Non-fatal — invite-link store may not exist yet (fresh install).
     return;
@@ -771,6 +774,8 @@ export function incrementInviteExpiry(groupId: string, ownerPubkey?: string) {
  */
 export async function markInviteExpiriesRead(groupId: string): Promise<void> {
   const version = inviteExpiryScopeVersion;
+  const owner = inviteExpiryOwner;
+  if (owner === null) return;
   const allowed = (link: { groupId: string; ownerPubkey?: string }) =>
     version === inviteExpiryScopeVersion && linkInInviteExpiryScope(link);
   const { loadInviteLinks, isExpired, markInviteLinkExpiryAcknowledged } = await import(
@@ -778,7 +783,7 @@ export async function markInviteExpiriesRead(groupId: string): Promise<void> {
   );
   let links: Awaited<ReturnType<typeof loadInviteLinks>>;
   try {
-    links = await loadInviteLinks(groupId);
+    links = await loadInviteLinks(groupId, owner);
   } catch {
     links = [];
   }
@@ -786,7 +791,7 @@ export async function markInviteExpiriesRead(groupId: string): Promise<void> {
   const toAck = links.filter(
     (link) => allowed(link) && link.expiryNotified && !link.expiryAcknowledged && isExpired(link, now),
   );
-  await Promise.all(toAck.map((link) => markInviteLinkExpiryAcknowledged(link.nonce, allowed)));
+  await Promise.all(toAck.map((link) => markInviteLinkExpiryAcknowledged(link.nonce, allowed, owner)));
 
   if (version === inviteExpiryScopeVersion && state.inviteExpiries[groupId]) {
     const next = { ...state.inviteExpiries };

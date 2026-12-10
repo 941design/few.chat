@@ -35,7 +35,7 @@ describe('account-scoped invite expiry', () => {
   it('derives and acknowledges only the active owner and clears on reset', async () => {
     const s = await import('@/src/lib/marmot/inviteLinkStorage');
     const u = await import('@/src/lib/unreadStore');
-    for (const row of [link('a', 'alice', { expiryNotified: true }), link('b', 'bob', { expiryNotified: true }), link('old', undefined, { expiryNotified: true })]) await s.saveInviteLink(row);
+    for (const row of [link('a', 'ALICE', { expiryNotified: true }), link('b', 'bob', { expiryNotified: true }), link('old', undefined, { expiryNotified: true })]) await s.saveInviteLink(row);
     u.scopeInviteExpiriesToOwner('alice', ['shared']);
     await u.initInviteExpiries(10);
     expect(u.useUnreadCounts().inviteExpiries).toEqual({ shared: 1 });

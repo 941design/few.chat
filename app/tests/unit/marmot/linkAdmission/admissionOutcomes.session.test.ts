@@ -17,7 +17,7 @@ Object.defineProperty(globalThis, 'localStorage', {
   writable: true,
 });
 
-const { clearAllInviteLinks, getInviteLink, saveInviteLink, DAY_MS } = await import('@/src/lib/marmot/inviteLinkStorage');
+const { clearAllInviteLinks, getInviteLink, insertLinkRecordIfAbsent, saveInviteLink, DAY_MS } = await import('@/src/lib/marmot/inviteLinkStorage');
 const { clearAllPendingJoinRequests, loadAllPendingJoinRequests } = await import('@/src/lib/marmot/joinRequestStorage');
 const { MAX_PENDING_JOIN_REQUESTS_PER_GROUP } = await import('@/src/lib/marmot/joinRequestHandler');
 const { deleteGroup, loadMemberProfiles } = await import('@/src/lib/marmot/groupStorage');
@@ -71,10 +71,9 @@ beforeEach(async () => {
 it('keeps the same request independently visible to two local admins until their shared decision arrives', async () => {
   const a = setup({ own: A });
   const b = setup({ own: B });
-  // An ownerless legacy link is visible to both sessions. This isolates the
-  // pending request and seen-ID stores from the separate link-store migration.
   const link = buildCoAdminLink({ nonce: nonce(1), groupId: GROUP, receiverPubkey: A, makerPubkey: A });
-  await saveInviteLink({ ...link, ownerPubkey: undefined });
+  await insertLinkRecordIfAbsent(link, undefined, A);
+  await insertLinkRecordIfAbsent(link, undefined, B);
   try {
     await a.session.syncOverlay(a.group as never);
     await b.session.syncOverlay(b.group as never);
@@ -178,7 +177,8 @@ it('clears the leaving admin’s badge and keeps the other local admin’s pendi
   const a = setup({ own: A });
   const b = setup({ own: B });
   const link = buildCoAdminLink({ nonce: nonce(1), groupId: GROUP, receiverPubkey: A, makerPubkey: A });
-  await saveInviteLink({ ...link, ownerPubkey: undefined });
+  await insertLinkRecordIfAbsent(link, undefined, A);
+  await insertLinkRecordIfAbsent(link, undefined, B);
   try {
     await b.session.syncOverlay(b.group as never);
     expect(await accept(b, 'other-request', R2)).toMatchObject({ outcome: 'accepted' });
@@ -198,10 +198,71 @@ it('clears the leaving admin’s badge and keeps the other local admin’s pendi
     expect(await visible(a)).toEqual([]);
     expect(await visible(b)).toEqual([R2]);
     expect(badge()).toBe(0);
+    expect(await getInviteLink(nonce(1), A)).toBeUndefined();
+    expect(await getInviteLink(nonce(1), B)).toMatchObject({ ownerPubkey: B });
   } finally {
     await finish(a);
     await finish(b);
   }
+});
+
+it('cannot recreate a local link from an inbound delivery after the group’s links were cleared', async () => {
+  const storage = await import('@/src/lib/marmot/inviteLinkStorage');
+  const t = setup();
+  await t.session.syncOverlay(t.group as never);
+  await t.jobs.idle();
+  vi.spyOn(t.deps.handle.client.groups, 'get').mockResolvedValue(undefined);
+  const reached = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const clear = storage.clearInviteLinksForGroup;
+  const paused = vi.spyOn(storage, 'clearInviteLinksForGroup').mockImplementationOnce(async (...args) => {
+    await clear(...args);
+    reached.resolve();
+    await release.promise;
+  });
+  const purge = t.session.purger.purgeLocalGroup(GROUP);
+  await reached.promise;
+  try {
+    await expect(t.deliver(B, {
+      type: 'link-created', groupId: GROUP,
+      link: { nonce: nonce(2), makerPubkey: B, privateKey: '15'.repeat(32), relays: ['wss://relay.example'], createdAt: Date.now() - 3, expiresAt: Date.now() + DAY_MS - 3 },
+    }, 'late-link')).rejects.toThrow('Admin channel session is not writable');
+  } finally {
+    release.resolve();
+    await purge;
+    paused.mockRestore();
+    await finish(t);
+  }
+  expect(await getInviteLink(nonce(2), A)).toBeUndefined();
+});
+
+it('does not use a previous admin check when a link delivery resumes after the whole purge', async () => {
+  const t = setup();
+  await t.session.syncOverlay(t.group as never);
+  await t.jobs.idle();
+  vi.spyOn(t.deps.handle.client.groups, 'get').mockResolvedValue(undefined);
+  const checked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const paused = vi.spyOn(t.session.tombstoneStore, 'isDeleted').mockImplementationOnce(async () => {
+    checked.resolve();
+    await release.promise;
+    return false;
+  });
+  const delivery = t.deliver(B, {
+    type: 'link-created', groupId: GROUP,
+    link: { nonce: nonce(2), makerPubkey: B, privateKey: '15'.repeat(32), relays: ['wss://relay.example'], createdAt: Date.now() - 3, expiresAt: Date.now() + DAY_MS - 3 },
+  }, 'late-link');
+  const rejected = expect(delivery).rejects.toThrow('Admin channel session is not writable');
+  await checked.promise;
+  try {
+    await t.session.purger.purgeLocalGroup(GROUP);
+  } finally {
+    release.resolve();
+    await rejected;
+    paused.mockRestore();
+    await finish(t);
+  }
+  expect(await getInviteLink(nonce(2), A)).toBeUndefined();
 });
 
 describe('AC-ADM-2: the observed Add clears the row on this admin with no admin-channel message', () => {

@@ -21,9 +21,9 @@ import { clearGroupMedia } from './mediaPersistence';
 import { clearProfileRequestMemos } from './profileRequestStorage';
 import { clearUnreadGroup, clearJoinRequestGroup, clearInviteExpiries, incrementJoinRequest, decrementJoinRequest } from '../unreadStore';
 import { claimLegacyPendingJoinRequests, clearLegacyPendingJoinRequestsForGroup, clearPendingJoinRequestsForGroup, forgetJoinRequestRumorsSeen, loadPendingJoinRequests, type PendingJoinRequest } from './joinRequestStorage';
-import { clearInviteLinksForGroup, incrementInviteLinkUsage, groupHoldsKeyedLinks, loadAllInviteLinks, loadInviteLinks, expireLinkToStub } from './inviteLinkStorage';
+import { claimOwnerlessInviteLinks, clearInviteLinksForGroup, clearOwnerlessInviteLinks, expireLinkToStub, groupHoldsKeyedLinks, incrementInviteLinkUsage, legacyInviteLinkOwners, loadAllInviteLinks, loadInviteLinks, type ExpiredLinkStub, type InviteLink } from './inviteLinkStorage';
 import { clearLinkAdmissionStateForGroup } from './linkAdmission/admissionStateWipe';
-import { adminInboundLinkPort, createAdminChannelInbound } from './linkAdmission/adminChannelInbound';
+import { createAdminInboundLinkPort, createAdminChannelInbound } from './linkAdmission/adminChannelInbound';
 import { createAdminChannelTransportV1 } from './linkAdmission/adminChannelTransportV1';
 import { createAdmissionProofInbound } from './linkAdmission/admissionProofInbound';
 import { createAdmissionProofIssuer } from './linkAdmission/admissionProofIssuer';
@@ -213,7 +213,9 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       await clearPendingJoinRequestsForGroup(pubkey, id);
       if (sessionWritable()) clearJoinRequestGroup(id);
     }),
-    clearLegacyPendingJoinRequests: guarded(clearLegacyPendingJoinRequestsForGroup), clearInviteLinks: guarded(clearInviteLinksForGroup),
+    clearLegacyPendingJoinRequests: guarded(clearLegacyPendingJoinRequestsForGroup),
+    clearInviteLinks: guarded((id: string) => clearInviteLinksForGroup(id, pubkey)),
+    clearLegacyInviteLinks: guarded(clearOwnerlessInviteLinks),
     clearInviteExpiries: guarded(clearInviteExpiries), clearPendingDirectInvites: guarded((id: string) => clearPendingDirectInvitesForGroup(id, pubkey)),
     clearSponsorDirectInvites: guarded((id: string) => clearSponsorPendingDirectInvites(pubkey, id)),
     clearInviteContexts: guarded((id: string) => contexts.discard({ groupId: id })),
@@ -440,17 +442,16 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
         try { return group.isActiveAdmin(pubkey); } catch { return false; }
       };
       try {
+        await guarded(claimOwnerlessInviteLinks)(id, pubkey, canClaim);
         await joinRequestAcceptance.runExclusive(id, async () => {
-          const [links, pending, tombstones] = await Promise.all([
-            loadInviteLinks(id), loadPendingJoinRequests(pubkey, id), tombstoneStore.listForHandover(id),
+          const [owners, pending, tombstones] = await Promise.all([
+            legacyInviteLinkOwners(id), loadPendingJoinRequests(pubkey, id), tombstoneStore.listForHandover(id),
           ]);
-          const owners = new Map(links.map(({ nonce, ownerPubkey }) => [nonce, ownerPubkey?.toLowerCase()]));
           const approved = (row: PendingJoinRequest) => tombstones.some((t) =>
             t.kind === 'approved' && t.nonce === row.nonce && t.requester === row.pubkeyHex.toLowerCase(),
           );
           const claimed = await guarded(claimLegacyPendingJoinRequests)(pubkey, id, ({ nonce }) => {
-            const owner = owners.get(nonce);
-            return (!owner || owner === pubkey) && canClaim();
+            return (!owners.has(nonce) || owners.get(nonce) === pubkey) && canClaim();
           }, (row, adopted) => {
             const requester = row.pubkeyHex.toLowerCase();
             if (tombstones.some((t) => t.nonce === row.nonce && (t.kind === 'deleted' || t.kind === 'denied' && t.requester === requester))) return false;
@@ -642,16 +643,28 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     issueProof: async (request) => { await proofIssuer.issue(request); },
     announceApproved: (request) => outcomes.announceApproved(request),
     onApproved: async (request) => {
-      await guarded(incrementInviteLinkUsage)(request.nonce);
+      await guarded(incrementInviteLinkUsage)(request.nonce, pubkey);
       await seedProvisionalProfile(request);
     }, onError: report });
   // Cross-admin admission, receive side (S10). The stores are built with a session-bound `allowed()`: a write in flight
   // when the session's account is cleared or the lease is lost commits nothing under the old account. S12 reuses these
   // instances (returned below) so one session never holds two store views.
   const sessionWritable = () => !disposed && handle.leaseHeld();
+  const holdsActiveAdmin = (id: string) => {
+    try { return live.get(id)?.activeAdmins().some((admin) => admin.toLowerCase() === pubkey.toLowerCase()) === true; } catch { return false; }
+  };
   const tombstoneStore = createAccountTombstoneStore(pubkey, { allowed: sessionWritable });
   const parkingStore = createAccountParkingStore(pubkey, { allowed: sessionWritable });
-  const sessionLinks = { ...adminInboundLinkPort, remove: guarded(adminInboundLinkPort.remove) };
+  const accountLinks = createAdminInboundLinkPort(pubkey);
+  const allowLinkWrite = (allowed: (link: InviteLink) => boolean) =>
+    (link: InviteLink) => sessionWritable() && !purging.has(link.groupId) && holdsActiveAdmin(link.groupId) && allowed(link);
+  const sessionLinks = {
+    get: accountLinks.get,
+    insertLive: (link: InviteLink, allowed: (link: InviteLink) => boolean) => accountLinks.insertLive(link, allowLinkWrite(allowed)),
+    insertStub: (stub: ExpiredLinkStub, allowed: (link: InviteLink) => boolean) => accountLinks.insertStub(stub, allowLinkWrite(allowed)),
+    remove: guarded(accountLinks.remove),
+  };
+  const listSessionLinks = () => loadAllInviteLinks(pubkey);
   // Admission proof (S7). Approver side: signs with the link key read from the link record, gift-wraps to the requester from
   // this account (account-signer parity), never from inside a library frame (the approval job). Requester side: the proof
   // handler verifies against the link PUBLIC key of the own outbound record, persists the proof on it and re-runs the
@@ -757,7 +770,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   // entries all validate through it and share its per-group serialization. `tombstoneStore` is the session's own store.
   const joinRequestAcceptance = createJoinRequestAcceptance({
     denyLayer,
-    inviteLinks: joinRequestStorePorts.inviteLinks,
+    inviteLinks: { get: (nonce) => joinRequestStorePorts.inviteLinks.get(nonce, pubkey) },
     requests: pendingRequestStore,
     seen: {
       has: (id) => joinRequestStorePorts.seen.has(pubkey, id),
@@ -788,7 +801,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   const handoverSync = createHandoverSync({
     ownPubkey: pubkey,
     channel: linkAdmission.channel,
-    links: { loadGroup: (groupId) => loadInviteLinks(groupId), get: sessionLinks.get, remove: sessionLinks.remove },
+    links: { loadGroup: (groupId) => loadInviteLinks(groupId, pubkey), get: sessionLinks.get, remove: sessionLinks.remove },
     tombstones: tombstoneStore,
     requests: pendingRequestStore,
     isSettledApproval: (groupId, nonce, requester, addObserved) => outcomes.isSettledApproval(groupId, nonce, requester, addObserved),
@@ -842,10 +855,10 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   const linkKeyReceive = createLinkKeyReceive({
     ownerPubkey: pubkey,
     acceptance: joinRequestAcceptance,
-    links: { get: sessionLinks.get, loadAll: loadAllInviteLinks },
+    links: { get: sessionLinks.get, loadAll: listSessionLinks },
     seen: createLinkKeySeenStore(pubkey, { allowed: sessionWritable }),
     // ACTIVE admin (listed and holding a leaf), never the raw admin list (N-S12).
-    isActiveAdmin: (id) => { try { return live.get(id)?.activeAdmins().some((admin) => admin.toLowerCase() === pubkey.toLowerCase()) === true; } catch { return false; } },
+    isActiveAdmin: holdsActiveAdmin,
     allowed: sessionWritable,
     createTransport: deps.createLinkKeyTransport ?? createLinkKeyTransport,
     now: Date.now,
@@ -864,7 +877,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   // AC-ADM-8: local expiry per admin (no message): key dropped through the locked stub conversion, listening stopped.
   const linkExpiry = createLinkExpiry({
     ownPubkey: pubkey,
-    links: { get: sessionLinks.get, loadAll: loadAllInviteLinks, expireToStub: (nonce, now) => expireLinkToStub(nonce, now, sessionWritable) },
+    links: { get: sessionLinks.get, loadAll: listSessionLinks, expireToStub: (nonce, now) => expireLinkToStub(nonce, now, sessionWritable, pubkey) },
     tombstones: { enforceCap: (groupId) => tombstoneStore.enforceCap(groupId) },
     onExpired: ({ groupId, nonce }) => linkAdmission.onLinksChanged({ groupId, nonce, change: 'removed' }),
     allowed: sessionWritable,

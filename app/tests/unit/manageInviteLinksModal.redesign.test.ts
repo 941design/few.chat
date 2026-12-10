@@ -424,8 +424,13 @@ describe('the UI never holds the link private key', () => {
   });
 
   it('the dialog stores the key-free view, never the loaded records, and names no key itself', () => {
-    expect(componentSource).toMatch(/setLinks\(loaded\.map\(toKeyFreeLinkView\)\)/);
-    expect(componentSource).toMatch(/useState<InviteLinkView\[\]>/);
+    expect(componentSource).toMatch(/setLoaded\(\{ scope, links: rows\.map\(toKeyFreeLinkView\) \}\)/);
+    expect(componentSource).toMatch(/useState<\{ scope: string; links: InviteLinkView\[\] \}>/);
     expect(componentSource).not.toMatch(/privateKey/);
+  });
+
+  it('switching accounts resets the open link disclosures even when the group ID stays the same', () => {
+    const groupsPage = fs.readFileSync(path.resolve(__dirname, '../../pages/groups.tsx'), 'utf8');
+    expect(groupsPage).toContain("<GroupDetailView key={`${accountPubkey ?? ''}:${id}`} id={id} />");
   });
 });

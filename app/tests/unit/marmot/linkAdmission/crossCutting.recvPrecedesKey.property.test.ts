@@ -71,7 +71,7 @@ async function run(c: Case, sabotage = false): Promise<string[]> {
   const violations: string[] = [];
   const held = await settleUntil(async () => (await rowsOf()).length >= 1, sabotage ? 400 : 3000);
   const rows = await rowsOf();
-  const stored = await getInviteLink(LINK_NONCE);
+  const stored = await getInviteLink(LINK_NONCE, A);
   if (!stored || stored.ownerPubkey !== A) violations.push('the admin does not hold the key');
   if (!held || rows.length === 0) violations.push('no pending row although the key is held');
   if (rows.length > 1) violations.push(`${rows.length} pending rows for one request`);

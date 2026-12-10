@@ -12,10 +12,11 @@
  * in either order; there is no stub-supersedes-live rule). Deletion wins over a live copy of the same nonce in either order.
  */
 import 'fake-indexeddb/auto';
+import { set } from 'idb-keyval';
 import type { MarmotGroup } from '@941design/marmot';
 import { beforeEach, describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { clearAllInviteLinks, loadInviteLinks, saveInviteLink, type InviteLink } from '@/src/lib/marmot/inviteLinkStorage';
+import { clearAllInviteLinks, createInviteLinkStore, loadInviteLinks, type InviteLink } from '@/src/lib/marmot/inviteLinkStorage';
 import { clearAllPendingJoinRequests } from '@/src/lib/marmot/joinRequestStorage';
 import { deleteGroup } from '@/src/lib/marmot/groupStorage';
 import type { LinkHandoverMessage } from '@/src/lib/marmot/linkAdmission/adminChannel';
@@ -120,7 +121,7 @@ beforeEach(async () => {
 });
 
 async function snapshot(t: ReturnType<typeof setup>) {
-  const records = (await loadInviteLinks(GROUP)).filter((r) => r.ownerPubkey === A);
+  const records = await loadInviteLinks(GROUP, A);
   return {
     links: records.filter((r) => !r.expiredStub).map((r) => ({ nonce: r.nonce, createdAt: r.createdAt, expiresAt: r.expiresAt, privateKey: r.privateKey, relays: r.relays, makerPubkey: r.makerPubkey })).sort((a, b) => a.nonce.localeCompare(b.nonce)),
     stubs: records.filter((r) => r.expiredStub).map((r) => ({ nonce: r.nonce, createdAt: r.createdAt, expiresAt: r.expiresAt })).sort((a, b) => a.nonce.localeCompare(b.nonce)),
@@ -141,7 +142,7 @@ async function receive(order: Order, again: boolean, violation?: Violation) {
   const run = order.slice(0, dropLast ? Math.max(0, order.length - 1) : undefined);
   for (const [author, message] of run) {
     await t.deliver(author, message, `h-${id++}`);
-    if (violation === 'redate') for (const r of (await loadInviteLinks(GROUP)).filter((x) => x.ownerPubkey === A && x.expiredStub)) await saveInviteLink({ ...r, expiresAt: r.expiresAt + 1000 });
+    if (violation === 'redate') for (const r of (await loadInviteLinks(GROUP, A)).filter((x) => x.expiredStub)) await set([A, r.nonce], { ...r, expiresAt: r.expiresAt + 1000 }, createInviteLinkStore());
   }
   const first = await snapshot(t);
   if (again) {

@@ -50,7 +50,7 @@
 
 **AC-CHAN-3** — Admin-channel messages MUST NOT be sent as MLS application messages to the main group: a unit spy on the group send path MUST record zero calls across every admin-channel flow (create, delete, resolve, handover, sync, forward).
 
-**AC-CHAN-4** — Creating a link MUST send `link-created` containing the full link record (including the private key) to every other current admin; each receiving admin MUST store the record so the link appears in its invite-link store. `usageCount`, `label`, `muted`, `expiryNotified` and `expiryAcknowledged` MUST NOT be replicated; replicated links MUST appear in each co-admin's link management view, and expiry notifications MUST fire only on the link maker.
+**AC-CHAN-4** — Creating a link MUST send `link-created` containing the full link record (including the private key) to every other current admin. Each receiving admin MUST store the record under their own account, including when two admins share one device. The device MUST maintain a separate pending list and per-group request cap for each account. Either admin MUST be able to approve and the other account MUST converge on the decision. `usageCount`, `label`, `muted`, `expiryNotified` and `expiryAcknowledged` MUST NOT be replicated. Replicated links MUST appear in each co-admin's link management view, and expiry notifications MUST fire only on the link maker.
 
 **AC-CHAN-5** — Every admin-channel payload MUST carry an explicit `groupId`, and the message type MUST be one of `link-created`, `link-deleted`, `link-handover`, `link-sync-request`, `request-resolved`, `request-forwarded`; any other type MUST be ignored without error.
 

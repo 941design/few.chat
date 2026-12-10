@@ -156,8 +156,9 @@ describe('composition wiring (groupSessionMembership.ts)', () => {
 
   it('the legacy join-request inbox handler is wrapped (AC-COMPAT-2) and the link store removal is the lease-guarded one', () => {
     expect(membership).toMatch(/joinRequest: handoverSync\.forwardLegacyRequests\(joinRequestAcceptance\.inboxHandler\)/);
-    expect(membership).toMatch(/links: \{ loadGroup: \(groupId\) => loadInviteLinks\(groupId\), get: sessionLinks\.get, remove: sessionLinks\.remove \}/);
-    expect(membership).toMatch(/const sessionLinks = \{ \.\.\.adminInboundLinkPort, remove: guarded\(adminInboundLinkPort\.remove\) \}/);
+    expect(membership).toMatch(/links: \{ loadGroup: \(groupId\) => loadInviteLinks\(groupId, pubkey\), get: sessionLinks\.get, remove: sessionLinks\.remove \}/);
+    expect(membership).toMatch(/const accountLinks = createAdminInboundLinkPort\(pubkey\)/);
+    expect(membership).toMatch(/remove: guarded\(accountLinks\.remove\)/);
   });
 
   it('the relay-recovery signal is subscribed with an abort signal that dispose aborts, and reaches the service', () => {
@@ -165,7 +166,7 @@ describe('composition wiring (groupSessionMembership.ts)', () => {
     expect(membership).toMatch(/relayRecovery\.abort\(\);/);
     const client = strip(read('lib/marmot/client/createClient.ts'));
     expect(client).toMatch(/openedTransport\.onPublicRelayRecovered\?\.\(input\.relays, listener, signal\)/);
-    expect(strip(read('context/MarmotContext.tsx'))).toMatch(/onAccountOpened\(handle, transport, attachGroup, onRelayRecovered\)/);
+    expect(strip(read('context/MarmotContext.tsx'))).toMatch(/onAccountOpened\(handle, transport, attachGroup, onRelayRecovered, /);
     expect(strip(read('context/MarmotContext.tsx'))).toMatch(/attachGroup, onRelayRecovered,/);
   });
 });

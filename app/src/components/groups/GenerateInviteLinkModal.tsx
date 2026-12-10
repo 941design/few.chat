@@ -50,7 +50,7 @@ export default function GenerateInviteLinkModal({
   const [label, setLabel] = useState('');
   // The finished link: set only after the link-key 10050 is acknowledged AND the record is stored (AC-KEY-2),
   // so no URL exists for a link that peers cannot reach.
-  const [created, setCreated] = useState<{ nonce: string; url: string } | null>(null);
+  const [created, setCreated] = useState<{ nonce: string; url: string; ownerPubkey: string } | null>(null);
   const [saveError, setSaveError] = useState(false);
   const [publishError, setPublishError] = useState(false);
   // Transient label shown on the Copy button itself after a copy attempt —
@@ -62,7 +62,7 @@ export default function GenerateInviteLinkModal({
 
   const nonce = useMemo(() => (isOpen ? generateNonce() : ''), [isOpen]);
 
-  const ready = !!nonce && created?.nonce === nonce;
+  const ready = !!nonce && created?.nonce === nonce && created.ownerPubkey === ownerPubkey;
   const inviteUrl = ready ? created.url : '';
 
   // The link must be reachable and stored before either its URL or QR can be shared. The session action
@@ -102,7 +102,7 @@ export default function GenerateInviteLinkModal({
         { nonce, candidateOwnerPubkey: candidate.ownerPubkey },
       ),
     })
-      .then(({ url }) => { if (currentNonce.current === nonce) setCreated({ nonce, url }); })
+      .then(({ url }) => { if (currentNonce.current === nonce) setCreated({ nonce, url, ownerPubkey }); })
       .catch((error) => {
         // Log the failure class only: the error chain must never carry link key material into a log.
         console.error('[GenerateInviteLinkModal] Failed to create invitation:', error instanceof Error ? error.name : 'unknown');
@@ -154,7 +154,7 @@ export default function GenerateInviteLinkModal({
   // Safe outside the session: a label write is local presentation state of an already-stored record and touches no link key
   // material or admission state, so it needs no lease-guarded session action.
   async function persistLabel() {
-    if (ready) await updateInviteLinkLabel(nonce, label.trim() || undefined);
+    if (ready && ownerPubkey) await updateInviteLinkLabel(nonce, label.trim() || undefined, ownerPubkey);
   }
 
   // Revert the button's transient copied/error label back to its resting state

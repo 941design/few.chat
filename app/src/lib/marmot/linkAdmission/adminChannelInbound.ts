@@ -114,12 +114,16 @@ interface AdminInboundLinkPort {
 }
 
 /** The production link port: the exported `inviteLinkStorage` functions, resolved at call time. */
-export const adminInboundLinkPort: AdminInboundLinkPort = {
-  get: (nonce) => getInviteLink(nonce),
-  insertLive: (link, allowed) => insertLinkRecordIfAbsent(link, allowed),
-  insertStub: (stub, allowed) => insertExpiredStubIfAbsent(stub, allowed),
-  remove: (nonce) => deleteInviteLink(nonce),
-};
+export function createAdminInboundLinkPort(account?: string): AdminInboundLinkPort {
+  return {
+    get: (nonce) => getInviteLink(nonce, account),
+    insertLive: (link, allowed) => insertLinkRecordIfAbsent(link, allowed, account),
+    insertStub: (stub, allowed) => insertExpiredStubIfAbsent(stub, allowed, account),
+    remove: (nonce) => deleteInviteLink(nonce, account),
+  };
+}
+
+export const adminInboundLinkPort = createAdminInboundLinkPort();
 
 /**
  * An approval tombstone was stored (`outcome` is the store's, `added` for a first record). `origin` tells a direct

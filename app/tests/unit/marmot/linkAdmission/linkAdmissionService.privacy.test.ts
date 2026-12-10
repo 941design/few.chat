@@ -87,7 +87,7 @@ describe('AC-PRIV-2: nothing the flows print or link contains a private key', ()
     t.deps.handle.client.extensions.sendInboxRumor = async () => { throw new Error('relay down'); };
     const removed = await t.session.deleteLink({ nonce: nonce(2) });
     await removed.replication;
-    expect(await getInviteLink(nonce(2))).toBeUndefined();
+    expect(await getInviteLink(nonce(2), A)).toBeUndefined();
     expect(leaksOf(key)).toEqual([]);
     await t.session.dispose();
     t.jobs.dispose();
@@ -100,7 +100,7 @@ describe('AC-PRIV-2: nothing the flows print or link contains a private key', ()
     // accepted handover and link-created
     await t.deliver(B, { type: 'link-handover', groupId: GROUP, links: [wire(3, FOREIGN_KEY)], stubs: [], tombstones: [] }, 'h1');
     await t.deliver(B, { type: 'link-created', groupId: GROUP, link: wire(4, FOREIGN_KEY_2) }, 'c1');
-    expect(await getInviteLink(nonce(3))).toBeDefined();
+    expect(await getInviteLink(nonce(3), A)).toBeDefined();
     // conflict: same nonce, another key (AC-SEC-2)
     await t.deliver(B, { type: 'link-created', groupId: GROUP, link: wire(3, FOREIGN_KEY_3) }, 'c2');
     // invalid record carrying a key (bad relays), dropped
