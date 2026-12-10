@@ -8,6 +8,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { finalizeEvent, nip04 } from 'nostr-tools';
 import { computeTestKeypairs, USER_A, USER_C } from './helpers/auth-helpers';
 import { requireInboxAuthentication } from './helpers/authenticated-inbox';
+import { bootIdentity, extractCardPayload, getShareCardLink } from './helpers/contact-card';
 
 const relay = process.env.E2E_RELAY_URL ?? 'ws://localhost:7777';
 
@@ -129,6 +130,66 @@ test('inbox shows the relay diagnostic until a retry confirms empty history', as
   await retry.click();
   await expect(empty).toBeVisible({ timeout: 30_000 });
   await expect(warning).toHaveCount(0);
+});
+
+test('a contact card and draft recover after a relay stops refusing pairing and messages', async ({ browser, context, page }) => {
+  await computeTestKeypairs({ perTest: true });
+  const owner = await bootIdentity(browser, USER_A, 'Aspen');
+  try {
+    const card = extractCardPayload(await getShareCardLink(owner.page));
+    await context.addInitScript((identity) => {
+      localStorage.setItem('lp_nostrIdentity_v1', JSON.stringify(identity));
+      localStorage.setItem('lp_userProfile_v1', JSON.stringify({ nickname: 'Brooke', avatar: null }));
+    }, USER_C);
+    let failing = true;
+    await context.routeWebSocket(url => url.href === new URL(relay).href, socket => {
+      const upstream = socket.connectToServer();
+      socket.onMessage(message => {
+        const [cmd, value, ...filters] = JSON.parse(message.toString());
+        if (failing && cmd === 'REQ' && filters.some(filter =>
+          filter.kinds?.some((kind: number) => kind === 4 || kind === 1059) &&
+          (filter['#p']?.includes(USER_C.pubkeyHex) || filter['#p']?.includes(USER_A.pubkeyHex)),
+        )) return;
+        if (failing && cmd === 'EVENT' && value.kind === 1059 &&
+            value.tags.some(([tag, pubkey]: string[]) => tag === 'p' && pubkey === USER_A.pubkeyHex)) {
+          socket.send(JSON.stringify(['OK', value.id, false, 'error: relay unavailable']));
+          return;
+        }
+        upstream.send(message);
+      });
+    });
+
+    await page.goto(`/add/#c=${card}`);
+    await expect(page.getByTestId('contact-added-success')).toBeVisible();
+    await expect(page).toHaveURL(url => url.searchParams.get('pairing') === 'pending');
+    const warning = page.getByTestId('chat-history-error');
+    const draft = 'Delivery after relay recovery';
+    await expect(warning).toContainText('did not confirm');
+    const composer = page.getByTestId('chat-input');
+    await composer.fill(draft);
+    await page.getByTestId('chat-send-btn').click();
+    await expect(page.getByTestId('message-send-failed')).toBeVisible();
+    await expect(composer).toHaveValue(draft);
+    await owner.page.goto('/contacts/');
+    await expect(owner.page.getByTestId('profile-share-card-btn')).toBeEnabled();
+    await expect(owner.page.getByTestId('contacts-empty-state')).toBeVisible();
+
+    failing = false;
+    await warning.getByRole('button').click();
+    await expect(page.getByTestId('chat-empty-state')).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    const ownerContact = owner.page.getByTestId(`contact-card-${USER_C.pubkeyHex}`);
+    await ownerContact.getByTestId(`contact-pending-confirm-${USER_C.pubkeyHex}`).click();
+    await ownerContact.getByRole('link').click();
+    await expect(owner.page.getByTestId('contact-detail-page')).toBeVisible();
+
+    await page.getByTestId('message-retry-button').click();
+    await expect(owner.page.getByText(draft, { exact: true })).toBeVisible();
+    await expect(page.getByTestId('message-send-failed')).toHaveCount(0);
+  } finally {
+    await owner.context.close();
+  }
 });
 
 test('cached messages stay visible when the relay TLS certificate is untrusted', async ({ context, page }) => {
