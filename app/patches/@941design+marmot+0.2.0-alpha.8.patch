@@ -1,3 +1,24 @@
+diff --git a/node_modules/@941design/marmot/dist/client/create-client.d.ts b/node_modules/@941design/marmot/dist/client/create-client.d.ts
+index 1690b73..f7cd1e5 100644
+--- a/node_modules/@941design/marmot/dist/client/create-client.d.ts
++++ b/node_modules/@941design/marmot/dist/client/create-client.d.ts
+@@ -30,6 +30,7 @@ import type { AvailabilityObservation } from './group-availability.js';
+ import type { GroupSnapshot } from './group-snapshot.js';
+ import type { LocalMembership, LocalMembershipCheck } from './local-admission.js';
+ import { type InboxRumorDelivery } from './inbox-send.js';
++import type { InboxDiscoveryOptions } from '../invitations/relay-planes.js';
+ import { type LifecycleEventPayloads, type LifecycleEvents } from './lifecycle-events.js';
+ import { type EngineSeamsOverride } from './client-config.js';
+ import { type CleanupAttempt, type CleanupDisposition, type CleanupDispositionReport } from './admission-cleanup.js';
+@@ -1515,6 +1516,8 @@ export interface MarmotClient {
+         sendInboxRumor(input: {
+             readonly to: string;
+             readonly rumor: Rumor;
++            /** In discover mode, require a signed inbox relay list and apply the caller's relay policy. */
++            readonly inboxDiscovery?: InboxDiscoveryOptions;
+         }): Promise<InboxRumorDelivery>;
+     };
+     /**
 diff --git a/node_modules/@941design/marmot/dist/client/inbox-send.d.ts b/node_modules/@941design/marmot/dist/client/inbox-send.d.ts
 index 36fece7..53b64cd 100644
 --- a/node_modules/@941design/marmot/dist/client/inbox-send.d.ts
@@ -12,7 +33,7 @@ index 36fece7..53b64cd 100644
  export interface InboxSendDeps extends InboxRelayDeps {
      /** The budgeted account signer, routed through the re-entrancy guard. */
 diff --git a/node_modules/@941design/marmot/dist/client/inbox-send.js b/node_modules/@941design/marmot/dist/client/inbox-send.js
-index ae6a74f..f6f2524 100644
+index ae6a74f..deba6a2 100644
 --- a/node_modules/@941design/marmot/dist/client/inbox-send.js
 +++ b/node_modules/@941design/marmot/dist/client/inbox-send.js
 @@ -18,9 +18,10 @@ import { classifyPublish, MarmotError } from '../shared/index.js';
@@ -27,7 +48,31 @@ index ae6a74f..f6f2524 100644
          ...(reason === undefined ? {} : { reason }),
          ...(relays === undefined ? {} : { relays: Object.freeze([...relays]) }),
      });
-@@ -67,5 +68,6 @@ export async function sendInboxRumor(deps, input) {
+@@ -28,7 +29,13 @@ function delivery(status, reason, relays) {
+ export async function sendInboxRumor(deps, input) {
+     if (typeof input !== 'object' || input === null)
+         throw invalid('input must be { to, rumor }');
+-    const { to, rumor } = input;
++    const { to, rumor, inboxDiscovery } = input;
++    if (inboxDiscovery !== undefined &&
++        (!inboxDiscovery || typeof inboxDiscovery.allowsRelay !== 'function' ||
++            !Number.isSafeInteger(inboxDiscovery.maxRelays) || inboxDiscovery.maxRelays < 1 ||
++            (inboxDiscovery.relayHint !== undefined && (typeof inboxDiscovery.relayHint !== 'string' ||
++                !inboxDiscovery.allowsRelay(inboxDiscovery.relayHint)))))
++        throw invalid('inboxDiscovery must include a relay policy, a positive limit and any allowed hint');
+     if (typeof rumor !== 'object' || rumor === null)
+         throw invalid('rumor must be a rumor object');
+     const kind = rumor.kind;
+@@ -49,7 +56,7 @@ export async function sendInboxRumor(deps, input) {
+         throw invalid('rumor.pubkey must be the account pubkey (the seal author)', { reason: 'foreign-author' });
+     if (getEventHash(plain) !== plain.id)
+         throw invalid('rumor.id is not the NIP-01 hash of the rumor', { reason: 'invalid-id' });
+-    const resolution = await resolveInboxRelays(deps, to);
++    const resolution = await resolveInboxRelays(deps, to, inboxDiscovery);
+     if (resolution.kind === 'none')
+         return delivery('failed', 'no-inbox-relays');
+     if (resolution.kind === 'transient')
+@@ -67,5 +74,6 @@ export async function sendInboxRumor(deps, input) {
      const { outcome } = classifyPublish(relays, responses);
      if (outcome === 'accepted')
          return delivery('delivered', undefined, relays);
@@ -35,3 +80,54 @@ index ae6a74f..f6f2524 100644
 +    const failures = relays.map(relay => Object.freeze({ relay, message: responses[relay]?.message }));
 +    return outcome === 'terminal' ? delivery('failed', 'publish-refused', relays, failures) : delivery('retryable', 'publish-failed', relays, failures);
  }
+diff --git a/node_modules/@941design/marmot/dist/invitations/relay-planes.d.ts b/node_modules/@941design/marmot/dist/invitations/relay-planes.d.ts
+index 70fc10e..560bc4a 100644
+--- a/node_modules/@941design/marmot/dist/invitations/relay-planes.d.ts
++++ b/node_modules/@941design/marmot/dist/invitations/relay-planes.d.ts
+@@ -39,5 +39,10 @@ export type InboxRelayResolution = {
+  | {
+     readonly kind: 'none';
+ };
++export interface InboxDiscoveryOptions {
++    readonly relayHint?: string;
++    readonly allowsRelay: (relay: string) => boolean;
++    readonly maxRelays: number;
++}
+ /** The relays a gift-wrapped rumor for `recipient` goes to. */
+-export declare function resolveInboxRelays(deps: InboxRelayDeps, recipient: string): Promise<InboxRelayResolution>;
++export declare function resolveInboxRelays(deps: InboxRelayDeps, recipient: string, inboxDiscovery?: InboxDiscoveryOptions): Promise<InboxRelayResolution>;
+diff --git a/node_modules/@941design/marmot/dist/invitations/relay-planes.js b/node_modules/@941design/marmot/dist/invitations/relay-planes.js
+index c23335c..72e1e6c 100644
+--- a/node_modules/@941design/marmot/dist/invitations/relay-planes.js
++++ b/node_modules/@941design/marmot/dist/invitations/relay-planes.js
+@@ -49,15 +49,27 @@ function verifiedLookupTransport(deps) {
+     };
+ }
+ /** The relays a gift-wrapped rumor for `recipient` goes to. */
+-export async function resolveInboxRelays(deps, recipient) {
++export async function resolveInboxRelays(deps, recipient, inboxDiscovery) {
+     const defaults = distinct(deps.relays.defaults);
+     if (deps.relays.mode === 'fixed') {
+         return defaults.length > 0 ? { kind: 'relays', relays: defaults, source: 'defaults' } : { kind: 'none' };
+     }
+     // No bootstrap relay to ask: nothing can be looked up (and defaults are empty too).
+-    if (defaults.length === 0)
++    const hint = inboxDiscovery?.relayHint;
++    const sources = hint ? distinct([hint, ...defaults]) : defaults;
++    if (sources.length === 0)
+         return { kind: 'none' };
+-    const found = await lookupInboxRelays(verifiedLookupTransport(deps), recipient, { sourceRelays: defaults, timeoutMs: deps.lookupTimeoutMs });
++    const found = await lookupInboxRelays(verifiedLookupTransport(deps), recipient, { sourceRelays: sources, timeoutMs: deps.lookupTimeoutMs });
++    if (inboxDiscovery) {
++        const verifiedRelays = distinct(found.nip17).filter(inboxDiscovery.allowsRelay);
++        if (verifiedRelays.length > inboxDiscovery.maxRelays)
++            return { kind: 'none' };
++        if (verifiedRelays.length > 0)
++            return { kind: 'relays', relays: verifiedRelays, source: 'nip17' };
++        // The hint only locates the signed list. Neither the hint nor an
++        // unrelated default proves that the recipient listens there.
++        return found.nip17TimedOut ? { kind: 'transient', reason: 'nip17-timed-out' } : { kind: 'none' };
++    }
+     if (found.nip17TimedOut)
+         return { kind: 'transient', reason: 'nip17-timed-out' };
+     if (found.nip17.length > 0)

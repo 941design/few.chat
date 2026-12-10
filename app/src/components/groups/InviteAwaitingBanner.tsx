@@ -63,9 +63,10 @@ type InviteAwaitingBannerProps = {
   groupName: string;
   /** The link URL's `key=` (npub), already validated by `resolveInviteLinkKey`; absent for old-format links. */
   linkKey?: string;
+  relayHint?: string;
 };
 
-export default function InviteAwaitingBanner({ nonce, adminNpub, groupName, linkKey }: InviteAwaitingBannerProps) {
+export default function InviteAwaitingBanner({ nonce, adminNpub, groupName, linkKey, relayHint }: InviteAwaitingBannerProps) {
   const copy = useCopy();
   const router = useRouter();
   const { hydrated, pubkeyHex } = useNostrIdentity();
@@ -158,6 +159,7 @@ export default function InviteAwaitingBanner({ nonce, adminNpub, groupName, link
         groupName,
         requesterName: nameDraft,
         linkKey,
+        relayHint,
       });
       // AC-LAND-3: strip join/admin/name from the URL. AC-REACT-3: the
       // reactive useOutboundJoinRequests() subscription above (not this

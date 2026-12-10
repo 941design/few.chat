@@ -39,6 +39,7 @@ import GroupsLeaseHeldAlert from '@/src/components/groups/GroupsLeaseHeldAlert';
 import JoinRequestCard from '@/src/components/groups/JoinRequestCard';
 import InviteAwaitingBanner from '@/src/components/groups/InviteAwaitingBanner';
 import { resolveInviteLinkKey } from '@/src/lib/inviteBannerState';
+import { INVITE_RELAY_HINT_PARAM, isRelayUrl } from '@/src/lib/marmot/linkAdmission/relayLimits';
 import OutboundJoinRequestCard from '@/src/components/groups/OutboundJoinRequestCard';
 import { pubkeyToNpub } from '@/src/lib/nostrKeys';
 import { useOutboundJoinRequests } from '@/src/hooks/useOutboundJoinRequests';
@@ -1032,6 +1033,8 @@ export default function GroupsPage() {
   // AC-KEY-3: the optional link key; undefined unless it is a valid npub, so a bad `key=` falls back to `admin=`.
   const joinLinkKeyQuery = router.query.key;
   const joinLinkKey = useMemo(() => resolveInviteLinkKey(joinLinkKeyQuery), [joinLinkKeyQuery]);
+  const relayHintQuery = router.query[INVITE_RELAY_HINT_PARAM];
+  const relayHint = joinLinkKey && isRelayUrl(relayHintQuery) ? relayHintQuery : undefined;
   const manageLinksParam = router.query.manageLinks as string | undefined;
   const copy = useCopy();
   const { groups, activeGroups, ready, unsupported, unavailableReason, waitingForLease, pendingInvitations: invitations } = useMarmot();
@@ -1105,6 +1108,7 @@ export default function GroupsPage() {
         adminNpub={joinAdmin}
         groupName={joinName}
         linkKey={joinLinkKey}
+        relayHint={relayHint}
         startupAlert={unavailableReason || unsupported
           ? <GroupsUnavailableAlert reason={unavailableReason} unsupported={unsupported} />
           : undefined}
@@ -1147,7 +1151,7 @@ export default function GroupsPage() {
             join+admin+name are all present; the component itself resolves
             Invited/Awaiting/already-member/loading via S2's reactive store. */}
         {joinNonce && joinAdmin && joinName && (
-          <InviteAwaitingBanner key={joinNonce} nonce={joinNonce} adminNpub={joinAdmin} groupName={joinName} linkKey={joinLinkKey} />
+          <InviteAwaitingBanner key={joinNonce} nonce={joinNonce} adminNpub={joinAdmin} groupName={joinName} linkKey={joinLinkKey} relayHint={relayHint} />
         )}
 
         <Box mb={6}>

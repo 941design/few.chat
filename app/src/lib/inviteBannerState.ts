@@ -12,6 +12,7 @@
  */
 
 import { LINK_KEY_URL_PARAM as INVITE_LINK_KEY_PARAM, parseLinkKeyParam } from '@/src/lib/marmot/linkAdmission/linkKey';
+import { INVITE_RELAY_HINT_PARAM } from '@/src/lib/marmot/linkAdmission/relayLimits';
 
 /**
  * AC-KEY-3: reads the optional `key=` out of the router query and returns it only when it is a valid link
@@ -114,6 +115,7 @@ export function computeGroupsPathAfterJoinSend(asPath: string): string {
   params.delete('name');
   // The link key belongs to the invite just consumed; leaving it would orphan it from its nonce.
   params.delete(INVITE_LINK_KEY_PARAM);
+  params.delete(INVITE_RELAY_HINT_PARAM);
 
   const remaining = params.toString();
   return remaining ? `${path}?${remaining}` : path;

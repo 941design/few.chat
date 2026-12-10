@@ -33,6 +33,7 @@ const FRAME_W = 1280;
 const FRAME_H = 720;
 const FRAME_COUNT = 8;
 const QUIET_ZONE_MODULES = 2; // the app's own raster margin
+const INVITE_RELAY = 'wss://relay.example.com';
 
 function npubOf(): string {
   return nip19.npubEncode(getPublicKey(generateSecretKey()));
@@ -48,6 +49,7 @@ function realInviteUrl(): { url: string; nonce: string } {
     adminNpub: npubOf(),
     groupName: 'Mushroom Lovers',
     linkKeyNpub: npubOf(),
+    relayHint: INVITE_RELAY,
   });
   return { url, nonce };
 }
@@ -129,6 +131,7 @@ test.describe('In-app scanner opens a real group invitation QR from a camera fee
           { timeout: 20_000 },
         );
         expect(new URL(page.url()).searchParams.get('name')).toBe('Mushroom Lovers');
+        expect(new URL(page.url()).searchParams.get('relay')).toBe(INVITE_RELAY);
         await expect(page.getByTestId('qr-scan-fab-modal')).toBeHidden();
       } catch (err) {
         console.log(`[qr-scan] FAILED for invite URL: ${url}`);

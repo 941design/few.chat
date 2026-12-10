@@ -9,6 +9,7 @@
 export const MAX_REPLICATED_RELAYS = 16;
 /** Max length of one link relay URL. */
 export const MAX_REPLICATED_RELAY_URL_LENGTH = 512;
+export const INVITE_RELAY_HINT_PARAM = 'relay';
 
 /** A non-empty, length-bounded ws:// or wss:// URL with a host. */
 export function isRelayUrl(v: unknown): v is string {

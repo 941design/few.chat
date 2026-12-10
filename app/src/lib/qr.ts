@@ -1,6 +1,7 @@
 import { npubToPubkeyHex } from '@/src/lib/nostrKeys';
 import { parseContactCard } from '@/src/lib/contactCard';
 import { LINK_KEY_URL_PARAM, parseLinkKeyParam } from '@/src/lib/marmot/linkAdmission/linkKey';
+import { INVITE_RELAY_HINT_PARAM, isRelayUrl } from '@/src/lib/marmot/linkAdmission/relayLimits';
 
 export function normaliseNpubPayload(value: string): string | null {
   const trimmed = value.trim();
@@ -162,7 +163,7 @@ const INVITE_JOIN_NONCE_PATTERN = new RegExp(`^[0-9a-f]{${INVITE_JOIN_NONCE_HEX_
  * params verbatim (already percent-decoded by `URLSearchParams`) once all
  * three validate, else `null`. Never throws.
  */
-function parseGroupInviteUrl(value: string): { join: string; admin: string; name: string; key?: string } | null {
+function parseGroupInviteUrl(value: string): { join: string; admin: string; name: string; key?: string; relayHint?: string } | null {
   let url: URL;
   try {
     url = new URL(value);
@@ -181,7 +182,10 @@ function parseGroupInviteUrl(value: string): { join: string; admin: string; name
   // Optional link key (AC-KEY-3). A malformed `key=` never rejects the invite: it is dropped here, so
   // everything downstream sees an old-format link and sends to `admin=`.
   const key = url.searchParams.get(LINK_KEY_URL_PARAM);
-  return key !== null && parseLinkKeyParam(key) ? { join, admin, name, key } : { join, admin, name };
+  if (!key || !parseLinkKeyParam(key)) return { join, admin, name };
+  const hints = url.searchParams.getAll(INVITE_RELAY_HINT_PARAM);
+  const relayHint = hints.length === 1 && isRelayUrl(hints[0]) ? hints[0] : undefined;
+  return { join, admin, name, key, relayHint };
 }
 
 /**
@@ -243,6 +247,7 @@ export function resolveScanDestination(value: string): string | null {
     params.set('admin', invite.admin);
     params.set('name', invite.name);
     if (invite.key) params.set(LINK_KEY_URL_PARAM, invite.key);
+    if (invite.relayHint) params.set(INVITE_RELAY_HINT_PARAM, invite.relayHint);
     return `/groups?${params.toString()}`;
   }
 

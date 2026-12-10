@@ -92,7 +92,7 @@ describe('AC-KEY-1: fresh key per link, URL carries key= beside join, name and a
     expect(kb).toBe(b.keyPair.npub);
     expect(ka).not.toBe(kb);
     const q = new URL(ua.url).searchParams;
-    expect([...q.keys()].sort()).toEqual(['admin', 'join', 'key', 'name']);
+    expect([...q.keys()].sort()).toEqual(['admin', 'join', 'key', 'name', 'relay']);
     expect(q.get('join')).toBe('a'.repeat(32));
     expect(q.get('admin')).toBe(MAKER_NPUB);
     expect(q.get('name')).toBe('Club');
@@ -143,6 +143,21 @@ describe('AC-KEY-2: reachable before shown; fail visibly with no record and no U
     expect(new Set(r.published.map((e) => e.id)).size).toBe(1);
     expect(url).toContain('key=');
     expect(await store.getInviteLink(NONCE)).toBeDefined();
+  });
+
+  it('uses a relay that acknowledged the link as the URL bootstrap hint', async () => {
+    const { args } = params({
+      publish: async ([first, second]) => ({ [first]: { ok: false }, [second]: { ok: true } }),
+    });
+    const { url } = await createMakerLink(args);
+    expect(new URL(url).searchParams.getAll('relay')).toEqual([RELAYS[1]]);
+  });
+
+  it('prefers an acknowledged public relay to an acknowledged private relay', async () => {
+    const publicRelay = 'wss://relay.example.com';
+    const { args } = params({ relays: ['ws://localhost:7777', publicRelay] });
+    const { url } = await createMakerLink(args);
+    expect(new URL(url).searchParams.get('relay')).toBe(publicRelay);
   });
 
   it('a persist failure after the ack yields no URL either', async () => {

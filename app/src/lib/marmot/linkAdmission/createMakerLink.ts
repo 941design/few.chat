@@ -15,6 +15,7 @@
  */
 import { buildInviteUrl } from '../inviteLinkGeneration';
 import { buildNewInviteLink, type InviteLink, type LinkInsertOutcome } from '../inviteLinkStorage';
+import { normaliseAdvertisedRelayUrl } from '../invitations/relayUrlPolicy';
 import { publishLinkKeyDeletion, publishLinkKeyRelayList, type LinkKeyPair, type LinkKeyPublish } from './linkKey';
 
 interface CreateMakerLinkParams {
@@ -71,10 +72,16 @@ async function cleanupOrphanRelayList(params: CreateMakerLinkParams, relayListEv
 
 export async function createMakerLink(params: CreateMakerLinkParams): Promise<{ link: InviteLink; url: string }> {
   const { keyPair, relays } = params;
+  let relayHint: string | undefined;
   const relayList = await publishLinkKeyRelayList({
     privateKey: keyPair.privateKey,
     relays,
-    publish: params.publish,
+    publish: async (target, event) => {
+      const result = await params.publish(target, event);
+      const acknowledged = target.filter((relay) => result[relay]?.ok);
+      relayHint = acknowledged.find((relay) => normaliseAdvertisedRelayUrl(relay)) ?? acknowledged[0];
+      return result;
+    },
     createdAt: Math.floor(params.createdAt / 1000),
     ...params.publishOptions,
   });
@@ -109,6 +116,7 @@ export async function createMakerLink(params: CreateMakerLinkParams): Promise<{ 
     adminNpub: params.adminNpub,
     groupName: params.groupName,
     linkKeyNpub: keyPair.npub,
+    relayHint,
   });
   return { link, url };
 }

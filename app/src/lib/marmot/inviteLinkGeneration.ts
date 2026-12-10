@@ -5,6 +5,7 @@
  */
 
 import { LINK_KEY_URL_PARAM } from './linkAdmission/linkKey';
+import { INVITE_RELAY_HINT_PARAM, isRelayUrl } from './linkAdmission/relayLimits';
 
 /**
  * Production origin used only as a fallback when no browser `window` is
@@ -54,11 +55,15 @@ export function buildInviteUrl(params: {
   adminNpub: string;
   groupName: string;
   linkKeyNpub?: string;
+  relayHint?: string;
 }): string {
   const url = new URL(resolveInviteBaseUrl());
   url.searchParams.set('join', params.nonce);
   url.searchParams.set('admin', params.adminNpub);
   url.searchParams.set('name', params.groupName);
   if (params.linkKeyNpub) url.searchParams.set(LINK_KEY_URL_PARAM, params.linkKeyNpub);
+  if (params.linkKeyNpub && isRelayUrl(params.relayHint)) {
+    url.searchParams.set(INVITE_RELAY_HINT_PARAM, params.relayHint);
+  }
   return url.toString();
 }

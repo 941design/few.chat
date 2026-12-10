@@ -11,12 +11,13 @@ import { FakeRelay } from '@941design/nostr-events/transport/contract/conformanc
 import { parseDmRelayList10050 } from '@941design/nostr-events/parsers';
 import { createMemoryStorage, createMemoryPersistence } from '@941design/marmot/storage/memory';
 import { createMemoryHistoryBackend } from '@941design/marmot';
-import { getPublicKey } from 'nostr-tools/pure';
+import { finalizeEvent, getPublicKey } from 'nostr-tools/pure';
 import { bootstrapAccountClient, createClientTransport, type AccountClient } from '@/src/lib/marmot/client';
 import { openAccountStores } from '@/src/lib/marmot/client/storage';
 import { createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
 import { createJoinRequestSender } from '@/src/lib/marmot/joinRequestSender';
-import { generateLinkKeyPair, publishLinkKeyDeletion, publishLinkKeyRelayList } from '@/src/lib/marmot/linkAdmission/linkKey';
+import { buildLinkKeyRelayListEvent, generateLinkKeyPair, publishLinkKeyDeletion, publishLinkKeyRelayList } from '@/src/lib/marmot/linkAdmission/linkKey';
+import { MAX_REPLICATED_RELAYS } from '@/src/lib/marmot/linkAdmission/relayLimits';
 import type { OutboundJoinRequestRecord } from '@/src/lib/marmot/outboundJoinRequests';
 
 const BOB_SECRET = 'b2'.repeat(32);
@@ -33,7 +34,7 @@ afterEach(async () => {
   for (const r of relays.splice(0)) await r.stop();
 });
 
-async function start() {
+async function start(configuredRelays: readonly string[] = []) {
   const relay = new FakeRelay();
   const url = await relay.start();
   relays.push(relay);
@@ -66,6 +67,7 @@ async function start() {
     inbox: result.account.handle.client.extensions,
     ownPubkey: pubkey,
     now: () => Date.now(),
+    configuredRelays: [url, ...configuredRelays],
     saveOutbound: async (r) => void saved.push(r),
   });
   return { relay, url, transport: transport!.transport, sender, saved };
@@ -131,5 +133,67 @@ describe('requester send over the real library inbox (AC-KEY-3)', () => {
     expect(pTags(relay)).toEqual([ADMIN]);
     expect(saved).toHaveLength(1);
     expect(saved[0]).not.toHaveProperty('linkPubkey');
+  }, 60_000);
+
+  it.each([false, true])('does not send without a signed link list (hint stalls: %s)', async (suppressEose) => {
+    const hint = new FakeRelay({ suppressEose });
+    const hintUrl = await hint.start();
+    relays.push(hint);
+    const { relay, sender, saved } = await start([hintUrl]);
+    const link = generateLinkKeyPair();
+
+    await expect(sender.send({
+      adminPubkeyHex: ADMIN, nonce: NONCE, groupName: 'Club', linkKey: link.npub,
+    })).rejects.toMatchObject({ reason: 'no-inbox-relays' });
+    await expect(sender.send({
+      adminPubkeyHex: ADMIN, nonce: NONCE, groupName: 'Club', linkKey: link.npub, relayHint: hintUrl,
+    })).rejects.toMatchObject({ reason: suppressEose ? 'nip17-timed-out' : 'no-inbox-relays' });
+    expect(wraps(relay)).toHaveLength(0);
+    expect(wraps(hint)).toHaveLength(0);
+    expect(saved).toHaveLength(0);
+  }, 60_000);
+
+  it('refuses private invite endpoints and filters them from signed relay lists', async () => {
+    const { relay, url, transport, sender, saved } = await start();
+    const unconfigured = new FakeRelay();
+    const unconfiguredUrl = await unconfigured.start();
+    relays.push(unconfigured);
+    const link = generateLinkKeyPair();
+    const request = { adminPubkeyHex: ADMIN, nonce: NONCE, groupName: 'Club', linkKey: link.npub };
+
+    await expect(sender.send({ ...request, relayHint: unconfiguredUrl }))
+      .rejects.toMatchObject({ reason: 'invalid-relay-hint' });
+    const list = buildLinkKeyRelayListEvent({ privateKey: link.privateKey, relays: [unconfiguredUrl] });
+    await transport.publish([url], list);
+    await expect(sender.send(request)).rejects.toMatchObject({ reason: 'no-inbox-relays' });
+    await expect(sender.send({ ...request, relayHint: url }))
+      .rejects.toMatchObject({ reason: 'no-inbox-relays' });
+    expect(wraps(relay)).toHaveLength(0);
+    expect(wraps(unconfigured)).toHaveLength(0);
+    expect(saved).toHaveLength(0);
+  }, 60_000);
+
+  it('refuses more than the maximum number of destinations in a signed relay list', async () => {
+    const hint = new FakeRelay();
+    const hintUrl = await hint.start();
+    relays.push(hint);
+    const destinations = Array.from({ length: MAX_REPLICATED_RELAYS + 1 }, (_, index) =>
+      new URL(`/relay-${index}`, hintUrl).href);
+    const { relay, transport, sender, saved } = await start([hintUrl, ...destinations]);
+    const link = generateLinkKeyPair();
+    const list = finalizeEvent({
+      kind: 10050,
+      content: '',
+      created_at: Math.floor(Date.now() / 1000),
+      tags: destinations.map(url => ['relay', url]),
+    }, Buffer.from(link.privateKey, 'hex'));
+    await transport.publish([hintUrl], list);
+
+    await expect(sender.send({
+      adminPubkeyHex: ADMIN, nonce: NONCE, groupName: 'Club', linkKey: link.npub, relayHint: hintUrl,
+    })).rejects.toMatchObject({ reason: 'no-inbox-relays' });
+    expect(wraps(relay)).toHaveLength(0);
+    expect(wraps(hint)).toHaveLength(0);
+    expect(saved).toHaveLength(0);
   }, 60_000);
 });

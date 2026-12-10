@@ -336,9 +336,13 @@ and the product refuses to add an admin-only broadcast to the group, ADR-010).
   forwarded request on the link maker's word, because the original signature is
   readable only by the maker. A link in the older format (no key) works as it did
   before: its requests reach only the link maker.
-- **A link works only for requesters whose configured relays overlap the link's relay
-  set** — the maker's configured relays at the time the link was created, published in
-  the link's relay list.
+- **Relay discovery.** New invite links include a relay that acknowledged the link's
+  publication. The requester uses it to find the link's signed relay list, so an
+  admin can receive the request even when their configured relays are disjoint.
+  The requester contacts relays already configured for them or the deployment,
+  and public credential-free secure WebSocket relays. A missing or unusable
+  signed list produces a send error for a keyed link. Existing keyed URLs
+  without a relay hint use the requester's configured relays for discovery.
 
 **Who learns what (honest limits).** All traffic carrying names or keys is encrypted and
 addressed; no profile information is published. What the design does expose or accept:

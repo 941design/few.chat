@@ -6,6 +6,9 @@ import type { Copy } from '../i18n';
 import { classifyRelayReason, describeRelayFailure, type RelayFailure } from '../relayFailure';
 import { APP_INBOX_KINDS } from './kinds';
 import { parseLinkKeyParam } from './linkAdmission/linkKey';
+import { isRelayUrl, MAX_REPLICATED_RELAYS } from './linkAdmission/relayLimits';
+import { DEFAULT_RELAYS } from '@/src/types';
+import { normaliseAdvertisedRelayUrl, normaliseRelayUrl } from './invitations/relayUrlPolicy';
 
 export const JOIN_REQUEST_RUMOR_KIND: number = APP_INBOX_KINDS.joinRequest;
 
@@ -58,6 +61,7 @@ interface JoinRequestSenderDeps {
   ownPubkey: string;
   /** Clock, ms (rumor `created_at` and the record's `sentAt`). */
   now: () => number;
+  configuredRelays?: readonly string[];
   /** Persists the outbound record (production: `saveOutboundJoinRequest`). Called ONLY for a delivered request. */
   saveOutbound: (record: OutboundJoinRequestRecord) => Promise<void>;
   /** A record write that failed after a delivered send (default `console.error`). */
@@ -76,6 +80,7 @@ export interface JoinRequestSender {
      * (AC-KEY-3); an absent or malformed one falls back to `adminPubkeyHex` without error.
      */
     linkKey?: string;
+    relayHint?: string;
   }) => Promise<void>;
 }
 
@@ -90,6 +95,12 @@ export function createJoinRequestSender(deps: JoinRequestSenderDeps): JoinReques
   const { inbox, now, saveOutbound } = deps;
   const ownPubkey = deps.ownPubkey.toLowerCase();
   const onError = deps.onError ?? ((e: unknown) => console.error('[marmot/joinRequests] sender', e));
+  const configuredRelays = new Set([...DEFAULT_RELAYS, ...(deps.configuredRelays ?? [])].map(normaliseRelayUrl));
+  const allowsRelay = (relay: string) => {
+    if (!isRelayUrl(relay)) return false;
+    const url = normaliseAdvertisedRelayUrl(relay, { allowLocal: true });
+    return url !== null && (configuredRelays.has(url) || normaliseAdvertisedRelayUrl(relay) !== null);
+  };
 
   return {
     async send(params) {
@@ -115,9 +126,17 @@ export function createJoinRequestSender(deps: JoinRequestSenderDeps): JoinReques
         }),
       };
       const rumor: Rumor = { ...unsigned, id: getEventHash(unsigned) };
+      const relayHint = linkPubkey && params.relayHint ? params.relayHint : undefined;
+      if (relayHint && !allowsRelay(relayHint)) {
+        throw new JoinRequestSendError('failed', 'invalid-relay-hint', undefined, { issue: 'lookup' });
+      }
       let delivery: Awaited<ReturnType<JoinRequestInbox['sendInboxRumor']>>;
       try {
-        delivery = await inbox.sendInboxRumor({ to: recipient, rumor });
+        delivery = await inbox.sendInboxRumor({
+          to: recipient,
+          rumor,
+          ...(linkPubkey ? { inboxDiscovery: { relayHint, allowsRelay, maxRelays: MAX_REPLICATED_RELAYS } } : {}),
+        });
       } catch (cause) {
         throw new JoinRequestSendError('failed', undefined, { cause });
       }

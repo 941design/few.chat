@@ -530,6 +530,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     inbox: client.extensions,
     ownPubkey: pubkey,
     now: Date.now,
+    configuredRelays: deps.defaultRelays,
     saveOutbound: guarded(async (record: OutboundJoinRequestRecord) => {
       if (!await saveOutboundJoinRequest({ ...record, accountPubkey: pubkey })) {
         throw new Error('Delivered join request could not be saved for automatic acceptance');
