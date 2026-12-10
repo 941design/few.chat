@@ -30,6 +30,7 @@ import { groupMediaCachePort } from '@/src/lib/marmot/mediaPersistence';
 import { activeEventSignerOverride, createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
 import { activeGroups as selectActiveGroups } from '@/src/lib/marmot/deprecatedRow';
 import { bareRowBelongsTo, isDeprecated, loadAllGroups, loadGroup, loadMemberProfiles } from '@/src/lib/marmot/groupStorage';
+import { createRecreationJournal } from '@/src/lib/marmot/membership/recreationJournal';
 import { readLegacyAdmins } from '@/src/lib/marmot/legacy';
 import { accountOwnerOf, retireDeprecatedCounters, claimLegacyOnce, claimOwnerOf, claimPortOf, claimThenReconcile, createIncompatibleWipePlan, deprecateAccountRows, listOwnerOf, listStoredGroupsWithoutClient } from '@/src/lib/marmot/deprecation';
 import type { PendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
@@ -499,7 +500,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
               ]);
             },
           },
-          onAccountOpened(handle, transport, attachGroup, onRelayRecovered) {
+          onAccountOpened(handle, transport, attachGroup, onRelayRecovered, groupFactory) {
             const groupOf = (id: string) => {
               if (!handle.leaseHeld() || signal.aborted) return Promise.resolve(undefined);
               return handle.client.groups.get(id);
@@ -521,6 +522,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
             });
             const groupMembership = createGroupSessionMembership({
               handle, transport, defaultRelays: defaults, attachGroup, onRelayRecovered,
+              recreationJournal: createRecreationJournal(groupFactory),
               history: inbound.history, sender: inbound.sender,
               getOwnName: () => ui.current.profile.nickname,
               onJoined: (groupId) => { void groupProfile.sendOwnProfile(groupId).catch(console.warn); },

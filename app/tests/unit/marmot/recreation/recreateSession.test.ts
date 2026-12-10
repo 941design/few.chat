@@ -36,7 +36,7 @@ async function setup(row: Partial<Parameters<typeof saveGroup>[0]> | null, hooks
         },
         invitations: { pending: async () => [], accept: async () => recording.group, decline: async () => {}, outcome: async () => ({ status: 'unknown' }),
           declineCandidates: async () => ({ candidates: [], complete: true }), deliveries: async () => ({ deliveries: [], complete: true }), currentIssuance: vi.fn(), cleanupDisposition: vi.fn() },
-        extensions: recording.inbox,
+        extensions: { ...recording.inbox, onConfirm: () => () => undefined },
       },
     },
     // No key package anywhere: every member classifies as waiting, and nothing reaches group.invite.
@@ -169,6 +169,42 @@ describe('membership.recreate', () => {
     expect(deps.transport.requestWithDeadline).not.toHaveBeenCalled();
     expect((await loadGroup(SOURCE, OWN))?.recreatedTo).toBeUndefined();
     await session.dispose(); jobs.dispose();
+  });
+
+  it('does not overwrite settled waiting members when two initial overlays recover the same intent', async () => {
+    const { session, deps, recording, jobs } = await setup({ adminPubkeys: [OWN] });
+    const id = 'new-group-recovered';
+    deps.recreationJournal = {
+      load: async () => ({ sourceId: SOURCE, waiting: [PEER], members: [OWN, PEER] }),
+      remove: async () => undefined,
+    };
+    let waiting!: () => void;
+    let release!: () => void;
+    const initialWrite = new Promise<void>((resolve) => { waiting = resolve; });
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const save = groupStorage.saveGroup;
+    let once = true;
+    vi.spyOn(groupStorage, 'saveGroup').mockImplementation(async (row, lease, options) => {
+      if (row.id === id && once) {
+        once = false;
+        waiting();
+        await blocked;
+      }
+      return save(row, lease, options);
+    });
+    const group = { ...recording.raw, id, members: () => [OWN] } as never;
+    const first = session.syncOverlay(group);
+    await initialWrite;
+    try {
+      await session.syncOverlay(group);
+      await groupStorage.updateRecreationFields(id, OWN, () => ({ waitingMemberPubkeys: [] }));
+    } finally {
+      release();
+      await first;
+      await session.dispose();
+      jobs.dispose();
+    }
+    expect(await loadGroup(id, OWN)).toMatchObject({ recreatedFrom: SOURCE, waitingMemberPubkeys: [] });
   });
 
   it('a member who holds a leaf (explicit invite, join-request approval, any path) leaves the waiting list at the next sync; unrelated syncs write nothing extra', async () => {

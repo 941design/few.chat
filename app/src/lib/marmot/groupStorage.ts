@@ -167,12 +167,17 @@ function mutateOverlay<T>(
  * `assertLease` is re-checked right before the transaction's first request.
  * See PRESERVED_FIELDS for the serialization obligation.
  */
-export function saveGroup(group: Group, assertLease?: () => void, options: { live?: boolean } = {}): Promise<Group> {
+export function saveGroup(group: Group, assertLease?: () => void, options: { live?: boolean; initializeRecreation?: boolean } = {}): Promise<Group> {
   const incoming = normalizeAdmins(group);
   return mutateOverlay(group.id, group.accountPubkey, (current, migrating) => {
     // Carrying preserved fields over from the migrating bare row is defensive only: a real
     // pre-adoption row predates these fields, and every writer of them sets accountPubkey.
-    const merged = carryOver(carryOver(incoming, current), migrating);
+    let update = incoming;
+    if (options.initializeRecreation && current?.recreatedFrom) {
+      const { recreatedFrom: _source, recreatedFromMembers: _former, waitingMemberPubkeys: _waiting, ...rest } = incoming;
+      update = rest;
+    }
+    const merged = carryOver(carryOver(update, current), migrating);
     // `live`: the group is listed by the library (the sync). Revival is decided HERE, on the row this transaction sees,
     // so a claim that landed after the caller's own read can never leave a listed group deprecated.
     const stored = options.live ? reviveGroup(merged) : merged;

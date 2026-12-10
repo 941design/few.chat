@@ -207,7 +207,9 @@ except the recreator and blocked peers.
 `recreatedTo: <new group id>` and the new row MUST record `recreatedFrom: <deprecated group id>`
 and `waitingMemberPubkeys`. A process stop at any point after the link is persisted MUST NOT
 lead to "Recreate group" being offered again for that deprecated group. A stop between group
-creation and link persistence MUST leave at most one new group with no invitation sent.
+creation and link persistence MUST leave at most one new group with no invitation sent. If
+the library committed the new group, startup and a retry in the same session MUST recover
+the original successor. A different group with the same name MUST stay independent.
 
 **AC-REC-4** — A pre-selected member whose key package passes the library's invite check MUST
 receive a normal pending invitation (no auto-accept). Every other pre-selected member MUST be

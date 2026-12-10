@@ -171,6 +171,7 @@ function openSession(fixture: Fixture, outcomes: Record<string, Outcome>) {
           currentIssuance: async () => undefined, cleanupDisposition: async () => undefined,
         },
         extensions: {
+          onConfirm: () => () => undefined,
           sendInboxRumor: async () => {
             step(fixture, 'inbox');
             const found = [...fixture.groups.values()].map((made) => made.linkDurable());

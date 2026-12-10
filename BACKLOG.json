@@ -581,20 +581,6 @@
       "success_signal": "Both local accounts see the deprecated group"
     },
     {
-      "slug": "stopping-between-library-create-first-overlay",
-      "scope": "any",
-      "anchor": {
-        "path": "app/src/lib/marmot/membership/recreateGroup.ts",
-        "line": 137
-      },
-      "text": "Stopping between library create and the first overlay write leaves an unlinked recreated group",
-      "created_at": "2026-11-25",
-      "motivation": "Recreation should either fully link to its source or be visibly retryable.",
-      "behavior": "If the tab closes after the library created the group but before the first overlay write, the new group has no recreatedFrom link and the source shows no successor.",
-      "approach": "Write a recreation intent before create and complete or roll it forward on next start.",
-      "success_signal": "An interrupted recreation always ends linked or retryable"
-    },
-    {
       "slug": "review-ids-vq-remain-about-18",
       "scope": "any",
       "anchor": {

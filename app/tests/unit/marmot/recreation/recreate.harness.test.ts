@@ -25,6 +25,7 @@ import { createJobQueue } from '@/src/lib/marmot/client/fifo';
 import { createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
 import { createGroupSessionMembership } from '@/src/lib/marmot/groupSessionMembership';
 import { loadGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
+import { createRecreationJournal } from '@/src/lib/marmot/membership/recreationJournal';
 import { archiveContact, rememberContact } from '@/src/lib/contacts';
 import { installLocalStorage } from '../handlers/realApp';
 import { deprecatedGroupView, waitingMembersOf } from '@/src/components/groups/deprecatedGroupView';
@@ -53,8 +54,7 @@ async function startRelay() {
   return { relay, url };
 }
 
-async function startPeer(secretHex: string, defaults: string[]): Promise<Peer> {
-  const backend = createMemoryStorage({ persistence: createMemoryPersistence(), leaseTimeoutMs: 200 });
+async function startPeer(secretHex: string, defaults: string[], backend = createMemoryStorage({ persistence: createMemoryPersistence(), leaseTimeoutMs: 200 })): Promise<Peer> {
   let transport: ClientTransport | undefined;
   const result = await bootstrapAccountClient({
     eventSigner: createPrivateKeySigner(secretHex), signerKind: 'local', relays: defaults,
@@ -113,6 +113,74 @@ function spyOnInvites(client: AccountClient['handle']['client'], observed: { eve
 }
 
 describe('recreating a deprecated group over real clients', () => {
+  it.each(['restart', 'retry'] as const)('resumes the successor from durable library create when the first overlay write is interrupted (%s)', async (mode) => {
+    const relay = await startRelay();
+    const backend = createMemoryStorage({ persistence: createMemoryPersistence(), leaseTimeoutMs: 200 });
+    const alice = await startPeer(SECRET.alice, [relay.url], backend);
+    await saveGroup({
+      id: SOURCE, name: 'Old club', createdAt: 1, relays: [], accountPubkey: ALICE,
+      deprecated: { reason: 'legacy', at: 1 }, memberPubkeys: [ALICE], adminPubkeys: [ALICE],
+    });
+    const unrelated = await alice.account.handle.client.groups.create('Old club');
+    const client = alice.account.handle.client;
+    let committed!: (group: MarmotGroup) => void;
+    let release!: () => void;
+    const durable = new Promise<MarmotGroup>((resolve) => { committed = resolve; });
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let pause = true;
+    const groups = new Proxy(client.groups, {
+      get(target, prop, receiver) {
+        if (prop !== 'create') return Reflect.get(target, prop, receiver);
+        return async (...args: Parameters<typeof target.create>) => {
+          const created = await target.create(...args);
+          if (pause) {
+            pause = false;
+            committed(created);
+            await held;
+            if (mode === 'retry') throw new Error('library stopped after committing creation');
+          }
+          return created;
+        };
+      },
+    });
+    const interruptedClient = new Proxy(client, {
+      get(target, prop, receiver) { return prop === 'groups' ? groups : Reflect.get(target, prop, receiver); },
+    });
+    const sessionFor = (peer: Peer, library = peer.account.handle.client) => createGroupSessionMembership({
+      handle: { ...peer.account.handle, client: library }, transport: peer.transport.transport, defaultRelays: [relay.url],
+      recreationJournal: createRecreationJournal(peer.account.stores.groupFactory),
+      history: { purge: async () => undefined }, sender: { sendGroupRumor: async () => undefined, forgetGroup: () => undefined } as never,
+      attachGroup: peer.account.attachGroup, onGroupsChanged: vi.fn(), onInvitationsChanged: vi.fn(),
+      onJoinRequestsChanged: vi.fn(), onLeaveFailed: vi.fn(), onLastAdminBlocked: vi.fn(), onError: vi.fn(),
+    });
+    const stopped = sessionFor(alice, interruptedClient);
+    const creating = stopped.recreate(SOURCE).catch((error: unknown) => error);
+    const successor = await durable;
+    const successorId = successor.id;
+    const unrelatedId = unrelated.id;
+    expect(await loadGroup(successorId, ALICE)).toBeUndefined();
+    if (mode === 'restart') {
+      await stopped.dispose();
+      await alice.account.teardown();
+    }
+    release();
+    expect(await creating).toBeInstanceOf(Error);
+
+    const reopened = mode === 'restart' ? await startPeer(SECRET.alice, [relay.url], backend) : alice;
+    const recovered = mode === 'restart' ? sessionFor(reopened) : stopped;
+    try {
+      if (mode === 'restart') await recovered.syncListed(reopened.account.groups);
+      if (mode === 'retry') await expect(recovered.recreate(SOURCE)).resolves.toMatchObject({ groupId: successorId, resumed: true });
+      expect(await loadGroup(successorId, ALICE)).toMatchObject({ name: 'Old club', recreatedFrom: SOURCE });
+      expect((await loadGroup(unrelatedId, ALICE))?.recreatedFrom).toBeUndefined();
+      if (mode === 'restart') await expect(recovered.recreate(SOURCE)).resolves.toMatchObject({ groupId: successorId, resumed: true });
+      expect(await loadGroup(SOURCE, ALICE)).toMatchObject({ recreatedTo: successorId });
+      expect((await reopened.account.handle.client.groups.list()).map(({ id }) => id).sort()).toEqual([successorId, unrelatedId].sort());
+    } finally {
+      await recovered.dispose();
+    }
+  }, 20_000);
+
   it('invites the one member with a current key package, parks the others as waiting, and re-checks on an explicit invite', async () => {
     const r1 = await startRelay();
     const r2 = await startRelay();
@@ -136,6 +204,7 @@ describe('recreating a deprecated group over real clients', () => {
     const handle = { ...alice.account.handle, client: spyOnInvites(alice.account.handle.client, observed), enqueue: jobs.enqueue };
     const session = createGroupSessionMembership({
       handle, transport: alice.transport.transport, defaultRelays: [r1.url], history: { purge: async () => undefined },
+      recreationJournal: createRecreationJournal(alice.account.stores.groupFactory),
       sender: { sendGroupRumor: async () => undefined, forgetGroup: () => undefined } as never,
       attachGroup: (group) => alice.account.attachGroup(group), onGroupsChanged, onInvitationsChanged: () => undefined,
       onJoinRequestsChanged: () => undefined, onLeaveFailed: () => undefined, onLastAdminBlocked: () => undefined, onError: (e) => { throw e; },

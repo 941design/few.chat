@@ -43,6 +43,7 @@ import { createJoinRequestAcceptance, joinRequestStorePorts, MAX_PENDING_JOIN_RE
 import { createJoinRequestSender } from './joinRequestSender';
 import { GroupDeprecatedError } from './deprecatedGroupGuard';
 import { deleteDeprecatedGroup, DeprecatedDeleteRefusedError } from './deprecation';
+import { writeRecreationIntent, type createRecreationJournal, type RecreationLink } from './membership/recreationJournal';
 import { createDeclinePublication } from './invitations/declinePublication';
 import type { PendingInviteSelection } from './membership/cancelInvitation';
 import { createJoinRequestApproval } from './joinRequestApproval';
@@ -64,6 +65,7 @@ import {
 
 export interface GroupSessionMembershipDeps {
   handle: AccountClientHandle;
+  recreationJournal?: ReturnType<typeof createRecreationJournal>;
   transport: ClientTransport['transport'];
   defaultRelays: readonly string[];
   history: { purge(groupId: string): Promise<void> };
@@ -114,6 +116,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   const live = new Map<string, MarmotGroup>();
   const liveAdmins = new Map<string, string>();
   const legacyRequestsClaimed = new Set<string>();
+  const recreationChecked = new Set<string>();
   const liveRosters = new Map<string, string>();
   const fenced = new Set<string>();
   const synced = new Set<string>();
@@ -139,7 +142,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   // The lease is re-checked right before the write transaction opens, not only at call time.
   const saveOverlay = guarded((row: Group) => saveGroup(row, assertLease));
   // The sync's write: the group is listed by the library, so revival is decided inside the write transaction.
-  const saveLiveOverlay = guarded((row: Group) => saveGroup(row, assertLease, { live: true }));
+  const saveLiveOverlay = guarded((row: Group, initializeRecreation: boolean) => saveGroup(row, assertLease, { live: true, initializeRecreation }));
   const reviveIfDeprecatedOverlay = guarded((id: string) => reviveStoredGroupIfDeprecated(id, pubkey, assertLease));
   const reviveOverlay = guarded((id: string) => reviveStoredGroup(id, pubkey));
   const contextPort = createIdbInviteContextPort(pubkey);
@@ -395,12 +398,11 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   const removal = createGroupRemovalHandlers({ ownPubkey: pubkey, purger, enqueue, onError: (_id, error) => report(error) });
   const disband = createDisbandMarker({ overlay: { load: async (id) => await loadGroup(id, pubkey) as (Group & { [key: string]: unknown }) | undefined, save: async (row) => { await saveOverlay(withoutPreserved({ ...row, accountPubkey: pubkey } as Group)); } }, now: Date.now, onMarked: deps.onGroupsChanged, onError: (_id, error) => report(error) });
   type OverlayRefresh = { force: boolean };
-  /** The recreation link a new group's FIRST overlay write carries (a retry then finds the linked row). */
-  type RecreationLink = { sourceId: string; waiting: readonly string[]; members: readonly string[] };
   const syncOverlayNow = async (group: MarmotGroup, refresh?: OverlayRefresh, link?: RecreationLink): Promise<Group> => {
     assertLease();
     const id = group.id;
     let previous = await loadGroup(id, pubkey);
+    const recreation = link ?? (recreationChecked.has(id) ? undefined : await deps.recreationJournal?.load(id));
     const firstWrite = !previous;
     // The admin snapshot the stored row carried BEFORE this sync overwrites it: the baseline of a group's first sync in this
     // session, so an own demotion ingested while no session ran (or before an enqueued job could) is still an edge
@@ -425,7 +427,12 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     // Snapshot of the library admin list; an empty list is "unknown", never persisted.
     const adminList = [...new Set([...group.activeAdmins()].map((a) => a.toLowerCase()))].sort();
     if (adminList.length) owned.adminPubkeys = adminList;
-    if (link && !previous) { owned.recreatedFrom = link.sourceId; owned.waitingMemberPubkeys = [...link.waiting]; owned.recreatedFromMembers = [...link.members]; }
+    const addRecreation = recreation && !previous?.recreatedFrom;
+    if (addRecreation) {
+      owned.recreatedFrom = recreation.sourceId;
+      owned.waitingMemberPubkeys = [...recreation.waiting];
+      owned.recreatedFromMembers = [...recreation.members];
+    }
     const admins = JSON.stringify(adminList);
     if (adminList.includes(pubkey) && !legacyRequestsClaimed.has(id)) {
       const canClaim = () => {
@@ -471,13 +478,16 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     let rowChanged = revived || JSON.stringify(owned) !== JSON.stringify(previous && withoutPreserved(previous, ['adminPubkeys']));
     let stored = previous!;
     if (rowChanged) {
-      const keep = [...(adminList.length ? ['adminPubkeys' as const] : []), ...(link && !previous ? ['recreatedFrom' as const, 'waitingMemberPubkeys' as const, 'recreatedFromMembers' as const] : [])];
-      stored = await saveLiveOverlay(withoutPreserved(owned, keep));
+      const keep = [...(adminList.length ? ['adminPubkeys' as const] : []), ...(addRecreation ? ['recreatedFrom' as const, 'waitingMemberPubkeys' as const, 'recreatedFromMembers' as const] : [])];
+      stored = await saveLiveOverlay(withoutPreserved(owned, keep), !!addRecreation);
     } else if (await reviveIfDeprecatedOverlay(id)) {
       // Nothing of the content changed, but a claim landed since the read: the stored row was deprecated and is live now.
       stored = (await loadGroup(id, pubkey)) ?? stored;
       rowChanged = true;
     }
+    assertLease();
+    if (recreation && stored.recreatedFrom === recreation.sourceId) await deps.recreationJournal?.remove(id).catch(report);
+    recreationChecked.add(id);
     // A context that arrived before the group was joined (auto-accept) can link once the group exists.
     if (firstWrite) void linkPendingSuccessors();
     // Membership is authoritative for the "waiting for update" list (AC-REC-4): whoever holds a leaf, however they got
@@ -900,9 +910,24 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     if (!('outcome' in result) && isInviteCommitted(result)) await syncOverlay(group, { force: true }).catch(report);
     return result;
   };
+  let creationSettled = Promise.resolve();
   const createGroup = async (name: string, options?: Parameters<typeof client.groups.create>[1], link?: RecreationLink) => {
-    assertLease();
-    const group = await client.groups.create(name, { accountDevices: true, ...options });
+    // The creation hook is client-wide. Route every app create through this queue while it is registered.
+    const creating = creationSettled.then(async () => {
+      assertLease();
+      const unregister = link && client.extensions.onConfirm(({ kind, tx }) => {
+        if (kind !== 'create') return;
+        assertLease();
+        return writeRecreationIntent(tx, link);
+      });
+      try {
+        return await client.groups.create(name, { accountDevices: true, ...options });
+      } finally {
+        unregister?.();
+      }
+    });
+    creationSettled = creating.then(() => undefined, () => undefined);
+    const group = await creating;
     try {
       await syncOverlay(group, undefined, link);
     } catch (error) {
@@ -921,6 +946,14 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       assertLease,
       loadRow: (id) => loadGroup(id, pubkey),
       findInterrupted: async (id) => {
+        // A previous create can fail after the library commits. Recover its durable intent before retrying in this session.
+        if (deps.recreationJournal) {
+          for (const group of await client.groups.list()) {
+            if (recreationChecked.has(group.id)) continue;
+            const intent = await deps.recreationJournal.load(group.id);
+            if (intent?.sourceId === id) await syncOverlay(group, undefined, intent);
+          }
+        }
         const rows = (await loadAllGroups()).filter((row) => row.accountPubkey === pubkey && row.recreatedFrom === id && !isDeprecated(row));
         for (const row of rows.sort((a, b) => b.createdAt - a.createdAt)) if (await getGroup(row.id)) return row;
         return undefined;

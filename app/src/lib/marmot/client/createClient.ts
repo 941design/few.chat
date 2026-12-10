@@ -194,7 +194,8 @@ export interface BootstrapInput {
     transport: ClientTransport['transport'],
     attachGroup: AccountClient['attachGroup'],
     /** Registers a listener for the recovery of a public relay of `relays` after an outage; the transport drops it when `signal` aborts. */
-    onRelayRecovered?: (listener: () => void, signal: AbortSignal) => void,
+    onRelayRecovered: ((listener: () => void, signal: AbortSignal) => void) | undefined,
+    groupFactory: WritableStores['groupFactory'],
   ) => void;
   /** Reconcile overlay rows before inbox delivery. */
   afterGroupsListed?: (groups: readonly MarmotGroup[]) => Promise<void>;
@@ -562,6 +563,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     input.onAccountOpened?.(
       handle, openedTransport.transport, attachGroup,
       openedTransport.onPublicRelayRecovered && ((listener, signal) => openedTransport.onPublicRelayRecovered?.(input.relays, listener, signal)),
+      stores.groupFactory,
     );
 
     // 4. listeners (attached before groups load: groupRemoved for offline-settled removals fires on first load)
