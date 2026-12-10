@@ -14,6 +14,7 @@ import {
   IconButton,
   VStack,
   CloseButton,
+  useBreakpointValue,
 } from '@chakra-ui/react';
 import { useCopy, useLanguage } from '@/src/context/LanguageContext';
 import { useChatStore } from '@/src/context/ChatStoreContext';
@@ -187,6 +188,8 @@ type ChatBoxProps = {
    * rendered. The caller also omits the reaction, edit/delete and retry handlers; the action layer refuses them too.
    */
   readOnly?: boolean;
+  /** Fill the conversation area in the mobile contact thread. */
+  fillMobileViewport?: boolean;
 };
 
 export default function ChatBox({
@@ -213,6 +216,7 @@ export default function ChatBox({
   isCurrentUserAdmin = false,
   isGroupContext = false,
   readOnly = false,
+  fillMobileViewport = false,
 }: ChatBoxProps) {
   // Attachments are being deprecated: ATTACHMENTS_ENABLED turns off every
   // compose-an-attachment entry point (button, drop, paste) on every surface.
@@ -221,6 +225,7 @@ export default function ChatBox({
   const imageAttachmentsAllowed = ATTACHMENTS_ENABLED && allowImageAttachments;
   const copy = useCopy();
   const { language } = useLanguage();
+  const isMobile = useBreakpointValue({ base: true, md: false }, { fallback: 'md' });
   // Story-08: read aggregated reactions from ChatStoreContext (group surface).
   // For DM surface, ContactChat passes reactionsByMessageId as a prop to avoid
   // ChatStoreContext (which is group-only — arch §3 rule 3).
@@ -254,8 +259,10 @@ export default function ChatBox({
   const visibleMessages = useMemo(() => filterVisibleMessages(messages), [messages]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const historyHeightRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isNearBottomRef = useRef(true);
+  const isPinnedToBottomRef = useRef(true);
   const prevMsgCountRef = useRef(visibleMessages.length);
   const initializedRef = useRef(false);
   const prevPreviewUrl = useRef<string | null>(null);
@@ -336,10 +343,38 @@ export default function ChatBox({
     }
   }, [visibleMessages]);
 
+  useEffect(() => {
+    const history = scrollRef.current;
+    if (!fillMobileViewport || !isMobile || !history || typeof ResizeObserver === 'undefined') return;
+    historyHeightRef.current = history.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const height = history.clientHeight;
+      if (historyHeightRef.current === height) return;
+      historyHeightRef.current = height;
+      if (isPinnedToBottomRef.current) history.scrollTop = history.scrollHeight;
+    });
+    observer.observe(history);
+    return () => {
+      observer.disconnect();
+      historyHeightRef.current = null;
+    };
+  }, [fillMobileViewport, isMobile]);
+
+  useEffect(() => {
+    const composer = textareaRef.current;
+    if (fillMobileViewport && isMobile && composer && composer === document.activeElement) {
+      composer.scrollIntoView({ block: 'nearest' });
+    }
+  }, [fillMobileViewport, isMobile, inputValue]);
+
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
+    // Let the resize observer preserve the previous scroll intent when the
+    // keyboard or draft changes the history viewport before a scroll event.
+    if (historyHeightRef.current !== null && historyHeightRef.current !== el.clientHeight) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isPinnedToBottomRef.current = distFromBottom <= 1;
     isNearBottomRef.current = distFromBottom <= SCROLL_NEAR_BOTTOM_PX;
     if (isNearBottomRef.current) setShowBadge(false);
   }, []);
@@ -349,6 +384,7 @@ export default function ChatBox({
     if (!el) return;
     el.scrollTop = el.scrollHeight;
     isNearBottomRef.current = true;
+    isPinnedToBottomRef.current = true;
     setShowBadge(false);
   }, []);
 
@@ -734,14 +770,30 @@ export default function ChatBox({
   }
 
   return (
-    <Flex direction="column" h="400px" borderWidth="1px" borderColor="borderSubtle" borderRadius="md" overflow="hidden">
+    <Flex
+      direction="column"
+      h={fillMobileViewport ? { base: 'auto', md: '400px' } : '400px'}
+      flex={fillMobileViewport ? { base: '1', md: 'initial' } : undefined}
+      minH={fillMobileViewport ? { base: 'min-content', md: 0 } : undefined}
+      borderWidth="1px"
+      borderColor="borderSubtle"
+      borderRadius="md"
+      overflow="hidden"
+    >
       <Box
         ref={scrollRef}
         onScroll={handleScroll}
         flex="1"
+        minH={0}
         overflowY="auto"
         px={4}
         py={3}
+        sx={fillMobileViewport ? {
+          contain: { base: 'size', md: 'none' },
+          overflowAnchor: { base: 'none', md: 'auto' },
+          maskImage: { base: 'linear-gradient(transparent, black 6px)', md: 'none' },
+        } : undefined}
+        aria-busy={loading}
         data-testid="chat-scroll-container"
       >
         {historyError && (
@@ -1021,6 +1073,7 @@ export default function ChatBox({
       </Box>
 
       {!readOnly && <Box
+        flexShrink={0}
         borderTopWidth="1px"
         borderColor="borderSubtle"
         bg="surfaceMutedBg"
@@ -1129,10 +1182,13 @@ export default function ChatBox({
             onPaste={handlePaste}
             rows={1}
             minH="36px"
-            maxH="128px"
+            maxH={fillMobileViewport ? {
+              base: 'clamp(36px, calc(var(--contact-chat-viewport, 100dvh) * 0.35), 128px)',
+              md: '128px',
+            } : '128px'}
             resize="none"
             overflowY="auto"
-            fontSize="sm"
+            fontSize={fillMobileViewport ? { base: 'md', md: 'sm' } : 'sm'}
             bg="white"
             _dark={{ bg: 'gray.800' }}
             borderColor="borderSubtle"

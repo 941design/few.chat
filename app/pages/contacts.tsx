@@ -393,7 +393,7 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
       <Head>
         <title>{`${displayName} - ${copy.contacts.pageTitle} - ${copy.appName}`}</title>
       </Head>
-      <Box data-testid="contact-detail-page">
+      <Flex data-testid="contact-detail-page" direction="column" display={{ base: 'flex', md: 'block' }} flex="1" minH={0}>
         {/* Back-link is desktop-only: on mobile the always-present bottom tab
             bar carries the Contacts destination, so this row is redundant. */}
         <NextLink href="/contacts" passHref legacyBehavior>
@@ -401,7 +401,7 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
             ← {copy.contacts.backToContacts}
           </Button>
         </NextLink>
-        <Flex align={{ base: 'start', md: 'center' }} justify="space-between" gap={3} wrap="wrap">
+        <Flex align={{ base: 'start', md: 'center' }} justify="space-between" gap={3} wrap="wrap" flexShrink={0}>
           <HStack spacing={3} align="center" minW={0}>
             {/* Contact's avatar image at the top of the DM thread — mirrors the
                 round avatar treatment used in the contacts list (ProfileSummary):
@@ -459,7 +459,7 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
           </HStack>
         </Flex>
         {justAdded && !restricted ? (
-          <Alert status="success" borderRadius="md" mt={4} data-testid="contact-added-success">
+          <Alert status="success" borderRadius="md" mt={4} flexShrink={0} data-testid="contact-added-success">
             <AlertIcon />
             <AlertDescription>
               {pairingEchoInFlight ? copy.contacts.addContactPairingInFlight : copy.contacts.addContactSuccess}
@@ -467,7 +467,7 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
           </Alert>
         ) : null}
         {alreadyInContacts ? (
-          <Alert status="info" borderRadius="md" mt={4} data-testid="contact-already-exists-info">
+          <Alert status="info" borderRadius="md" mt={4} flexShrink={0} data-testid="contact-already-exists-info">
             <AlertIcon />
             <AlertDescription>
               {blocked
@@ -478,23 +478,21 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
         ) : null}
         {!restricted && (
           <>
-            <Divider my={6} />
-            <Box>
-              <ContactChat
-                // Keyed by account: an in-place account switch must not carry the previous
-                // account's rendered rows into the merge-based thread seed.
-                key={pubkeyHex}
-                peerPubkeyHex={peerPubkeyHex}
-                pubkeyHex={pubkeyHex}
-                privateKeyHex={privateKeyHex}
-                signer={signer}
-                profileMap={profileMap}
-                onPeerMessageVisible={justAdded ? clearAddedBanner : undefined}
-              />
-            </Box>
+            <Divider my={6} flexShrink={0} />
+            <ContactChat
+              // Keyed by account: an in-place account switch must not carry the previous
+              // account's rendered rows into the merge-based thread seed.
+              key={pubkeyHex}
+              peerPubkeyHex={peerPubkeyHex}
+              pubkeyHex={pubkeyHex}
+              privateKeyHex={privateKeyHex}
+              signer={signer}
+              profileMap={profileMap}
+              onPeerMessageVisible={justAdded ? clearAddedBanner : undefined}
+            />
           </>
         )}
-      </Box>
+      </Flex>
     </>
   );
 }

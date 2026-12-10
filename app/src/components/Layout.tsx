@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Box,
   Flex,
@@ -106,10 +106,43 @@ export default function Layout({ children }: LayoutProps) {
 
   // Hide the imprint footer on the two open-chat pages (see helper above).
   const hideImprintFooter = shouldHideImprintFooter(router.pathname, router.query.id);
-  // The mobile bottom tab bar is ALWAYS shown — it is the primary mobile
-  // navigation, so it must never disappear or shift (including on open-chat
-  // pages, and after scanning a contact card or group invite). It is a fixed,
-  // md-only bar; the reserved bottom padding below keeps content clear of it.
+  const isContactThread = router.pathname === '/contacts' && hideImprintFooter;
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const layout = layoutRef.current;
+    const viewport = window.visualViewport;
+    if (!isContactThread || !layout || !viewport) return;
+
+    const fitVisualViewport = () => {
+      if (viewport.scale === 1 && viewport.height > 0) {
+        layout.style.setProperty('--contact-chat-viewport', `${viewport.height}px`);
+        layout.style.setProperty('--contact-chat-top', `${viewport.offsetTop}px`);
+        const content = mainRef.current;
+        if (content && document.activeElement instanceof HTMLTextAreaElement && content.contains(document.activeElement)) {
+          content.scrollTop = content.scrollHeight;
+        }
+      } else {
+        layout.style.removeProperty('--contact-chat-viewport');
+        layout.style.removeProperty('--contact-chat-top');
+      }
+    };
+    fitVisualViewport();
+    viewport.addEventListener('resize', fitVisualViewport);
+    viewport.addEventListener('scroll', fitVisualViewport);
+    return () => {
+      viewport.removeEventListener('resize', fitVisualViewport);
+      viewport.removeEventListener('scroll', fitVisualViewport);
+      layout.style.removeProperty('--contact-chat-viewport');
+      layout.style.removeProperty('--contact-chat-top');
+    };
+  }, [isContactThread]);
+
+  const contactThreadContent = isContactThread ? {
+    display: { base: 'flex', md: 'block' },
+    flexDirection: 'column' as const,
+    minH: 0,
+  } : {};
 
   const navItems = [
     { label: copy.layout.nav.contacts, href: '/contacts', icon: 'contacts' },
@@ -125,16 +158,18 @@ export default function Layout({ children }: LayoutProps) {
     // Flex column + a growing <main> pins the footer to the bottom of the
     // viewport even when the page content is short (sticky-footer pattern).
     <Box
-      minH="100vh"
+      ref={layoutRef}
+      minH={isContactThread ? { base: 0, md: '100vh' } : '100vh'}
+      h={isContactThread ? { base: 'var(--contact-chat-viewport, 100dvh)', md: 'auto' } : undefined}
+      position={isContactThread ? { base: 'fixed', md: 'static' } : undefined}
+      top={isContactThread ? 'var(--contact-chat-top, 0px)' : undefined}
+      insetInline={isContactThread ? 0 : undefined}
       bg="appBg"
       display="flex"
       flexDirection="column"
-      // Clear the fixed mobile bottom bar so the footer / last row of content
-      // is never hidden behind it. Applied on every page (the bar is always
-      // shown) and only on mobile (the bar is md:none). Includes the iOS
-      // safe-area inset the bar itself also pads by, so the reserved space
-      // matches the bar's height.
-      sx={{
+      // The contact thread measures the tab bar as part of its viewport layout.
+      // Other mobile pages reserve space for the fixed tabs.
+      sx={isContactThread ? undefined : {
         '@media (max-width: 47.99em)': {
           paddingBottom: 'calc(3.5rem + env(safe-area-inset-bottom))',
         },
@@ -152,6 +187,7 @@ export default function Layout({ children }: LayoutProps) {
         bg="surfaceBg"
         borderBottomWidth="1px"
         borderBottomColor="borderSubtle"
+        flexShrink={0}
         position="sticky"
         top={0}
         zIndex={10}
@@ -583,33 +619,42 @@ export default function Layout({ children }: LayoutProps) {
       </Fade>
 
       {/* Main Content */}
-      {contentPanelStyle ? (
-        // Dark-background themes (e.g. minecraft) float content on a light
-        // GUI panel so dark text tokens stay legible against the backdrop.
-        <Container maxW="container.xl" py={8} as="main" flex="1">
-          <Box data-testid="content-panel" {...contentPanelStyle} {...surfaceStyle}>
+      <Container
+        ref={mainRef}
+        maxW="container.xl"
+        pt={isContactThread ? { base: 4, md: 8 } : 8}
+        pb={isContactThread ? { base: 0, md: 8 } : 8}
+        as="main"
+        flex="1"
+        {...(contentPanelStyle ? undefined : surfaceStyle)}
+        {...contactThreadContent}
+        overflowY={isContactThread ? { base: 'auto', md: 'visible' } : undefined}
+      >
+        {contentPanelStyle ? (
+          <Box data-testid="content-panel" {...contentPanelStyle} {...surfaceStyle} {...contactThreadContent} flex={isContactThread ? '1' : undefined}>
             <StorageWarning />
             {children}
           </Box>
-        </Container>
-      ) : (
-        <Container maxW="container.xl" py={8} as="main" flex="1" {...surfaceStyle}>
-          <StorageWarning />
-          {children}
-        </Container>
-      )}
+        ) : (
+          <>
+            <StorageWarning />
+            {children}
+          </>
+        )}
+      </Container>
 
       {/* Mobile bottom tab bar — the two primary domains (Contacts, Groups)
           promoted to a native-feeling fixed bar. Mobile only (hidden at md+,
           where the desktop nav already carries them). Always shown and always
-          in the same fixed location — the primary mobile navigation, present on
+          at the bottom of the visible app — the primary mobile navigation, present on
           every page including open chats and scan-landing views. The header
           hamburger still lists every destination, these two included. */}
       <Box
         as="nav"
         aria-label={copy.layout.mobileMenuLabel}
         display={{ base: 'flex', md: 'none' }}
-        position="fixed"
+        position={isContactThread ? 'relative' : 'fixed'}
+        flexShrink={0}
         bottom={0}
         left={0}
         right={0}

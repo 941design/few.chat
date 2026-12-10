@@ -177,6 +177,10 @@ relay's own view of arrival time is unavoidable. On receipt, the recipient's app
 **authenticates** the sender cryptographically — a message cannot be forged to appear to
 come from someone else.
 
+On mobile, an open contact thread fills the visible space down to the bottom navigation.
+The scrollable history fades over its top few pixels. When the keyboard reduces the
+visible area, the history contracts to leave the composer accessible.
+
 - **Sending** is available to any reachable contact who is not blocked — but not to a
   *pending* contact, whose conversation stays inert until you confirm them (§3).
   A text message that is not accepted — no relay acknowledges it within 10 seconds, or the
