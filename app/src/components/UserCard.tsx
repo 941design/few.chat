@@ -64,6 +64,8 @@ type UserCardProps = {
   subline?: React.ReactNode;
   /** Right-aligned cluster: status badges followed by action buttons. */
   actions?: React.ReactNode;
+  /** Give the identity and actions separate rows at mobile widths. */
+  stackActionsOnMobile?: boolean;
   /** Full-width content below the row (e.g. an inline error alert). */
   footer?: React.ReactNode;
 };
@@ -77,6 +79,7 @@ export default function UserCard({
   avatarTestId,
   subline,
   actions,
+  stackActionsOnMobile = false,
   footer,
 }: UserCardProps) {
   const summary = (
@@ -90,7 +93,11 @@ export default function UserCard({
   );
 
   const row = (
-    <Flex align="center" gap={3}>
+    <Flex
+      align={stackActionsOnMobile ? { base: 'stretch', md: 'center' } : 'center'}
+      direction={stackActionsOnMobile ? { base: 'column', md: 'row' } : 'row'}
+      gap={3}
+    >
       <Box flex="1" minW={0}>
         {href ? (
           <NextLink href={href} passHref legacyBehavior>

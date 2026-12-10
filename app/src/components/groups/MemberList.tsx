@@ -194,11 +194,7 @@ function PendingRequestRow({
       profile={cardProfile}
       fallbackName={fallbackName}
       cardTestId={`pending-request-row-${request.eventId}`}
-      subline={request.nickname ? (
-        <Text mt={1} fontSize="xs" color="textMuted" isTruncated>
-          {fallbackName}
-        </Text>
-      ) : null}
+      stackActionsOnMobile
       actions={
         <>
           <Badge

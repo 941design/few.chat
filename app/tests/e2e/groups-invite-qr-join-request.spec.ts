@@ -4,8 +4,8 @@ import { suppressErrorOverlay } from './helpers/dismiss-error-overlay';
 
 test('a request sent while the invite QR is displayed reaches the group admin', async ({ browser }) => {
   test.setTimeout(120_000);
-  await computeTestKeypairs();
-  const admin = await browser.newContext();
+  await computeTestKeypairs({ perTest: true });
+  const admin = await browser.newContext({ viewport: { width: 412, height: 839 }, isMobile: true, hasTouch: true });
   const guest = await browser.newContext();
   try {
     for (const [context, user, nickname] of [[admin, USER_A, 'Host'], [guest, USER_B, 'Guest']] as const) {
@@ -13,6 +13,7 @@ test('a request sent while the invite QR is displayed reaches the group admin', 
       await context.addInitScript(({ privateKeyHex, pubkeyHex, seedHex, nickname }) => {
         localStorage.setItem('lp_nostrIdentity_v1', JSON.stringify({ privateKeyHex, pubkeyHex, seedHex }));
         localStorage.setItem('lp_userProfile_v1', JSON.stringify({ nickname, avatar: null }));
+        localStorage.setItem('lp_settings_v1', JSON.stringify({ theme: 'forest', language: 'en' }));
       }, { privateKeyHex: user.privateKeyHex, pubkeyHex: user.pubkeyHex, seedHex: user.seedHex, nickname });
     }
 
@@ -44,9 +45,31 @@ test('a request sent while the invite QR is displayed reaches the group admin', 
 
     // Allow the host's live inbox to process the delivered request while the QR is open.
     await hostPage.waitForTimeout(5_000);
-    // The host can close the QR and approve the request the guest just sent.
+    // Close the QR and check that the host can act on the pending request.
     await modal.getByRole('button', { name: 'Close' }).click();
-    await expect(hostPage.locator('[data-testid^="pending-request-row-"]', { hasText: 'Guest' })).toBeVisible({ timeout: 30_000 });
+    const request = hostPage.locator('[data-testid^="pending-request-row-"]', { hasText: 'Guest' });
+    await expect(request).toBeVisible({ timeout: 30_000 });
+    const name = request.getByText('Guest', { exact: true });
+    const badge = request.locator('[data-testid^="member-requested-"]');
+    const approve = request.locator('[data-testid^="approve-request-"]');
+    const deny = request.locator('[data-testid^="deny-request-"]');
+    await expect(name).toBeVisible();
+    await expect(badge).toBeVisible();
+    await expect(approve).toBeVisible();
+    await expect(deny).toBeVisible();
+    const nameBox = (await name.boundingBox())!;
+    const badgeBox = (await badge.boundingBox())!;
+    const requestBox = (await request.boundingBox())!;
+    expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(badgeBox.y);
+    expect(await name.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    for (const element of [name, badge, approve, deny]) {
+      const box = (await element.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(requestBox.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(requestBox.x + requestBox.width);
+    }
+    await expect(request).not.toContainText('npub');
+    await approve.click({ trial: true });
+    await deny.click({ trial: true });
   } finally {
     await admin.close();
     await guest.close();
