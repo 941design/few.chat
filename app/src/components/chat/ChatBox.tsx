@@ -269,14 +269,14 @@ export default function ChatBox({
   // Handle for the emoji picker so the keyboard shortcut can toggle it.
   const emojiPickerRef = useRef<EmojiComposerPickerHandle>({ toggle: () => {} });
 
-  // Story-08: track which message's reaction picker is open (if any).
-  // We keep a single open picker per ChatBox (only one message bubble can have
-  // the picker open at a time). This is independent of useDisclosure inside
-  // EmojiReactionPicker because the picker manages its own open/close state;
-  // this ref is only used for touch long-press to programmatically open it.
-  // Touch long-press: per-message timer ref.
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const longPressMessageIdRef = useRef<string | null>(null);
+  const cancelReactionLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelReactionLongPress, [cancelReactionLongPress, threadId]);
 
   useEffect(() => {
     if (prevPreviewUrl.current && prevPreviewUrl.current !== previewUrl) {
@@ -907,13 +907,11 @@ export default function ChatBox({
                       // Touch long-press: detect touch/pen to open reaction picker (spec §1.2).
                       // 500ms threshold per story brief. No new dependency.
                       onPointerDown={(e: React.PointerEvent) => {
-                        if (!reactable) return;
+                        if (!reactable || !e.currentTarget.contains(e.target as Node)) return;
                         if (e.pointerType === 'touch' || e.pointerType === 'pen') {
-                          longPressMessageIdRef.current = msg.id;
+                          cancelReactionLongPress();
                           longPressTimerRef.current = setTimeout(() => {
-                            // Trigger is revealed visually by focus; programmatic open
-                            // is handled by the EmojiReactionPicker's own disclosure.
-                            // We imperatively click the trigger button for simplicity.
+                            longPressTimerRef.current = null;
                             const trigger = document.querySelector<HTMLElement>(
                               `[data-testid="reaction-trigger-${msg.id}"]`,
                             );
@@ -921,18 +919,9 @@ export default function ChatBox({
                           }, 500);
                         }
                       }}
-                      onPointerUp={() => {
-                        if (longPressTimerRef.current) {
-                          clearTimeout(longPressTimerRef.current);
-                          longPressTimerRef.current = null;
-                        }
-                      }}
-                      onPointerLeave={() => {
-                        if (longPressTimerRef.current) {
-                          clearTimeout(longPressTimerRef.current);
-                          longPressTimerRef.current = null;
-                        }
-                      }}
+                      onPointerUp={cancelReactionLongPress}
+                      onPointerLeave={cancelReactionLongPress}
+                      onPointerCancel={cancelReactionLongPress}
                     >
                       <Box
                         {...(structured?.type !== 'image' && grouped
@@ -951,6 +940,7 @@ export default function ChatBox({
                           <EmojiReactionPicker
                             messageId={msg.id}
                             message={msg}
+                            messagePreview={structured ? undefined : msg.content}
                             aggregates={aggregates}
                             onReact={onReact}
                           />

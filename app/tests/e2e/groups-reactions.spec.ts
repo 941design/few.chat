@@ -375,4 +375,54 @@ test.describe.serial('Group Reactions UI — story-08', () => {
     await pageA.keyboard.press('Escape');
     await expect(picker).not.toBeVisible({ timeout: 3_000 });
   });
+
+  test('large mobile reaction dialog supports long press, keyboard and selection', async () => {
+    await pageA.setViewportSize({ width: 412, height: 839 });
+    const touch = await contextA.newCDPSession(pageA);
+    await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+    const bubble = pageA.getByTestId(`msg-${ui08MessageId}`);
+    const text = bubble.getByText('React to this message!', { exact: true });
+    const trigger = bubble.getByTestId(`reaction-trigger-${ui08MessageId}`);
+    const picker = pageA.getByTestId(`reaction-picker-${ui08MessageId}`);
+
+    await expect(trigger).toHaveCSS('opacity', '1');
+    await text.scrollIntoViewIfNeeded();
+    const bounds = (await text.boundingBox())!;
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }],
+    });
+    await expect(picker).toBeVisible();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(picker).toHaveAttribute('aria-modal', 'true', { timeout: 5000 });
+    await expect(picker).toHaveAccessibleName('React with emoji');
+    await expect(picker.getByText('React to this message!', { exact: true })).toBeVisible();
+
+    const first = picker.getByTestId('reaction-picker-glyph-😀');
+    const next = picker.getByTestId('reaction-picker-glyph-😂');
+    await expect(first).toHaveCSS('font-size', '24px');
+    const glyph = (await first.boundingBox())!;
+    expect(glyph.width).toBeGreaterThanOrEqual(44);
+    expect(glyph.height).toBeGreaterThanOrEqual(44);
+    expect((await picker.boundingBox())!.width).toBeGreaterThanOrEqual(350);
+
+    await picker.getByRole('button', { name: 'Close' }).click();
+    await expect(picker).toBeHidden();
+    await trigger.press('Enter');
+    await expect(first).toBeFocused();
+    await pageA.keyboard.press('ArrowRight');
+    await expect(next).toBeFocused();
+    await pageA.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await trigger.click();
+    await expect(picker).toBeVisible();
+    await pageA.mouse.click(5, 5);
+    await expect(picker).toBeHidden();
+
+    await trigger.click();
+    await picker.getByTestId('reaction-picker-glyph-❤️').click();
+    await expect(picker).toBeHidden();
+    await expect(bubble.getByTestId(`reaction-badge-${ui08MessageId}-❤️`)).toBeVisible({ timeout: 10_000 });
+  });
 });

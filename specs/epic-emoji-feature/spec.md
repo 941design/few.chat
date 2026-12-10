@@ -61,16 +61,13 @@ enough to render without virtualization.
 
 ### 1.2 Message reactions
 
-**Trigger.** Hovering a message bubble reveals a reaction handle — either
-a small `+` button or an inline 😊 icon. Touch devices use a long-press
-gesture instead.
+**Trigger.** Hovering a message bubble reveals a reaction button. On touch devices,
+the reaction button is visible and a long press on the bubble also opens the picker.
 
-**Reaction picker.** A *separate*, more compact picker than the compose-area
-picker. It is rendered as a floating popover above (or below) the
-hovered bubble. Six columns × 4 rows is a typical layout. The reaction
-picker shares the curated emoji set with the compose picker, but it is
-**not** the same component — they have different anchoring, lifecycle,
-and styling concerns.
+**Reaction picker.** A centered dialog shows the shared curated emoji set in six
+columns. Each 24-pixel glyph has a 48-pixel-high tap target. The dialog shows a short
+preview of plain-text messages and applies the selection to the message that opened it.
+Arrow keys move through the grid, and closing the dialog returns focus to the reaction button.
 
 **Quick reactions (optional).** A row of 5–7 most-used emoji shown
 directly inline (without opening the picker), plus a "more" affordance.
