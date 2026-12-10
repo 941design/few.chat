@@ -32,6 +32,7 @@ import CreateGroupModal from '@/src/components/groups/CreateGroupModal';
 import BackupReminderBanner from '@/src/components/groups/BackupReminderBanner';
 import OfflineBanner from '@/src/components/groups/OfflineBanner';
 import MemberList from '@/src/components/groups/MemberList';
+import ThemeIcon from '@/src/components/ThemeIcon';
 import InviteMemberModal from '@/src/components/groups/InviteMemberModal';
 import GenerateInviteLinkModal from '@/src/components/groups/GenerateInviteLinkModal';
 import ManageInviteLinksModal from '@/src/components/groups/ManageInviteLinksModal';
@@ -311,6 +312,7 @@ function GroupDetailView({ id }: { id: string }) {
   const inviteDisclosure = useDisclosure();
   const inviteLinkDisclosure = useDisclosure();
   const manageLinksDisclosure = useDisclosure();
+  const membersDisclosure = useDisclosure({ defaultIsOpen: true });
   const pollDisclosure = useDisclosure();
   const group = groups.find((g) => g.id === id);
   const [profileMap, setProfileMap] = useState<Record<string, MemberProfile>>({});
@@ -796,28 +798,44 @@ function GroupDetailView({ id }: { id: string }) {
               follow. The former standalone admission section is merged here. */}
           <Box>
             <Heading as="h2" size="md" mb={3}>
-              {copy.groups.membersHeading}
+              <Box as="span" display={{ base: 'none', md: 'inline' }}>{copy.groups.membersHeading}</Box>
+              <Button
+                type="button"
+                display={{ base: 'inline-flex', md: 'none' }}
+                w="full"
+                justifyContent="space-between"
+                variant="ghost"
+                fontSize="inherit"
+                aria-controls="group-members-panel"
+                aria-expanded={membersDisclosure.isOpen}
+                onClick={membersDisclosure.onToggle}
+              >
+                {copy.groups.membersHeading}
+                <ThemeIcon name="next" size={18} style={{ transform: membersDisclosure.isOpen ? 'rotate(90deg)' : undefined }} />
+              </Button>
             </Heading>
-            {/* AC-GATE-3: onCancelInvite/onRemoveMember are admin-only actions */}
-            <MemberList
-              key={`${pubkeyHex}:${group.id}`}
-              memberPubkeys={group.memberPubkeys}
-              ownPubkeyHex={pubkeyHex}
-              memberProfiles={profileMap}
-              confirmedPubkeys={confirmedPubkeys}
-              pendingInviteMarkers={new Set(pendingInviteMarkers.keys())}
-              onCancelInvite={isAdmin ? onCancelInvite : undefined}
-              onRemoveMember={isAdmin ? onRemoveMember : undefined}
-              adminPubkeys={adminPubkeys}
-              isCurrentUserAdmin={isAdmin}
-              onMakeAdmin={isAdmin ? handleMakeAdmin : undefined}
-              pendingRequests={isAdmin ? (pendingRequests[group.id] ?? []) : undefined}
-              onApproveRequest={isAdmin ? handleApproveRequest : undefined}
-              onDenyRequest={isAdmin ? handleDenyRequest : undefined}
-              approvingRequestId={approvingRequestId}
-              requestErrors={requestErrors}
-            />
-            <WaitingMembersList group={group} isAdmin={isAdmin} profiles={waitingListProfiles(waitingNames, profileMap)} onInvite={handleInviteWaiting} />
+            <Box id="group-members-panel" display={{ base: membersDisclosure.isOpen ? 'block' : 'none', md: 'block' }}>
+              {/* AC-GATE-3: onCancelInvite/onRemoveMember are admin-only actions */}
+              <MemberList
+                key={`${pubkeyHex}:${group.id}`}
+                memberPubkeys={group.memberPubkeys}
+                ownPubkeyHex={pubkeyHex}
+                memberProfiles={profileMap}
+                confirmedPubkeys={confirmedPubkeys}
+                pendingInviteMarkers={new Set(pendingInviteMarkers.keys())}
+                onCancelInvite={isAdmin ? onCancelInvite : undefined}
+                onRemoveMember={isAdmin ? onRemoveMember : undefined}
+                adminPubkeys={adminPubkeys}
+                isCurrentUserAdmin={isAdmin}
+                onMakeAdmin={isAdmin ? handleMakeAdmin : undefined}
+                pendingRequests={isAdmin ? (pendingRequests[group.id] ?? []) : undefined}
+                onApproveRequest={isAdmin ? handleApproveRequest : undefined}
+                onDenyRequest={isAdmin ? handleDenyRequest : undefined}
+                approvingRequestId={approvingRequestId}
+                requestErrors={requestErrors}
+              />
+              <WaitingMembersList group={group} isAdmin={isAdmin} profiles={waitingListProfiles(waitingNames, profileMap)} onInvite={handleInviteWaiting} />
+            </Box>
           </Box>
 
           {/* Chat + Polls Section */}

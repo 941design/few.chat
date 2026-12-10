@@ -105,6 +105,19 @@ test.describe.serial('Join request live-refreshes an already-open group detail v
     // User A stays right here — on the open group detail page — for the rest
     // of the test. No further navigation/reload of pageA is permitted.
     await expect(pageA.getByTestId('group-detail-page')).toBeVisible();
+    await pageA.setViewportSize({ width: 390, height: 844 });
+    const members = pageA.getByRole('button', { name: 'Members', exact: true });
+    const ownMember = pageA.getByTestId(`member-item-${USER_A.pubkeyHex.slice(0, 8)}`);
+    await expect(members).toHaveAttribute('aria-expanded', 'true');
+    await expect(ownMember).toBeVisible();
+    await members.click();
+    await expect(members).toHaveAttribute('aria-expanded', 'false');
+    await expect(ownMember).toBeHidden();
+
+    const message = 'Chat stays available with Members collapsed';
+    await pageA.getByTestId('chat-input').fill(message);
+    await pageA.getByTestId('chat-send-btn').click();
+    await expect(pageA.getByText(message, { exact: true })).toBeVisible();
   });
 
   test('User B opens the invite link and sends a join request', async () => {
@@ -136,7 +149,13 @@ test.describe.serial('Join request live-refreshes an already-open group detail v
     // `pendingRequests` React state the member list renders these rows from.
     // This positive assertion also proves the rumor was received and processed,
     // so the negative pill assertion below is not racing an unarrived event.
-    await expect(pageA.locator('[data-testid^="pending-request-row-"]').first()).toBeVisible({ timeout: 60_000 });
+    const request = pageA.locator('[data-testid^="pending-request-row-"]').first();
+    await expect(request).toBeAttached({ timeout: 60_000 });
+    await expect(request).toBeHidden();
+    const members = pageA.getByRole('button', { name: 'Members', exact: true });
+    await members.click();
+    await expect(request).toBeVisible();
+    await expect(request.locator('[data-testid^="approve-request-"]')).toBeEnabled();
 
     // notification-domain-invariants (INV-2): the join request is for the group
     // whose detail is currently OPEN, so the Groups count pill must NOT rise —
@@ -147,6 +166,12 @@ test.describe.serial('Join request live-refreshes an already-open group detail v
     // total of 0. Pre-invariant, this badge appeared.
     await dismissErrorOverlay(pageA);
     await expect(pageA.getByTestId('groups-nav-badge')).toHaveCount(0);
+
+    await members.click();
+    await expect(request).toBeHidden();
+    await pageA.setViewportSize({ width: 1100, height: 800 });
+    await expect(members).toBeHidden();
+    await expect(request).toBeVisible();
   });
 });
 

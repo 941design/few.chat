@@ -78,6 +78,9 @@ action (§4), and the roles behave as in §3.
 
 ## 3. Roles: admins and members
 
+On mobile, tap **Members** in the group detail to collapse or reopen the roster.
+Chat stays available while the roster is collapsed. Join requests appear inside the roster.
+
 ### 3.1 Who is an admin
 
 - **The creator** starts as the only admin (§2).
