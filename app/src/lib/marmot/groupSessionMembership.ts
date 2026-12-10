@@ -12,7 +12,7 @@ import { createIdbInviteContextPort } from './inviteContextIdbPort';
 import { loadBlockedPeers } from '../blockedPeers';
 import { isActiveView } from '../activeViewStore';
 import { isKnownPeer } from '../knownPeers';
-import { loadGroup, loadAllGroups, saveGroup, updateRecreationFields, linkSuccessorStored, withoutPreserved, isDeprecated, reviveStoredGroup, reviveStoredGroupIfDeprecated, deleteGroup, hasOtherGroupOwner, clearMemberProfiles, mergeMemberProfile, deleteMemberProfile } from './groupStorage';
+import { loadGroup, loadAllGroups, saveGroup, updateRecreationFields, linkSuccessorStored, withoutPreserved, isDeprecated, reviveStoredGroup, reviveStoredGroupIfDeprecated, deleteGroup, deleteDeprecatedOverlay, hasOtherGroupOwner, clearMemberProfiles, mergeMemberProfile, deleteMemberProfile } from './groupStorage';
 import { clearMessages } from './chatPersistence';
 import { clearMessageEditsStateForThread } from '../messageEdits/api';
 import { clearReactionsForGroup, purgeHeldReactionsForGroup } from '../reactions/api';
@@ -1060,7 +1060,10 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
         await deleteDeprecatedGroup({
           groupId: id, assertLease, loadRow: (groupId) => loadGroup(groupId, pubkey),
           hasLiveHandle: async (groupId) => !!(await getGroup(groupId)),
-          purge: (groupId, precondition) => purger.purgeLocalGroup(groupId, { precondition }),
+          purge: (groupId, precondition) => purger.purgeLocalGroup(groupId, {
+            precondition,
+            removeOverlay: (id) => deleteDeprecatedOverlay(id, pubkey, assertLease),
+          }),
         });
       } catch (error) {
         if (error instanceof DeprecatedDeleteRefusedError) {

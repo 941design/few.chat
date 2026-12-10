@@ -1,5 +1,5 @@
 /** IndexedDB-backed app overlays for groups and member profiles. */
-import { createStore, get, set, del, keys, clear } from 'idb-keyval';
+import { createStore, get, set, del, keys, clear, promisifyRequest } from 'idb-keyval';
 import type { Group, MemberProfile } from '@/src/types';
 import { clearProfileRequestMemos } from '@/src/lib/marmot/profileRequestStorage';
 import { clearAllPendingDirectInvites } from '@/src/lib/marmot/pendingDirectInviteStorage';
@@ -12,6 +12,8 @@ import { isDeprecated } from './deprecatedRow';
 const groupMetaStore = createStore('few-groups-meta', 'groups');
 const memberProfileStore = createStore('few-member-profiles', 'profiles');
 const groupKey = (id: string, owner?: string) => owner ? `${owner}:${id}` : id;
+const deletedDeprecatedPrefix = (owner: string) => ['deleted-deprecated', owner.toLowerCase()];
+const deletedDeprecatedKey = (id: string, owner: string) => [...deletedDeprecatedPrefix(owner), id];
 
 // ---------------------------------------------------------------------------
 // Group metadata (name, members, relays) — our own overlay, not MLS state
@@ -115,7 +117,7 @@ type OverlayPlan<T> = {
  */
 function mutateOverlay<T>(
   id: string, owner: string | undefined,
-  plan: (current: Group | undefined, migrating: Group | undefined) => OverlayPlan<T>,
+  plan: (current: Group | undefined, migrating: Group | undefined, blockedBare: boolean) => OverlayPlan<T>,
   assertLease?: () => void,
 ): Promise<T> {
   const key = groupKey(id, owner);
@@ -128,14 +130,14 @@ function mutateOverlay<T>(
     // A failed request bubbles here before the transaction aborts, while tx.error is still null:
     // reject with the request's own error so callers keep the real DOMException.
     tx.onerror = (event) => reject((event.target as IDBRequest | null)?.error ?? tx.error);
-    const decide = (current: Group | undefined, bare: Group | undefined) => {
+    const decide = (current: Group | undefined, bare: Group | undefined, blockedBare = false) => {
       try {
-        const migrating = owner && bare && bareRowBelongsTo(bare, owner) ? bare : undefined;
-        outcome = plan(current, migrating);
+        const migrating = blockedBare ? undefined : bare;
+        outcome = plan(current, migrating, blockedBare);
         if (outcome.write) {
           store.put(outcome.write, key);
           if (migrating) store.delete(id);
-        } else if (outcome.dropBare && migrating) {
+        } else if (outcome.dropBare && bare) {
           store.delete(id);
         }
       } catch (error) { fail(error); }
@@ -144,9 +146,15 @@ function mutateOverlay<T>(
       assertLease?.();
       const currentReq = store.get(key);
       currentReq.onsuccess = () => {
-        if (!owner) { decide(currentReq.result as Group | undefined, undefined); return; }
+        const current = currentReq.result as Group | undefined;
+        if (!owner) { decide(current, undefined); return; }
         const bareReq = store.get(id);
-        bareReq.onsuccess = () => decide(currentReq.result as Group | undefined, bareReq.result as Group | undefined);
+        bareReq.onsuccess = () => {
+          const bare = bareReq.result as Group | undefined;
+          if (!bareRowBelongsTo(bare, owner)) { decide(current, undefined); return; }
+          const deleted = store.getKey(deletedDeprecatedKey(id, owner));
+          deleted.onsuccess = () => decide(current, bare, deleted.result !== undefined);
+        };
       };
     } catch (error) { fail(error); }
   }));
@@ -310,9 +318,9 @@ export function claimBareGroup(
   id: string, owner: string, claim: { at: number; adminPubkeys?: readonly string[] },
 ): Promise<BareClaim> {
   const account = owner.toLowerCase();
-  return mutateOverlay<BareClaim>(id, owner, (current, bare) => {
+  return mutateOverlay<BareClaim>(id, owner, (current, bare, blockedBare) => {
+    if (current && (bare || blockedBare)) return { result: 'dropped', dropBare: true };
     if (!bare || !bareRowBelongsTo(bare, account)) return { result: 'skipped' };
-    if (current) return { result: 'dropped', dropBare: true };
     const marked = markDeprecated({ ...bare, accountPubkey: owner }, 'legacy', claim.at);
     const claimed = normalizeAdmins(claim.adminPubkeys?.length ? { ...marked, adminPubkeys: [...claim.adminPubkeys] } : marked);
     return { result: 'claimed', write: claimed };
@@ -335,7 +343,10 @@ export function loadGroup(id: string, owner?: string): Promise<Group | undefined
       bare.onerror = () => reject(bare.error);
       bare.onsuccess = () => {
         const row = bare.result as Group | undefined;
-        resolve(row && bareRowBelongsTo(row, owner) ? row : undefined);
+        if (!bareRowBelongsTo(row, owner)) { resolve(undefined); return; }
+        const deleted = store.getKey(deletedDeprecatedKey(id, owner));
+        deleted.onerror = () => reject(deleted.error);
+        deleted.onsuccess = () => resolve(deleted.result === undefined ? row : undefined);
       };
     };
   }));
@@ -346,17 +357,17 @@ export function loadOwnerRow(id: string, owner: string): Promise<Group | undefin
   return get<Group>(groupKey(id, owner), groupMetaStore);
 }
 
-export async function loadAllGroups(): Promise<Group[]> {
+export async function loadAllGroups(excludeDeletedFor?: string): Promise<Group[]> {
   // One readonly snapshot of every row: reading the keys and then each row separately could miss a row that another
   // tab moves (claims) in between, which matters to the per-row branch of the explicit wipe (AC-DEP-9).
-  const rows = await groupMetaStore<Group[]>('readonly', (store) => new Promise<Group[]>((resolve, reject) => {
-    const tx = store.transaction;
-    tx.onabort = () => reject(tx.error ?? new DOMException('Overlay read aborted', 'AbortError'));
-    const request = store.getAll();
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result as Group[]);
-  }));
-  return rows.filter((g): g is Group => g !== undefined && g !== null);
+  return groupMetaStore('readonly', async (store) => {
+    const rows = promisifyRequest<Array<Group | undefined>>(store.getAll());
+    const prefix = excludeDeletedFor ? deletedDeprecatedPrefix(excludeDeletedFor) : undefined;
+    const deletedKeys = prefix ? promisifyRequest(store.getAllKeys(IDBKeyRange.bound(prefix, [...prefix, []], false, true))) : [];
+    const [groups, deleted] = await Promise.all([rows, deletedKeys]);
+    const ids = new Set(deleted.flatMap((key) => Array.isArray(key) ? [key[2]] : []));
+    return groups.filter((row): row is Group => !!row && (!!row.accountPubkey || !ids.has(row.id)));
+  });
 }
 
 /**
@@ -381,6 +392,20 @@ export async function deleteGroup(id: string, owner?: string): Promise<void> {
   if (!owner) return;
   const previous = await get<Group>(id, groupMetaStore);
   if (previous && bareRowBelongsTo(previous, owner)) await del(id, groupMetaStore);
+}
+
+/** Record an explicit deletion and remove its overlay in the same transaction. */
+export async function deleteDeprecatedOverlay(id: string, owner: string, assertLease: () => void): Promise<void> {
+  await groupMetaStore('readwrite', async (store) => {
+    assertLease();
+    const bare = await promisifyRequest<Group | undefined>(store.get(id));
+    assertLease();
+    if (bareRowBelongsTo(bare, owner)) store.delete(id);
+    store.delete(groupKey(id, owner));
+    // Older builds enumerate this store and already skip undefined values.
+    store.put(undefined, deletedDeprecatedKey(id, owner));
+    await promisifyRequest(store.transaction);
+  });
 }
 
 export async function clearAllGroupMeta(): Promise<void> {
@@ -464,7 +489,12 @@ export async function deleteMemberProfile(groupId: string, pubkey: string): Prom
 // ---------------------------------------------------------------------------
 
 export async function clearAllGroupData(sponsorPubkey?: string): Promise<void> {
-  await clear(groupMetaStore);
+  if (sponsorPubkey === undefined) await clearAllGroupMeta();
+  else await groupMetaStore('readwrite', (store) => {
+    // Account cleanup may remove all remaining overlays. Only a device-wide reset removes the deletion markers.
+    store.delete(IDBKeyRange.bound('', [], false, true));
+    return promisifyRequest(store.transaction);
+  });
   await clear(memberProfileStore);
   await clearProfileRequestMemos('*'); // clear all — groupId filter handled internally
   if (sponsorPubkey === undefined) await clearAllPendingDirectInvites();

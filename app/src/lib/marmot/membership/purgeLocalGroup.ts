@@ -114,6 +114,8 @@ interface PurgeOptions {
    * which take the same group lock.
    */
   precondition?: () => Promise<void>;
+  /** Override the final overlay removal for an explicit deprecated-group deletion. */
+  removeOverlay?: (groupId: string) => Promise<void>;
   /**
    * A solo abandon requires the reloaded roster to hold only the own account.
    * Every other caller leaves a group untouched whose readable roster holds the own account.
@@ -416,7 +418,7 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
       if (unloadable && deps.markUnloadable) await attempt('mark-unloadable', () => deps.markUnloadable!(groupId));
       // The overlay row is the retry key: it goes only when everything before it went.
       if (!unloadable && results.every(Boolean) && !failures.some((f) => f.step === 'get-group')) {
-        await attempt('overlay', () => deps.removeOverlay(groupId));
+        await attempt('overlay', () => (options.removeOverlay ?? deps.removeOverlay)(groupId));
       }
       if (failures.length > 0) throw new PurgeError(groupId, failures, unloadable);
     } finally {
@@ -431,7 +433,7 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
   return {
     purgeLocalGroup(groupId, options = {}) {
       if (typeof groupId !== 'string' || groupId === '') return Promise.reject(new TypeError('purgeLocalGroup: groupId is required'));
-      if (options.precondition) {
+      if (options.precondition || options.removeOverlay) {
         // Queued behind the lock like any run, but never shared and never shared INTO: a refusal is this caller's.
         const run1 = withGroupLock(groupId, () => run(groupId, options));
         const set = guardedRuns.get(groupId) ?? new Set<Promise<void>>();

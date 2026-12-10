@@ -180,7 +180,9 @@ recreated. The notice MUST be translated (en, de).
 **AC-VIEW-4** — Deleting a deprecated group (danger-outline action, with confirmation) MUST
 remove its overlay row and its group history from the device, MUST keep group history that
 another local account's row with the same group id still uses, and MUST NOT publish anything to
-a relay.
+a relay. If an older tab rewrites a bare legacy row after deletion, the account that deleted
+the group MUST skip that row on startup. A different local account named in the legacy row
+remains eligible to claim it.
 
 **AC-VIEW-5** — Deprecated groups MUST NOT contribute members to live DM membership
 (`selectDmMembership`). A former member who is reachable only through a deprecated group stays

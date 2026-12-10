@@ -22,7 +22,7 @@
  * is marked: a stop in between leaves the bare row, and the next claim redoes both steps.
  */
 import { del, get, set } from 'idb-keyval';
-import { bareRowBelongsTo, claimBareGroup, loadAllGroups, loadOwnerRow } from '../groupStorage';
+import { bareRowBelongsTo, claimBareGroup, loadAllGroups, loadGroup, loadOwnerRow } from '../groupStorage';
 import { clearDeprecatedGroupState, defaultStatePorts, type DeprecatedStatePorts } from './clearDeprecatedState';
 import { serialByKey, withAccountLock } from './serial';
 
@@ -166,6 +166,8 @@ async function run(owner: string, deps: ClaimDeps): Promise<ClaimResult> {
           // between them is not excluded. The session group lock covers this tab only. Cost if it happens: only the
           // library-dependent state of the just-rejoined group (join requests, invite links, pending invites, held
           // contexts) is cleared; no overlay row is lost, and claimBareGroup then drops the bare duplicate.
+          // A deleted group's bare row is masked for this account, so leave it alone before clearing any stores.
+          if (!(await loadGroup(id, owner))) return;
           if (!held.has(id) && !(await loadOwnerRow(id, owner))) {
             await clearDeprecatedGroupState(owner, id, ports);
             const read = await adminsOf(deps.readLegacyAdmins, id);

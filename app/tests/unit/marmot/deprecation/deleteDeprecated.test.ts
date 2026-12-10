@@ -7,14 +7,15 @@
  */
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { clear, createStore } from 'idb-keyval';
+import { clear, createStore, get, keys, set } from 'idb-keyval';
 import { createJobQueue } from '@/src/lib/marmot/client/fifo';
 import { createGroupSessionMembership, type GroupSessionMembershipDeps } from '@/src/lib/marmot/groupSessionMembership';
+import { clearAllGroupData } from '@/src/lib/marmot/groupSessionStores';
 import { createGroupRumorSender, createOwnRowTracker } from '@/src/lib/marmot/send';
-import { loadGroup, loadMemberProfiles, mergeMemberProfile, reviveStoredGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
+import { claimBareGroup, loadAllGroups, loadGroup, loadMemberProfiles, mergeMemberProfile, reviveStoredGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
 import { appendMessage, loadMessages } from '@/src/lib/marmot/chatPersistence';
 import { loadPolls, releasePollPurgeMark, savePoll } from '@/src/lib/marmot/pollPersistence';
-import { DeprecatedDeleteRefusedError, deleteDeprecatedGroup } from '@/src/lib/marmot/deprecation';
+import { claimLegacyGroups, DeprecatedDeleteRefusedError, deleteDeprecatedGroup } from '@/src/lib/marmot/deprecation';
 import { createRecordingGroup } from '../../helpers/recordingGroup';
 
 const OWN = 'ab'.repeat(32);
@@ -91,6 +92,70 @@ describe('deleting a deprecated group', () => {
     expect((await loadGroup(GROUP_ID, OTHER))?.deprecated).toEqual(DEPRECATED);
     expect(await historyOf()).toEqual({ messages: 1, polls: 1, profiles: 1 });
     tracker.dispose();
+  });
+
+  it('does not reimport a deleted legacy group after a stale tab rewrites its bare row', async () => {
+    const { session, tracker } = await setup();
+    try {
+      await session.deleteDeprecated(GROUP_ID);
+      expect(await loadAllGroups()).toEqual([]);
+      const meta = createStore('few-groups-meta', 'groups');
+      const oldTabRows = (await Promise.all((await keys(meta)).map((key) => get(key, meta))))
+        .filter((row) => row !== undefined);
+      expect(oldTabRows).toEqual([]);
+      await set(GROUP_ID, { id: GROUP_ID, name: 'Stale group', memberPubkeys: [OWN, OTHER], relays: [], createdAt: 1 }, meta);
+
+      const readLegacyAdmins = vi.fn(async () => 'unknown' as const);
+      expect((await claimLegacyGroups(OWN, { readLegacyAdmins })).claimed).toEqual([]);
+      expect(readLegacyAdmins).not.toHaveBeenCalled();
+      expect(await loadGroup(GROUP_ID, OWN)).toBeUndefined();
+      expect(await loadAllGroups(OWN)).toEqual([]);
+      expect(await loadAllGroups(OTHER)).toEqual([expect.objectContaining({ id: GROUP_ID })]);
+      expect(await claimBareGroup(GROUP_ID, OWN, { at: 10 })).toBe('skipped');
+
+      expect((await claimLegacyGroups(OTHER, { readLegacyAdmins })).claimed).toEqual([GROUP_ID]);
+      expect(await loadGroup(GROUP_ID, OTHER)).toMatchObject({ accountPubkey: OTHER, name: 'Stale group' });
+      expect(await loadGroup(GROUP_ID, OWN)).toBeUndefined();
+    } finally {
+      await session.dispose();
+      tracker.dispose();
+    }
+  });
+
+  it('drops a stale duplicate when the same account has since rejoined and still owns the group', async () => {
+    const { session, tracker } = await setup();
+    try {
+      await session.deleteDeprecated(GROUP_ID);
+      const live = { id: GROUP_ID, name: 'Rejoined', accountPubkey: OWN, memberPubkeys: [OWN, OTHER], relays: [], createdAt: 2 };
+      await saveGroup(live, undefined, { live: true });
+      await saveGroup({ ...live, deprecated: { reason: 'incompatible', at: 9 } });
+      await set(GROUP_ID, { ...live, name: 'Stale group', accountPubkey: undefined }, createStore('few-groups-meta', 'groups'));
+
+      const readLegacyAdmins = vi.fn(async () => 'unknown' as const);
+      expect((await claimLegacyGroups(OWN, { readLegacyAdmins })).dropped).toEqual([GROUP_ID]);
+      expect((await claimLegacyGroups(OTHER, { readLegacyAdmins })).claimed).toEqual([]);
+      expect(readLegacyAdmins).not.toHaveBeenCalled();
+      expect(await loadGroup(GROUP_ID, OWN)).toMatchObject({ name: 'Rejoined', deprecated: { reason: 'incompatible' } });
+    } finally {
+      await session.dispose();
+      tracker.dispose();
+    }
+  });
+
+  it('keeps the explicit deletion when a different local account wipes its data', async () => {
+    const { session, tracker } = await setup();
+    try {
+      await session.deleteDeprecated(GROUP_ID);
+      await saveGroup({ id: GROUP_ID, name: 'Other copy', accountPubkey: OTHER, memberPubkeys: [OTHER], relays: [], createdAt: 1 });
+      await clearAllGroupData(OTHER);
+      expect(await loadAllGroups()).toEqual([]);
+      await set(GROUP_ID, { id: GROUP_ID, name: 'Stale group', memberPubkeys: [OWN], relays: [], createdAt: 1 },
+        createStore('few-groups-meta', 'groups'));
+      expect((await claimLegacyGroups(OWN, { readLegacyAdmins: async () => 'unknown' })).claimed).toEqual([]);
+    } finally {
+      await session.dispose();
+      tracker.dispose();
+    }
   });
 
   it('refuses a group that is not deprecated and deletes nothing', async () => {

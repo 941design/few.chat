@@ -568,19 +568,6 @@
       "success_signal": "A fully claimed device has no legacy group stores left"
     },
     {
-      "slug": "stale-tab-can-bring-back-legacy",
-      "scope": "any",
-      "anchor": {
-        "path": "app/src/lib/marmot/deprecation/deleteDeprecatedGroup.ts"
-      },
-      "text": "A stale tab can bring back a legacy group deleted in another tab",
-      "created_at": "2026-11-25",
-      "motivation": "Deleting deprecated history is a manual, final choice; it should stay deleted.",
-      "behavior": "A tab still running the old build or holding the bare row can re-write it after deleteDeprecatedGroup ran elsewhere, so the group reappears on next claim.",
-      "approach": "Leave a per-account tombstone for deleted deprecated ids that the claim honours.",
-      "success_signal": "A deleted deprecated group never reappears, whatever other tabs do"
-    },
-    {
       "slug": "legacy-group-shared-by-two-local",
       "scope": "any",
       "anchor": {

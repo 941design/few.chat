@@ -729,7 +729,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     void (async () => {
       let bareLegacyPeers: string[] = [];
       try {
-        bareLegacyPeers = rosterPeers((await loadAllGroups()).filter((row) => row && !row.accountPubkey && bareRowBelongsTo(row, active.pubkey)), active.pubkey);
+        bareLegacyPeers = rosterPeers((await loadAllGroups(active.pubkey)).filter((row) => !row.accountPubkey && bareRowBelongsTo(row, active.pubkey)), active.pubkey);
       } catch (error) {
         console.warn('[marmot] reading unclaimed legacy rows failed', error);
       }
