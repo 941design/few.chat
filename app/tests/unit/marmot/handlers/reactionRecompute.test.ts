@@ -16,11 +16,12 @@
  */
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyOptimistic, loadReactions, subscribeReactions } from '@/src/lib/reactions/api';
+import { applyOptimistic, HELD_REACTION_SENDER_CAP, loadReactions, subscribeReactions } from '@/src/lib/reactions/api';
 import { createReactionGroupHandler } from '@/src/lib/marmot/handlers/reactionHandler';
+import { createHistoryBackend, createIdbHistoryStore } from '@/src/lib/marmot/history';
 import type { RealApp } from './realApp';
 import { ALICE, BOB, buildRealApp, installLocalStorage, MALLORY, SELF, unreadOf } from './realApp';
-import { append, expectOracle, runSteps, snapshot, withdraw, type Step } from './oracle';
+import { append, expectOracle, runOracle, runSteps, snapshot, withdraw, type Step } from './oracle';
 
 vi.mock('react', () => ({ useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot() }));
 
@@ -52,6 +53,57 @@ const remove = (app: RealApp, label: string, account: string, emoji: string, at:
 
 const liveOf = async (app: RealApp) =>
   (await app.reactionRows()).filter((r) => !r.removed).map((r) => [r.reactorPubkey, r.emoji]).sort();
+
+// Characterize the current divergence. Replace these assertions with oracle equality when the findings are fixed.
+describe('Backlog reproductions for cross-target reaction eviction', () => {
+  const crowded = (app: RealApp): Step[] => [
+    append(add(app, 'oldest', BOB, '👍', T)),
+    ...Array.from({ length: HELD_REACTION_SENDER_CAP }, (_, i) =>
+      append(add(app, `pressure-${i}`, BOB, '🎉', T + i, { target: 'other-message' }))),
+  ];
+
+  for (const baseFirst of [false, true]) {
+    it(`loses the surviving reaction when the base arrives ${baseFirst ? 'before' : 'after'} withdrawal`, async () => {
+      const app = make();
+      const base = append(message(app));
+      const drop = withdraw('pressure-0');
+      const steps = [...crowded(app), ...(baseFirst ? [base, drop] : [drop, base])];
+      await runSteps(app, steps);
+      expect(await liveOf(app)).toEqual([]);
+      expect(await liveOf(await runOracle(steps, make))).toEqual([[BOB, '👍']]);
+    });
+  }
+
+  it('still loses the surviving reaction when startup resumes the interrupted withdrawal', async () => {
+    const app = make();
+    const steps = [...crowded(app), append(message(app))];
+    await runSteps(app, steps);
+    await app.sink.dispose();
+    const onRecoveryError = vi.fn();
+    const open = (handlers: typeof app.dispatcher) =>
+      createHistoryBackend({ handlers, store: createIdbHistoryStore(`s5-${app.groupId}`), onError: onRecoveryError });
+    const interrupted = open({
+      ...app.dispatcher,
+      retract: async () => { throw new Error('interrupted after marking'); },
+    });
+    try {
+      await expect(interrupted.withdraw(app.groupId, [Buffer.from('pressure-0').toString('hex')]))
+        .rejects.toThrow('interrupted after marking');
+    } finally {
+      await interrupted.dispose();
+    }
+    const recovered = open(app.dispatcher);
+    try {
+      expect(await recovered.sweep()).toEqual({ redispatched: 0, failed: 0 });
+      expect(onRecoveryError).not.toHaveBeenCalled();
+      expect(await app.row('pressure-0')).toBeUndefined();
+      expect(await liveOf(app)).toEqual([]);
+      expect(await liveOf(await runOracle([...steps, withdraw('pressure-0')], make))).toEqual([[BOB, '👍']]);
+    } finally {
+      await recovered.dispose();
+    }
+  });
+});
 
 /** Runs `steps` against a fresh app and asserts the oracle equivalence; returns the app for further checks. */
 async function converges(build: (app: RealApp) => Step[]): Promise<RealApp> {

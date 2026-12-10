@@ -34,9 +34,9 @@ vi.mock('idb-keyval', async (importOriginal) => {
 vi.mock('react', () => ({ useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot() }));
 
 import { createHistoryBackend, createIdbHistoryStore, type AppHistoryBackend, type GroupHistoryHandlers } from '@/src/lib/marmot/history';
-import { clearAllMessageEditsState } from '@/src/lib/messageEdits/api';
+import { clearAllMessageEditsState, PENDING_SIGNAL_CAP } from '@/src/lib/messageEdits/api';
 import { ALICE, BOB, buildRealApp, ev, installLocalStorage, type RealApp } from './realApp';
-import { append, expectOracle, runSteps, withdraw, type Step } from './oracle';
+import { append, expectOracle, runOracle, runSteps, withdraw, type Step } from './oracle';
 
 const T = 1_700_000_000;
 const SLOT_META = 'few:messageEditsSlotMeta:v1';
@@ -88,7 +88,7 @@ async function interrupted(
   crash: Crash,
   /** Chat-row writes that complete before `after-reset` fails the next one (the reset itself, unless the retract only removes a row). */
   rowWritesBeforeCrash = 1,
-): Promise<{ app: RealApp; steps: Step[] }> {
+): Promise<{ app: RealApp; steps: Step[]; recovered: AppHistoryBackend }> {
   const app = make();
   const steps = build(app);
   await runSteps(app, steps);
@@ -115,16 +115,54 @@ async function interrupted(
       }
     },
   };
+  await app.sink.dispose();
   const first = openSink(app, faulty);
-  await expect(first.withdraw(app.groupId, ev(...labels))).rejects.toThrow();
-  // the interrupted withdraw left the rows marked: they are no longer part of the visible history
-  expect((await first.list(app.groupId)).map((e) => Buffer.from(e.eventId, 'hex').toString())).not.toContain(labels[0]);
+  try {
+    await expect(first.withdraw(app.groupId, ev(...labels))).rejects.toThrow();
+    expect((await app.row(labels[0]))?.withdrawing).toBe(true);
+  } finally {
+    await first.dispose();
+  }
 
-  // a second session: startup recovery finishes the withdraw
-  const second = openSink(app, app.dispatcher);
-  await second.sweep();
-  return { app, steps: [...steps, withdraw(...labels)] };
+  const recovered = openSink(app, app.dispatcher);
+  expect(await recovered.sweep()).toEqual({ redispatched: 0, failed: 0 });
+  for (const label of labels) expect(await app.row(label)).toBeUndefined();
+  return { app, steps: [...steps, withdraw(...labels)], recovered };
 }
+
+// Characterize the current divergence. Replace these assertions with oracle equality when the findings are fixed.
+it.each(['ordinary withdraw', 'restart after marking'] as const)('loses an edit evicted across slots on %s', async (mode) => {
+  const crowded = (app: RealApp) => Array.from({ length: PENDING_SIGNAL_CAP + 1 }, (_, idx) => append(
+    app.entry({
+      eventId: `pending-${idx}`, kind: 9, account: ALICE, rumorId: `rp-${idx}`,
+      content: `replacement ${idx}`, tags: [['e', idx === 0 ? 'm1' : `other-${idx}`, '', 'edit'], ['rev', String(T)]], at: T,
+    }),
+  ));
+  const last = `pending-${PENDING_SIGNAL_CAP}`;
+  let app: RealApp;
+  let sink: AppHistoryBackend;
+  let steps: Step[];
+  if (mode === 'restart after marking') {
+    const result = await interrupted(crowded, [last], 'after-mark');
+    ({ app, steps } = result);
+    sink = result.recovered;
+  } else {
+    app = make();
+    sink = app.sink;
+    steps = [...crowded(app), withdraw(last)];
+    await runSteps(app, steps);
+  }
+  const base = message(app);
+  await sink.append(base);
+  expect(await app.row(last)).toBeUndefined();
+  expect(await row(app)).toMatchObject({ content: 'orig m1' });
+
+  // Both groups share the edit queue. Start the oracle with an empty queue.
+  await sink.dispose();
+  await clearAllMessageEditsState();
+  const oracle = await runOracle([...steps, append(base)], make);
+  expect(await row(oracle)).toMatchObject({ content: 'replacement 0', edited: true });
+});
 
 describe('(11) a withdraw interrupted at any step converges to the oracle in a new instance', () => {
   const stacked = (app: RealApp): Step[] => [
@@ -161,10 +199,10 @@ describe('(11) a withdraw interrupted at any step converges to the oracle in a n
     });
 
     it(`a later unrelated recompute does not resurrect the dropped signal (crash ${crash})`, async () => {
-      const { app, steps } = await interrupted(stacked, ['e2'], crash);
+      const { app, steps, recovered } = await interrupted(stacked, ['e2'], crash);
       // an unrelated signal and its withdrawal recompute the same slot again
-      await app.sink.append(edit(app, 'e3', T + 5, 'third'));
-      await app.sink.withdraw(app.groupId, ev('e3'));
+      await recovered.append(edit(app, 'e3', T + 5, 'third'));
+      await recovered.withdraw(app.groupId, ev('e3'));
       await expectOracle(app, [...steps, append(edit(app, 'e3', T + 5, 'third')), withdraw('e3')], make);
       expect(await row(app)).toMatchObject({ content: 'first', edited: true, rev: T });
     });

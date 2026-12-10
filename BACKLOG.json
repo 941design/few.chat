@@ -468,9 +468,9 @@
       "text": "Marmot withdrawal replay loses surviving signals under shared pending limits",
       "created_at": "2026-11-24",
       "motivation": "AC-WDR-7 requires stored-state equality with ordered replay of surviving history. A group branch rewind can leave an edit or reaction missing when capacity contributed to eviction.",
-      "behavior": "A later pending signal for target B can evict a pending signal for target A. Removing B through target-local recompute does not restore A, although replaying the surviving stream into empty stores retains A. Edit limits also span group and DM data, and the edit oracle currently omits some prior replacement IDs.",
-      "approach": "Reproduce both production paths with different targets and base-message arrivals. Define the replay input for shared DM and group edit quotas, then update projection and the oracle to cover surviving carriers and prior replacement IDs.",
-      "success_signal": "Production matches the ordered survivor oracle across withdrawal orders, duplicate carriers, shared-cap eviction and late base arrival. Poll and chat carrier behavior is preserved."
+      "behavior": "Reproduced reaction loss with 51 entries from one sender and edit loss with 257 distinct pending slots. Withdraw a later contribution to another target, then deliver the oldest base. The surviving contribution stays missing. The reaction also stays missing if its base arrived before withdrawal. The real-sink tests compare the observed state with survivor-only replay.",
+      "approach": "Capture actual chat-release time and dispatch order before rebuilding the shared reaction queue. Preserve projections when old or interrupted history lacks those facts. The edit queue also spans group and DM threads, and existing per-group histories cannot recover the payload or original position of evicted DM entries. Preserve the shared quota and prior replacement IDs.",
+      "success_signal": "Ordinary withdrawal and the survivor oracle agree for reactions and edits, late bases, duplicate carriers, and mixed DM and group quota pressure."
     },
     {
       "slug": "marmot-restart-withdrawal-replay-convergence",
@@ -482,8 +482,8 @@
       "text": "Marmot restart replay retains divergent withdrawal projections",
       "created_at": "2026-11-24",
       "motivation": "AC-WDR-9 requires the next startup to recover the same state after interruption at any withdrawal step. A crash or interrupted storage write can leave a different projection.",
-      "behavior": "Atomic IndexedDB markers recover the recorded withdrawal batch, but startup reruns the same target-local projection that misses previously evicted surviving signals under AC-WDR-7.",
-      "approach": "Build on the shared-limit projection fix. Use recorded receipt clocks and inject failures around marker persistence, row retraction, recomputation and completion. Cover repeat startup and prove projection recovery emits no user or relay effects.",
+      "behavior": "Interrupted withdrawal after marking reproduces both saturated-queue defects. Sweeping with a new backend finalizes the withdrawal but loses the surviving reaction and edit. Survivor-only replay retains both.",
+      "approach": "Use the shared replay inputs from the pending-limit finding. Cover failures around marker persistence, projection writes and completion. Check that repeated startup keeps the same projection and emits no bell, unread, known-peer or send effects.",
       "success_signal": "After each injected interruption the next startup matches the AC-WDR-7 oracle. Repeated startup converges and emits zero bell, unread, known-peer or send effects."
     },
     {
