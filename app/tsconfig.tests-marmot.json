@@ -14,6 +14,7 @@
     "src/**/*.ts",
     "src/**/*.tsx",
     "tests/unit/marmot/client/**/*.ts",
+    "tests/unit/marmot/contextConsumerAudit.test.ts",
     "tests/unit/marmot/deprecation/**/*.ts",
     "tests/unit/marmot/history/**/*.ts",
     "tests/unit/marmot/handlers/**/*.ts",

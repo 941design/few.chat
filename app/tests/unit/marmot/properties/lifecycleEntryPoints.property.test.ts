@@ -222,6 +222,7 @@ function mountPage(options: { listGate?: Promise<void>; storage?: StorageBackend
   const violations: string[] = [];
   const errors: unknown[][] = [];
   const markers = new Map<string, WipeMarker>();
+  const storage = options.storage ?? createMemoryStorage();
   let lease: Lease | undefined;
   let blocked = true;
   let signedIn = true;
@@ -257,13 +258,15 @@ function mountPage(options: { listGate?: Promise<void>; storage?: StorageBackend
   ports.openStores.mockImplementation(async (pubkey: string) => {
     attempts.push(pubkey);
     if (blocked) return { status: 'lease-held' };
-    const result = options.storage && await openAccountStores(pubkey, options.storage, { leaseTimeoutMs: 10 });
-    if (result && result.status !== 'opened') return result;
-    const realStores = result?.stores;
+    const result = await openAccountStores(pubkey, storage, { leaseTimeoutMs: 10 });
+    if (result.status !== 'opened') return result;
+    const { stores } = result;
+    const realStores = options.storage ? stores : undefined;
     expect(lease?.closed ?? true).toBe(true);
     const opened: Lease = {
       pubkey, held: true, closed: false,
       stores: {
+        groupFactory: stores.groupFactory,
         lease: realStores?.lease ?? { get held() { return opened.held; } },
         account: realStores?.account ?? {
           account: pubkey,
@@ -277,7 +280,7 @@ function mountPage(options: { listGate?: Promise<void>; storage?: StorageBackend
           },
         },
         async close() {
-          await realStores?.close();
+          await stores.close();
           opened.client?.events.push('close');
           opened.held = false;
           opened.closed = true;

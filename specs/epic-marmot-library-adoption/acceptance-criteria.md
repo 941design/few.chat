@@ -318,7 +318,7 @@ Reconciliation note (Mode 1): AC text names new modules (`client/`, `history/`, 
 
 ## Composition root and context (S7)
 
-**AC-CTXT-1** — `MarmotContext` MUST keep the `useMarmot()` consumer surface minus fields with no consumer: every field name remaining on the returned object MUST have at least one consumer in `app/src` outside the context itself (grep-derived test), and every removed field (including `discoverable`, pairing-digest block, `getPendingRemovals`) MUST have none. [L: unit (structural-behavioral hybrid) ]
+**AC-CTXT-1** — Every field returned by `useMarmot()` MUST have a production consumer in `app/src` or `app/pages` outside the context itself, or be required by another acceptance criterion. AC-MT-1 requires `whenReady()` and its behavior is covered by the two-provider lease test. The removed fields (including `discoverable` and `getPendingRemovals`) and pairing-digest context helpers MUST remain absent from production consumers. [L: unit (structural and behavioral)]
 
 **AC-CTXT-2** — `MarmotContext.tsx` MUST contain no protocol logic: it MUST NOT import `@941design/marmot` constructors directly (only through `lib/marmot/client`), and its line count MUST be under 1000. [L: structural]
 

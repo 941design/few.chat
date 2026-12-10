@@ -502,20 +502,6 @@
       "kind": "spec-gap"
     },
     {
-      "slug": "marmot-context-api-consumer-audit-scope",
-      "scope": "quizzl",
-      "anchor": {
-        "path": "specs/epic-marmot-library-adoption/acceptance-criteria.md",
-        "line": 315
-      },
-      "text": "Align Marmot context API audit with routes and lease readiness",
-      "created_at": "2026-11-24",
-      "motivation": "AC-CTXT-1 can flag used fields for removal because it counts only app/src. AC-MT-1 separately requires whenReady() for a waiting tab.",
-      "behavior": "Some production routes consuming useMarmot() live under app/pages. The audit sees no production caller for whenReady(), but its waiting-tab resolution is an explicit acceptance contract.",
-      "approach": "Amend the audit to cover production route and source entry points and explicitly account for required API contracts such as whenReady(). Keep the check for genuine unused fields and removed names.",
-      "success_signal": "The audit counts route consumers and finds no consumers of removed fields. The two-provider test verifies whenReady() resolves while waiting."
-    },
-    {
       "slug": "marmot-retained-post-leave-browser-locator",
       "scope": "quizzl",
       "anchor": {
