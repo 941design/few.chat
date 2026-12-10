@@ -140,12 +140,12 @@ describe('session composition registers the real admin-channel inbound handler (
   it('request-resolved approved keeps the pending row stored (hidden by its tombstone) and tells the UI', async () => {
     const { session, deps, group, deliver, jobs } = setup();
     await session.syncOverlay(group as unknown as MarmotGroup);
-    await putPendingJoinRequest({ pubkeyHex: R1, nonce: nonce(3), groupId: GROUP, receivedAt: now, eventId: 'row-1' });
+    await putPendingJoinRequest(OWN, { pubkeyHex: R1, nonce: nonce(3), groupId: GROUP, receivedAt: now, eventId: 'row-1' });
 
     await deliver(B, { type: 'request-resolved', groupId: GROUP, nonce: nonce(3), requester: R1, outcome: 'approved' }, 'r3');
 
     // Approved: the row is hidden by its tombstone, not deleted (AC-ADM-3 hide-then-restore); the UI is told to re-read.
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual(['row-1']);
+    expect((await loadAllPendingJoinRequests(OWN)).map((r) => r.eventId)).toEqual(['row-1']);
     expect(deps.onJoinRequestsChanged).toHaveBeenCalledWith(GROUP);
     expect(await session.tombstoneStore.isApproved(GROUP, nonce(3), R1)).toBe(true);
     await session.dispose();
@@ -155,14 +155,14 @@ describe('session composition registers the real admin-channel inbound handler (
   it('request-resolved denied removes exactly the (groupId, nonce, requester) row through the production consumer and tells the UI', async () => {
     const { session, deps, group, deliver, jobs } = setup();
     await session.syncOverlay(group as unknown as MarmotGroup);
-    await putPendingJoinRequest({ pubkeyHex: R1, nonce: nonce(3), groupId: GROUP, receivedAt: now, eventId: 'row-a' });
-    await putPendingJoinRequest({ pubkeyHex: R2, nonce: nonce(3), groupId: GROUP, receivedAt: now, eventId: 'row-b' });
-    await putPendingJoinRequest({ pubkeyHex: R1, nonce: nonce(3), groupId: 'other-group', receivedAt: now, eventId: 'row-c' });
+    await putPendingJoinRequest(OWN, { pubkeyHex: R1, nonce: nonce(3), groupId: GROUP, receivedAt: now, eventId: 'row-a' });
+    await putPendingJoinRequest(OWN, { pubkeyHex: R2, nonce: nonce(3), groupId: GROUP, receivedAt: now, eventId: 'row-b' });
+    await putPendingJoinRequest(OWN, { pubkeyHex: R1, nonce: nonce(3), groupId: 'other-group', receivedAt: now, eventId: 'row-c' });
     vi.mocked(deps.onJoinRequestsChanged).mockClear();
 
     await deliver(B, { type: 'request-resolved', groupId: GROUP, nonce: nonce(3), requester: R1, outcome: 'denied' }, 'r3');
 
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId).sort()).toEqual(['row-b', 'row-c']);
+    expect((await loadAllPendingJoinRequests(OWN)).map((r) => r.eventId).sort()).toEqual(['row-b', 'row-c']);
     expect(deps.onJoinRequestsChanged).toHaveBeenCalledWith(GROUP);
     expect(await session.tombstoneStore.isDenied(GROUP, nonce(3), R1)).toBe(true);
     await session.dispose();

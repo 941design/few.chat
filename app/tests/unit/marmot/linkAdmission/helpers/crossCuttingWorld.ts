@@ -7,7 +7,7 @@ import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { bytesToHex } from 'nostr-tools/utils';
 import { DAY_MS } from '@/src/lib/marmot/inviteLinkStorage';
 import { loadAllPendingJoinRequests } from '@/src/lib/marmot/joinRequestStorage';
-import { GROUP } from './sessionHarness';
+import { A, GROUP } from './sessionHarness';
 import { buildWrap, type BuiltWrap } from './linkKeyWraps';
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -37,7 +37,7 @@ export function requestWithResend(link: TestLink, name = 'Rae'): { first: BuiltW
   return { first: requestFor(link, name, secret), resend: requestFor(link, `${name} again`, secret) };
 }
 
-export const rowsOf = async (nonce = LINK_NONCE) => (await loadAllPendingJoinRequests()).filter((r) => r.groupId === GROUP && r.nonce === nonce);
+export const rowsOf = async (nonce = LINK_NONCE) => (await loadAllPendingJoinRequests(A)).filter((r) => r.groupId === GROUP && r.nonce === nonce);
 
 /** Polls until `ready()` holds (at most `maxMs`), then lets late duplicates show up for `lingerMs`. Returns whether it became ready. */
 export async function settleUntil(ready: () => Promise<boolean> | boolean, maxMs = 2500, lingerMs = 60): Promise<boolean> {

@@ -1,16 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 
-// Mock the modules we'll test through
-vi.mock('idb-keyval', () => ({
-  createStore: vi.fn(),
-  get: vi.fn(async () => undefined),
-  set: vi.fn(async () => undefined),
-  del: vi.fn(async () => undefined),
-  entries: vi.fn(async () => []),
-}));
+import 'fake-indexeddb/auto';
+import {
+  clearAllPendingJoinRequests, clearPendingJoinRequestsForGroup, deletePendingJoinRequest,
+  loadAllPendingJoinRequests, loadPendingJoinRequests, putPendingJoinRequest,
+} from '@/src/lib/marmot/joinRequestStorage';
 
-// We test the approve/deny logic at the storage level since the component
-// relies on MarmotContext which is difficult to unit test.
+const account = 'aa'.repeat(32);
 
 describe('pendingRequests approve/deny logic', () => {
   const mockRequest = {
@@ -22,47 +18,24 @@ describe('pendingRequests approve/deny logic', () => {
     eventId: 'event-1',
   };
 
-  beforeEach(() => {
-    vi.clearAllMocks();
+  beforeEach(clearAllPendingJoinRequests);
+
+  it('deletes only the addressed account copy', async () => {
+    const other = 'bb'.repeat(32);
+    await putPendingJoinRequest(account, mockRequest);
+    await putPendingJoinRequest(other, mockRequest);
+    await deletePendingJoinRequest(account, mockRequest.eventId);
+    expect(await loadAllPendingJoinRequests(account)).toEqual([]);
+    expect(await loadAllPendingJoinRequests(other)).toEqual([mockRequest]);
   });
 
-  it('deletePendingJoinRequest calls del with eventId', async () => {
-    const { del } = await import('idb-keyval');
-    const { deletePendingJoinRequest } = await import('@/src/lib/marmot/joinRequestStorage');
-
-    await deletePendingJoinRequest('event-1');
-    expect(del).toHaveBeenCalledWith('event-1', undefined);
-  });
-
-  it('clearPendingJoinRequestsForGroup removes all for that group', async () => {
-    const { entries, del } = await import('idb-keyval');
-    (entries as any).mockResolvedValueOnce([
-      ['event-1', { ...mockRequest }],
-      ['event-2', { ...mockRequest, eventId: 'event-2', pubkeyHex: 'def456' }],
-      ['event-3', { ...mockRequest, eventId: 'event-3', groupId: 'other-group' }],
-    ]);
-
-    const { clearPendingJoinRequestsForGroup } = await import('@/src/lib/marmot/joinRequestStorage');
-    await clearPendingJoinRequestsForGroup('group-1');
-
-    // Should delete event-1 and event-2 (group-1), not event-3 (other-group)
-    expect(del).toHaveBeenCalledTimes(2);
-    expect(del).toHaveBeenCalledWith('event-1', undefined);
-    expect(del).toHaveBeenCalledWith('event-2', undefined);
-  });
-
-  it('loadPendingJoinRequests filters by groupId', async () => {
-    const { entries } = await import('idb-keyval');
-    (entries as any).mockResolvedValueOnce([
-      ['event-1', { ...mockRequest }],
-      ['event-2', { ...mockRequest, eventId: 'event-2', groupId: 'other-group' }],
-    ]);
-
-    const { loadPendingJoinRequests } = await import('@/src/lib/marmot/joinRequestStorage');
-    const result = await loadPendingJoinRequests('group-1');
-
-    expect(result).toHaveLength(1);
-    expect(result[0].eventId).toBe('event-1');
+  it('loads and clears only requests for the addressed group', async () => {
+    const otherGroup = { ...mockRequest, eventId: 'event-2', groupId: 'other-group' };
+    await putPendingJoinRequest(account, mockRequest);
+    await putPendingJoinRequest(account, otherGroup);
+    expect(await loadPendingJoinRequests(account, mockRequest.groupId)).toEqual([mockRequest]);
+    await clearPendingJoinRequestsForGroup(account, mockRequest.groupId);
+    expect(await loadAllPendingJoinRequests(account)).toEqual([otherGroup]);
   });
 
   it('pubkeyToNpub converts hex pubkey for invite', async () => {

@@ -260,7 +260,7 @@ describe('AC-RECV-8: requests on expired links are not handed over (live links o
     const sender = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
     await saveInviteLink(ownLink(1));
     await saveInviteLink(ownLink(2, { createdAt: now - 2 * DAY_MS, expiresAt: now - DAY_MS }));
-    await putPendingJoinRequest({ pubkeyHex: REQUESTER, nonce: nonce(2), groupId: GROUP, receivedAt: now - DAY_MS - 5, eventId: 'row-expired' });
+    await putPendingJoinRequest(A, { pubkeyHex: REQUESTER, nonce: nonce(2), groupId: GROUP, receivedAt: now - DAY_MS - 5, eventId: 'row-expired' });
     await promote(sender, { admins: [A, B, C] });
     const wraps = sender.wraps.map((w) => w);
     const { links, stubs } = union(handoversTo(sender, C));
@@ -386,7 +386,7 @@ describe('N-S4 durable evidence: an observed Add outlives the requester and a re
   it('an admin that learns the admission only by seeing the Add (no approval received) flags its tombstone: handed over after a removal', async () => {
     const t = await ready({ own: A, roster: { admins: [A, B], members: [A, B, C] } });
     await saveInviteLink(ownLink(1));
-    await putPendingJoinRequest({ pubkeyHex: REQUESTER, nonce: nonce(1), groupId: GROUP, receivedAt: now, eventId: 'row-1' });
+    await putPendingJoinRequest(A, { pubkeyHex: REQUESTER, nonce: nonce(1), groupId: GROUP, receivedAt: now, eventId: 'row-1' });
     t.roster.members = [A, B, C, REQUESTER];
     await t.session.syncOverlay(t.group as unknown as MarmotGroup);
     await t.jobs.idle();

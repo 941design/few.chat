@@ -20,7 +20,7 @@ import { clearPollData, releasePollPurgeMark } from './pollPersistence';
 import { clearGroupMedia } from './mediaPersistence';
 import { clearProfileRequestMemos } from './profileRequestStorage';
 import { clearUnreadGroup, clearJoinRequestGroup, clearInviteExpiries, incrementJoinRequest, decrementJoinRequest } from '../unreadStore';
-import { clearPendingJoinRequestsForGroup, deletePendingJoinRequest, forgetJoinRequestRumorsSeen, loadAllPendingJoinRequests, loadPendingJoinRequests, type PendingJoinRequest } from './joinRequestStorage';
+import { claimLegacyPendingJoinRequests, clearLegacyPendingJoinRequestsForGroup, clearPendingJoinRequestsForGroup, forgetJoinRequestRumorsSeen, loadPendingJoinRequests, type PendingJoinRequest } from './joinRequestStorage';
 import { clearInviteLinksForGroup, incrementInviteLinkUsage, groupHoldsKeyedLinks, loadAllInviteLinks, loadInviteLinks, expireLinkToStub } from './inviteLinkStorage';
 import { clearLinkAdmissionStateForGroup } from './linkAdmission/admissionStateWipe';
 import { adminInboundLinkPort, createAdminChannelInbound } from './linkAdmission/adminChannelInbound';
@@ -39,7 +39,7 @@ import { createAdmissionOutcomes } from './linkAdmission/admissionOutcomes';
 import { createLinkExpiry } from './linkAdmission/linkExpiry';
 import { createHandoverSync } from './linkAdmission/handoverSync';
 import { clearPendingDirectInvitesForGroup, clearSponsorPendingDirectInvites, createSponsorDeclineMarkerStore } from './pendingDirectInviteStorage';
-import { createJoinRequestAcceptance, joinRequestStorePorts } from './joinRequestHandler';
+import { createJoinRequestAcceptance, joinRequestStorePorts, MAX_PENDING_JOIN_REQUESTS_PER_GROUP } from './joinRequestHandler';
 import { createJoinRequestSender } from './joinRequestSender';
 import { GroupDeprecatedError } from './deprecatedGroupGuard';
 import { deleteDeprecatedGroup, DeprecatedDeleteRefusedError } from './deprecation';
@@ -113,6 +113,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   const baseQueue = createGroupOpQueue();
   const live = new Map<string, MarmotGroup>();
   const liveAdmins = new Map<string, string>();
+  const legacyRequestsClaimed = new Set<string>();
   const liveRosters = new Map<string, string>();
   const fenced = new Set<string>();
   const synced = new Set<string>();
@@ -204,8 +205,12 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     clearMessages: guarded(clearMessages), clearMessageEdits: guarded(clearMessageEditsStateForThread),
     clearReactions: guarded(clearReactionsForGroup), purgeHeldReactions: guarded(purgeHeldReactionsForGroup),
     clearPollData: guarded(clearPollData), clearGroupMedia: guarded(clearGroupMedia), clearMemberProfiles: guarded(clearMemberProfiles), clearProfileRequestMemos: guarded(clearProfileRequestMemos),
-    clearUnread: guarded((id: string) => { clearUnreadGroup(id); clearJoinRequestGroup(id); }),
-    clearPendingJoinRequests: guarded(clearPendingJoinRequestsForGroup), clearInviteLinks: guarded(clearInviteLinksForGroup),
+    clearUnread: guarded(clearUnreadGroup),
+    clearPendingJoinRequests: guarded(async (id: string) => {
+      await clearPendingJoinRequestsForGroup(pubkey, id);
+      if (sessionWritable()) clearJoinRequestGroup(id);
+    }),
+    clearLegacyPendingJoinRequests: guarded(clearLegacyPendingJoinRequestsForGroup), clearInviteLinks: guarded(clearInviteLinksForGroup),
     clearInviteExpiries: guarded(clearInviteExpiries), clearPendingDirectInvites: guarded((id: string) => clearPendingDirectInvitesForGroup(id, pubkey)),
     clearSponsorDirectInvites: guarded((id: string) => clearSponsorPendingDirectInvites(pubkey, id)),
     clearInviteContexts: guarded((id: string) => contexts.discard({ groupId: id })),
@@ -422,6 +427,47 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     if (adminList.length) owned.adminPubkeys = adminList;
     if (link && !previous) { owned.recreatedFrom = link.sourceId; owned.waitingMemberPubkeys = [...link.waiting]; owned.recreatedFromMembers = [...link.members]; }
     const admins = JSON.stringify(adminList);
+    if (adminList.includes(pubkey) && !legacyRequestsClaimed.has(id)) {
+      const canClaim = () => {
+        if (disposed || !handle.leaseHeld() || purging.has(id)) return false;
+        try { return group.isActiveAdmin(pubkey); } catch { return false; }
+      };
+      try {
+        await joinRequestAcceptance.runExclusive(id, async () => {
+          const [links, pending, tombstones] = await Promise.all([
+            loadInviteLinks(id), loadPendingJoinRequests(pubkey, id), tombstoneStore.listForHandover(id),
+          ]);
+          const owners = new Map(links.map(({ nonce, ownerPubkey }) => [nonce, ownerPubkey?.toLowerCase()]));
+          const approved = (row: PendingJoinRequest) => tombstones.some((t) =>
+            t.kind === 'approved' && t.nonce === row.nonce && t.requester === row.pubkeyHex.toLowerCase(),
+          );
+          const claimed = await guarded(claimLegacyPendingJoinRequests)(pubkey, id, ({ nonce }) => {
+            const owner = owners.get(nonce);
+            return (!owner || owner === pubkey) && canClaim();
+          }, (row, adopted) => {
+            const requester = row.pubkeyHex.toLowerCase();
+            if (tombstones.some((t) => t.nonce === row.nonce && (t.kind === 'deleted' || t.kind === 'denied' && t.requester === requester))) return false;
+            if (approved(row) && !outcomes.isRestorable(id, row.nonce, requester)) return false;
+            const existing = [...pending, ...adopted];
+            return existing.length < MAX_PENDING_JOIN_REQUESTS_PER_GROUP && !existing.some((other) =>
+              other.pubkeyHex.toLowerCase() === requester && (other.nonce === row.nonce || !approved(other)),
+            );
+          });
+          if (claimed.length === 0) return;
+          await outcomes.seedUncounted(claimed);
+          const visible = await outcomes.filterVisible(claimed);
+          if (!canClaim()) return;
+          if (!isActiveView('group', id) && !deps.isGroupDeprecated?.(id)) {
+            for (const _ of visible) incrementJoinRequest(id);
+          }
+          deps.onJoinRequestsChanged(id);
+        });
+        if (canClaim()) legacyRequestsClaimed.add(id);
+      } catch (error) {
+        report(error); // Legacy requests can retry on the next sync; the group stays available.
+      }
+      assertLease();
+    }
     let rowChanged = revived || JSON.stringify(owned) !== JSON.stringify(previous && withoutPreserved(previous, ['adminPubkeys']));
     let stored = previous!;
     if (rowChanged) {
@@ -546,6 +592,11 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     if (request.nickname) await guarded(mergeMemberProfile)(request.groupId, { pubkeyHex: request.pubkeyHex, nickname: request.nickname, avatar: null, updatedAt: new Date(0).toISOString(), provisional: true });
     if (!disposed && handle.leaseHeld()) deps.onGroupsChanged();
   };
+  const pendingRequestStore = {
+    loadAll: () => joinRequestStorePorts.requests.loadAll(pubkey),
+    save: guarded((row: PendingJoinRequest) => joinRequestStorePorts.requests.save(pubkey, row)),
+    remove: guarded((id: string) => joinRequestStorePorts.requests.remove(pubkey, id)),
+  };
   const outcomes = createAdmissionOutcomes({
     runExclusive: (groupId, fn) => joinRequestAcceptance.runExclusive(groupId, fn),
     tombstones: {
@@ -556,7 +607,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       listForHandover: (groupId) => tombstoneStore.listForHandover(groupId),
       isAddObserved: (groupId, nonce, requester) => tombstoneStore.isAddObserved(groupId, nonce, requester),
     },
-    requests: { loadAll: () => guarded(loadAllPendingJoinRequests)(), remove: (eventId) => guarded(deletePendingJoinRequest)(eventId) },
+    requests: pendingRequestStore,
     linkOf: (nonce) => sessionLinks.get(nonce),
     badge: {
       // The bell's guards: no ring for the open group view or a deprecated group.
@@ -634,7 +685,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
       // this runs on the S10 inbound chain and waits for the lock, but nothing under the lock waits on that chain.
       // S4's local deny / approve consume MUST take the same lock (`joinRequestAcceptance.runExclusive`).
       consumeMatching: (groupId, nonce, requester) => joinRequestAcceptance.runExclusive(groupId, async () => {
-        const rows = (await guarded(loadAllPendingJoinRequests)()).filter((row) => row.groupId === groupId && row.nonce === nonce && row.pubkeyHex.toLowerCase() === requester);
+        const rows = (await pendingRequestStore.loadAll()).filter((row) => row.groupId === groupId && row.nonce === nonce && row.pubkeyHex.toLowerCase() === requester);
         for (const row of rows) await outcomes.consumeRowLocked(row);
         return rows.length;
       }),
@@ -696,9 +747,12 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
   // entries all validate through it and share its per-group serialization. `tombstoneStore` is the session's own store.
   const joinRequestAcceptance = createJoinRequestAcceptance({
     denyLayer,
-    ...joinRequestStorePorts,
-    requests: { ...joinRequestStorePorts.requests, save: guarded(joinRequestStorePorts.requests.save), remove: guarded(joinRequestStorePorts.requests.remove) },
-    seen: { ...joinRequestStorePorts.seen, add: guarded(joinRequestStorePorts.seen.add) },
+    inviteLinks: joinRequestStorePorts.inviteLinks,
+    requests: pendingRequestStore,
+    seen: {
+      has: (id) => joinRequestStorePorts.seen.has(pubkey, id),
+      add: guarded((id: string) => joinRequestStorePorts.seen.add(pubkey, id)),
+    },
     tombstones: tombstoneStore,
     // A row stored while an approval tombstone already existed is hidden and never rang (VQ-S3-017).
     onStoredHidden: (request) => outcomes.noteStoredHidden(request),
@@ -726,7 +780,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     channel: linkAdmission.channel,
     links: { loadGroup: (groupId) => loadInviteLinks(groupId), get: sessionLinks.get, remove: sessionLinks.remove },
     tombstones: tombstoneStore,
-    requests: { loadAll: () => loadAllPendingJoinRequests() },
+    requests: pendingRequestStore,
     isSettledApproval: (groupId, nonce, requester, addObserved) => outcomes.isSettledApproval(groupId, nonce, requester, addObserved),
     acceptance: joinRequestAcceptance,
     // Under the acceptance per-group lock (lock order: inbound chain, then this lock): the rows of the dropped links leave through
@@ -734,9 +788,9 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     // a still-undecided request again.
     dropRows: (groupId, shouldDrop) => joinRequestAcceptance.runExclusive(groupId, async () => {
       const dropped: PendingJoinRequest[] = [];
-      for (const row of await guarded(loadAllPendingJoinRequests)()) if (row.groupId === groupId && await shouldDrop(row.nonce)) dropped.push(row);
+      for (const row of await pendingRequestStore.loadAll()) if (row.groupId === groupId && await shouldDrop(row.nonce)) dropped.push(row);
       for (const row of dropped) await outcomes.consumeRowLocked(row);
-      await guarded(forgetJoinRequestRumorsSeen)(dropped.map((row) => row.eventId));
+      await guarded(forgetJoinRequestRumorsSeen)(pubkey, dropped.map((row) => row.eventId));
       return dropped.length;
     }),
     inbound: adminInbound,
@@ -1059,7 +1113,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     /** Seam for S5's handover builder (N-S4): only approval tombstones for which this is true may be handed over. */
     isSettledApproval: (groupId: string, nonce: string, requester: string, addObserved?: boolean) => outcomes.isSettledApproval(groupId, nonce, requester, addObserved),
     /** The pending requests the UI shows: the stored rows of the group without those an approval tombstone hides (AC-ADM-3). */
-    async visiblePendingRequests(groupId: string) { return outcomes.filterVisible(await loadPendingJoinRequests(groupId)); },
+    async visiblePendingRequests(groupId: string) { return outcomes.filterVisible(await loadPendingJoinRequests(pubkey, groupId)); },
     async dispose() {
       if (disposed) return;
       disposed = true;

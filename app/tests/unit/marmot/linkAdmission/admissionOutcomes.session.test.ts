@@ -8,6 +8,7 @@
  */
 import 'fake-indexeddb/auto';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createStore, set } from 'idb-keyval';
 
 vi.mock('react', () => ({ useSyncExternalStore: (_s: unknown, g: () => unknown) => g() }));
 const memory = new Map<string, string>();
@@ -18,6 +19,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 
 const { clearAllInviteLinks, getInviteLink, saveInviteLink, DAY_MS } = await import('@/src/lib/marmot/inviteLinkStorage');
 const { clearAllPendingJoinRequests, loadAllPendingJoinRequests } = await import('@/src/lib/marmot/joinRequestStorage');
+const { MAX_PENDING_JOIN_REQUESTS_PER_GROUP } = await import('@/src/lib/marmot/joinRequestHandler');
 const { deleteGroup, loadMemberProfiles } = await import('@/src/lib/marmot/groupStorage');
 const { clearLinkAdmissionStateForGroup } = await import('@/src/lib/marmot/linkAdmission/admissionStateWipe');
 const { useUnreadCounts } = await import('@/src/lib/unreadStore');
@@ -54,7 +56,7 @@ async function admin(over: Parameters<typeof setup>[0] = {}) {
   await t.jobs.idle();
   return { ...t, clock };
 }
-const finish = async (t: Awaited<ReturnType<typeof admin>>) => { await t.session.dispose(); t.jobs.dispose(); };
+const finish = async (t: ReturnType<typeof setup>) => { await t.session.dispose(); t.jobs.dispose(); };
 
 beforeAll(() => { memory.clear(); });
 beforeEach(async () => {
@@ -66,6 +68,142 @@ beforeEach(async () => {
   markJoinRequestsRead(GROUP);
 });
 
+it('keeps the same request independently visible to two local admins until their shared decision arrives', async () => {
+  const a = setup({ own: A });
+  const b = setup({ own: B });
+  // An ownerless legacy link is visible to both sessions. This isolates the
+  // pending request and seen-ID stores from the separate link-store migration.
+  const link = buildCoAdminLink({ nonce: nonce(1), groupId: GROUP, receiverPubkey: A, makerPubkey: A });
+  await saveInviteLink({ ...link, ownerPubkey: undefined });
+  try {
+    await a.session.syncOverlay(a.group as never);
+    await b.session.syncOverlay(b.group as never);
+    await a.jobs.idle();
+    await b.jobs.idle();
+    expect(await accept(a, 'shared-request', R1)).toMatchObject({ outcome: 'accepted' });
+    expect(await accept(b, 'shared-request', R1)).toMatchObject({ outcome: 'accepted' });
+    const [request] = await b.session.visiblePendingRequests(GROUP);
+    expect(await visible(a)).toEqual([R1]);
+    expect(await visible(b)).toEqual([R1]);
+
+    await b.session.denyJoinRequest(request);
+    expect(await visible(b)).toEqual([]);
+    expect(await visible(a)).toEqual([R1]);
+    const message = b.wraps.find(({ to, rumor }) =>
+      to === A && JSON.parse(rumor.content).type === 'request-resolved',
+    )?.rumor;
+    expect(message).toBeDefined();
+    await a.session.inboxHandlers.adminChannel(message!, {} as never);
+    expect(await visible(a)).toEqual([]);
+
+    for (let n = 1; n <= MAX_PENDING_JOIN_REQUESTS_PER_GROUP; n++) {
+      expect(await accept(a, `pending-${n}`, `a0${n.toString(16).padStart(62, '0')}`))
+        .toMatchObject({ outcome: 'accepted' });
+    }
+    expect(await accept(a, 'over-cap', R2)).toMatchObject({ outcome: 'rejected', reason: 'full' });
+    expect(await accept(b, 'over-cap', R2)).toMatchObject({ outcome: 'accepted' });
+    expect(await visible(b)).toEqual([R2]);
+  } finally {
+    await a.session.dispose();
+    await b.session.dispose();
+    a.jobs.dispose();
+    b.jobs.dispose();
+  }
+});
+
+it('leaves a legacy request for its known link owner even when another admin loads first', async () => {
+  const a = setup({ own: A });
+  const b = setup({ own: B });
+  await saveInviteLink(buildCoAdminLink({ nonce: nonce(1), groupId: GROUP, receiverPubkey: A, makerPubkey: B }));
+  await set('legacy-owned', {
+    eventId: 'legacy-owned', groupId: GROUP, nonce: nonce(1), pubkeyHex: R1, receivedAt: Date.now(),
+  }, createStore('few-join-requests', 'requests'));
+  try {
+    await b.session.syncOverlay(b.group as never);
+    expect(await visible(b)).toEqual([]);
+    await a.session.syncOverlay(a.group as never);
+    expect(await visible(a)).toEqual([R1]);
+  } finally {
+    await finish(a);
+    await finish(b);
+  }
+});
+
+it('keeps the group available and retries when the legacy request migration fails once', async () => {
+  const storage = await import('@/src/lib/marmot/joinRequestStorage');
+  const failure = new Error('IndexedDB migration failed');
+  const claim = vi.spyOn(storage, 'claimLegacyPendingJoinRequests').mockRejectedValueOnce(failure);
+  const t = setup();
+  await set('legacy-retry', {
+    eventId: 'legacy-retry', groupId: GROUP, nonce: nonce(1), pubkeyHex: R1, receivedAt: Date.now(),
+  }, createStore('few-join-requests', 'requests'));
+  try {
+    await expect(t.session.syncOverlay(t.group as never)).resolves.toMatchObject({ id: GROUP });
+    expect(t.deps.onError).toHaveBeenCalledWith(failure);
+    expect(await visible(t)).toEqual([]);
+    expect(badge()).toBe(0);
+    await t.session.syncOverlay(t.group as never);
+    expect(await visible(t)).toEqual([R1]);
+    expect(t.deps.onJoinRequestsChanged).toHaveBeenCalledWith(GROUP);
+    expect(badge()).toBe(1);
+  } finally {
+    claim.mockRestore();
+    await finish(t);
+  }
+});
+
+it('does not reintroduce a duplicate or denied legacy row when migration retries', async () => {
+  const storage = await import('@/src/lib/marmot/joinRequestStorage');
+  const claim = vi.spyOn(storage, 'claimLegacyPendingJoinRequests').mockRejectedValueOnce(new Error('IndexedDB migration failed'));
+  const t = setup();
+  const raw = createStore('few-join-requests', 'requests');
+  for (const [eventId, pubkeyHex] of [['legacy-duplicate', R1], ['legacy-denied', R2]]) {
+    await set(eventId, { eventId, groupId: GROUP, nonce: nonce(1), pubkeyHex, receivedAt: Date.now() }, raw);
+  }
+  await saveInviteLink(buildCoAdminLink({ nonce: nonce(1), groupId: GROUP, receiverPubkey: A, makerPubkey: A }));
+  try {
+    await t.session.syncOverlay(t.group as never);
+    expect(await accept(t, 'fresh-request', R1)).toMatchObject({ outcome: 'accepted' });
+    await t.deliver(B, resolved('denied', R2), 'denial-before-migration');
+    await t.session.syncOverlay(t.group as never);
+    expect((await loadAllPendingJoinRequests(A)).map(({ eventId }) => eventId)).toEqual(['fresh-request']);
+    expect(badge()).toBe(1);
+  } finally {
+    claim.mockRestore();
+    await finish(t);
+  }
+});
+
+it('clears the leaving admin’s badge and keeps the other local admin’s pending row', async () => {
+  const a = setup({ own: A });
+  const b = setup({ own: B });
+  const link = buildCoAdminLink({ nonce: nonce(1), groupId: GROUP, receiverPubkey: A, makerPubkey: A });
+  await saveInviteLink({ ...link, ownerPubkey: undefined });
+  try {
+    await b.session.syncOverlay(b.group as never);
+    expect(await accept(b, 'other-request', R2)).toMatchObject({ outcome: 'accepted' });
+    const { markJoinRequestsRead } = await import('@/src/lib/unreadStore');
+    markJoinRequestsRead(GROUP);
+    await a.session.syncOverlay(a.group as never);
+    expect(await accept(a, 'own-request', R1)).toMatchObject({ outcome: 'accepted' });
+    expect(badge()).toBe(1);
+    a.group.leave = async () => {
+      a.roster.members = [B];
+      a.roster.admins = [B];
+    };
+    const result = await a.session.leave(GROUP);
+    expect(result.status).toBe('started');
+    if (result.status !== 'started') throw new Error('Expected the leave to start');
+    expect(await result.settled).toMatchObject({ status: 'left' });
+    expect(await visible(a)).toEqual([]);
+    expect(await visible(b)).toEqual([R2]);
+    expect(badge()).toBe(0);
+  } finally {
+    await finish(a);
+    await finish(b);
+  }
+});
+
 describe('AC-ADM-2: the observed Add clears the row on this admin with no admin-channel message', () => {
   it('row removed, badge down, approval tombstone, provisional name-only profile from the nickname, nothing sent', async () => {
     const t = await admin();
@@ -75,7 +213,7 @@ describe('AC-ADM-2: the observed Add clears the row on this admin with no admin-
     t.roster.members = [A, B, R1];
     await t.session.syncOverlay(t.group as never);
     await t.jobs.idle();
-    expect((await loadAllPendingJoinRequests()).map((r) => r.pubkeyHex)).toEqual([R2]);
+    expect((await loadAllPendingJoinRequests(A)).map((r) => r.pubkeyHex)).toEqual([R2]);
     expect(badge()).toBe(1);
     expect(await t.session.tombstoneStore.isApproved(GROUP, nonce(1), R1)).toBe(true);
     expect(await loadMemberProfiles(GROUP)).toEqual([expect.objectContaining({ pubkeyHex: R1, nickname: 'Rita', provisional: true, avatar: null })]);
@@ -94,7 +232,7 @@ describe('AC-ADM-3 / VQ-S3-017: a received approval hides the row; without the A
     await t.deliver(B, resolved('approved', R1), 'r-1');
     expect(await visible(t)).toEqual([]);
     expect(badge()).toBe(0);
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(A)).toHaveLength(1);
     expect(t.clock.list.map((x) => x.ms)).toEqual([APPROVAL_CONFIRM_TIMEOUT_MS]);
     t.clock.fireAll();
     await vi.waitFor(async () => expect(await visible(t)).toEqual([R1]));
@@ -107,7 +245,7 @@ describe('AC-ADM-3 / VQ-S3-017: a received approval hides the row; without the A
     const t = await admin();
     await t.deliver(B, resolved('approved', R1), 'r-1');
     expect(await accept(t, 'e1', R1)).toMatchObject({ outcome: 'accepted' });
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(A)).toHaveLength(1);
     expect(await visible(t)).toEqual([]);
     expect(badge()).toBe(0);
     t.clock.fireAll();
@@ -124,7 +262,7 @@ describe('AC-ADM-3 / VQ-S3-017: a received approval hides the row; without the A
     await t.session.syncOverlay(t.group as never);
     await t.jobs.idle();
     expect(t.clock.list.every((x) => x.cleared)).toBe(true);
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(badge()).toBe(0);
     await finish(t);
   });
@@ -148,7 +286,7 @@ describe('AC-ADM-3: the approver\'s own approval runs the production outcome por
   it('a request on a co-admin\'s link: approved, the requester holds a leaf, the tombstone is written, the row is consumed and B is told request-resolved approved', async () => {
     const t = await approver();
     await accept(t, 'e1', R1);
-    const [row] = await loadAllPendingJoinRequests();
+    const [row] = await loadAllPendingJoinRequests(A);
     expect(badge()).toBe(1);
     const result = await t.session.approveJoinRequest(row);
     expect(result).toMatchObject({ ok: true, kind: 'invited' });
@@ -156,7 +294,7 @@ describe('AC-ADM-3: the approver\'s own approval runs the production outcome por
     expect(t.group.invite).toHaveBeenCalledTimes(1);
     expect(t.group.leaves(R1).length).toBeGreaterThan(0);
     expect(await t.session.tombstoneStore.isApproved(GROUP, nonce(1), R1)).toBe(true);
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(badge()).toBe(0);
     await vi.waitFor(() => expect(sentMessages(t).filter((m) => m.to === B)).toEqual([{ to: B, message: expect.objectContaining({ type: 'request-resolved', outcome: 'approved', requester: R1 }) }]));
     expect(t.clock.list.filter((x) => !x.cleared)).toEqual([]);
@@ -167,10 +305,10 @@ describe('AC-ADM-3: the approver\'s own approval runs the production outcome por
     const t = await approver();
     t.group.invite.mockImplementation(async () => [{ status: 'delivered' }]); // published, not yet accepted locally
     await accept(t, 'e1', R1);
-    const [row] = await loadAllPendingJoinRequests();
+    const [row] = await loadAllPendingJoinRequests(A);
     expect(await t.session.approveJoinRequest(row)).toMatchObject({ ok: true, kind: 'invited' });
     expect(await t.session.tombstoneStore.isApproved(GROUP, nonce(1), R1)).toBe(true);
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(A)).toHaveLength(1);
     expect(await visible(t)).toEqual([]);
     expect(badge()).toBe(0);
     expect(t.clock.list.filter((x) => !x.cleared)).toHaveLength(1);
@@ -189,7 +327,7 @@ describe('N-S4: a LOCAL approval whose Add was not seen is not flagged (no resta
     await t.jobs.idle();
     t.group.invite.mockImplementation(async () => [{ status: 'delivered' }]); // published, never observed as a leaf
     await accept(t, 'e1', R1);
-    const [row] = await loadAllPendingJoinRequests();
+    const [row] = await loadAllPendingJoinRequests(A);
     expect(await t.session.approveJoinRequest(row)).toMatchObject({ ok: true, kind: 'invited' });
     const stored = (await t.session.tombstoneStore.listForHandover(GROUP)).find((x) => x.kind === 'approved');
     expect(stored).toBeDefined();
@@ -211,9 +349,9 @@ describe('AC-ADM-4 / AC-ADM-5 / AC-ADM-6: denial', () => {
   it('local deny removes the row, tombstones, tells the OTHER admins request-resolved denied and nobody else (the requester gets nothing)', async () => {
     const t = await admin();
     await accept(t, 'e1', R1);
-    const [row] = await loadAllPendingJoinRequests();
+    const [row] = await loadAllPendingJoinRequests(A);
     await t.session.denyJoinRequest(row);
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(badge()).toBe(0);
     expect(await t.session.tombstoneStore.isDenied(GROUP, nonce(1), R1)).toBe(true);
     expect(sentMessages(t)).toEqual([{ to: B, message: expect.objectContaining({ type: 'request-resolved', outcome: 'denied', requester: R1 }) }]);
@@ -226,7 +364,7 @@ describe('AC-ADM-4 / AC-ADM-5 / AC-ADM-6: denial', () => {
     await saveInviteLink(buildCoAdminLink({ nonce: nonce(2), groupId: GROUP, receiverPubkey: A, makerPubkey: B }));
     await accept(t, 'e1', R1);
     await t.deliver(B, resolved('denied', R1), 'r-1');
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(badge()).toBe(0);
     expect(await accept(t, 'e1-redelivery', R1)).toMatchObject({ reason: 'tombstoned' });
     expect(await accept(t, 'e1-rerequest', R1)).toMatchObject({ reason: 'tombstoned' });
@@ -242,11 +380,11 @@ describe('AC-ADM-4 / AC-ADM-5 / AC-ADM-6: denial', () => {
     await t.deliver(B, resolved('denied', R2), 'r-member');
     expect(await t.session.tombstoneStore.isDenied(GROUP, nonce(1), R2)).toBe(false);
     await t.deliver(B, resolved('denied', R1), 'r-early');
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     t.roster.members = [A, B, R2, R1];
     await t.session.syncOverlay(t.group as never);
     await t.jobs.idle();
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(badge()).toBe(0);
     await finish(t);
   });
@@ -277,7 +415,7 @@ describe('AC-ADM-7 / AC-ADM-10: deletion', () => {
     t.roster.members = [A, B, R1];
     await t.session.syncOverlay(t.group as never);
     await t.jobs.idle();
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(await accept(t, 'e2', R2)).toMatchObject({ outcome: 'rejected' });
     await finish(t);
   });
@@ -299,7 +437,7 @@ describe('AC-ADM-11: a promoted admin does not see an earlier approved request a
     await t.deliver(B, handoverOf(R1), 'h-1');
     // R1 was approved, then removed: not a member now. Its old request is replayed from the link-key backfill.
     expect(await accept(t, 'e1', R1)).toMatchObject({ outcome: 'rejected', reason: 'tombstoned' });
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(await visible(t)).toEqual([]);
     expect(badge()).toBe(0);
     expect(t.clock.list).toEqual([]);
@@ -335,20 +473,49 @@ describe('AC-ADM-11 with an injected clock: a hidden row never outlives its tomb
     }
   };
 
+  it('discards a legacy request beside a settled approval and never restores it after restart', async () => {
+    await withClock(async (advance) => {
+      const receivedAt = Date.now();
+      await set('legacy-approved', {
+        eventId: 'legacy-approved', groupId: GROUP, nonce: nonce(1), pubkeyHex: R1, receivedAt,
+      }, createStore('few-join-requests', 'requests'));
+      const t = setup();
+      try {
+        await t.session.tombstoneStore.add({
+          kind: 'approved', groupId: GROUP, nonce: nonce(1), requester: R1, expiresAt: receivedAt + 60_000,
+        });
+        await t.session.syncOverlay(t.group as never);
+        expect(await loadAllPendingJoinRequests(A)).toEqual([]);
+        expect(await visible(t)).toEqual([]);
+        advance(2 * DAYS + 120_000);
+        expect(await t.session.tombstoneStore.isApproved(GROUP, nonce(1), R1)).toBe(false);
+      } finally {
+        await finish(t);
+      }
+      const restarted = setup();
+      try {
+        await restarted.session.syncOverlay(restarted.group as never);
+        expect(await visible(restarted)).toEqual([]);
+      } finally {
+        await finish(restarted);
+      }
+    });
+  });
+
   it('a handover-hidden (settled) row is invisible and uncounted after expiresAt + 2 d, before the prune and after it, and the prune deletes it', async () => {
     await withClock(async (advance) => {
       const t = await admin();
       await accept(t, 'e1', R1);
       await t.deliver(B, handoverOf(R1, Date.now() + DAY_MS), 'h-1');
       expect(await visible(t)).toEqual([]);
-      expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+      expect(await loadAllPendingJoinRequests(A)).toHaveLength(1);
       advance(DAY_MS + 2 * DAYS + 60_000); // past expiresAt + 2 d: the approval tombstone has lapsed
       expect(await t.session.tombstoneStore.isApproved(GROUP, nonce(1), R1)).toBe(false);
       // Before any prune: the session still knows the row is hidden.
       expect(await visible(t)).toEqual([]);
       expect(await startupCount(t)).toBe(0);
       await t.session.start();
-      await vi.waitFor(async () => expect(await loadAllPendingJoinRequests()).toEqual([]));
+      await vi.waitFor(async () => expect(await loadAllPendingJoinRequests(A)).toEqual([]));
       expect(await visible(t)).toEqual([]);
       expect(await startupCount(t)).toBe(0);
       await finish(t);
@@ -360,12 +527,12 @@ describe('AC-ADM-11 with an injected clock: a hidden row never outlives its tomb
     await accept(t, 'e1', R1);
     await t.deliver(B, resolved('approved', R1), 'r-1');
     expect(t.clock.list.filter((x) => !x.cleared)).toHaveLength(1);
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(A)).toHaveLength(1);
     await finish(t); // restart: no timer survives
     const next = await admin();
     expect(await startupCount(next)).toBe(0);
     await next.session.start();
-    await vi.waitFor(async () => expect(await loadAllPendingJoinRequests()).toEqual([]));
+    await vi.waitFor(async () => expect(await loadAllPendingJoinRequests(A)).toEqual([]));
     expect(await visible(next)).toEqual([]);
     expect(await startupCount(next)).toBe(0);
     await finish(next);
@@ -378,7 +545,7 @@ describe('AC-ADM-11 with an injected clock: a hidden row never outlives its tomb
     await t.session.syncOverlay(t.group as never);
     await t.session.start();
     await t.jobs.idle();
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(A)).toHaveLength(1);
     t.clock.fireAll();
     await vi.waitFor(async () => expect(await visible(t)).toEqual([R1]));
     await finish(t);
@@ -400,7 +567,7 @@ describe('AC-ADM-11 with an injected clock: a hidden row never outlives its tomb
       advance(DAY_MS + 2 * DAYS + 60_000);
       expect(await visible(t)).toEqual([]);
       await t.session.start();
-      await vi.waitFor(async () => expect(await loadAllPendingJoinRequests()).toEqual([]));
+      await vi.waitFor(async () => expect(await loadAllPendingJoinRequests(A)).toEqual([]));
       expect(await startupCount(t)).toBe(0);
       await finish(t);
     });

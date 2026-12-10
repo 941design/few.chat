@@ -121,7 +121,7 @@ describe('AC-RECV-1: exactly the link relay set, with a real requester (disjoint
     if (boot.status !== 'ready') throw new Error(`bootstrap ${JSON.stringify(boot)}`);
     accounts.push(boot.account);
     const saved: OutboundJoinRequestRecord[] = [];
-    const sender = createJoinRequestSender({ inbox: boot.account.handle.client.extensions, ownPubkey: getPublicKey(Uint8Array.from(Buffer.from(BOB_SECRET, 'hex'))), now: Date.now, saveOutbound: async (rec) => void saved.push(rec) });
+    const sender = createJoinRequestSender({ inbox: boot.account.handle.client.extensions, ownPubkey: getPublicKey(Uint8Array.from(Buffer.from(BOB_SECRET, 'hex'))), configuredRelays: [linkUrl], now: Date.now, saveOutbound: async (rec) => void saved.push(rec) });
 
     const { link, pair } = newLink(1, [linkUrl]);
     await publishLinkKeyRelayList({ privateKey: pair.privateKey, relays: [linkUrl], publish: (rs, e) => transport!.transport.publish(rs, e) });

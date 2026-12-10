@@ -19,6 +19,7 @@ import {
 import { createJoinRequestInboxHandler, joinRequestStorePorts } from '@/src/lib/marmot/joinRequestHandler';
 import { buildNewInviteLink, clearAllInviteLinks, saveInviteLink } from '@/src/lib/marmot/inviteLinkStorage';
 
+const ACCOUNT = 'a1'.repeat(32);
 const seenStore = () => createStore('few-join-request-seen', 'ids');
 
 beforeEach(async () => {
@@ -28,43 +29,46 @@ beforeEach(async () => {
 
 describe('seen rumor ids', () => {
   it('a rumor id is unseen until marked, then seen', async () => {
-    expect(await hasSeenJoinRequestRumor('r1')).toBe(false);
-    await markJoinRequestRumorSeen('r1', 10);
-    expect(await hasSeenJoinRequestRumor('r1')).toBe(true);
-    expect(await hasSeenJoinRequestRumor('r2')).toBe(false);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'r1')).toBe(false);
+    await markJoinRequestRumorSeen(ACCOUNT, 'r1', 10);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'r1')).toBe(true);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'r2')).toBe(false);
   });
 
   it('marking again keeps the first time (idempotent)', async () => {
-    await markJoinRequestRumorSeen('r1', 10);
-    await markJoinRequestRumorSeen('r1', 99);
-    expect(await entries<string, number>(seenStore())).toEqual([['r1', 10]]);
+    await markJoinRequestRumorSeen(ACCOUNT, 'r1', 10);
+    await markJoinRequestRumorSeen(ACCOUNT, 'r1', 99);
+    expect(await entries<string[], number>(seenStore())).toEqual([[[ACCOUNT, 'r1'], 10]]);
   });
 
   it('evicts the OLDEST ids by stored time when over the cap, whatever the key order', async () => {
     // Seed out of key order and out of time order: key order is a..z, time order is reversed for the first block.
     for (let i = 0; i < SEEN_JOIN_REQUEST_CAP; i++) {
-      await set(`k${String(SEEN_JOIN_REQUEST_CAP - i).padStart(4, '0')}`, 1000 + i, seenStore());
+      await set([ACCOUNT, `k${String(SEEN_JOIN_REQUEST_CAP - i).padStart(4, '0')}`], 1000 + i, seenStore());
     }
     // 'k0512' has time 1000 (the oldest) although it sorts LAST by key.
-    await markJoinRequestRumorSeen('newest', 5000);
-    const left = await entries<string, number>(seenStore());
-    expect(left).toHaveLength(SEEN_JOIN_REQUEST_CAP);
-    expect(await hasSeenJoinRequestRumor('k0512')).toBe(false);
-    expect(await hasSeenJoinRequestRumor('k0511')).toBe(true);
-    expect(await hasSeenJoinRequestRumor('newest')).toBe(true);
+    const other = 'b2'.repeat(32);
+    await markJoinRequestRumorSeen(other, 'k0512', 1);
+    await markJoinRequestRumorSeen(ACCOUNT, 'newest', 5000);
+    expect(await hasSeenJoinRequestRumor(other, 'k0512')).toBe(true);
+    const left = await entries<string[], number>(seenStore());
+    expect(left.filter(([key]) => key[0] === ACCOUNT)).toHaveLength(SEEN_JOIN_REQUEST_CAP);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'k0512')).toBe(false);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'k0511')).toBe(true);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'newest')).toBe(true);
   });
 
   it('never evicts the id just written, even when every time ties', async () => {
-    for (let i = 0; i < SEEN_JOIN_REQUEST_CAP; i++) await set(`a${i}`, 7, seenStore());
-    await markJoinRequestRumorSeen('zzz-latest', 7);
-    expect(await hasSeenJoinRequestRumor('zzz-latest')).toBe(true);
+    for (let i = 0; i < SEEN_JOIN_REQUEST_CAP; i++) await set([ACCOUNT, `a${i}`], 7, seenStore());
+    await markJoinRequestRumorSeen(ACCOUNT, 'zzz-latest', 7);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'zzz-latest')).toBe(true);
     expect(await entries(seenStore())).toHaveLength(SEEN_JOIN_REQUEST_CAP);
   });
 
   it('the account-wide clear forgets the seen ids as well as the pending requests', async () => {
-    await markJoinRequestRumorSeen('r1', 1);
+    await markJoinRequestRumorSeen(ACCOUNT, 'r1', 1);
     await clearAllPendingJoinRequests();
-    expect(await hasSeenJoinRequestRumor('r1')).toBe(false);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'r1')).toBe(false);
   });
 });
 
@@ -84,19 +88,28 @@ describe('production wiring of the inbox handler over the real idb stores', () =
     const bells: string[] = [];
     const handler = createJoinRequestInboxHandler({
       denyLayer: { isBlocked: () => false },
-      ...joinRequestStorePorts,
+      inviteLinks: joinRequestStorePorts.inviteLinks,
+      requests: {
+        loadAll: () => joinRequestStorePorts.requests.loadAll(ACCOUNT),
+        save: (row) => joinRequestStorePorts.requests.save(ACCOUNT, row),
+        remove: (id) => joinRequestStorePorts.requests.remove(ACCOUNT, id),
+      },
+      seen: {
+        has: (id) => joinRequestStorePorts.seen.has(ACCOUNT, id),
+        add: (id) => joinRequestStorePorts.seen.add(ACCOUNT, id),
+      },
       memberPubkeys: () => [],
       tombstones: { has: async () => false },
       now: () => Date.now(),
       onReceived: (r) => void bells.push(r.eventId),
     });
     await handler(rumor('rumor-a'), {} as never);
-    expect((await loadPendingJoinRequests('group-x')).map((r) => [r.pubkeyHex, r.nickname, r.eventId])).toEqual([[REQUESTER, 'Alice', 'rumor-a']]);
-    expect(await hasSeenJoinRequestRumor('rumor-a')).toBe(true);
+    expect((await loadPendingJoinRequests(ACCOUNT, 'group-x')).map((r) => [r.pubkeyHex, r.nickname, r.eventId])).toEqual([[REQUESTER, 'Alice', 'rumor-a']]);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'rumor-a')).toBe(true);
     const { deletePendingJoinRequest } = await import('@/src/lib/marmot/joinRequestStorage');
-    await deletePendingJoinRequest('rumor-a'); // approval consumed it
+    await deletePendingJoinRequest(ACCOUNT, 'rumor-a'); // approval consumed it
     await handler(rumor('rumor-a'), {} as never); // library redelivery
-    expect(await loadPendingJoinRequests('group-x')).toEqual([]);
+    expect(await loadPendingJoinRequests(ACCOUNT, 'group-x')).toEqual([]);
     expect(bells).toEqual(['rumor-a']);
   });
 
@@ -104,7 +117,16 @@ describe('production wiring of the inbox handler over the real idb stores', () =
     await saveInviteLink(buildNewInviteLink({ groupId: 'group-x', nonce: 'nonce-x', createdAt: Date.now() }));
     const handler = createJoinRequestInboxHandler({
       denyLayer: { isBlocked: () => false },
-      ...joinRequestStorePorts,
+      inviteLinks: joinRequestStorePorts.inviteLinks,
+      requests: {
+        loadAll: () => joinRequestStorePorts.requests.loadAll(ACCOUNT),
+        save: (row) => joinRequestStorePorts.requests.save(ACCOUNT, row),
+        remove: (id) => joinRequestStorePorts.requests.remove(ACCOUNT, id),
+      },
+      seen: {
+        has: (id) => joinRequestStorePorts.seen.has(ACCOUNT, id),
+        add: (id) => joinRequestStorePorts.seen.add(ACCOUNT, id),
+      },
       memberPubkeys: () => [],
       tombstones: { has: async () => false },
       now: () => Date.now(),
@@ -112,11 +134,11 @@ describe('production wiring of the inbox handler over the real idb stores', () =
     });
     const other = { ...rumor('rumor-other'), pubkey: 'cd'.repeat(32) };
     await handler(other, {} as never);
-    expect(await hasSeenJoinRequestRumor('rumor-other')).toBe(true);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'rumor-other')).toBe(true);
     await handler(rumor('rumor-first'), {} as never);
     for (let i = 0; i < 600; i++) await handler(rumor(`dup-${i}`), {} as never);
-    expect(await hasSeenJoinRequestRumor('rumor-other')).toBe(true);
-    expect((await entries<string, number>(seenStore())).length).toBe(2);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'rumor-other')).toBe(true);
+    expect((await entries<string[], number>(seenStore())).length).toBe(2);
   });
 });
 
@@ -126,10 +148,10 @@ describe('TTL on load (an expired request is pruned, never listed)', () => {
     const { PENDING_JOIN_REQUEST_TTL_MS } = await import('@/src/lib/marmot/joinRequestTtl');
     const NOW = 1_700_000_000_000;
     const mk = (eventId: string, groupId: string, receivedAt: number) => ({ pubkeyHex: eventId.padEnd(64, '0'), nonce: 'n', groupId, receivedAt, eventId });
-    await putPendingJoinRequest(mk('old-a', 'g1', NOW - PENDING_JOIN_REQUEST_TTL_MS));
-    await putPendingJoinRequest(mk('live-a', 'g1', NOW - PENDING_JOIN_REQUEST_TTL_MS + 1));
-    await putPendingJoinRequest(mk('old-b', 'g2', NOW - PENDING_JOIN_REQUEST_TTL_MS - 5));
-    expect((await loadPendingJoinRequests('g1', NOW)).map((r) => r.eventId)).toEqual(['live-a']);
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual(['live-a']);
+    await putPendingJoinRequest(ACCOUNT, mk('old-a', 'g1', NOW - PENDING_JOIN_REQUEST_TTL_MS));
+    await putPendingJoinRequest(ACCOUNT, mk('live-a', 'g1', NOW - PENDING_JOIN_REQUEST_TTL_MS + 1));
+    await putPendingJoinRequest(ACCOUNT, mk('old-b', 'g2', NOW - PENDING_JOIN_REQUEST_TTL_MS - 5));
+    expect((await loadPendingJoinRequests(ACCOUNT, 'g1', NOW)).map((r) => r.eventId)).toEqual(['live-a']);
+    expect((await loadAllPendingJoinRequests(ACCOUNT)).map((r) => r.eventId)).toEqual(['live-a']);
   });
 });

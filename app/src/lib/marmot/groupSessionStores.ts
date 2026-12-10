@@ -7,7 +7,7 @@ import { clearAllGroupMessages, clearMessages } from './chatPersistence';
 import { clearAllGroupPollData, clearPollData } from './pollPersistence';
 import { clearAllGroupMedia, clearGroupMedia } from './mediaPersistence';
 import { clearAllGroupHistory } from './history';
-import { clearAllPendingJoinRequests, clearPendingJoinRequestsForGroup } from './joinRequestStorage';
+import { clearAccountPendingJoinRequests, clearLegacyPendingJoinRequests, clearLegacyPendingJoinRequestsForGroup } from './joinRequestStorage';
 import { clearAllOutboundJoinRequests } from './outboundJoinRequests';
 import { clearAllInviteLinks, clearInviteLinksForGroup } from './inviteLinkStorage';
 import { clearAllLinkAdmissionState, clearLinkAdmissionStateForAccount, clearLinkAdmissionStateForGroup } from './linkAdmission/admissionStateWipe';
@@ -45,7 +45,7 @@ export async function clearAllGroupData(pubkey: string): Promise<void> {
         () => clearMessages(id),
         () => clearPollData(id),
         () => clearGroupMedia(id),
-        () => clearPendingJoinRequestsForGroup(id),
+        () => clearLegacyPendingJoinRequestsForGroup(id),
         () => clearInviteLinksForGroup(id),
         () => clearLinkAdmissionStateForGroup(account, id),
         () => clearReactionsForGroup(id),
@@ -59,6 +59,7 @@ export async function clearAllGroupData(pubkey: string): Promise<void> {
     }
     await settleClears([
       () => clearAllGroupHistory(account),
+      () => clearAccountPendingJoinRequests(account),
       () => clearAllOutboundJoinRequests(account),
       () => clearLinkAdmissionStateForAccount(account),
       () => del(account, createStore('few-invite-contexts', 'contexts')),
@@ -71,7 +72,8 @@ export async function clearAllGroupData(pubkey: string): Promise<void> {
     () => clearAllGroupPollData(),
     () => clearAllGroupMedia(),
     () => clearAllGroupHistory(account),
-    () => clearAllPendingJoinRequests(),
+    () => clearAccountPendingJoinRequests(account),
+    () => clearLegacyPendingJoinRequests(),
     () => clearAllOutboundJoinRequests(account, true),
     () => clearAllInviteLinks(),
     () => clearAllLinkAdmissionState(),

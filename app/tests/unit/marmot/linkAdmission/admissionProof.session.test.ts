@@ -55,7 +55,7 @@ async function approver(linkOver: Partial<ReturnType<typeof buildCoAdminLink>> |
   await t.jobs.idle();
   t.group.invite.mockImplementation(async () => { t.roster.members = [...t.roster.members, R1]; return [{ status: 'delivered' }]; });
   await t.session.joinRequestAcceptance.acceptViaLinkKey({ eventId: 'e1', requester: R1, nonce: NONCE }, LINK_PUBKEY_OF_REQUEST);
-  const [row] = await loadAllPendingJoinRequests();
+  const [row] = await loadAllPendingJoinRequests(A);
   if (afterRequest) await saveInviteLink({ ...link, ...afterRequest } as never);
   return { ...t, row };
 }

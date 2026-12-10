@@ -46,7 +46,7 @@ function startSession(group: string) {
 
 const rumor = (id: string, from: string, nonce: string): Rumor => ({ id, pubkey: from, kind: JOIN_REQUEST_KIND, created_at: 1, tags: [], content: JSON.stringify({ type: 'join_request', nonce, name: 'Club', requesterName: 'R' }) });
 const badge = (group: string) => useUnreadCounts().joinRequests[group] ?? 0;
-const rowsOf = async (group: string): Promise<PendingJoinRequest[]> => (await loadAllPendingJoinRequests()).filter((r) => r.groupId === group);
+const rowsOf = async (group: string): Promise<PendingJoinRequest[]> => (await loadAllPendingJoinRequests(ADMIN)).filter((r) => r.groupId === group);
 
 describe('session composition of the acceptance core', () => {
   let n = 0;

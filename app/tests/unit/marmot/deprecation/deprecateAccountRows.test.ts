@@ -38,7 +38,7 @@ const recordsOf = (held: unknown) => { const h = held as HeldContexts; return Ar
 
 async function seedLibraryDependent(groupId: string) {
   await recordPendingDirectInvite(groupId, C, `ref-${groupId}`, undefined, undefined, false, { sponsorPubkey: A });
-  await savePendingJoinRequest({ eventId: `ev-${groupId}`, groupId, nonce: `n-${groupId}`, pubkeyHex: C, receivedAt: Date.now() });
+  await savePendingJoinRequest(A, { eventId: `ev-${groupId}`, groupId, nonce: `n-${groupId}`, pubkeyHex: C, receivedAt: Date.now() });
   await saveInviteLink({ nonce: `link-${groupId}`, groupId, createdAt: Date.now(), expiresAt: Date.now() + 1e6, usageCount: 0, expiryNotified: false, expiryAcknowledged: false, muted: false });
   const port = createIdbInviteContextPort(A);
   const records = recordsOf(await port.load());
@@ -60,7 +60,7 @@ async function libraryDependent(groupId: string) {
   const records = recordsOf(await createIdbInviteContextPort(A).load());
   return {
     invites: (await loadPendingDirectInviteMarkers(groupId)).size,
-    requests: (await loadPendingJoinRequests(groupId)).length,
+    requests: (await loadPendingJoinRequests(A, groupId)).length,
     links: (await loadInviteLinks(groupId)).length,
     contexts: records.filter((r) => r.groupId === groupId).length,
   };
@@ -195,12 +195,14 @@ describe('AC-DEP-8: library-dependent state is cleared by deprecation', () => {
     expect(await linkAdmission('unrelated')).toEqual({ tombstones: 1, parked: 1 }); // not a deprecated group: survives
   });
 
-  it('keeps the group-id keyed stores (join requests, invite links) while another account owns the same group', async () => {
+  it('keeps the other account’s requests and shared invite links when deprecating one owner', async () => {
     await saveGroup(row('shared', { accountPubkey: A }));
     await saveGroup(row('shared', { accountPubkey: B }));
     await seedLibraryDependent('shared');
+    await savePendingJoinRequest(B, { eventId: 'ev-shared', groupId: 'shared', nonce: 'n-shared', pubkeyHex: C, receivedAt: Date.now() });
     await deprecateAccountRows(A, 'incompatible');
-    expect(await libraryDependent('shared')).toMatchObject({ requests: 1, links: 1, contexts: 0 });
+    expect(await libraryDependent('shared')).toMatchObject({ requests: 0, links: 1, contexts: 0 });
+    expect(await loadPendingJoinRequests(B, 'shared')).toHaveLength(1);
     expect((await loadGroup('shared', B))?.deprecated).toBeUndefined();
   });
 
@@ -225,7 +227,7 @@ describe('AC-DEP-8: library-dependent state is cleared by deprecation', () => {
       clearLinkAdmissionState: async () => { calls.push('admission'); },
     };
     await expect(deprecateAccountRows(A, 'incompatible', { statePorts: ports })).rejects.toThrow();
-    expect(calls.sort()).toEqual(['admission', 'contexts', 'sponsor']);
+    expect(calls.sort()).toEqual(['admission', 'contexts', 'requests', 'sponsor']);
   });
 });
 

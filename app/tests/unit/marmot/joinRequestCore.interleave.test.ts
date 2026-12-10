@@ -64,7 +64,7 @@ describe('a denial racing an arrival never undercounts the badge', () => {
 
     const arrival = acceptViaLinkKey({ eventId: 'e2', requester: R2, nonce: NONCE }, LINK_PUBKEY);
     await atRecheck;
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId).sort()).toEqual(['e1', 'e2']);
+    expect((await loadAllPendingJoinRequests(A)).map((r) => r.eventId).sort()).toEqual(['e1', 'e2']);
 
     // The admin-channel denial lands now: its tombstone is written, then its consume must wait for the arrival.
     const resolution = t.deliver(B, denied(), 'resolve-1');
@@ -75,7 +75,7 @@ describe('a denial racing an arrival never undercounts the badge', () => {
 
     expect(await arrival).toEqual({ outcome: 'rejected', reason: 'tombstoned' });
     await resolution;
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual(['e1']);
+    expect((await loadAllPendingJoinRequests(A)).map((r) => r.eventId)).toEqual(['e1']);
     expect(badge()).toBe(1);
     await t.session.dispose();
     t.jobs.dispose();
@@ -90,7 +90,7 @@ describe('a denial racing an arrival never undercounts the badge', () => {
     await acceptViaLinkKey({ eventId: 'e2', requester: R2, nonce: NONCE }, LINK_PUBKEY);
     expect(badge()).toBe(2);
     await t.deliver(B, denied(), 'resolve-2');
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual(['e1']);
+    expect((await loadAllPendingJoinRequests(A)).map((r) => r.eventId)).toEqual(['e1']);
     expect(badge()).toBe(1);
     await t.session.dispose();
     t.jobs.dispose();

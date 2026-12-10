@@ -166,6 +166,7 @@ export interface PurgeLocalGroupDeps {
   clearProfileRequestMemos: (groupId: string) => Promise<void>;
   clearUnread: (groupId: string) => void | Promise<void>;
   clearPendingJoinRequests: (groupId: string) => Promise<void>;
+  clearLegacyPendingJoinRequests?: (groupId: string) => Promise<void>;
   clearInviteLinks: (groupId: string) => Promise<void>;
   clearInviteExpiries: (groupId: string) => void | Promise<void>;
   /** `pendingDirectInviteStorage.clearPendingDirectInvitesForGroup` (the per-group clear, never the account-wide one). */
@@ -395,12 +396,16 @@ export function createLocalGroupPurger(deps: PurgeLocalGroupDeps): LocalGroupPur
         await attempt('profile-request-memos', () => deps.clearProfileRequestMemos(groupId)),
         await attempt('unread', () => deps.clearUnread(groupId)),
         await attempt('join-requests', () => deps.clearPendingJoinRequests(groupId)),
+        await attempt('join-requests', () => deps.clearLegacyPendingJoinRequests?.(groupId)),
         await attempt('invite-links', () => deps.clearInviteLinks(groupId)),
         await attempt('invite-expiries', () => deps.clearInviteExpiries(groupId)),
         await attempt('direct-invite-markers', () => deps.clearPendingDirectInvites(groupId)),
       );
-      else if (clearSponsorDirectInvites) {
-        results.push(await attempt('direct-invite-markers', () => clearSponsorDirectInvites(groupId)));
+      else {
+        results.push(await attempt('join-requests', () => deps.clearPendingJoinRequests(groupId)));
+        if (clearSponsorDirectInvites) {
+          results.push(await attempt('direct-invite-markers', () => clearSponsorDirectInvites(groupId)));
+        }
       }
       results.push(await attempt('invite-contexts', () => deps.clearInviteContexts(groupId)));
       if (deps.clearLinkAdmissionState) {

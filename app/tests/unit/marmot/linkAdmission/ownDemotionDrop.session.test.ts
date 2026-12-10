@@ -69,7 +69,7 @@ async function adminWithState() {
   await saveInviteLink(buildExpiredStub({ nonce: nonce(3), groupId: GROUP, ownerPubkey: A, createdAt: startedAt - 3 * DAY_MS, expiresAt: startedAt - 2 * DAY_MS + 3_600_000, makerPubkey: B }));
   const foreign = keyedLink(4, { ownerPubkey: OTHER_ACCOUNT });
   await saveInviteLink(foreign.link);
-  await putPendingJoinRequest({ pubkeyHex: 'f1'.repeat(32), nonce: nonce(4), groupId: GROUP, receivedAt: Date.now(), eventId: 'foreign-row' });
+  await putPendingJoinRequest(OTHER_ACCOUNT, { pubkeyHex: 'f1'.repeat(32), nonce: nonce(4), groupId: GROUP, receivedAt: Date.now(), eventId: 'foreign-row' });
   await t.session.tombstoneStore.add({ kind: 'denied', groupId: GROUP, nonce: nonce(1), requester: 'd4'.repeat(32), expiresAt: startedAt + DAY_MS - 5000 });
   await t.session.linkKeyReceive.startAll();
   await vi.waitFor(() => expect(t.session.linkKeyReceive.activeNonces().sort()).toEqual([nonce(1), nonce(2)]));
@@ -78,7 +78,7 @@ async function adminWithState() {
   void net;
   t.linkKeyNets.nets[0].emit(request.wrap);
   t.linkKeyNets.nets[1].emit(request.wrap);
-  await vi.waitFor(async () => expect((await loadAllPendingJoinRequests()).filter((r) => r.eventId === request.rumorId)).toHaveLength(1));
+  await vi.waitFor(async () => expect((await loadAllPendingJoinRequests(A)).filter((r) => r.eventId === request.rumorId)).toHaveLength(1));
   return { t, one, two, foreign, request };
 }
 
@@ -103,13 +103,14 @@ describe('on its own demotion the account drops what lets it read requests (AC-H
     expect(t.session.linkKeyReceive.activeNonces()).toEqual([]);
     expect(t.linkKeyNets.nets.every((n) => n.closed)).toBe(true);
     // rows and badge
-    const rows = await loadAllPendingJoinRequests();
-    expect(rows.map((r) => r.eventId)).toEqual(['foreign-row']);
+    const rows = await loadAllPendingJoinRequests(A);
+    expect(rows).toEqual([]);
+    expect((await loadAllPendingJoinRequests(OTHER_ACCOUNT)).map(r => r.eventId)).toEqual(['foreign-row']);
     expect(badge()).toBe(badgeBefore - 1);
     expect(changed).toHaveBeenCalledWith(GROUP);
     // the receive path forgot the wrap and the core forgot the rumor: a re-promotion shows the request again
     expect(await createLinkKeySeenStore(A).load(GROUP, nonce(1))).toEqual([]);
-    expect(await hasSeenJoinRequestRumor(request.rumorId)).toBe(false);
+    expect(await hasSeenJoinRequestRumor(A, request.rumorId)).toBe(false);
     // kept: the stub, the tombstone, and the other local account's record and row
     expect(stored.filter((r) => r.expiredStub).map((r) => r.nonce)).toEqual([nonce(3)]);
     expect(await t.session.tombstoneStore.isDenied(GROUP, nonce(1), 'd4'.repeat(32))).toBe(true);
@@ -123,12 +124,14 @@ describe('on its own demotion the account drops what lets it read requests (AC-H
   it('TWO ACCOUNTS: A is demoted while B (another local account) still administers the group: B\'s orphan row (its link record is gone) survives and B\'s badge is intact', async () => {
     const { t } = await adminWithState();
     // B's pending row on a link whose record was pruned: unattributable, kept up to the pending-request TTL; B's bell rang for it
-    await putPendingJoinRequest({ pubkeyHex: 'f2'.repeat(32), nonce: nonce(77), groupId: GROUP, receivedAt: Date.now(), eventId: 'b-orphan-row' });
+    await putPendingJoinRequest(B, { pubkeyHex: 'f2'.repeat(32), nonce: nonce(77), groupId: GROUP, receivedAt: Date.now(), eventId: 'b-orphan-row' });
     incrementJoinRequest(GROUP);
     const badgeBefore = badge();
     t.roster.admins = [B];
     await sync(t);
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId).sort()).toEqual(['b-orphan-row', 'foreign-row']);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
+    expect((await loadAllPendingJoinRequests(B)).map(r => r.eventId)).toEqual(['b-orphan-row']);
+    expect((await loadAllPendingJoinRequests(OTHER_ACCOUNT)).map(r => r.eventId)).toEqual(['foreign-row']);
     // only A's own counted row left the badge
     expect(badge()).toBe(badgeBefore - 1);
     await finish(t);

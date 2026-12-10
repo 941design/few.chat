@@ -1130,13 +1130,54 @@ describe('unreadStore mutation-gate: a join request arriving during the startup 
       return [...joinRequestIdbStore.entries()];
     });
 
-    await unread.initJoinRequestCounts(['race-jr1']);
+    await unread.initJoinRequestCounts(['race-jr1'], async () => (await entriesMock()).length);
 
     // Both requests are pending, so the badge shows 2. Mutant 117 never queues
     // the mid-scan request for re-read, so the stale snapshot leaves it at 1.
     expect(unread.useUnreadCounts().joinRequests['race-jr1']).toBe(2);
 
     entriesMock.mockImplementation(prev ?? (async () => []));
+  });
+
+  it('discards a previous account’s scan after account cutover', async () => {
+    const unread = await import('@/src/lib/unreadStore');
+    let release!: (count: number) => void;
+    let started!: () => void;
+    const blocked = new Promise<number>((resolve) => { release = resolve; });
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    const old = unread.initJoinRequestCounts(['shared'], () => {
+      started();
+      return blocked;
+    });
+    await running;
+    unread.resetJoinRequestCounts();
+    release(3);
+    await old;
+    expect(unread.useUnreadCounts().joinRequests.shared).toBeUndefined();
+    await unread.initJoinRequestCounts(['shared'], async () => 1);
+    expect(unread.useUnreadCounts().joinRequests.shared).toBe(1);
+  });
+
+  it('does not restore a badge that was cleared after the scan read the group', async () => {
+    const unread = await import('@/src/lib/unreadStore');
+    let release!: () => void;
+    let started!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    let pending = 1;
+    const scan = unread.initJoinRequestCounts(['leaving', 'another'], async (groupId) => {
+      if (groupId === 'leaving') return pending;
+      started();
+      await blocked;
+      return 2;
+    });
+    await running;
+    pending = 0;
+    unread.clearJoinRequestGroup('leaving');
+    release();
+    await scan;
+    expect(unread.useUnreadCounts().joinRequests).toMatchObject({ another: 2 });
+    expect(unread.useUnreadCounts().joinRequests.leaving).toBeUndefined();
   });
 });
 

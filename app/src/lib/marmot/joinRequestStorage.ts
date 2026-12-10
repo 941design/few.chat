@@ -1,12 +1,5 @@
-/**
- * IndexedDB-backed pending join request storage using idb-keyval.
- *
- * Each request is keyed by its eventId in the 'few-join-requests' database.
- * Deduplication: savePendingJoinRequest is a no-op if a request with the same
- * pubkeyHex + groupId already exists.
- */
-
-import { createStore, get, set, del, entries, clear } from 'idb-keyval';
+/** Pending requests and replay markers are isolated by the receiving admin account. */
+import { clear, createStore, del, delMany, get, promisifyRequest, set, type UseStore } from 'idb-keyval';
 import { isPendingJoinRequestExpired } from './joinRequestTtl';
 
 export interface PendingJoinRequest {
@@ -28,119 +21,160 @@ export interface PendingJoinRequest {
    */
   nickname?: string;
   /**
-   * The join-request rumor ID is its storage key and identifies the request
+   * The join-request rumor ID identifies the request within an account
    * during approval or dismissal.
    */
   eventId: string;
 }
 
-// ---------------------------------------------------------------------------
-// IDB store
-// ---------------------------------------------------------------------------
-
 const joinRequestStore = createStore('few-join-requests', 'requests');
-
-export function createJoinRequestStore() {
-  return joinRequestStore;
-}
-
-// ---------------------------------------------------------------------------
-// CRUD
-// ---------------------------------------------------------------------------
-
-/**
- * Save a pending join request. Deduplicates by pubkeyHex + groupId:
- * if a request with the same requester and group already exists, this is a no-op.
- */
-export async function savePendingJoinRequest(request: PendingJoinRequest): Promise<void> {
-  const all = await entries<string, PendingJoinRequest>(joinRequestStore);
-  const duplicate = all.some(
-    ([, existing]) =>
-      existing.pubkeyHex === request.pubkeyHex && existing.groupId === request.groupId
-  );
-  if (duplicate) return;
-  await set(request.eventId, request, joinRequestStore);
-}
-
-/**
- * Stores a pending join request under its id WITHOUT the duplicate scan of `savePendingJoinRequest`. For the inbox
- * handler, which already holds the loaded list and has applied the dedup and the caps itself (one scan per arrival).
- */
-export async function putPendingJoinRequest(request: PendingJoinRequest): Promise<void> {
-  await set(request.eventId, request, joinRequestStore);
-}
-
-/** Every pending join request across all groups. */
-export async function loadAllPendingJoinRequests(): Promise<PendingJoinRequest[]> {
-  const all = await entries<string, PendingJoinRequest>(joinRequestStore);
-  return all.map(([, req]) => req);
-}
-
-/**
- * The live pending requests of one group. Requests past their TTL are deleted (all groups, best effort) and never
- * returned, so an expired request can no longer be shown or approved from a stale list.
- */
-export async function loadPendingJoinRequests(groupId: string, now: number = Date.now()): Promise<PendingJoinRequest[]> {
-  const all = await entries<string, PendingJoinRequest>(joinRequestStore);
-  const expired = all.filter(([, req]) => isPendingJoinRequestExpired(req, now));
-  await Promise.all(expired.map(([key]) => del(key, joinRequestStore).catch(() => undefined)));
-  return all
-    .filter(([, req]) => !isPendingJoinRequestExpired(req, now))
-    .map(([, req]) => req)
-    .filter((req) => req.groupId === groupId);
-}
-
-export async function deletePendingJoinRequest(eventId: string): Promise<void> {
-  await del(eventId, joinRequestStore);
-}
-
-export async function clearPendingJoinRequestsForGroup(groupId: string): Promise<void> {
-  const all = await entries<string, PendingJoinRequest>(joinRequestStore);
-  const toDelete = all.filter(([, req]) => req.groupId === groupId);
-  await Promise.all(toDelete.map(([key]) => del(key, joinRequestStore)));
-}
-
-/** Drop every pending join request across all groups (account-wide reset), and the seen-rumor memory with them. */
-export async function clearAllPendingJoinRequests(): Promise<void> {
-  await clear(joinRequestStore);
-  await clear(seenRumorStore);
-}
-
-// ---------------------------------------------------------------------------
-// Seen rumor ids (S12, AC-JOIN-1 / AC-JOIN-5: dedupe by rumor.id)
-//
-// The library delivers inbox rumors at least once (a crash, a reload or an evicted seen-set entry redelivers the same
-// rumor), so the join-request inbox handler remembers every rumor id it has accepted. Without this memory a request that
-// was consumed (approved) or pruned would come back on a replay. Bounded: when the cap is reached the OLDEST id (by its
-// stored time, not by the storage's key order) is dropped. Only `get`/`set`/`del`/`entries` are used (no `update()`).
-// ---------------------------------------------------------------------------
-
 const seenRumorStore = createStore('few-join-request-seen', 'ids');
 
-/** Most remembered rumor ids. */
+function accountKey(account: string): string {
+  if (!/^[0-9a-f]{64}$/i.test(account)) throw new TypeError('Invalid join-request account');
+  return account.toLowerCase();
+}
+
+/** The second key component is always a string, which sorts before an array. */
+function accountRange(account: string): IDBKeyRange {
+  const key = accountKey(account);
+  return IDBKeyRange.bound([key], [key, []], false, true);
+}
+
+function requestKey(account: string, eventId: string): [string, string] {
+  return [accountKey(account), eventId];
+}
+
+export async function savePendingJoinRequest(account: string, request: PendingJoinRequest): Promise<void> {
+  const rows = await loadAllPendingJoinRequests(account);
+  if (rows.some((row) => row.pubkeyHex === request.pubkeyHex && row.groupId === request.groupId)) return;
+  await putPendingJoinRequest(account, request);
+}
+
+/** The inbox handler has already applied its per-group deduplication and caps. */
+export async function putPendingJoinRequest(account: string, request: PendingJoinRequest): Promise<void> {
+  await set(requestKey(account, request.eventId), request, joinRequestStore);
+}
+
+export async function loadAllPendingJoinRequests(account: string): Promise<PendingJoinRequest[]> {
+  const range = accountRange(account);
+  return joinRequestStore('readonly', (store) => promisifyRequest(store.getAll(range)));
+}
+
+export async function loadPendingJoinRequests(account: string, groupId: string, now: number = Date.now()): Promise<PendingJoinRequest[]> {
+  const rows = await loadAllPendingJoinRequests(account);
+  const expired = rows.filter((row) => isPendingJoinRequestExpired(row, now));
+  await Promise.all(expired.map(({ eventId }) => deletePendingJoinRequest(account, eventId).catch(() => undefined)));
+  return rows.filter((row) => row.groupId === groupId && !isPendingJoinRequestExpired(row, now));
+}
+
+export async function deletePendingJoinRequest(account: string, eventId: string): Promise<void> {
+  await del(requestKey(account, eventId), joinRequestStore);
+}
+
+export async function clearPendingJoinRequestsForGroup(account: string, groupId: string): Promise<void> {
+  const keys = (await loadAllPendingJoinRequests(account))
+    .filter((row) => row.groupId === groupId)
+    .map(({ eventId }) => requestKey(account, eventId));
+  await delMany(keys, joinRequestStore);
+}
+
+/** Legacy keys were strings; account-scoped keys are arrays. */
+function legacyRange(): IDBKeyRange {
+  return IDBKeyRange.bound('', [], false, true);
+}
+
+async function changeLegacyRows(groupId: string, update: (store: IDBObjectStore, key: IDBValidKey, row: PendingJoinRequest) => Promise<void>): Promise<void> {
+  await joinRequestStore('readwrite', async (store) => {
+    const range = legacyRange();
+    const [keys, rows] = await Promise.all([
+      promisifyRequest(store.getAllKeys(range)), promisifyRequest<PendingJoinRequest[]>(store.getAll(range)),
+    ]);
+    for (const [index, row] of rows.entries()) {
+      if (row.groupId === groupId) await update(store, keys[index], row);
+    }
+    await promisifyRequest(store.transaction);
+  });
+}
+
+/** Claim undifferentiated rows once, after the session confirms it actively administers the group. */
+export async function claimLegacyPendingJoinRequests(
+  account: string, groupId: string,
+  canClaim: (row: PendingJoinRequest) => boolean,
+  shouldAdopt: (row: PendingJoinRequest, adopted: readonly PendingJoinRequest[]) => boolean = () => true,
+): Promise<PendingJoinRequest[]> {
+  const owner = accountKey(account);
+  const claimed: PendingJoinRequest[] = [];
+  await changeLegacyRows(groupId, async (store, oldKey, row) => {
+    const key = requestKey(owner, row.eventId);
+    const exists = await promisifyRequest(store.getKey(key));
+    if (!canClaim(row)) return;
+    if (exists === undefined && !isPendingJoinRequestExpired(row, Date.now()) && shouldAdopt(row, claimed)) {
+      store.put(row, key);
+      claimed.push(row);
+    }
+    store.delete(oldKey);
+  });
+  return claimed;
+}
+
+/** Used when the group has no other local owner that could claim its legacy rows. */
+export async function clearLegacyPendingJoinRequestsForGroup(groupId: string): Promise<void> {
+  await changeLegacyRows(groupId, async (store, key) => { store.delete(key); });
+}
+
+/** A wipe with no other local group owner also removes unclaimed legacy data. */
+export async function clearLegacyPendingJoinRequests(): Promise<void> {
+  await Promise.all([joinRequestStore, seenRumorStore].map((db) => db('readwrite', (store) => {
+    store.delete(legacyRange());
+    return promisifyRequest(store.transaction);
+  })));
+}
+
+export async function clearAccountPendingJoinRequests(account: string): Promise<void> {
+  const range = accountRange(account);
+  const clearOwned = (db: UseStore) => db('readwrite', (store) => {
+    store.delete(range);
+    return promisifyRequest(store.transaction);
+  });
+  await Promise.all([clearOwned(joinRequestStore), clearOwned(seenRumorStore)]);
+}
+
+/** Device-wide reset. Also clears any unclaimed legacy rows and replay IDs. */
+export async function clearAllPendingJoinRequests(): Promise<void> {
+  await Promise.all([clear(joinRequestStore), clear(seenRumorStore)]);
+}
+
+/** Most remembered rumor IDs per receiving account. */
 export const SEEN_JOIN_REQUEST_CAP = 512;
 
-/** Whether the rumor id was remembered by `markJoinRequestRumorSeen`. */
-export async function hasSeenJoinRequestRumor(rumorId: string): Promise<boolean> {
-  return (await get<number>(rumorId, seenRumorStore)) !== undefined;
+export async function hasSeenJoinRequestRumor(account: string, rumorId: string): Promise<boolean> {
+  return (await get<number>(requestKey(account, rumorId), seenRumorStore)) !== undefined;
 }
 
-/**
- * Forgets the given rumor ids, so a later delivery of the same request is accepted again instead of being rejected as already
- * seen. For an admin that dropped its pending rows on its own demotion: a re-promotion must show a still-undecided request.
- * Never used for a request that was decided (approval, denial): that memory is what keeps it decided.
- */
-export async function forgetJoinRequestRumorsSeen(rumorIds: readonly string[]): Promise<void> {
-  await Promise.all(rumorIds.map((id) => del(id, seenRumorStore)));
+/** Forget undecided requests dropped on demotion so a later promotion can recover them. */
+export async function forgetJoinRequestRumorsSeen(account: string, rumorIds: readonly string[]): Promise<void> {
+  await delMany(rumorIds.map((id) => requestKey(account, id)), seenRumorStore);
 }
 
-/** Remembers a rumor id (idempotent: the first time is kept), evicting the oldest ids beyond the cap. */
-export async function markJoinRequestRumorSeen(rumorId: string, now: number): Promise<void> {
-  if ((await get<number>(rumorId, seenRumorStore)) !== undefined) return;
-  await set(rumorId, now, seenRumorStore);
-  const all = await entries<string, number>(seenRumorStore);
-  if (all.length <= SEEN_JOIN_REQUEST_CAP) return;
-  // The id just written is never the one evicted, whatever its time (equal times sort in storage order).
-  const oldestFirst = all.filter(([key]) => key !== rumorId).sort((a, b) => a[1] - b[1]);
-  await Promise.all(oldestFirst.slice(0, all.length - SEEN_JOIN_REQUEST_CAP).map(([key]) => del(key, seenRumorStore)));
+/** Remember the first time and prune the oldest IDs in one transaction. */
+export async function markJoinRequestRumorSeen(account: string, rumorId: string, now: number): Promise<void> {
+  const key = requestKey(account, rumorId);
+  const range = accountRange(account);
+  await seenRumorStore('readwrite', async (store) => {
+    if (await promisifyRequest(store.getKey(key)) === undefined) {
+      store.put(now, key);
+      const [keys, times] = await Promise.all([
+        promisifyRequest(store.getAllKeys(range)) as Promise<[string, string][]>,
+        promisifyRequest<number[]>(store.getAll(range)),
+      ]);
+      if (keys.length > SEEN_JOIN_REQUEST_CAP) {
+        const oldest = keys.map((id, i) => ({ id, at: times[i] }))
+          .filter(({ id }) => id[1] !== rumorId)
+          .sort((a, b) => a.at - b.at);
+        for (const { id } of oldest.slice(0, keys.length - SEEN_JOIN_REQUEST_CAP)) store.delete(id);
+      }
+    }
+    await promisifyRequest(store.transaction);
+  });
 }

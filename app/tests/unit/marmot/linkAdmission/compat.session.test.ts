@@ -72,7 +72,7 @@ describe('AC-COMPAT-1: an old-format link keeps working as before', () => {
     await t.session.inboxHandlers.joinRequest(rumor, { id: 'wrap', pubkey: 'ab'.repeat(32), kind: 1059, created_at: 1, tags: [], content: '', sig: '' } as never);
     await t.jobs.idle();
     await t.session.handoverSync.idle();
-    expect((await loadAllPendingJoinRequests()).map((r) => r.pubkeyHex)).toEqual([R1]);
+    expect((await loadAllPendingJoinRequests(A)).map((r) => r.pubkeyHex)).toEqual([R1]);
     expect(t.wraps).toEqual([]);
     expect(errorsOf(t)).toEqual([]);
     // and no handover carries it: a legacy keyless live record is skipped, never sent
@@ -123,7 +123,7 @@ describe('AC-COMPAT-3 against the REAL library inbox demux', () => {
     }
     expect(called).toEqual([]);
     expect(await loadInviteLinks(GROUP)).toEqual([]);
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
   });
 
   it('control: with the admin-channel kind registered (this version) the same rumor IS delivered to its handler', async () => {
@@ -167,12 +167,12 @@ describe('AC-COMPAT-3: a co-admin on an older app version ignores admin-channel 
     t.roster.members = [A, B];
     await t.session.joinRequestAcceptance.acceptViaLinkKey({ eventId: 'e1', requester: R1, nonce: nonce(2) }, LINK_PUBKEY_OF_REQUEST);
     t.group.invite.mockImplementation(async () => { t.roster.members = [A, B, R1]; return [{ status: 'delivered' }]; });
-    const [approved] = await loadAllPendingJoinRequests();
+    const [approved] = await loadAllPendingJoinRequests(A);
     expect(await t.session.approveJoinRequest(approved)).toMatchObject({ ok: true, kind: 'invited' });
     // deny
     const R2 = '22'.repeat(32);
     await t.session.joinRequestAcceptance.acceptViaLinkKey({ eventId: 'e2', requester: R2, nonce: nonce(2) }, LINK_PUBKEY_OF_REQUEST);
-    const denied = (await loadAllPendingJoinRequests()).find((r) => r.pubkeyHex === R2)!;
+    const denied = (await loadAllPendingJoinRequests(A)).find((r) => r.pubkeyHex === R2)!;
     await t.session.denyJoinRequest(denied);
     // delete
     const deleted = await t.session.deleteLink({ nonce: nonce(1) });
@@ -216,7 +216,7 @@ describe('AC-COMPAT-3: a co-admin on an older app version ignores admin-channel 
     await t.deliver(B, { type: 'link-sync-request', groupId: GROUP, someNewField: 1 }, 'known-with-extra');
     await t.jobs.idle();
     expect(await loadInviteLinks(GROUP)).toEqual([]);
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(errorsOf(t)).toEqual([]);
     // the defined set is exactly the six types
     expect([...ADMIN_MESSAGE_TYPES].sort()).toEqual(['link-created', 'link-deleted', 'link-handover', 'link-sync-request', 'request-forwarded', 'request-resolved']);

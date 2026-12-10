@@ -140,8 +140,7 @@ export interface AcceptRequestDeps {
   /**
    * The pending-request store (production: `loadAllPendingJoinRequests` / `putPendingJoinRequest` /
    * `deletePendingJoinRequest`). `loadAll` is the ONE scan per arrival: dedup and both caps are decided on it, and
-   * `save` stores without scanning again. The production store is shared by every local account and keyed by rumor id;
-   * a row is scoped to its account only through the group id, so this core never filters by account (unchanged).
+   * `save` stores without scanning again. The session binds all three operations to its own account.
    */
   requests: {
     loadAll: () => Promise<readonly PendingJoinRequest[]>;
@@ -545,12 +544,12 @@ export function createJoinRequestInboxHandler(deps: AcceptRequestDeps): InboxRum
 export const joinRequestStorePorts = {
   inviteLinks: { get: (nonce: string) => getInviteLink(nonce) },
   requests: {
-    loadAll: () => loadAllPendingJoinRequests(),
-    save: (request: PendingJoinRequest) => putPendingJoinRequest(request),
-    remove: (eventId: string) => deletePendingJoinRequest(eventId),
+    loadAll: (account: string) => loadAllPendingJoinRequests(account),
+    save: (account: string, request: PendingJoinRequest) => putPendingJoinRequest(account, request),
+    remove: (account: string, eventId: string) => deletePendingJoinRequest(account, eventId),
   },
   seen: {
-    has: (rumorId: string) => hasSeenJoinRequestRumor(rumorId),
-    add: (rumorId: string) => markJoinRequestRumorSeen(rumorId, Date.now()),
+    has: (account: string, rumorId: string) => hasSeenJoinRequestRumor(account, rumorId),
+    add: (account: string, rumorId: string) => markJoinRequestRumorSeen(account, rumorId, Date.now()),
   },
 } as const;

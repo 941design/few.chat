@@ -32,7 +32,7 @@ import { activeGroups as selectActiveGroups } from '@/src/lib/marmot/deprecatedR
 import { bareRowBelongsTo, isDeprecated, loadAllGroups, loadGroup, loadMemberProfiles } from '@/src/lib/marmot/groupStorage';
 import { readLegacyAdmins } from '@/src/lib/marmot/legacy';
 import { accountOwnerOf, retireDeprecatedCounters, claimLegacyOnce, claimOwnerOf, claimPortOf, claimThenReconcile, createIncompatibleWipePlan, deprecateAccountRows, listOwnerOf, listStoredGroupsWithoutClient } from '@/src/lib/marmot/deprecation';
-import { loadPendingJoinRequests, type PendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
+import type { PendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
 import { type JoinRequestSender } from '@/src/lib/marmot/joinRequestSender';
 import type { CreateLinkInput, DeleteLinkInput } from '@/src/lib/marmot/linkAdmission/linkAdmissionService';
 import { getPendingDirectInviteMarker } from '@/src/lib/marmot/pendingDirectInviteStorage';
@@ -50,7 +50,7 @@ import { purgeStrangerDmThreads } from '@/src/lib/marmot/chatPersistence';
 import { sendGroupNotice as publishGroupNotice } from '@/src/lib/marmot/sendGroupNotice';
 import { disposeSessionParts } from '@/src/lib/marmot/sessionDispose';
 import { purgeStrangerDmReactions, refreshReactionsFromStorage } from '@/src/lib/reactions/api';
-import { initInviteExpiries, initJoinRequestCounts, initUnreadCounts, purgeStrangerDmCounters, scopeInviteExpiriesToOwner } from '@/src/lib/unreadStore';
+import { initInviteExpiries, initJoinRequestCounts, initUnreadCounts, purgeStrangerDmCounters, resetJoinRequestCounts, scopeInviteExpiriesToOwner } from '@/src/lib/unreadStore';
 import { fetchPublishedBuildId } from '@/src/lib/publishedBuild';
 import { subscribeStoreChanged } from '@/src/lib/crossTab';
 import { applyStoreChanged } from '@/src/lib/crossTabReceiver';
@@ -298,6 +298,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     dmGate.current = ownDmGate;
     dmOverlay.current = [];
     deprecatedIds.current = new Set();
+    resetJoinRequestCounts();
     scopeInviteExpiriesToOwner(null, []);
     let leaseSettled = false;
     gate.current?.resolve();
@@ -689,6 +690,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       live = false;
       if (overlayRefresh.current === refreshOverlay) overlayRefresh.current = null;
       scopeInviteExpiriesToOwner(null, []);
+      resetJoinRequestCounts();
       window.removeEventListener('focus', refreshOverlay);
       removeTestHook?.();
       changes?.complete(new Error('Group relay update was interrupted'));
@@ -776,8 +778,9 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     readLiveMembers(async (groupId) => (await getGroup(groupId)) ?? undefined, id), [getGroup]);
   const loadPendingRequestsForGroup = useCallback(async (groupId: string) => {
     const session = liveSession();
-    const rows = session ? await session.membership.visiblePendingRequests(groupId) : await loadPendingJoinRequests(groupId);
-    setPendingRequests((prev) => ({ ...prev, [groupId]: rows }));
+    if (!session) return;
+    const rows = await session.membership.visiblePendingRequests(groupId);
+    if (liveSession() === session) setPendingRequests((prev) => ({ ...prev, [groupId]: rows }));
   }, [liveSession]);
   const requestProfilesIfStale = useCallback(async (groupId: string) => {
     await liveSession()?.profile.requestProfiles([groupId]).catch(console.warn);

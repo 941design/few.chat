@@ -77,7 +77,7 @@ async function seed(app: RealApp): Promise<void> {
   await e({ eventId: 'v1', account: BOB, kind: 11, rumorId: 'vote-1', content: JSON.stringify({ pollId: `poll-${g.slice(0, 8)}`, responses: ['A'], seq: 1 }), at: T + 15 });
   await mergeMemberProfile(g, { pubkeyHex: BOB, nickname: 'Bob', avatar: null, updatedAt: '2026-01-01T00:00:00.000Z' });
   await saveInviteLink({ nonce: `n-${g.slice(0, 8)}`, groupId: g, createdAt: T, expiresAt: T + 1e9, usageCount: 0, expiryNotified: false, expiryAcknowledged: false, muted: false });
-  await savePendingJoinRequest({ pubkeyHex: 'cc'.repeat(32), nonce: 'nn', groupId: g, receivedAt: Date.now(), eventId: `jr-${g.slice(0, 8)}` });
+  await savePendingJoinRequest(SELF, { pubkeyHex: 'cc'.repeat(32), nonce: 'nn', groupId: g, receivedAt: Date.now(), eventId: `jr-${g.slice(0, 8)}` });
   await recordPendingDirectInvite(g, BOB, 'ref-1');
   await recordOrphanDecline(g, 'ref-orphan');
   await media.setBlob(g, 'fp1', { bytes: new Uint8Array([1, 2, 3]), type: 'image/png' });
@@ -103,7 +103,7 @@ async function residue(app: RealApp) {
     ownRow: await app.row('own1'),
     members: await loadMemberProfiles(g),
     links: await loadInviteLinks(g),
-    joinRequests: (await loadAllPendingJoinRequests()).filter((r) => r.groupId === g),
+    joinRequests: (await loadAllPendingJoinRequests(SELF)).filter((r) => r.groupId === g),
     markers: [...(await loadPendingDirectInviteMarkers(g))],
     orphans: (await loadOrphanDeclines()).filter((o) => o.groupId === g),
     mediaKeys,
@@ -144,7 +144,7 @@ function purgerFor(app: RealApp, state: { group: AbandonableGroup | undefined; a
     clearUnread: clearUnreadGroup,
     // the stored rows AND the in-memory badge, as the production wiring composes them
     clearPendingJoinRequests: async (g) => {
-      await clearPendingJoinRequestsForGroup(g);
+      await clearPendingJoinRequestsForGroup(SELF, g);
       clearJoinRequestGroup(g);
     },
     clearInviteLinks: clearInviteLinksForGroup,

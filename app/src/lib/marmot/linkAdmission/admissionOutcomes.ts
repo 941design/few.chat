@@ -99,7 +99,7 @@ interface AdmissionOutcomes {
    * Session start: records the rows an approval tombstone hides as uncounted (the badge is rebuilt from the visible rows).
    * Call once, before the session handles any event; consumers wait for it. Never rejects.
    */
-  seedUncounted(): Promise<void>;
+  seedUncounted(rows?: readonly PendingJoinRequest[]): Promise<void>;
   /** The approval of the triple can still be restored in this session: a confirmation timer is armed for it. */
   isRestorable(groupId: string, nonce: string, requester: string): boolean;
   /**
@@ -359,10 +359,12 @@ export function createAdmissionOutcomes(deps: AdmissionOutcomesDeps): AdmissionO
       return visible;
     },
 
-    seedUncounted() {
+    seedUncounted(rows) {
+      const previous = seeding;
       seeding = (async () => {
         try {
-          for (const row of await deps.requests.loadAll()) {
+          await previous;
+          for (const row of rows ?? await deps.requests.loadAll()) {
             if (await tombstones.isApproved(row.groupId, row.nonce, lower(row.pubkeyHex))) uncounted.add(row.eventId);
           }
         } catch (error) {

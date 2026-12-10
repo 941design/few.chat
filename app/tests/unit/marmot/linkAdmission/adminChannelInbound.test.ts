@@ -104,8 +104,8 @@ function build(over: Partial<AdminChannelInboundDeps> = {}): Env {
     parking,
     pending: {
       consumeMatching: async (groupId, n, requester) => {
-        const rows = (await loadAllPendingJoinRequests()).filter((r) => r.groupId === groupId && r.nonce === n && r.pubkeyHex === requester);
-        for (const row of rows) await deletePendingJoinRequest(row.eventId);
+        const rows = (await loadAllPendingJoinRequests(own)).filter((r) => r.groupId === groupId && r.nonce === n && r.pubkeyHex === requester);
+        for (const row of rows) await deletePendingJoinRequest(own, row.eventId);
         return rows.length;
       },
     },
@@ -567,8 +567,8 @@ describe('AC-SEC-4: link-deleted and request-resolved are scoped by groupId', ()
     expect(await env.tombstones.isDeleted(G1, nonce(1))).toBe(true);
   });
 
-  const pendingRow = (n: number, requester: string, groupId = G1, eventId = `evt-${n}-${requester.slice(0, 4)}-${groupId}`) =>
-    putPendingJoinRequest({ pubkeyHex: requester, nonce: nonce(n), groupId, receivedAt: T0, eventId });
+  const pendingRow = (own: string, n: number, requester: string, groupId = G1, eventId = `evt-${n}-${requester.slice(0, 4)}-${groupId}`) =>
+    putPendingJoinRequest(own, { pubkeyHex: requester, nonce: nonce(n), groupId, receivedAt: T0, eventId });
 
   it.each([
     ['denied', 'isDenied'],
@@ -576,7 +576,7 @@ describe('AC-SEC-4: link-deleted and request-resolved are scoped by groupId', ()
   ] as const)('request-resolved %s tombstones the triple on (groupId, nonce, requester) even when the link record is gone', async (outcome, check) => {
     const env = build();
     env.setGroup(G1, [B, C]);
-    await pendingRow(1, R1);
+    await pendingRow(env.own, 1, R1);
     expect(await linkOf(1)).toBeUndefined(); // the link record is pruned / never known
 
     await env.send(C, { type: 'request-resolved', groupId: G1, nonce: nonce(1), requester: R1, outcome });
@@ -589,14 +589,14 @@ describe('AC-SEC-4: link-deleted and request-resolved are scoped by groupId', ()
   it('AC-ADM-4: denied removes exactly the rows of (groupId, nonce, requester)', async () => {
     const env = build();
     env.setGroup(G1, [B, C]);
-    await pendingRow(1, R1);
-    await pendingRow(1, R2); // another requester on the same link
-    await pendingRow(2, R1); // the same requester on another link
-    await pendingRow(1, R1, G2); // the same triple in another group
+    await pendingRow(env.own, 1, R1);
+    await pendingRow(env.own, 1, R2); // another requester on the same link
+    await pendingRow(env.own, 2, R1); // the same requester on another link
+    await pendingRow(env.own, 1, R1, G2); // the same triple in another group
 
     await env.send(C, { type: 'request-resolved', groupId: G1, nonce: nonce(1), requester: R1, outcome: 'denied' });
 
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId).sort()).toEqual(
+    expect((await loadAllPendingJoinRequests(env.own)).map((r) => r.eventId).sort()).toEqual(
       [`evt-1-${R2.slice(0, 4)}-${G1}`, `evt-2-${R1.slice(0, 4)}-${G1}`, `evt-1-${R1.slice(0, 4)}-${G2}`].sort(),
     );
   });
@@ -605,18 +605,18 @@ describe('AC-SEC-4: link-deleted and request-resolved are scoped by groupId', ()
     const refreshed: string[] = [];
     const own = build({ onApprovalRecorded: (event) => void refreshed.push(event.groupId) });
     own.setGroup(G1, [B, C]);
-    await pendingRow(1, R1);
-    await pendingRow(1, R2);
+    await pendingRow(own.own, 1, R1);
+    await pendingRow(own.own, 1, R2);
 
     await own.send(C, { type: 'request-resolved', groupId: G1, nonce: nonce(1), requester: R1, outcome: 'approved' });
 
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId).sort()).toEqual([`evt-1-${R1.slice(0, 4)}-${G1}`, `evt-1-${R2.slice(0, 4)}-${G1}`].sort());
+    expect((await loadAllPendingJoinRequests(own.own)).map((r) => r.eventId).sort()).toEqual([`evt-1-${R1.slice(0, 4)}-${G1}`, `evt-1-${R2.slice(0, 4)}-${G1}`].sort());
     expect(await own.tombstones.isApproved(G1, nonce(1), R1)).toBe(true);
     expect(refreshed).toEqual([G1]);
     // Restore: dropping the approval tombstone is all it takes to show the row again (nothing was deleted).
     expect(await own.tombstones.removeApproval(G1, nonce(1), R1)).toBe(true);
     expect(await own.tombstones.isApproved(G1, nonce(1), R1)).toBe(false);
-    expect(await loadAllPendingJoinRequests()).toHaveLength(2);
+    expect(await loadAllPendingJoinRequests(own.own)).toHaveLength(2);
   });
 
   it('AC-ADM-3 / AC-ADM-11: the approval event carries the triple, the store outcome and its origin (a direct message arms the restore timer, a handover must not)', async () => {
@@ -634,29 +634,29 @@ describe('AC-SEC-4: link-deleted and request-resolved are scoped by groupId', ()
   it('AC-ADM-6: a denial for a requester who already holds a leaf is ignored: no tombstone, the row stays; a denial of a non-member applies', async () => {
     const env = build();
     env.setGroup(G1, [B, C], [R1]);
-    await pendingRow(1, R1);
-    await pendingRow(1, R2);
+    await pendingRow(env.own, 1, R1);
+    await pendingRow(env.own, 1, R2);
     await env.send(C, { type: 'request-resolved', groupId: G1, nonce: nonce(1), requester: R1, outcome: 'denied' });
     expect(env.last()).toMatchObject({ outcome: 'ignored', reason: 'denial-for-member' });
     expect(await env.tombstones.isDenied(G1, nonce(1), R1)).toBe(false);
-    expect(await loadAllPendingJoinRequests()).toHaveLength(2);
+    expect(await loadAllPendingJoinRequests(env.own)).toHaveLength(2);
     await env.send(C, { type: 'request-resolved', groupId: G1, nonce: nonce(1), requester: R2, outcome: 'denied' });
     expect(env.last()).toMatchObject({ outcome: 'applied' });
     expect(await env.tombstones.isDenied(G1, nonce(1), R2)).toBe(true);
-    expect((await loadAllPendingJoinRequests()).map((r) => r.pubkeyHex)).toEqual([R1]);
+    expect((await loadAllPendingJoinRequests(env.own)).map((r) => r.pubkeyHex)).toEqual([R1]);
   });
 
   it('AC-ADM-6: a denial that arrives BEFORE the Add removes the row and a later approval/Add cannot bring it back', async () => {
     const env = build();
     env.setGroup(G1, [B, C]);
-    await pendingRow(1, R1);
+    await pendingRow(env.own, 1, R1);
     await env.send(C, { type: 'request-resolved', groupId: G1, nonce: nonce(1), requester: R1, outcome: 'denied' });
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(env.own)).toEqual([]);
     // Same denial again (redelivery) and then the Add shows up (R1 becomes a member): still nothing pending.
     await env.send(C, { type: 'request-resolved', groupId: G1, nonce: nonce(1), requester: R1, outcome: 'denied' });
     env.setGroup(G1, [B, C], [R1]);
     expect(await env.tombstones.isDenied(G1, nonce(1), R1)).toBe(true);
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(env.own)).toEqual([]);
   });
 
   it('request-resolved for a nonce that maps to another group applies nothing', async () => {
@@ -664,20 +664,20 @@ describe('AC-SEC-4: link-deleted and request-resolved are scoped by groupId', ()
     env.setGroup(G1, [B, C]);
     env.setGroup(G2, [B]);
     await env.send(B, { type: 'link-created', groupId: G2, link: wire({ nonce: nonce(1) }) });
-    await pendingRow(1, R1);
+    await pendingRow(env.own, 1, R1);
 
     await env.send(C, { type: 'request-resolved', groupId: G1, nonce: nonce(1), requester: R1, outcome: 'denied' });
     expect(env.last()).toMatchObject({ outcome: 'rejected', reason: 'group-mismatch' });
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(env.own)).toHaveLength(1);
     expect(await env.tombstones.isDenied(G1, nonce(1), R1)).toBe(false);
   });
 
   it('request-resolved from a non-admin applies nothing', async () => {
     const env = build();
     env.setGroup(G1, [B], [M]);
-    await pendingRow(1, R1);
+    await pendingRow(env.own, 1, R1);
     await env.send(M, { type: 'request-resolved', groupId: G1, nonce: nonce(1), requester: R1, outcome: 'denied' });
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(env.own)).toHaveLength(1);
     expect(await env.tombstones.isDenied(G1, nonce(1), R1)).toBe(false);
   });
 });
@@ -786,8 +786,8 @@ describe('AC-SEC-9: link-handover merge', () => {
     const env = build();
     env.setGroup(G1, [B]);
     await env.send(B, { type: 'link-created', groupId: G1, link: wire({ nonce: nonce(1) }) });
-    await putPendingJoinRequest({ pubkeyHex: R1, nonce: nonce(1), groupId: G1, receivedAt: T0, eventId: 'row-r1' });
-    await putPendingJoinRequest({ pubkeyHex: R2, nonce: nonce(1), groupId: G1, receivedAt: T0, eventId: 'row-r2' });
+    await putPendingJoinRequest(env.own, { pubkeyHex: R1, nonce: nonce(1), groupId: G1, receivedAt: T0, eventId: 'row-r1' });
+    await putPendingJoinRequest(env.own, { pubkeyHex: R2, nonce: nonce(1), groupId: G1, receivedAt: T0, eventId: 'row-r2' });
 
     await env.send(B, handover({ tombstones: [{ kind: 'denied', nonce: nonce(1), requester: R1 }, { kind: 'approved', nonce: nonce(1), requester: R2.toUpperCase() }] }));
 
@@ -798,7 +798,7 @@ describe('AC-SEC-9: link-handover merge', () => {
     expect(await env.tombstones.has(G2, nonce(1), R1)).toBe(false);
     expect(await linkOf(1)).toBeDefined(); // the link itself is not affected
     // The denied triple's row is gone (AC-ADM-4); the approved triple's row stays, hidden by its tombstone (AC-ADM-3).
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual(['row-r2']);
+    expect((await loadAllPendingJoinRequests(env.own)).map((r) => r.eventId)).toEqual(['row-r2']);
   });
 
   it('inserts stubs with the clamp, and never re-inserts or re-dates an existing record or stub', async () => {

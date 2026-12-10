@@ -247,7 +247,7 @@ describe('AC-HAND-5: a request published before the promotion is visible after t
     t.linkKeyNets.store.push(request.wrap);
     // B's handover arrives first (A is only a member: parked), then the promotion is ingested.
     await t.deliver(B, handover([link]), 'handover-early');
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(t.session.linkKeyReceive.activeNonces()).toEqual([]);
     const changed = t.deps.onJoinRequestsChanged as unknown as ReturnType<typeof vi.fn>;
     changed.mockClear();

@@ -76,8 +76,8 @@ async function seed(w: World) {
     await set(`few:messages:${id}`, [{ id: 'm' }]);
   }
   // Library-dependent state: A-only group g1 (cleared by deprecation) and the group shared with B (kept: B still owns it).
-  await savePendingJoinRequest({ eventId: `${w.tag}-ev-g1`, groupId: ids.g1, nonce: `${w.tag}-n1`, pubkeyHex: w.C, receivedAt: Date.now() });
-  await savePendingJoinRequest({ eventId: `${w.tag}-ev-sh`, groupId: ids.shared, nonce: `${w.tag}-n2`, pubkeyHex: w.C, receivedAt: Date.now() });
+  await savePendingJoinRequest(w.A, { eventId: `${w.tag}-ev-g1`, groupId: ids.g1, nonce: `${w.tag}-n1`, pubkeyHex: w.C, receivedAt: Date.now() });
+  await savePendingJoinRequest(w.B, { eventId: `${w.tag}-ev-sh`, groupId: ids.shared, nonce: `${w.tag}-n2`, pubkeyHex: w.C, receivedAt: Date.now() });
   return ids;
 }
 
@@ -154,8 +154,8 @@ describe('AC-DEP-4: the ordered plan over real collaborators', () => {
       expect(await get(`few:messages:${id}`)).toEqual([{ id: 'm' }]);
     }
     // AC-DEP-8: library-dependent state of the A-only group is gone; the group still owned by B keeps its shared state.
-    expect(await loadPendingJoinRequests(ids.g1)).toEqual([]);
-    expect(await loadPendingJoinRequests(ids.shared)).toHaveLength(1);
+    expect(await loadPendingJoinRequests(w.A, ids.g1)).toEqual([]);
+    expect(await loadPendingJoinRequests(w.B, ids.shared)).toHaveLength(1);
     await stores.close();
   });
 
@@ -526,7 +526,7 @@ describe('AC-DEP-6: other local accounts are untouched', () => {
       expect(await createAccountHistoryStore(w.B).nextSeq(id)).toBe(3);
       expect(await get(`few:messages:${id}`)).toEqual([{ id: 'm' }]);
     }
-    expect(await loadPendingJoinRequests(ids.shared)).toHaveLength(1);
+    expect(await loadPendingJoinRequests(w.B, ids.shared)).toHaveLength(1);
     expect(await groupSessionWipeCheckpoint.read(w.B)).toBeUndefined();
     expect(await otherStores.account.wipeMarker()).toEqual(otherMarker);
     await stores.close();

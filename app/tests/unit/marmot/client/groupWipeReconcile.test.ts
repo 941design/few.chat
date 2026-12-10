@@ -6,7 +6,6 @@ import { reconcileOverlayGroups } from '@/src/lib/marmot/client/reconcile';
 import { createAccountHistoryStore } from '@/src/lib/marmot/history';
 import { loadAllGroups, loadGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
 import { createSponsorDeclineMarkerStore } from '@/src/lib/marmot/pendingDirectInviteStorage';
-import { createJoinRequestStore } from '@/src/lib/marmot/joinRequestStorage';
 import { createInviteLinkStore } from '@/src/lib/marmot/inviteLinkStorage';
 import { interruptedTexts, rememberText } from '@/src/lib/marmot/send/interruptedText';
 import { installLocalStorage } from '../handlers/realApp';
@@ -55,7 +54,7 @@ describe('group storage wipe', () => {
     const profiles = createStore('few-member-profiles', 'profiles');
     const contexts = createStore('few-invite-contexts', 'contexts');
     const blobs = createStore('few-media-blobs', 'blobs');
-    const requests = createJoinRequestStore();
+    const requests = createStore('few-join-requests', 'requests');
     const links = createInviteLinkStore();
     const outbound = createStore('few-outbound-join-requests', 'requests');
     const history = createAccountHistoryStore(account);
@@ -64,7 +63,7 @@ describe('group storage wipe', () => {
       set('g', { id: 'g', memberPubkeys: [account] }, groups), set('group:g', ['profile'], profiles),
       set(account, ['context'], contexts), set(other, ['other'], contexts),
       set('orphan:media', 'group', blobs), set('dm:peer:media', 'dm', blobs),
-      set('request-event', { groupId: 'orphan', nonce: 'group-link', pubkeyHex: other, eventId: 'request-event', receivedAt: now }, requests),
+      set([account, 'request-event'], { groupId: 'orphan', nonce: 'group-link', pubkeyHex: other, eventId: 'request-event', receivedAt: now }, requests),
       set('group-link', { groupId: 'orphan', nonce: 'group-link', createdAt: now, expiresAt: now + 60_000 }, links),
       set('outbound-nonce', { nonce: 'outbound-nonce', adminPubkeyHex: other, groupName: 'Invited group', sentAt: now }, outbound),
       history.nextSeq('g'), createAccountHistoryStore(other).nextSeq('g'),
@@ -93,7 +92,7 @@ describe('group storage wipe', () => {
     expect(await get(other, contexts)).toEqual(['other']);
     expect(await get('orphan:media', blobs)).toBeUndefined();
     expect(await get('dm:peer:media', blobs)).toBe('dm');
-    expect(await get('request-event', requests)).toBeUndefined();
+    expect(await get([account, 'request-event'], requests)).toBeUndefined();
     expect(await get('group-link', links)).toBeUndefined();
     expect(await get('outbound-nonce', outbound)).toBeUndefined();
     expect(await history.listRows('g')).toEqual([]);

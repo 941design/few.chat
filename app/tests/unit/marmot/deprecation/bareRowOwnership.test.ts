@@ -53,7 +53,7 @@ describe('a bare row naming only account A, touched as account B', () => {
   it('keeps the id-keyed history out of the shared-state purge path of B (shared stores are cleared only without another owner)', async () => {
     await set('g1', row('g1'), metaStore);
     const cleared: string[] = [];
-    await claimLegacyGroups(B, { readLegacyAdmins: async () => 'unknown', statePorts: noopPorts({ clearJoinRequests: async () => { cleared.push('joins'); } }) });
+    await claimLegacyGroups(B, { readLegacyAdmins: async () => 'unknown', statePorts: noopPorts({ clearLegacyJoinRequests: async () => { cleared.push('joins'); } }) });
     expect(cleared).toEqual([]);
     expect(await get('g1', metaStore)).toEqual(row('g1'));
   });

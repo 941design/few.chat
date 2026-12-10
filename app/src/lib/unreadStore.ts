@@ -230,8 +230,9 @@ async function reconcileInit(
   baseFor?: (key: string, pre: number, stored: number) => number,
   onStart?: () => void,
   exact = false,
+  shouldCommit?: () => boolean,
 ): Promise<void> {
-  const run = reconcileChain[slice].then(() => reconcileInitExclusive(slice, keys, computeForKey, merge, onCommit, baseFor, onStart, exact));
+  const run = reconcileChain[slice].then(() => reconcileInitExclusive(slice, keys, computeForKey, merge, onCommit, baseFor, onStart, exact, shouldCommit));
   // Keep the queue alive even if this call rejects — one caller's failure
   // must not wedge every later same-slice reconcile behind a rejected
   // promise forever. The caller of `reconcileInit` still observes the real
@@ -249,7 +250,9 @@ async function reconcileInitExclusive(
   baseFor: (key: string, pre: number, stored: number) => number = (_key, pre, stored) => Math.max(pre, stored),
   onStart?: () => void,
   exact = false,
+  shouldCommit?: () => boolean,
 ): Promise<void> {
+  if (shouldCommit && !shouldCommit()) return;
   initInProgress[slice] = true;
   initTouched[slice].clear();
   initLive[slice].clear();
@@ -270,6 +273,7 @@ async function reconcileInitExclusive(
         if (n > 0) next[key] = n;
         else delete next[key];
       }
+      if (shouldCommit && !shouldCommit()) return;
       onCommit?.(next);
       state = { ...state, [slice]: next };
       emit();
@@ -310,6 +314,7 @@ async function reconcileInitExclusive(
     // count left must drop its stale entry too — the default keeps it, which an
     // initial scan wants (a live-only bump must survive an empty store).
     if (exact) for (const key of keys) if (!(key in next)) delete merged[key];
+    if (shouldCommit && !shouldCommit()) return;
     state = { ...state, [slice]: merged };
     emit();
   } finally {
@@ -483,21 +488,27 @@ export async function recomputeUnread(groupId: string, ownPubkey: string): Promi
  * Initialise join request counts from persisted pending requests in IDB.
  * Called once after MarmotContext loads groups.
  */
-export async function initJoinRequestCounts(groupIds: string[], countVisible?: (groupId: string) => Promise<number>) {
-  const { entries } = await import('idb-keyval');
-  const { createJoinRequestStore } = await import('@/src/lib/marmot/joinRequestStorage');
-  const store = createJoinRequestStore();
+let joinRequestScopeVersion = 0;
+
+/** Reset the account's join-request badges and invalidate any scan still in flight. */
+export function resetJoinRequestCounts(): void {
+  joinRequestScopeVersion++;
+  if (Object.keys(state.joinRequests).length === 0) return;
+  state = { ...state, joinRequests: {} };
+  emit();
+}
+
+export async function initJoinRequestCounts(groupIds: string[], countVisible: (groupId: string) => Promise<number>) {
+  const version = joinRequestScopeVersion;
   await reconcileInit('joinRequests', groupIds, async (groupId) => {
     try {
       // The session counts what the UI shows: a row hidden by an approval tombstone does not ring (AC-ADM-3).
-      if (countVisible) return await countVisible(groupId);
-      const all = await entries<string, { groupId: string }>(store);
-      return all.filter(([, req]) => req.groupId === groupId).length;
+      return await countVisible(groupId);
     } catch {
       // Non-fatal — join request store may not exist yet
       return 0;
     }
-  });
+  }, 'reread', undefined, undefined, undefined, false, () => version === joinRequestScopeVersion);
 }
 
 // --- Join request counter API ---
@@ -541,6 +552,10 @@ export function decrementJoinRequest(groupId: string) {
 
 /** Remove join request tracking for a group (called on group leave). */
 export function clearJoinRequestGroup(groupId: string) {
+  if (initInProgress.joinRequests) {
+    initTouched.joinRequests.add(groupId);
+    initReadDuring.joinRequests.add(groupId);
+  }
   if (state.joinRequests[groupId]) {
     const next = { ...state.joinRequests };
     delete next[groupId];

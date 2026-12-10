@@ -155,21 +155,21 @@ describe('a request reaches the session\'s acceptance core (AC-RECV-1, AC-RECV-4
 
     const request = buildWrap({ linkPubkey: keyA, nonce: link.nonce, requesterName: 'Rae' });
     netA.emit(request.wrap);
-    await vi.waitFor(async () => expect((await loadAllPendingJoinRequests()).filter((r) => r.groupId === GROUP)).toHaveLength(1));
-    const [row] = await loadAllPendingJoinRequests();
+    await vi.waitFor(async () => expect((await loadAllPendingJoinRequests(A)).filter((r) => r.groupId === GROUP)).toHaveLength(1));
+    const [row] = await loadAllPendingJoinRequests(A);
     expect(row).toMatchObject({ nonce: link.nonce, pubkeyHex: request.requester, nickname: 'Rae', eventId: request.rumorId });
     const notifications = changed.mock.calls.length;
     expect(notifications).toBeGreaterThan(0);
 
     netA.emit(request.wrap);
     await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(A)).toHaveLength(1);
     expect(changed.mock.calls.length).toBe(notifications);
 
     // a wrap decrypted by B's key that names A's nonce (AC-SEC-7)
     netB.emit(buildWrap({ linkPubkey: keyB, nonce: link.nonce, requesterName: 'Mallory' }).wrap);
     await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(A)).toHaveLength(1);
     await finish(t);
   });
 });

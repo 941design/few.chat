@@ -4,13 +4,13 @@
  * contexts and link-admission state (tombstones, parked admin messages). Local only: nothing here publishes. Group history (chat, polls, reactions,
  * edits, media, member profiles) is never touched.
  *
- * Stores keyed by group id alone (join requests, invite links) are shared with every local
- * account that holds the same group, so they are cleared only when no other account owns an
- * overlay row for the id; account-scoped state (direct invites, invite contexts, link-admission state) always is.
+ * Invite links and unclaimed legacy requests are shared with every local account
+ * that holds the same group. Only the last owner clears those shared stores.
+ * Pending requests, direct invites, contexts and admission state are cleared for this account.
  */
 import { hasOtherGroupOwner } from '../groupStorage';
 import { clearPendingDirectInvitesForGroup, clearSponsorPendingDirectInvites } from '../pendingDirectInviteStorage';
-import { clearPendingJoinRequestsForGroup } from '../joinRequestStorage';
+import { clearLegacyPendingJoinRequestsForGroup, clearPendingJoinRequestsForGroup } from '../joinRequestStorage';
 import { clearInviteLinksForGroup } from '../inviteLinkStorage';
 import { clearLinkAdmissionStateForGroup } from '../linkAdmission/admissionStateWipe';
 import { createInviteContextStore } from '../invitations';
@@ -21,7 +21,8 @@ export interface DeprecatedStatePorts {
   hasOtherOwner(groupId: string, account: string): Promise<boolean>;
   clearPendingDirectInvites(groupId: string, account: string): Promise<void>;
   clearSponsorDirectInvites(groupId: string, account: string): Promise<void>;
-  clearJoinRequests(groupId: string): Promise<void>;
+  clearJoinRequests(groupId: string, account: string): Promise<void>;
+  clearLegacyJoinRequests?(groupId: string): Promise<void>;
   clearInviteLinks(groupId: string): Promise<void>;
   clearInviteContexts(groupId: string, account: string): Promise<void>;
   /** Account-scoped link-admission state: tombstones and parked admin messages (may hold link private keys). */
@@ -32,10 +33,11 @@ export const defaultStatePorts: DeprecatedStatePorts = {
   hasOtherOwner: hasOtherGroupOwner,
   clearPendingDirectInvites: (groupId, account) => clearPendingDirectInvitesForGroup(groupId, account),
   clearSponsorDirectInvites: (groupId, account) => clearSponsorPendingDirectInvites(account, groupId),
-  async clearJoinRequests(groupId) {
-    await clearPendingJoinRequestsForGroup(groupId);
+  async clearJoinRequests(groupId, account) {
+    await clearPendingJoinRequestsForGroup(account, groupId);
     clearJoinRequestGroup(groupId);
   },
+  clearLegacyJoinRequests: clearLegacyPendingJoinRequestsForGroup,
   async clearInviteLinks(groupId) {
     await clearInviteLinksForGroup(groupId);
     clearInviteExpiries(groupId);
@@ -63,6 +65,7 @@ export async function clearDeprecatedGroupState(
     () => ports.clearSponsorDirectInvites(groupId, account),
     () => ports.clearInviteContexts(groupId, account),
     () => ports.clearLinkAdmissionState(groupId, account),
+    () => ports.clearJoinRequests(groupId, account),
   ];
   let shared: boolean;
   try {
@@ -75,7 +78,7 @@ export async function clearDeprecatedGroupState(
   if (!shared) {
     tasks.push(
       () => ports.clearPendingDirectInvites(groupId, account),
-      () => ports.clearJoinRequests(groupId),
+      () => ports.clearLegacyJoinRequests?.(groupId) ?? Promise.resolve(),
       () => ports.clearInviteLinks(groupId),
     );
   }

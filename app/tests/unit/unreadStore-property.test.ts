@@ -770,7 +770,9 @@ describe('initUnreadCounts — NoCoverage baseline: IDB-backed group message cou
 
 // ── initJoinRequestCounts — NoCoverage cluster (lines 157-170) ────────────────
 
-describe('initJoinRequestCounts — NoCoverage baseline: IDB-backed join request counts', () => {
+describe('initJoinRequestCounts — session-scoped join request counts', () => {
+  const countFixtureRequests = async (groupId: string) =>
+    idbEntries.filter(([, row]) => (row as { groupId: string }).groupId === groupId).length;
   /**
    * initJoinRequestCounts uses idb-keyval `entries()` on the joinRequestStore.
    * Groups not in the provided array are filtered out.
@@ -793,7 +795,7 @@ describe('initJoinRequestCounts — NoCoverage baseline: IDB-backed join request
       ['req-3', { groupId: g2 }],
       ['req-4', { groupId: 'unknown-group' }], // not in our list
     ];
-    await initJoinRequestCounts([g1, g2]);
+    await initJoinRequestCounts([g1, g2], countFixtureRequests);
     const counts = useUnreadCounts().joinRequests;
     expect(counts[g1]).toBe(2);
     expect(counts[g2]).toBe(1);
@@ -803,7 +805,7 @@ describe('initJoinRequestCounts — NoCoverage baseline: IDB-backed join request
   it('no entries yields empty joinRequests map', async () => {
     const g = uid();
     idbEntries = [];
-    await initJoinRequestCounts([g]);
+    await initJoinRequestCounts([g], countFixtureRequests);
     expect(useUnreadCounts().joinRequests[g]).toBeUndefined();
   });
 
@@ -814,7 +816,7 @@ describe('initJoinRequestCounts — NoCoverage baseline: IDB-backed join request
     incrementUnread(gMsg);
     const g = uid();
     idbEntries = [['req-1', { groupId: g }]];
-    await initJoinRequestCounts([g]);
+    await initJoinRequestCounts([g], countFixtureRequests);
     // state = { ...state, joinRequests: next } must preserve other fields
     expect(useUnreadCounts().directMessages[peer.toLowerCase()]).toBe(1);
     expect(useUnreadCounts().counts[gMsg]).toBe(1);
@@ -825,7 +827,7 @@ describe('initJoinRequestCounts — NoCoverage baseline: IDB-backed join request
       idbEntries = [];
       const g = uid();
       idbEntries = Array.from({ length: n }, (_, i) => [`req-${i}`, { groupId: g }]) as [string, unknown][];
-      await initJoinRequestCounts([g]);
+      await initJoinRequestCounts([g], countFixtureRequests);
       if (n > 0) {
         expect(useUnreadCounts().joinRequests[g]).toBe(n);
       } else {

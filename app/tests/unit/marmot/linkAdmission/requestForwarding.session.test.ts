@@ -75,7 +75,7 @@ describe('the link maker forwards a legacy admin= request (AC-COMPAT-2)', () => 
     const { rumor, wrap } = legacyRequest(1);
     await maker.session.inboxHandlers.joinRequest(rumor, wrap);
     // the maker's own behaviour is exactly as before the epic
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual([rumor.id]);
+    expect((await loadAllPendingJoinRequests(A)).map((r) => r.eventId)).toEqual([rumor.id]);
     await settle(maker);
 
     expect(maker.wraps.map((w) => w.to)).toEqual([B]);
@@ -125,7 +125,7 @@ describe('the link maker forwards a legacy admin= request (AC-COMPAT-2)', () => 
     // the inbox backlog of the starting session is processed BEFORE the group attached
     await maker.session.inboxHandlers.joinRequest(rumor, wrap);
     await settle(maker);
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual([rumor.id]);
+    expect((await loadAllPendingJoinRequests(A)).map((r) => r.eventId)).toEqual([rumor.id]);
     expect(forwardsTo(maker, B)).toEqual([]);
 
     await maker.session.syncOverlay(maker.group as unknown as MarmotGroup);
@@ -160,7 +160,7 @@ describe('the link maker forwards a legacy admin= request (AC-COMPAT-2)', () => 
     const { rumor, wrap } = legacyRequest(1);
     await expect(maker.session.inboxHandlers.joinRequest(rumor, wrap)).resolves.toBeUndefined();
     await settle(maker);
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual([rumor.id]);
+    expect((await loadAllPendingJoinRequests(A)).map((r) => r.eventId)).toEqual([rumor.id]);
     expect(forwardsTo(maker, B)).toEqual([]);
     expect(reasons(maker)).toContain('publish-refused');
     await finish(maker);
@@ -190,7 +190,7 @@ describe('what is NOT forwarded', () => {
     const { rumor, wrap } = legacyRequest(1);
     await maker.session.inboxHandlers.joinRequest(rumor, wrap);
     await settle(maker);
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual([rumor.id]);
+    expect((await loadAllPendingJoinRequests(A)).map((r) => r.eventId)).toEqual([rumor.id]);
     expect(maker.wraps).toEqual([]);
     expect(maker.deps.onError).not.toHaveBeenCalled();
     await finish(maker);
@@ -205,7 +205,7 @@ describe('what is NOT forwarded', () => {
     const { rumor, wrap } = legacyRequest(1);
     await maker.session.inboxHandlers.joinRequest(rumor, wrap);
     await settle(maker);
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(A)).toEqual([]);
     expect(maker.wraps).toEqual([]);
     await finish(maker);
   });
@@ -216,7 +216,7 @@ describe('what is NOT forwarded', () => {
     const { rumor, wrap } = legacyRequest(1);
     await t.session.inboxHandlers.joinRequest(rumor, wrap);
     await settle(t);
-    expect((await loadAllPendingJoinRequests()).map((r) => r.eventId)).toEqual([rumor.id]);
+    expect((await loadAllPendingJoinRequests(B)).map((r) => r.eventId)).toEqual([rumor.id]);
     expect(t.wraps).toEqual([]);
     await finish(t);
   });
@@ -250,21 +250,21 @@ describe('the receiver applies a forward only under AC-SEC-10', () => {
   it('the maker (a current admin) forwarding a request of a link of this group creates exactly one pending row', async () => {
     const t = await coAdmin();
     await t.deliver(A, forward(), 'f-1');
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(B)).toHaveLength(1);
     await finish(t);
   });
 
   it('a forward from an admin who is NOT the link\'s maker creates no pending row (AC-SEC-10), whatever link context it carries', async () => {
     const t = await coAdmin();
     await t.deliver(C, forward({ link: { nonce: nonce(1), createdAt: startedAt, expiresAt: startedAt + 1000, makerPubkey: C, privateKey: KEY, relays: ['wss://x.example'] } }), 'f-c');
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(B)).toEqual([]);
     await finish(t);
   });
 
   it('a forward from a member that is no admin is parked by the inbound handler and never applied', async () => {
     const t = await coAdmin({ admins: [B], members: [A, B] });
     await t.deliver(A, forward(), 'f-nonadmin-maker');
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(B)).toEqual([]);
     await finish(t);
   });
 
@@ -273,7 +273,7 @@ describe('the receiver applies a forward only under AC-SEC-10', () => {
     await t.deliver(A, forward({}, 99), 'f-unknown');
     await saveInviteLink(buildCoAdminLink({ nonce: nonce(5), groupId: 'other-group', receiverPubkey: B, makerPubkey: A }));
     await t.deliver(A, forward({ nonce: nonce(5) }, 5), 'f-other-group');
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(B)).toEqual([]);
     await finish(t);
   });
 
@@ -281,7 +281,7 @@ describe('the receiver applies a forward only under AC-SEC-10', () => {
     const t = await ready({ own: B, roster: { admins: [A, B], members: [A, B] } });
     await saveInviteLink(buildCoAdminLink({ nonce: nonce(1), groupId: GROUP, receiverPubkey: C, makerPubkey: A }));
     await t.deliver(A, forward(), 'f-foreign');
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(B)).toEqual([]);
     await finish(t);
   });
 
@@ -290,9 +290,9 @@ describe('the receiver applies a forward only under AC-SEC-10', () => {
     const base = forward();
     await t.deliver(A, { ...base, rumor: { ...base.rumor, id: 'a1'.repeat(32) } }, 'f-forged-id');
     await t.deliver(A, { ...base, rumor: { ...base.rumor, pubkey: 'ab'.repeat(32) } }, 'f-altered');
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(B)).toEqual([]);
     await t.deliver(A, base, 'f-genuine');
-    expect(await loadAllPendingJoinRequests()).toHaveLength(1);
+    expect(await loadAllPendingJoinRequests(B)).toHaveLength(1);
     await finish(t);
   });
 
@@ -302,7 +302,7 @@ describe('the receiver applies a forward only under AC-SEC-10', () => {
     await t.deliver(A, { ...base, rumor: { ...base.rumor, kind: 14 } }, 'f-kind');
     await t.deliver(A, { ...base, rumor: { ...base.rumor, content: 'hello' } }, 'f-content');
     await t.deliver(A, { ...base, rumor: { ...base.rumor, content: JSON.stringify({ type: 'join_request', nonce: nonce(2), name: 'x' }) } }, 'f-nonce');
-    expect(await loadAllPendingJoinRequests()).toEqual([]);
+    expect(await loadAllPendingJoinRequests(B)).toEqual([]);
     await finish(t);
   });
 });
@@ -315,7 +315,7 @@ describe('AC-RECV-6: a forwarded request gets the SAME validation as a legacy on
     const t = await ready({ own: B, roster: { admins: [A, B], members: [A, B] } });
     await saveInviteLink(buildCoAdminLink({ nonce: nonce(1), groupId: GROUP, receiverPubkey: B, makerPubkey: A }));
     await prepare(t);
-    const before = (await loadAllPendingJoinRequests()).length;
+    const before = (await loadAllPendingJoinRequests(B)).length;
     const { rumor, wrap } = legacyRequest(1);
     if (path === 'legacy') await t.session.inboxHandlers.joinRequest(rumor, wrap);
     else {
@@ -325,7 +325,7 @@ describe('AC-RECV-6: a forwarded request gets the SAME validation as a legacy on
         rumor: { id: rumor.id, pubkey: rumor.pubkey, created_at: rumor.created_at, kind: rumor.kind, tags: rumor.tags.map((tag) => [...tag]), content: rumor.content },
       }, `parity-${rumor.id}`);
     }
-    const stored = (await loadAllPendingJoinRequests()).length > before;
+    const stored = (await loadAllPendingJoinRequests(B)).length > before;
     await finish(t);
     return stored;
   }
@@ -336,9 +336,9 @@ describe('AC-RECV-6: a forwarded request gets the SAME validation as a legacy on
     ['a deleted link (deletion tombstone)', async (t) => { await t.session.tombstoneStore.add({ kind: 'deleted', groupId: GROUP, nonce: nonce(1), expiresAt: startedAt + DAY_MS - 5000 }); }, false],
     ['a requester this admin denied on this link', async (t) => { await t.session.tombstoneStore.add({ kind: 'denied', groupId: GROUP, nonce: nonce(1), requester: REQUESTER, expiresAt: startedAt + DAY_MS - 5000 }); }, false],
     ['a requester who already is a member', async (t) => { t.roster.members = [A, B, REQUESTER]; await t.session.syncOverlay(t.group as unknown as MarmotGroup); await t.jobs.idle(); }, false],
-    ['a request of this requester that is already pending (dedupe)', async () => { await putPendingJoinRequest({ pubkeyHex: REQUESTER, nonce: nonce(1), groupId: GROUP, receivedAt: Date.now(), eventId: 'older-row' }); }, false],
+    ['a request of this requester that is already pending (dedupe)', async () => { await putPendingJoinRequest(B, { pubkeyHex: REQUESTER, nonce: nonce(1), groupId: GROUP, receivedAt: Date.now(), eventId: 'older-row' }); }, false],
     ['a full pending list (50 requests of this group)', async () => {
-      for (let i = 0; i < 50; i += 1) await putPendingJoinRequest({ pubkeyHex: i.toString(16).padStart(64, '0'), nonce: nonce(1), groupId: GROUP, receivedAt: Date.now(), eventId: `row-${i}` });
+      for (let i = 0; i < 50; i += 1) await putPendingJoinRequest(B, { pubkeyHex: i.toString(16).padStart(64, '0'), nonce: nonce(1), groupId: GROUP, receivedAt: Date.now(), eventId: `row-${i}` });
     }, false],
   ];
   it.each(states)('same outcome through both entries: %s', async (_name, prepare, expected) => {

@@ -299,6 +299,9 @@ and the product refuses to add an admin-only broadcast to the group, ADR-010).
   that missed a message catches up on its own: at every session start and relay
   reconnect (at most once per 10 minutes per group) it asks the other admins to resend
   the group's links and decisions, and any admin answers.
+- **Two admins on one device have independent pending lists.** Each account can
+  act on a request it receives, and the decision reaches the other account over
+  the same admin channel used on separate devices.
 - **A newly promoted admin receives everything live.** Every admin that sees the
   promotion sends the new admin the group's unexpired links (with keys) and the
   remembered decisions it can vouch for (deletions, denials, approvals whose admission this

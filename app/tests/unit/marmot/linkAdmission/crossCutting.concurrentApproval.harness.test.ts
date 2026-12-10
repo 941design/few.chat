@@ -43,7 +43,8 @@ async function run(c: Interleaving, opts: { heal?: boolean; patience?: number } 
   const linkPubkey = getPublicKey(Uint8Array.from(Buffer.from(created.link.privateKey as string, 'hex')));
   await saveOutboundJoinRequest({ nonce: NONCE, accountPubkey: r.pubkey, adminPubkeyHex: DAVE, groupName: 'Club', sentAt: Date.now() - 1000, linkPubkey });
   const request: PendingJoinRequest = { pubkeyHex: r.pubkey, nonce: NONCE, groupId: w.groupId, receivedAt: Date.now(), nickname: 'Rae', eventId: 'req-adm9' };
-  await putPendingJoinRequest(request);
+  await putPendingJoinRequest(a.pubkey, request);
+  await putPendingJoinRequest(b.pubkey, request);
 
   const fromB = (e: { id: string }) => b.hold.published.some((p) => p.id === e.id);
   const fromA = (e: { id: string }) => a.hold.published.some((p) => p.id === e.id);
@@ -93,7 +94,8 @@ async function run(c: Interleaving, opts: { heal?: boolean; patience?: number } 
 
   // No lingering rows on either admin, no surfaced error, outcomes are the two legal ones.
   await until(async () => (await a.session.visiblePendingRequests(w.groupId)).length === 0 && (await b.session.visiblePendingRequests(w.groupId)).length === 0
-    && (await loadPendingJoinRequests(w.groupId)).length === 0, 'no pending row on either admin', 30_000);
+    && (await loadPendingJoinRequests(w.a.pubkey, w.groupId)).length === 0
+    && (await loadPendingJoinRequests(w.b.pubkey, w.groupId)).length === 0, 'no pending row on either admin', 30_000);
   for (const p of [a, b, r]) expect(p.errors).toEqual([]);
   for (const out of [outA, outB]) expect(out).toMatchObject({ ok: true });
   const kinds = [(outA as { kind?: string }).kind, (outB as { kind?: string }).kind];
@@ -117,7 +119,8 @@ describe('AC-ADM-9: simultaneous approval by two admins converges on one members
     await created.replication;
     await saveOutboundJoinRequest({ nonce: NONCE, accountPubkey: r.pubkey, adminPubkeyHex: DAVE, groupName: 'Club', sentAt: Date.now() - 1000, linkPubkey: getPublicKey(Uint8Array.from(Buffer.from(created.link.privateKey as string, 'hex'))) });
     const request: PendingJoinRequest = { pubkeyHex: r.pubkey, nonce: NONCE, groupId: w2.groupId, receivedAt: Date.now(), nickname: 'Rae', eventId: 'req-seq' };
-    await putPendingJoinRequest(request);
+    await putPendingJoinRequest(a.pubkey, request);
+    await putPendingJoinRequest(b.pubkey, request);
     expect(await a.session.approveJoinRequest(request)).toMatchObject({ ok: true, kind: 'invited' });
     const groupB = await w2.groupOf(b);
     await until(() => groupB.leaves(r.pubkey).length === 1, 'B ingested A\'s Add');

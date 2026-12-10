@@ -55,14 +55,14 @@ describe('AC-CHAN-3: no admin-channel flow sends an MLS application message to t
   it('forward: a legacy (admin=) request reaches the maker and is forwarded as request-forwarded', async () => {
     const m = mark();
     await w.r.session.sendJoinRequest({ adminPubkeyHex: w.a.pubkey, nonce: NONCE, groupName: 'Club', requesterName: 'Rae' });
-    await until(async () => (await loadPendingJoinRequests(w.groupId)).some((x) => x.pubkeyHex === w.r.pubkey), 'the maker holds the legacy request');
+    await until(async () => (await loadPendingJoinRequests(w.a.pubkey, w.groupId)).some((x) => x.pubkeyHex === w.r.pubkey), 'the maker holds the legacy request');
     await expectFlow(m, { sender: w.a, type: 'request-forwarded', to: [w.b], commits: 0 });
   }, 90_000);
 
   it('resolve (deny): request-resolved denied reaches the other admin and is applied there as a denial tombstone', async () => {
     const stranger = 'e9'.repeat(32);
     const row: PendingJoinRequest = { pubkeyHex: stranger, nonce: NONCE, groupId: w.groupId, receivedAt: Date.now(), nickname: 'Stranger', eventId: 'req-deny-1' };
-    await putPendingJoinRequest(row);
+    await putPendingJoinRequest(w.a.pubkey, row);
     const m = mark();
     await w.b.session.denyJoinRequest(row);
     await expectFlow(m, { sender: w.b, type: 'request-resolved', to: [w.a], commits: 0 });
@@ -70,7 +70,7 @@ describe('AC-CHAN-3: no admin-channel flow sends an MLS application message to t
   }, 90_000);
 
   it('resolve (approve): the Add is the ONE kind-445 commit; the approval announcement is an admin-channel message, not a group send', async () => {
-    const row = (await loadPendingJoinRequests(w.groupId)).find((x) => x.pubkeyHex === w.r.pubkey)!;
+    const row = (await loadPendingJoinRequests(w.a.pubkey, w.groupId)).find((x) => x.pubkeyHex === w.r.pubkey)!;
     const m = mark();
     const outcome = await w.a.session.approveJoinRequest(row);
     expect(outcome).toMatchObject({ ok: true, kind: 'invited' });
