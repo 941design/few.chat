@@ -23,8 +23,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import QRCode from 'qrcode';
-import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
+import { finalizeEvent, generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
+import { buildShareUrl, encodeCard } from '../../src/lib/contactCard';
 import { buildInviteUrl } from '../../src/lib/marmot/inviteLinkGeneration';
+import { computeTestKeypairs, USER_A } from './helpers/auth-helpers';
+import { suppressErrorOverlay } from './helpers/dismiss-error-overlay';
 
 const FRAME_W = 1280;
 const FRAME_H = 720;
@@ -139,3 +142,96 @@ test.describe('In-app scanner opens a real group invitation QR from a camera fee
     });
   }
 });
+
+for (const { blocked, uppercase, duplicate = false } of [
+  { blocked: false, uppercase: false },
+  { blocked: true, uppercase: false },
+  { blocked: false, uppercase: true },
+  { blocked: true, uppercase: true },
+  { blocked: true, uppercase: true, duplicate: true },
+]) {
+  const keyDescription = duplicate ? 'legacy uppercase plus an active duplicate' : uppercase ? 'legacy uppercase' : 'lowercase';
+  test(`scanning an existing ${blocked ? 'blocked' : 'active'} contact with a ${keyDescription} key opens its named notice`, async ({}, testInfo) => {
+    test.setTimeout(60_000);
+    await computeTestKeypairs({ perTest: true });
+    const secretKey = generateSecretKey();
+    const peer = getPublicKey(secretKey);
+    const nickname = 'Aspen';
+    const card = await encodeCard(peer, { nickname, createdAt: Math.floor(Date.now() / 1000) },
+      async (event) => finalizeEvent(event, secretKey));
+    const directory = mkdtempSync(join(tmpdir(), 'few-qr-contact-'));
+    const video = join(directory, 'contact.y4m');
+    let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+    try {
+      await writeQrY4m(video, buildShareUrl(card), 0.65);
+      browser = await chromium.launch({
+        args: [
+          '--use-fake-ui-for-media-stream',
+          '--use-fake-device-for-media-stream',
+          `--use-file-for-fake-video-capture=${video}`,
+        ],
+      });
+      const context = await browser.newContext({
+        baseURL: testInfo.project.use.baseURL,
+        viewport: { width: 412, height: 839 },
+      });
+      await suppressErrorOverlay(context);
+      await context.addInitScript(({ privateKeyHex, pubkeyHex, seedHex }) => {
+        localStorage.setItem('lp_nostrIdentity_v1', JSON.stringify({ privateKeyHex, pubkeyHex, seedHex }));
+        localStorage.setItem('lp_userProfile_v1', JSON.stringify({ nickname: 'Brooke', avatar: null }));
+      }, USER_A);
+      const page = await context.newPage();
+      await page.goto(`/add/#c=${card}`);
+      await expect(page.getByTestId('contact-added-success')).toBeVisible();
+      if (blocked) {
+        await page.getByTestId('contact-detail-view-profile').click();
+        await page.getByTestId('profile-archive').click();
+        await page.getByTestId('block-confirm-btn').click();
+        await expect(page.getByTestId('profile-blocked-notice')).toBeVisible();
+      }
+      const storedKey = uppercase ? peer.toUpperCase() : peer;
+      if (uppercase) {
+        await page.evaluate(({ peer, storedKey, duplicate }) => {
+          const contacts = JSON.parse(localStorage.getItem('lp_contacts_v1')!);
+          contacts[storedKey] = { ...contacts[peer], pubkeyHex: storedKey };
+          delete contacts[storedKey].pendingConfirmationSince;
+          if (duplicate) {
+            contacts[peer].archivedAt = null;
+          } else {
+            delete contacts[peer];
+          }
+          localStorage.setItem('lp_contacts_v1', JSON.stringify(contacts));
+        }, { peer, storedKey, duplicate });
+      }
+
+      await page.goto('/contacts/');
+      const row = page.getByTestId(`contact-card-${storedKey}`);
+      if (blocked && !duplicate) {
+        await expect(page.getByTestId('contacts-hidden-state')).toBeVisible();
+        await expect(row).toHaveCount(0);
+      } else if (!blocked) {
+        await expect(row).toBeVisible();
+      }
+      await page.getByTestId('qr-scan-fab').click();
+      await expect(page.getByTestId('qr-scan-fab-modal')).toBeHidden({ timeout: 20_000 });
+      await expect(page).toHaveURL(new RegExp(`/contacts/?.*id=${peer}`));
+      await expect(page.getByTestId('contact-already-exists-info')).toHaveText(blocked
+        ? 'Aspen is already in your contacts, but you have blocked them.'
+        : 'Aspen was already in your contacts.');
+      if (blocked) {
+        await expect(page.getByTestId('chat-scroll-container')).toHaveCount(0);
+        await expect(page.getByTestId('chat-input')).toHaveCount(0);
+        await expect(page.getByTestId('contact-detail-view-profile')).toHaveCount(0);
+        const archivedAt = await page.evaluate((pubkey) =>
+          JSON.parse(localStorage.getItem('lp_contacts_v1') ?? '{}')[pubkey]?.archivedAt,
+        storedKey);
+        expect(archivedAt).toBeTruthy();
+      } else {
+        await expect(page.getByTestId('chat-input')).toBeVisible();
+      }
+    } finally {
+      await browser?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+}

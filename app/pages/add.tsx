@@ -270,32 +270,15 @@ export default function AddPage(): JSX.Element {
       return;
     }
 
-    // A RETURNING scanner — `already_exists` because the contact already
-    // existed (a one-directional contact from before this epic, a peer from a
-    // shared group, or simply a reload of the same card). This is NOT a
-    // dead-end: land them on that contact's DM page, exactly the destination a
-    // fresh add reaches, so re-opening a known contact's card always takes you
-    // to the chat. `&exists=1` (never `&added=1`, since nothing was newly
-    // added) tells the contact page to surface the informative "already in
-    // your contacts" banner over the DM instead of the green "Contact added"
-    // confirmation.
-    //
-    // Epic: block-contact, story S4 (AC-VIEW-13). Gated on `!result.blocked`:
-    // a blocked re-add is a full cut-off in both directions (DD-2) with no DM
-    // to open, so it falls through to the existing already_exists error alert
-    // rendered below. processContactInput never carries `pubkeyHex` for a
-    // blocked result, so `result.pubkeyHex` also fails here — the `!blocked`
-    // guard is defense-in-depth, making the invariant visible at this call
-    // site rather than resting solely on the upstream suppression.
-    if (result.error === 'already_exists' && !result.blocked && result.pubkeyHex) {
-      const targetPubkeyHex = result.pubkeyHex;
+    if (result.error === 'already_exists' && result.pubkeyHex) {
+      const contactUrl = `/contacts?id=${result.pubkeyHex}&exists=1`;
       // Epic: contact-pairing-code, story S4 (RD-7). A v2 code with an
       // unexpired pairing field must still reciprocate on this
       // returning-scanner path — routed through the SAME durable
       // persist-then-attempt core as a fresh add so an interrupted send is
       // never lost (AC-SCAN-3). `result.pairingEcho` is only ever populated
       // for exactly this branch (processContactInput.ts).
-      const pairingEcho = result.pairingEcho;
+      const pairingEcho = result.blocked ? undefined : result.pairingEcho;
       if (pairingEcho && pubkeyHex && privateKeyHex) {
         const ctx = buildPendingIntentSendContext(pubkeyHex, privateKeyHex, profile.nickname);
         void attemptOrQueuePairingEcho(pairingEcho, ctx)
@@ -311,11 +294,11 @@ export default function AddPage(): JSX.Element {
             } else {
               // 'sent' | 'queued-for-retry' | 'expired' — the reciprocation
               // outcome never blocks the UX; land on the DM regardless.
-              router.replace(`/contacts?id=${targetPubkeyHex}&exists=1`);
+              router.replace(contactUrl);
             }
           });
       } else {
-        router.replace(`/contacts?id=${targetPubkeyHex}&exists=1`);
+        router.replace(contactUrl);
       }
       return;
     }
@@ -361,18 +344,11 @@ export default function AddPage(): JSX.Element {
     );
   }
 
-  // A non-blocked `already_exists` re-add is navigated to the contact's DM
-  // page by the effect above (with `&exists=1`, where the contact page shows
-  // the informative "already in your contacts" banner), exactly like a fresh
-  // add navigates on — so it must show the same brief "redirecting" state
-  // here, never the dead-end already_exists error alert. A blocked re-add
-  // carries no `pubkeyHex` and still falls through to that alert.
   const isRedirectingReAdd =
     outcome !== null &&
     outcome.state === 'complete' &&
     !outcome.ok &&
     outcome.error === 'already_exists' &&
-    !outcome.blocked &&
     !!outcome.pubkeyHex;
 
   let body: JSX.Element;

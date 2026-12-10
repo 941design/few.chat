@@ -5,10 +5,9 @@
  * `addContactByNpub` (S1, frozen) deliberately does NOT clear `archivedAt`
  * when a blocked/archived contact is re-added: it returns
  * `{ ok: false, error: 'already_exists', blocked: true, pubkeyHex }` (DD-9,
- * no silent unblock on re-add). `processContactInput` forwards `blocked` but
- * not `addContactByNpub`'s `pubkeyHex` field — its own `ok: false` result
- * shape never carried a `pubkeyHex` (the caller already has it from the
- * parsed card / npub input). Before this story, `processContactInput`
+ * no silent unblock on re-add). `processContactInput` forwards the block
+ * status and pubkey so the caller can show the existing contact's notice.
+ * Before the block-contact epic, `processContactInput`
  * treated that outcome exactly like any other `already_exists` — it still
  * imported the card's profile into the cache and still computed a
  * `pairingEcho` candidate for an unexpired v2 code. AC-VIEW-13 requires a
@@ -29,7 +28,7 @@ import { generateSecretKey, getPublicKey } from 'nostr-tools/pure';
 import { bytesToHex } from 'nostr-tools/utils';
 import { encodeCard, encodeCardV2 } from '@/src/lib/contactCard';
 import { createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
-import { addContactByNpub, archiveContact, readStoredContacts, rememberContact } from '@/src/lib/contacts';
+import { addContactByNpub, archiveContact, getContact, readStoredContacts, rememberContact } from '@/src/lib/contacts';
 import { readContactEntry, writeContactEntry } from '@/src/lib/contactCache';
 import { pubkeyToNpub } from '@/src/lib/nostrKeys';
 import { processContactInput } from '@/src/lib/processContactInput';
@@ -93,7 +92,7 @@ describe('processContactInput — blocked re-add cut-off (AC-VIEW-13)', () => {
     const payload = await buildSignedCardPayload(pubkeyHex, signer, 'NewName', 1735689600);
     const result = processContactInput(payload, null);
 
-    expect(result).toEqual({ ok: false, error: 'already_exists', blocked: true });
+    expect(result).toEqual({ ok: false, error: 'already_exists', blocked: true, pubkeyHex });
     expect((result as { pairingEcho?: unknown }).pairingEcho).toBeUndefined();
     // No import happened — the cached nickname is unchanged, not refreshed to 'NewName'.
     expect(readContactEntry(pubkeyHex)?.nickname).toBe('OldCachedName');
@@ -113,7 +112,7 @@ describe('processContactInput — blocked re-add cut-off (AC-VIEW-13)', () => {
     // cut-off must hold even with a currently-usable pairing code.
     const result = processContactInput(payload, null, () => 1735689600 * 1000);
 
-    expect(result).toEqual({ ok: false, error: 'already_exists', blocked: true });
+    expect(result).toEqual({ ok: false, error: 'already_exists', blocked: true, pubkeyHex });
     expect((result as { pairingEcho?: unknown }).pairingEcho).toBeUndefined();
     expect(readContactEntry(pubkeyHex)?.nickname).toBe('OldCachedName');
   });
@@ -135,8 +134,6 @@ describe('processContactInput — blocked re-add cut-off (AC-VIEW-13)', () => {
     if (result.ok) throw new Error('unreachable');
     expect(result.error).toBe('already_exists');
     expect(result.blocked).toBeUndefined();
-    // Non-blocked already_exists carries the peer pubkey (so /add can open the
-    // DM); the blocked cases above deliberately do NOT — a full cut-off.
     expect(result.pubkeyHex).toBe(pubkeyHex);
     expect(result.pairingEcho).toEqual({ issuerPubkeyHex: pubkeyHex, nonceHex, expiresAt });
     // The legitimate returning-scanner cache refresh (AC-UX-6) still fires.
@@ -155,6 +152,33 @@ describe('processContactInput — blocked re-add cut-off (AC-VIEW-13)', () => {
     expect(contacts[pubkeyHex].archivedAt).toBe(seededAt);
   });
 
+  it('honors an archived legacy key when an active record for the same peer also exists', async () => {
+    localStorageMock.clear();
+    const { pubkeyHex, signer } = makeIdentity();
+    seedBlockedContact(pubkeyHex.toUpperCase());
+    rememberContact(pubkeyHex, '2021-06-01T00:00:00.000Z');
+    const payload = await buildSignedPairingCardPayload(pubkeyHex, signer, 'NewName', 1735689600,
+      'ab'.repeat(16), 1735689600 + 1800);
+
+    expect(processContactInput(payload, null, () => 1735689600 * 1000))
+      .toEqual({ ok: false, error: 'already_exists', blocked: true, pubkeyHex });
+    expect(readContactEntry(pubkeyHex)).toBeUndefined();
+  });
+
+  it('refreshes the profile of an uppercase stored contact without adding a lowercase duplicate', async () => {
+    localStorageMock.clear();
+    const { pubkeyHex, signer } = makeIdentity();
+    const storedKey = pubkeyHex.toUpperCase();
+    rememberContact(storedKey, '2021-06-01T00:00:00.000Z');
+    const avatar = { imageUrl: 'https://example.com/avatar.png' };
+    writeContactEntry(storedKey, { nickname: 'OldName', avatar, updatedAt: '2021-06-01T00:00:00.000Z' });
+    const payload = await buildSignedCardPayload(pubkeyHex, signer, 'NewName', 1735689600);
+
+    expect(processContactInput(payload, null)).toMatchObject({ ok: false, error: 'already_exists', pubkeyHex });
+    expect(getContact(pubkeyHex, null)).toMatchObject({ nickname: 'NewName', avatar });
+    expect(Object.keys(readStoredContacts())).toEqual([storedKey]);
+  });
+
   it('re-adding a blocked contact via a BARE NPUB (no card at all) still cuts off — no crash, no import, blocked surfaced', () => {
     localStorageMock.clear();
     const { pubkeyHex } = makeIdentity();
@@ -163,7 +187,7 @@ describe('processContactInput — blocked re-add cut-off (AC-VIEW-13)', () => {
 
     const result = processContactInput(npub, null);
 
-    expect(result).toEqual({ ok: false, error: 'already_exists', blocked: true });
+    expect(result).toEqual({ ok: false, error: 'already_exists', blocked: true, pubkeyHex });
     expect((result as { pairingEcho?: unknown }).pairingEcho).toBeUndefined();
   });
 });

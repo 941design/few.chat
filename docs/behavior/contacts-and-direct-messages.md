@@ -146,10 +146,12 @@ restriction. It clears the block, so the person can reach you again on the ordin
 It does **not** restore the erased history — a fresh conversation starts from the next
 message onward.
 
-### 5.3 Re-adding a blocked contact
+### 5.3 Scanning an existing contact
 
-Opening the contact link of someone you have blocked does not quietly unblock them —
-restoring a blocked contact is only ever the explicit unblock in §5.2.
+Scanning an existing contact's card opens their contact view with a notice naming
+the person. For a blocked contact, the view identifies the block and omits the
+chat and call controls. Use the explicit unblock action in §5.2 to restore the
+contact.
 
 ---
 

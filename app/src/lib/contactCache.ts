@@ -9,7 +9,7 @@
 import type { ProfileAvatar } from '@/src/types';
 import { STORAGE_KEYS } from '@/src/types';
 import { isStorageAvailable } from '@/src/lib/storage';
-import { rememberContact } from '@/src/lib/contacts';
+import { indexContactProfiles, rememberContact } from '@/src/lib/contacts';
 import { postStoreChanged } from '@/src/lib/crossTab';
 import { sanitizeStoredAvatar } from '@/src/lib/dmProfile/kinds';
 
@@ -78,7 +78,7 @@ export function writeContactEntry(pubkeyHex: string, contact: CachedContact): vo
  * lowercase per the transitive guarantee this just stops relying on.
  */
 export function readContactEntry(pubkeyHex: string): CachedContact | undefined {
-  return readContactCache()[pubkeyHex.toLowerCase()];
+  return indexContactProfiles(readContactCache())[pubkeyHex.toLowerCase()];
 }
 
 // ── Neutralized write primitive (epic: direct-contact-profile-exchange, story 04) ──
@@ -152,7 +152,7 @@ export function writeContactEntryNeutralized(pubkeyHex: string, contact: CachedC
   }
   try {
     const cache = readContactCache();
-    const existing = cache[key];
+    const existing = indexContactProfiles(cache)[key];
     const lwwWon = !existing || existing.updatedAt < contact.updatedAt;
     if (lwwWon) {
       cache[key] = contact;

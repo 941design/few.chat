@@ -397,6 +397,8 @@ export type Copy = {
     addContactErrorInvalidNpub: string;
     addContactErrorSelf: string;
     addContactErrorAlreadyExists: string;
+    contactAlreadyExists: (name: string) => string;
+    blockedContactAlreadyExists: (name: string) => string;
     addContactErrorGeneric: string;
     /**
      * Epic: contact-pairing-code, story S5 (AC-UI-3, RD-5) — shown instead of
@@ -1116,6 +1118,8 @@ const copy: Record<LanguageCode, Copy> = {
       addContactErrorInvalidNpub: "That doesn't look like a valid npub. Please check and try again.",
       addContactErrorSelf: "You can't add yourself as a contact.",
       addContactErrorAlreadyExists: 'This person is already in your contacts.',
+      contactAlreadyExists: (name) => `${name} was already in your contacts.`,
+      blockedContactAlreadyExists: (name) => `${name} is already in your contacts, but you have blocked them.`,
       addContactErrorGeneric: "Couldn't add this contact. Please try again.",
       addContactErrorUnsupportedVersion: 'This contact card needs a newer version of the app. Please update and try again.',
       pairingAdmissionDigest: (count: number) => `${count} people paired with your code`,
@@ -1755,6 +1759,8 @@ const copy: Record<LanguageCode, Copy> = {
       addContactErrorInvalidNpub: 'Das sieht nicht nach einem gültigen Npub aus. Bitte überprüfe die Eingabe.',
       addContactErrorSelf: 'Du kannst dich nicht selbst als Kontakt hinzufügen.',
       addContactErrorAlreadyExists: 'Diese Person ist bereits in deinen Kontakten.',
+      contactAlreadyExists: (name) => `${name} war bereits in deinen Kontakten.`,
+      blockedContactAlreadyExists: (name) => `${name} ist bereits in deinen Kontakten, wurde aber von dir blockiert.`,
       addContactErrorGeneric: 'Der Kontakt konnte nicht hinzugefügt werden. Bitte versuche es erneut.',
       addContactErrorUnsupportedVersion: 'Diese Kontaktkarte benötigt eine neuere Version der App. Bitte aktualisiere die App und versuche es erneut.',
       pairingAdmissionDigest: (count: number) => `${count} Personen haben sich über deinen Code verbunden`,

@@ -39,6 +39,21 @@ export type ContactListItem = StoredContact & {
 type StoredContactMap = Record<string, StoredContact>;
 type ContactCacheMap = Record<string, { nickname: string; avatar: ProfileAvatar | null; updatedAt: string }>;
 
+/** Resolve legacy cache key variants by profile timestamp, preferring the canonical key on ties. */
+export function indexContactProfiles(cache: ContactCacheMap): ContactCacheMap {
+  const profiles: ContactCacheMap = Object.create(null);
+  for (const [storedKey, entry] of Object.entries(cache)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const key = storedKey.toLowerCase();
+    const current = profiles[key];
+    if (!current || entry.updatedAt > current.updatedAt ||
+        (entry.updatedAt === current.updatedAt && storedKey === key)) {
+      profiles[key] = entry;
+    }
+  }
+  return profiles;
+}
+
 function readContactCacheSnapshot(): ContactCacheMap {
   if (!isStorageAvailable()) return {};
   try {
@@ -341,7 +356,7 @@ export function listContacts(
 ): ContactListItem[] {
   const stored = readStoredContacts();
   const storedList = Object.values(stored);
-  const cache = readContactCacheSnapshot();
+  const cache = indexContactProfiles(readContactCacheSnapshot());
   const includeArchived = options?.includeArchived ?? false;
 
   return storedList
@@ -351,7 +366,7 @@ export function listContacts(
     })
     .filter((contact) => includeArchived || !contact.archivedAt)
     .map((contact) => {
-      const cached = cache[contact.pubkeyHex];
+      const cached = cache[contact.pubkeyHex.toLowerCase()];
       return {
         ...contact,
         nickname: cached?.nickname ?? '',
@@ -376,7 +391,11 @@ export function getContact(
   ownPubkeyHex: string | null | undefined,
   options?: { includeArchived?: boolean },
 ): ContactListItem | null {
-  return listContacts(ownPubkeyHex, options).find((contact) => contact.pubkeyHex === pubkeyHex) ?? null;
+  const contacts = listContacts(ownPubkeyHex, options);
+  const normalizedPubkey = pubkeyHex.toLowerCase();
+  return contacts.find((contact) => contact.pubkeyHex === pubkeyHex)
+    ?? contacts.find((contact) => contact.pubkeyHex.toLowerCase() === normalizedPubkey)
+    ?? null;
 }
 
 /**

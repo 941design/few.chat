@@ -593,16 +593,13 @@ describe('contacts.tsx — blocked/pending rows are non-clickable and their deta
     expect(source).toMatch(/isPending \? \([\s\S]*?<BlockContactButton[\s\S]*?label=\{copy\.contacts\.pendingRejectButton\}[\s\S]*?testId=\{`contact-pending-reject-\$\{contact\.pubkeyHex\}`\}/);
   });
 
-  it('the contact detail view redirects blocked/pending contacts back to the list instead of opening', () => {
+  it('restricted contact details redirect to the list unless a blocked rescan needs a notice', () => {
     const source = readSource('pages/contacts.tsx');
-    expect(source).toContain('const restricted = !!contact && (contact.isArchived || contact.isPendingConfirmation);');
-    expect(source).toMatch(/if \(restricted\) \{\s*router\.replace\('\/contacts'\);/);
-    // The detail view no longer imports or mounts the pending prompt, nor
-    // renders a Blocked banner (a historical comment may still name the
-    // component, so assert on the import + JSX usage, not any mention).
+    expect(source).toContain('const restricted = !!contact && (blocked || contact.isPendingConfirmation);');
+    expect(source).toContain('const redirectToList = restricted && !(alreadyInContacts && blocked);');
+    expect(source).toMatch(/if \(redirectToList\) \{\s*router\.replace\('\/contacts'\);/);
     expect(source).not.toMatch(/import PendingConfirmationPrompt/);
     expect(source).not.toMatch(/<PendingConfirmationPrompt/);
-    expect(source).not.toContain("data-testid=\"contact-archived-alert\"");
   });
 });
 

@@ -66,6 +66,7 @@
  * their re-scanned card carries a live, unexpired v2 pairing field.
  */
 import { addContactByNpub } from '@/src/lib/contacts';
+import { isBlockedPeer, loadBlockedPeers } from '@/src/lib/blockedPeers';
 import { parseContactCard, UNSUPPORTED_VERSION_ERROR } from '@/src/lib/contactCard';
 import { importCard } from '@/src/lib/contactCardImport';
 import { pubkeyToNpub } from '@/src/lib/nostrKeys';
@@ -99,26 +100,13 @@ export type AddContactSubmissionResult =
        * produces, not a new decision.
        */
       error: 'invalid_npub' | 'self' | 'already_exists' | 'unsupported_version';
-      /**
-       * The decoded peer pubkey (lowercase hex), present iff
-       * `error === 'already_exists'` AND the contact is NOT blocked. Lets the
-       * `/add` page navigate a returning scanner straight to the
-       * already-existing contact's DM page — exactly the destination a fresh
-       * add lands on — without re-decoding the card. Undefined for a blocked
-       * re-add (AC-VIEW-13: a blocked peer is a full cut-off, there is no DM
-       * to open), for `self` (the user's own pubkey is never a navigation
-       * target), and for the parse-failure errors
-       * (`invalid_npub`/`unsupported_version`), which reject before any pubkey
-       * is decoded.
-       */
+      /** Lowercase peer pubkey for navigating to an existing contact, including a blocked contact's notice. */
       pubkeyHex?: string;
       /** Review-remediation (sev 5): present iff `error === 'already_exists'` AND the parsed card carried an unexpired `pairing` field — a RETURNING scanner re-scanning a live code must still reciprocate. Always undefined for `invalid_npub`/`self`/`unsupported_version`. Always undefined when `blocked` is `true` (AC-VIEW-13) — see below. */
       pairingEcho?: PairingEchoCandidate;
       /**
-       * Epic: block-contact, story S4 (AC-VIEW-13). Mirrors
-       * `AddContactResult`'s `blocked` field one-for-one — present and `true`
-       * iff `error === 'already_exists'` because the matching stored contact
-       * is archived (blocked, DD-9). A blocked re-add is a full cut-off in
+       * Epic: block-contact, story S4 (AC-VIEW-13). Present and `true`
+       * when the existing peer is in the block set. A blocked re-add is a full cut-off in
        * both directions: `shouldImportProfile` below excludes this case, so
        * neither the card's profile is imported into the cache NOR a
        * `pairingEcho` candidate is computed, even when the re-scanned card
@@ -152,18 +140,13 @@ export function processContactInput(
   // qualify: echoing to your own pubkey is meaningless, and a parse failure
   // has no `parsed.pairing` to read in the first place.
   //
-  // Epic: block-contact, story S4 (AC-VIEW-13). An already_exists result
-  // that is ALSO `blocked` (the matching stored contact is archived, DD-9)
-  // is excluded here too — a full cut-off in both directions (DD-2). This
-  // single exclusion suppresses BOTH the `importCard` cache refresh below
-  // AND the `pairingEcho` computation further down, since both are gated on
-  // this same flag: no cached-nickname refresh and no reciprocation
-  // candidate for a peer the user has blocked, even if their re-scanned card
-  // carries a live v2 pairing field.
-  const shouldImportProfile = addResult.ok || (addResult.error === 'already_exists' && !addResult.blocked);
+  const alreadyExists = !addResult.ok && addResult.error === 'already_exists';
+  // Use the same block set as DM transport, including an archived case variant.
+  const blocked = alreadyExists && isBlockedPeer(parsed.pubkeyHex, loadBlockedPeers());
+  const shouldImportProfile = addResult.ok || (alreadyExists && !blocked);
   let cachedNickname = false;
   if (shouldImportProfile && 'profile' in parsed && parsed.profile) {
-    const importResult = importCard(parsed.pubkeyHex, parsed.profile);
+    const importResult = importCard(parsed.pubkeyHex, parsed.profile, { profileOnly: alreadyExists });
     cachedNickname = importResult.cached;
   }
 
@@ -180,14 +163,9 @@ export function processContactInput(
   }
 
   if (!addResult.ok) {
-    // Carry the peer pubkey ONLY for a genuine (non-blocked) already_exists —
-    // this is the returning-scanner case the /add page navigates to the DM
-    // for. `parsed.pubkeyHex` is the same lowercase-hex key a fresh add would
-    // land on. A blocked re-add is a full cut-off (AC-VIEW-13) and `self`/the
-    // parse-failure errors have no DM to open, so none of those carry it.
     const alreadyExistsPubkeyHex =
-      addResult.error === 'already_exists' && !addResult.blocked ? parsed.pubkeyHex : undefined;
-    return { ok: false, error: addResult.error, pubkeyHex: alreadyExistsPubkeyHex, blocked: addResult.blocked, pairingEcho };
+      alreadyExists ? parsed.pubkeyHex : undefined;
+    return { ok: false, error: addResult.error, pubkeyHex: alreadyExistsPubkeyHex, blocked: blocked || undefined, pairingEcho };
   }
 
   return {

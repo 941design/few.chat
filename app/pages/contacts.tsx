@@ -32,6 +32,7 @@ import { useMarmot } from '@/src/context/MarmotContext';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { useProfile } from '@/src/context/ProfileContext';
 import { buildDmProfileMap, commonGroups, confirmContact, getContact, listContacts, rememberContactsFromGroups } from '@/src/lib/contacts';
+import { isBlockedPeer, loadBlockedPeers } from '@/src/lib/blockedPeers';
 import { useUnreadCounts, clearPendingContact, reconcileConfirmedContactDirectMessageCount } from '@/src/lib/unreadStore';
 import { contactCardTotal } from '@/src/lib/notificationCounts';
 import { isMaintainerPubkey } from '@/src/config/maintainer';
@@ -319,12 +320,7 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
   // (it redirects here instead of showing its own success screen). Surface the
   // green "Contact added" confirmation on this, the selected-contact view.
   const justAdded = router.query.added === '1';
-  // `?exists=1` is set by the /add deep-link page when the opened card belongs
-  // to a contact you ALREADY have (a re-add). Instead of dead-ending on /add's
-  // "already in your contacts" error, /add navigates here to the DM and we
-  // surface that same message as an informative (not error) banner over the
-  // chat. Mutually exclusive with `?added=1` by construction — a re-add never
-  // newly adds, so the green "Contact added" confirmation is not shown.
+  // The card handler sets this flag when the scan resolves to an existing contact.
   const alreadyInContacts = router.query.exists === '1';
   // Epic: contact-pairing-code, story S4 (AC-SCAN-4). `?pairing=sent|pending`
   // is set by /add.tsx exactly when a pairing-ack echo was attempted for this
@@ -335,22 +331,8 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
   const pairingEchoInFlight = router.query.pairing === 'sent' || router.query.pairing === 'pending';
   const { pubkeyHex, privateKeyHex } = useNostrIdentity();
   const { profile: ownProfile } = useProfile();
-  // blockedPeersRevision (epic: block-contact, S1) in the dependency array:
-  // any block/unblock action bumps this revision (notifyBlockedPeersChanged),
-  // so `contact.isArchived` re-derives reactively within the SAME mounted
-  // tree, without requiring a route change. This is what makes AC-VIEW-14's
-  // "transition an open ContactChat to the Blocked state, tearing down its
-  // live subscriptions" hold generically: if this contact somehow gets
-  // blocked while its (non-archived) ContactChat is still mounted here, the
-  // very next render swaps ContactChat out for the Blocked banner below,
-  // and React's own unmount lifecycle stops ContactChat's live subs (its
-  // effect cleanup already does this on any unmount) — no manual teardown
-  // hook into ContactChat is needed. Symmetrically, an Unblock action taken
-  // from the Blocked banner's own button (below) re-derives `contact` the
-  // same way, swapping back to ContactChat without a page navigation.
-  // contactsRevision (context) re-derives this contact when its profile
-  // (avatar/nickname) is updated by an arriving announce, so the DM header
-  // updates in place without a reload (epic: contacts-live-updates).
+  // Re-read the contact after block changes or incoming profile updates.
+  // Unmounting ContactChat tears down its subscriptions as soon as the block lands.
   const { blockedPeersRevision, contactsRevision: contactsSignal } = useMarmot();
   const contact = useMemo(
     () => getContact(contactPubkeyHex, pubkeyHex, { includeArchived: true }),
@@ -360,23 +342,16 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
     () => (privateKeyHex ? createPrivateKeySigner(privateKeyHex) : null),
     [privateKeyHex],
   );
-  // Blocked or pending contacts have no openable detail page — redirect back
-  // to the contacts list, where the inline actions for those states live
-  // (unblock for blocked; confirm + reject for pending). Derived from
-  // `contact` (which includes archived + pending state) and re-derived
-  // reactively via `blockedPeersRevision`, so a contact that becomes blocked
-  // while this view is open is redirected too. Because `restricted` short-
-  // circuits to `return null` BEFORE ContactChat is ever rendered, this also
-  // upholds the block-contact epic's invariant that no composer/send
-  // affordance mounts for a blocked peer — that epic's Blocked-banner detail
-  // UX (AC-VIEW-7) is superseded by this redirect, but the security property
-  // is unchanged: there is never anything to send from on screen.
-  const restricted = !!contact && (contact.isArchived || contact.isPendingConfirmation);
+  // The list owns management of restricted contacts. A blocked rescan can
+  // display the contact's identity and notice without mounting the chat.
+  const blocked = isBlockedPeer(contactPubkeyHex, loadBlockedPeers());
+  const restricted = !!contact && (blocked || contact.isPendingConfirmation);
+  const redirectToList = restricted && !(alreadyInContacts && blocked);
   useEffect(() => {
-    if (restricted) {
+    if (redirectToList) {
       router.replace('/contacts');
     }
-  }, [restricted, router]);
+  }, [redirectToList, router]);
 
   if (!contact) {
     return (
@@ -396,10 +371,7 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
     );
   }
 
-  // Redirecting (see the `restricted` effect above) — render nothing rather
-  // than flash a blocked/pending contact's detail chrome. Because this returns
-  // before ContactChat below, the composer never mounts for such a contact.
-  if (restricted) {
+  if (redirectToList) {
     return null;
   }
 
@@ -409,10 +381,11 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
 
   const fallbackName = truncateNpub(pubkeyToNpub(contact.pubkeyHex));
   const displayName = contact.nickname || fallbackName || copy.contacts.profileNameFallback;
+  const peerPubkeyHex = contact.pubkeyHex.toLowerCase();
   const profileMap = buildDmProfileMap({
     selfHex: pubkeyHex,
     selfProfile: ownProfile,
-    peerHex: contact.pubkeyHex,
+    peerHex: peerPubkeyHex,
     peerNickname: contact.nickname || fallbackName,
     peerAvatar: contact.avatar,
     peerUpdatedAt: contact.updatedAt ?? contact.lastSeenAt,
@@ -472,21 +445,23 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
           <HStack spacing={2}>
             {/* Voice/video call icons — rendered only while the call feature
                 is enabled (CALLS_ENABLED); feature code retained when off. */}
-            {CALLS_ENABLED && <ContactCallToolbar peerPubkeyHex={contact.pubkeyHex} />}
+            {CALLS_ENABLED && !restricted && <ContactCallToolbar peerPubkeyHex={peerPubkeyHex} />}
             {/* Link to the contact's profile — same affordance as the
                 contacts-list row's view-profile icon. */}
-            <IconButton
-              aria-label={copy.profile.viewProfile}
-              icon={<ThemeIcon name="person" size={18} />}
-              variant="ghost"
-              size="sm"
-              flexShrink={0}
-              data-testid="contact-detail-view-profile"
-              onClick={() => router.push(`/profile?pubkey=${contact.pubkeyHex}`)}
-            />
+            {!restricted && (
+              <IconButton
+                aria-label={copy.profile.viewProfile}
+                icon={<ThemeIcon name="person" size={18} />}
+                variant="ghost"
+                size="sm"
+                flexShrink={0}
+                data-testid="contact-detail-view-profile"
+                onClick={() => router.push(`/profile?pubkey=${contact.pubkeyHex}`)}
+              />
+            )}
           </HStack>
         </Flex>
-        {justAdded ? (
+        {justAdded && !restricted ? (
           <Alert status="success" borderRadius="md" mt={4} data-testid="contact-added-success">
             <AlertIcon />
             <AlertDescription>
@@ -497,26 +472,30 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
         {alreadyInContacts ? (
           <Alert status="info" borderRadius="md" mt={4} data-testid="contact-already-exists-info">
             <AlertIcon />
-            <AlertDescription>{copy.contacts.addContactErrorAlreadyExists}</AlertDescription>
+            <AlertDescription>
+              {blocked
+                ? copy.contacts.blockedContactAlreadyExists(displayName)
+                : copy.contacts.contactAlreadyExists(displayName)}
+            </AlertDescription>
           </Alert>
         ) : null}
-        {/* Only a normal (non-blocked, non-pending) contact ever reaches here:
-            the `restricted` guard above redirects blocked/pending contacts to
-            the list, where their inline actions live. So this view renders the
-            chat thread unconditionally. */}
-        <Divider my={6} />
-        <Box>
-          <ContactChat
-            // Keyed by account: an in-place account switch must not carry the previous
-            // account's rendered rows into the merge-based thread seed.
-            key={pubkeyHex}
-            peerPubkeyHex={contact.pubkeyHex}
-            pubkeyHex={pubkeyHex}
-            privateKeyHex={privateKeyHex}
-            signer={signer}
-            profileMap={profileMap}
-          />
-        </Box>
+        {!restricted && (
+          <>
+            <Divider my={6} />
+            <Box>
+              <ContactChat
+                // Keyed by account: an in-place account switch must not carry the previous
+                // account's rendered rows into the merge-based thread seed.
+                key={pubkeyHex}
+                peerPubkeyHex={peerPubkeyHex}
+                pubkeyHex={pubkeyHex}
+                privateKeyHex={privateKeyHex}
+                signer={signer}
+                profileMap={profileMap}
+              />
+            </Box>
+          </>
+        )}
       </Box>
     </>
   );

@@ -15,7 +15,7 @@
  */
 
 import type { ProfileAvatar } from '@/src/types';
-import { readContactEntry, writeContactEntry } from '@/src/lib/contactCache';
+import { readContactEntry, writeContactEntry, writeContactEntryNeutralized } from '@/src/lib/contactCache';
 
 /**
  * The S2 -> S4 / S2 -> S7 seam contract (stories.json cross-story data flow;
@@ -49,10 +49,14 @@ export type ImportCardResult = {
  * LWW (AC-CACHE-1/2) and idempotency (AC-CACHE-3) fall out of
  * `writeContactEntry`'s existing `updatedAt >=` comparison — this function
  * does not reimplement that comparison for the write path.
+ *
+ * Rescans use `profileOnly` because the existing contact row can be keyed
+ * by a differently cased pubkey.
  */
 export function importCard(
   pubkeyHex: string,
   profile: { nickname: string; updatedAt: string; avatar?: ProfileAvatar },
+  { profileOnly = false }: { profileOnly?: boolean } = {},
 ): ImportCardResult {
   const existing = readContactEntry(pubkeyHex);
   // Mirrors writeContactEntry's own gate purely to report the outcome; the
@@ -60,11 +64,16 @@ export function importCard(
   // writeContactEntry (contactCache.ts:38), never reimplemented here.
   const willWrite = !existing || existing.updatedAt < profile.updatedAt;
 
-  writeContactEntry(pubkeyHex, {
+  const cachedProfile = {
     nickname: profile.nickname,
     avatar: profile.avatar ?? existing?.avatar ?? null,
     updatedAt: profile.updatedAt,
-  });
+  };
+  if (profileOnly) {
+    writeContactEntryNeutralized(pubkeyHex, cachedProfile);
+  } else {
+    writeContactEntry(pubkeyHex, cachedProfile);
+  }
 
   return { pubkeyHex, cached: willWrite };
 }
