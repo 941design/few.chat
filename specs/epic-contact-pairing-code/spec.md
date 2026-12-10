@@ -139,7 +139,9 @@ code. There is deliberately no ack-of-ack. Therefore:
 - **Persist and retry** the scanner-side echo (queue it; resend on next connectivity)
   rather than firing once and forgetting.
 - **Do not overclaim in B's UI.** Success copy is "You've added X — they should see you
-  shortly," not "You're connected."
+  shortly," not "You're connected." Keep the confirmation while B is waiting for a
+  message from A, even if B sends a message first. Clear it once A's message appears
+  in the conversation.
 - Heal path: A can add B manually later; a subsequent DM that reaches an admitted inbox
   repairs the channel.
 

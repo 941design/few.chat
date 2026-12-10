@@ -83,10 +83,7 @@ test.describe('Pairing: single-scan mutual admission (AC-ADMIT-6)', () => {
       const admitted = await waitForAdmission(a.page, USER_B.pubkeyHex, 90_000);
       expect(admitted, 'A must auto-admit B from the pairing-ack alone, with no second scan').toBe(true);
 
-      // ── 4. Direction 1 (pre-existing, sanity check the transport works):
-      // A -> B. B added A in step 2, so this direction already worked before
-      // this epic; confirming it here rules out a broken relay/pipe before
-      // trusting the NEW direction's absence-of-message would be meaningful. ──
+      // ── 4. Confirm and exchange messages in both directions. ────────────
       // Epic: pending-contact-confirmation (2026-07-15 supersession) +
       // detail-page-disabled update. A is the card ISSUER — B's pairing-ack
       // admitted B as a PENDING contact on A's side, so A must CONFIRM B before
@@ -106,35 +103,29 @@ test.describe('Pairing: single-scan mutual admission (AC-ADMIT-6)', () => {
       await expect(a.page.getByTestId('contact-detail-page')).toBeVisible({ timeout: 15_000 });
       await expect(a.page.getByTestId('chat-input')).toBeVisible({ timeout: 20_000 });
 
+      // Keep the scanner on the original deep-link destination. A message
+      // the scanner sends doesn't establish that the issuer has replied.
+      const fromB = `hello-from-B-${Date.now()}`;
+      await b.page.getByTestId('chat-input').fill(fromB);
+      await b.page.getByTestId('chat-send-btn').click();
+      await expect(a.page.locator('[data-testid^="msg-"]').filter({ hasText: fromB })).toBeVisible({ timeout: 20_000 });
+      await expect(b.page.getByTestId('contact-added-success')).toBeVisible();
+      await b.page.getByTestId('chat-input').fill('Unsent scanner draft');
+
       const fromA = `hello-from-A-${Date.now()}`;
       await a.page.getByTestId('chat-input').fill(fromA);
       await a.page.getByTestId('chat-send-btn').click();
       await expect(a.page.locator('[data-testid^="msg-"]').filter({ hasText: fromA })).toBeVisible({ timeout: 15_000 });
 
-      await b.page.goto(`/contacts?id=${USER_A.pubkeyHex}`);
-      await expect(b.page.getByTestId('contact-detail-page')).toBeVisible({ timeout: 15_000 });
       await expect(b.page.locator('[data-testid^="msg-"]').filter({ hasText: fromA })).toBeVisible({ timeout: 20_000 });
+      await expect(b.page.getByTestId('contact-added-success')).toHaveCount(0);
+      await expect(b.page.getByTestId('chat-input')).toHaveValue('Unsent scanner draft');
+      await expect(b.page).toHaveURL(new RegExp(`/contacts/?\\?id=${USER_A.pubkeyHex}$`));
+      await b.page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(b.page.locator('[data-testid^="msg-"]').filter({ hasText: fromA })).toBeVisible({ timeout: 20_000 });
+      await expect(b.page.getByTestId('contact-added-success')).toHaveCount(0);
 
-      // ── 5. Direction 2 (THE new capability this epic exists to add):
-      // B -> A, previously impossible without A performing its own second
-      // scan. This is the core AC-ADMIT-6 proof. ──────────────────────────
-      //
-      // COVERAGE NOTE (fast-follow): A navigated to the B conversation at step 4
-      // (page.goto '/contacts?id=B'), which REMOUNTS A's walled-garden watchers
-      // and re-reads knownPeers fresh — so this assertion does not exercise the
-      // *live* (no-reload) admission-refresh path. That path depends on the
-      // pairing-ack callback bumping knownPeersRevision (MarmotContext); a
-      // no-navigation variant (A stays on /contacts, asserts the DM notification
-      // updates live) would guard that regression directly. Left as a follow-up
-      // because it needs a live-relay run to author safely.
-      const fromB = `hello-from-B-${Date.now()}`;
-      await b.page.getByTestId('chat-input').fill(fromB);
-      await b.page.getByTestId('chat-send-btn').click();
-      await expect(b.page.locator('[data-testid^="msg-"]').filter({ hasText: fromB })).toBeVisible({ timeout: 15_000 });
-
-      await expect(a.page.locator('[data-testid^="msg-"]').filter({ hasText: fromB })).toBeVisible({ timeout: 20_000 });
-
-      // ── 6. Confirm both sides are mutually admitted (belt-and-braces on
+      // ── 5. Confirm both sides are mutually admitted (belt-and-braces on
       // top of the DM-delivery proof above). ──────────────────────────────
       const aKnownPeers = await readKnownPeers(a.page);
       expect(aKnownPeers).toContain(USER_B.pubkeyHex.toLowerCase());

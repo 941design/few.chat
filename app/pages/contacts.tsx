@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Head from 'next/head';
 import NextLink from 'next/link';
 import { useRouter } from 'next/router';
@@ -320,6 +320,12 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
   // flight"), never a "connected"/"paired" claim. Copy TEXT is S5's; this
   // story only wires the key and the trigger condition.
   const pairingEchoInFlight = router.query.pairing === 'sent' || router.query.pairing === 'pending';
+  const clearAddedBanner = useCallback(() => {
+    const query = { ...router.query };
+    delete query.added;
+    delete query.pairing;
+    void router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
+  }, [router]);
   const { pubkeyHex, privateKeyHex } = useNostrIdentity();
   const { profile: ownProfile } = useProfile();
   // Re-read the contact after block changes or incoming profile updates.
@@ -483,6 +489,7 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
                 privateKeyHex={privateKeyHex}
                 signer={signer}
                 profileMap={profileMap}
+                onPeerMessageVisible={justAdded ? clearAddedBanner : undefined}
               />
             </Box>
           </>

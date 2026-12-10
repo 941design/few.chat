@@ -76,6 +76,7 @@ type ContactChatProps = {
   source?: 'feedback';
   /** Optional composer placeholder override (feedback surface supplies its own). */
   composerPlaceholder?: string;
+  onPeerMessageVisible?: () => void;
 };
 
 function toMessage(
@@ -318,6 +319,7 @@ export default function ContactChat({
   profileMap,
   source,
   composerPlaceholder,
+  onPeerMessageVisible,
 }: ContactChatProps) {
   const copy = useCopy();
   // The sealed feedback channel. Each send path below gates on this
@@ -350,6 +352,13 @@ export default function ContactChat({
   // The open thread's rows only: until the thread-open seed runs, state can still hold
   // the previous conversation (the component is not keyed by peer).
   const visibleMessages = useMemo(() => messagesForThread(messages, threadId), [messages, threadId]);
+  useEffect(() => {
+    if (onPeerMessageVisible && visibleMessages.some((message) =>
+      !message.tombstoned && message.senderPubkey.toLowerCase() === peerPubkeyHex.toLowerCase(),
+    )) {
+      onPeerMessageVisible();
+    }
+  }, [onPeerMessageVisible, peerPubkeyHex, visibleMessages]);
   const reactionsByMessageId = useDirectReactions(peerPubkeyHex, pubkeyHex, visibleMessages);
   // Ref to messages for use inside stable callbacks (avoids stale closure)
   const messagesRef = useRef<ChatMessage[]>(visibleMessages);
