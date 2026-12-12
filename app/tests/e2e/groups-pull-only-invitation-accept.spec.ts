@@ -65,7 +65,7 @@ test.describe.serial('Pull-only invitation: Accept (AC-TEST-1)', () => {
   let bobPage: Page;
 
   test.beforeAll(async ({ browser }) => {
-    await computeTestKeypairs();
+    await computeTestKeypairs({ perTest: true });
     ({ context: aliceCtx, page: alicePage } = await bootUser(browser, USER_A, 'Alice'));
     ({ context: bobCtx, page: bobPage } = await bootUser(browser, USER_B, 'Bob'));
   });
@@ -99,7 +99,7 @@ test.describe.serial('Pull-only invitation: Accept (AC-TEST-1)', () => {
     await alicePage.waitForTimeout(3_000);
   });
 
-  test('Bob sees an inline invitation card (name + badge + Invited by), taps to preview, and clicks Accept', async () => {
+  test('Bob sees an inline invitation card (name, actions and inviter), taps to preview, and clicks Accept', async () => {
     // Bob waits for the Welcome to arrive over the relay
     await bobPage.waitForTimeout(5_000);
     await bobPage.goto('/groups/');
@@ -107,13 +107,13 @@ test.describe.serial('Pull-only invitation: Accept (AC-TEST-1)', () => {
     // AC-TEST-1 / AC-CARD-1: Bob sees an inline invitation CARD (not a bare
     // pending row) pinned at the top of the list, before the group is accepted.
     await expect(bobPage.getByTestId('pending-invitations-section')).toBeVisible({ timeout: 90_000 });
-    const invitationCard = bobPage.locator('[data-testid^="invitation-card-"]').last();
+    const invitationCard = bobPage.locator('[data-testid^="invitation-card-"]', { hasText: GROUP_NAME });
     await expect(invitationCard).toBeVisible({ timeout: 30_000 });
 
-    // The card shows the real, pre-join-decoded group name, an invitation
-    // badge, and "Invited by" attribution — not a bare pending row.
+    // The card shows the real group name, a choice to accept or decline, and the inviter.
     await expect(invitationCard.getByText(GROUP_NAME)).toBeVisible();
-    await expect(invitationCard.getByText('Invitation')).toBeVisible();
+    await expect(invitationCard.getByRole('button', { name: 'Accept', exact: true })).toBeEnabled();
+    await expect(invitationCard.getByRole('button', { name: 'Decline', exact: true })).toBeEnabled();
     await expect(invitationCard.getByText(/Invited by/)).toBeVisible();
 
     // Confirm the group is NOT yet a joined group-card (invitation not yet
@@ -121,20 +121,13 @@ test.describe.serial('Pull-only invitation: Accept (AC-TEST-1)', () => {
     // text, distinct from a `group-card-*` element.
     await expect(bobPage.locator('[data-testid^="group-card-"]', { hasText: GROUP_NAME })).toHaveCount(0);
 
-    // AC-CARD-4: tapping the card body (outside Accept/Decline) navigates to
-    // the read-only preview route. S2 only wires the link — the preview VIEW
-    // itself ships in a later story, so today this falls through to the
-    // plain groups list without crashing. Assert the URL carries the invite
-    // id (trailing-slash-safe, unanchored per the static-export URL idiom),
-    // then return to /groups/ to continue the accept flow.
-    await invitationCard.click();
+    // Open the invitation preview, then return to the same card to accept it.
+    await invitationCard.getByRole('link', { name: GROUP_NAME }).click();
     await expect(bobPage).toHaveURL(/invite=/, { timeout: 15_000 });
     await bobPage.goto('/groups/');
     await expect(bobPage.getByTestId('pending-invitations-section')).toBeVisible({ timeout: 30_000 });
 
-    // AC-TEST-1 / AC-CARD-5: Bob clicks Accept (pick the most recent so we
-    // don't grab a stale invitation from earlier specs in the same suite run).
-    await bobPage.locator('[data-testid^="accept-invitation-"]').last().click();
+    await invitationCard.getByRole('button', { name: 'Accept', exact: true }).click();
 
     // AC-TEST-1 / AC-CARD-5: after accepting, the invitation card is gone and
     // the group appears as a normal joined group-card in Bob's list.

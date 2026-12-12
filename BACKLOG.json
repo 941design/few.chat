@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updated_at": "2026-12-12T19:44:06Z",
+  "updated_at": "2026-12-12T19:52:43Z",
   "epics": [
     {
       "path": "specs/epic-cancel-pending-invitations/",
@@ -427,36 +427,6 @@
       "behavior": "Seen once in two full gates: invite-cancelled-announcement not visible within 15 s after the cancel modal closed and the test before it navigated away and back. 8 of 8 isolated reruns passed; the second full gate passed.",
       "approach": "Check whether the page.goto in the :131 test unloads the page while the announcement send or its echo is in flight (same class as the groups-contacts :93 unload race, bug-reports/profile-propagation-flake-diagnosis.md).",
       "success_signal": "Cause identified; spec or product fixed; no recurrence in 3 gates."
-    },
-    {
-      "slug": "marmot-exact-invitation-accept-recovery",
-      "scope": "quizzl",
-      "anchor": {
-        "path": "specs/epic-marmot-library-adoption/acceptance-criteria.md",
-        "line": 385
-      },
-      "text": "Choose the acceptance guarantee for interrupted Marmot invitations",
-      "created_at": "2026-11-24",
-      "motivation": "AC-OBS-3 counts every SDK accept call. Enforcing one call can strand an authorized join after an incomplete attempt on restart.",
-      "behavior": "Few binds consent to the exact Welcome. A durable joined outcome consumes it without another call, including after a lost reply. An exact Welcome that remains pending after an incomplete call can be retried under AC-AUTO-1.",
-      "approach": "Decide whether to count calls or durable adoptions. With the durable-adoption guarantee, explicitly permit recovery for the same exact bound Welcome. With the single-call guarantee, define how the user recovers a pending Welcome and assess whether a separate SDK recovery operation is needed.",
-      "success_signal": "Pending-accept and lost-reply restart tests verify the agreed limit, exact sponsor and invitation binding, and preservation of unrelated consent.",
-      "kind": "spec-gap"
-    },
-    {
-      "slug": "marmot-decline-notice-delivery-guarantee",
-      "scope": "quizzl",
-      "anchor": {
-        "path": "specs/epic-marmot-library-adoption/acceptance-criteria.md",
-        "line": 388
-      },
-      "text": "Choose the delivery guarantee for Marmot decline notices",
-      "created_at": "2026-11-24",
-      "motivation": "AC-OBS-4 explicitly retains one physical publish. An uncertain relay acknowledgement makes that requirement compete with eventual notification delivery.",
-      "behavior": "Alpha.6 conditions publication on SDK-confirmed cleanup of the original admission. A received notice can lack a conclusive acknowledgement and be retried. Few's receivers deduplicate carriers by authenticated sponsor and logical decline ID.",
-      "approach": "Decide whether one logical notice satisfies the product requirement. If physical publication is required, define whether the unit is a handoff attempt, a per-relay acceptance, or a logical event and identify the SDK and relay evidence needed to avoid ambiguous retries.",
-      "success_signal": "Restart tests enforce the agreed delivery guarantee, zero handoffs before cleanup proof, exact roster marker association, and one visible notice when retries are allowed.",
-      "kind": "spec-gap"
     },
     {
       "slug": "marmot-withdrawal-replay-shared-pending-limits",

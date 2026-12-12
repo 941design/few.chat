@@ -303,7 +303,8 @@ describe('admission decline cleanup', () => {
       duplicateEvents: fc.integer({ min: 0, max: 4 }),
       confirmDuringSync: fc.boolean(),
       loseCheckpoint: fc.boolean(),
-    }), async ({ offline, refusals, duplicateEvents, confirmDuringSync, loseCheckpoint }) => {
+      loseHandoffReply: fc.boolean(),
+    }), async ({ offline, refusals, duplicateEvents, confirmDuringSync, loseCheckpoint, loseHandoffReply }) => {
       await clearAllPendingDirectInvites();
       const h = setup();
       await store.record(groupId, recipient, candidate.inviteeRef, undefined, undefined, false, { candidateId: candidate.candidateId });
@@ -316,10 +317,13 @@ describe('admission decline cleanup', () => {
         }
         await store.recordNoticePublication(groupId, candidateId, record);
       }) };
+      const handoffs: string[] = [];
       const send = vi.fn<MarmotGroup['send']>(async (message) => {
         if (message.type !== 'application') throw new Error('Expected decline notice');
         expect(message.requiresCleanup).toBe(candidate.cleanupRef);
         expect(await store.get(groupId, recipient)).toMatchObject({ candidateId: candidate.candidateId, declined: true });
+        handoffs.push(message.rumor.content);
+        if (loseHandoffReply && handoffs.length === 1) throw new Error('relay accepted; SDK reply lost');
         outcome = { intentId: 'intent', eventId: 'carrier', operationRef: message.operationRef, outcome: 'confirmed', handoffs: 1, at: 1 };
       });
       const ownMessageStatus: MarmotGroup['ownMessageStatus'] = async (eventId) => {
@@ -366,19 +370,17 @@ describe('admission decline cleanup', () => {
         for (let i = 0; i < duplicateEvents; i++) active.onDeclineCandidate(candidate);
         await h.drain(active);
       } finally { active.dispose(); }
-      await restartAndScan();
-      await restartAndScan();
-      await restartAndScan();
+      // Allow independent recovery of the handoff reply and the local checkpoint.
+      for (let restart = 0; restart < 4; restart++) await restartAndScan();
       h.coordinator.dispose();
 
       expect(h.removeAdmission).toHaveBeenCalledTimes(refusals + 1);
-      expect(send.mock.calls.flatMap(([message]) => message.type === 'application' ? [parseStructured(message.rumor.content)] : []))
-        .toEqual([notice]);
+      expect(handoffs.map(parseStructured)).toEqual(loseHandoffReply ? [notice, notice] : [notice]);
       expect(checkpointInterrupted).toBe(loseCheckpoint);
       expect(await store.getNoticePublication(groupId, candidate.candidateId)).toMatchObject({ eventId: 'carrier' });
       expect(await store.get(groupId, recipient)).toBeUndefined();
     }), { seed: 190605, numRuns: 200 });
-  });
+  }, 30_000);
 
   it('pages even through an empty page, ignores ambiguity, and recovers a verified legacy candidate', async () => {
     const h = setup();

@@ -66,7 +66,7 @@ test.describe.serial('Pull-only invitation: Decline (AC-TEST-2)', () => {
   let bobPage: Page;
 
   test.beforeAll(async ({ browser }) => {
-    await computeTestKeypairs();
+    await computeTestKeypairs({ perTest: true });
     ({ context: aliceCtx, page: alicePage } = await bootUser(browser, USER_A, 'Alice'));
     ({ context: bobCtx, page: bobPage } = await bootUser(browser, USER_B, 'Bob'));
   });
@@ -106,17 +106,17 @@ test.describe.serial('Pull-only invitation: Decline (AC-TEST-2)', () => {
     await bobPage.goto('/groups/');
 
     // AC-TEST-2 / AC-CARD-1: Bob sees the inline invitation card showing the
-    // real group name, an invitation badge, and "Invited by" attribution.
+    // real group name, both actions, and the inviter.
     await expect(bobPage.getByTestId('pending-invitations-section')).toBeVisible({ timeout: 90_000 });
-    const invitationCard = bobPage.locator('[data-testid^="invitation-card-"]').last();
+    const invitationCard = bobPage.locator('[data-testid^="invitation-card-"]', { hasText: GROUP_NAME });
     await expect(invitationCard).toBeVisible({ timeout: 30_000 });
     await expect(invitationCard.getByText(GROUP_NAME)).toBeVisible();
-    await expect(invitationCard.getByText('Invitation')).toBeVisible();
+    await expect(invitationCard.getByRole('button', { name: 'Accept', exact: true })).toBeEnabled();
+    await expect(invitationCard.getByRole('button', { name: 'Decline', exact: true })).toBeEnabled();
     await expect(invitationCard.getByText(/Invited by/)).toBeVisible();
 
-    // AC-TEST-2 / AC-CARD-6: Bob clicks Decline on the most recent (fresh)
-    // invitation — immediate, no confirmation dialog.
-    await bobPage.locator('[data-testid^="decline-invitation-"]').last().click();
+    // AC-TEST-2 / AC-CARD-6: Bob declines the invitation directly from its card.
+    await invitationCard.getByRole('button', { name: 'Decline', exact: true }).click();
 
     // AC-TEST-2 / AC-CARD-6: the fresh invitation card must disappear
     // immediately (the warm-up at the start of the previous test cleared any

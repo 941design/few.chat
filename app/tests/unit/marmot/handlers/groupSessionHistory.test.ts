@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import fc from 'fast-check';
 import type { CleanupReference, MarmotGroup, PublicationOutcome } from '@941design/marmot';
 import { finalizeEvent } from 'nostr-tools/pure';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -747,6 +748,38 @@ it('renders one decline when the authenticated sponsor republishes after an inte
   await history.withdraw(groupId, ev('decline-two'));
   expect(await messages()).toEqual([]);
 });
+
+it('keeps logical declines separate by authenticated sponsor and rejects conflicting recipients across restarts', async () => {
+  const groupId = nextGroupId();
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 4 }), fc.boolean(), async (retries, retractConflictFirst) => {
+    let session = make(groupId);
+    const logicalId = groupId + ':candidate';
+    const content = (pubkey: string) => JSON.stringify({ type: 'invite_lifecycle', event: 'declined', pubkey, id: logicalId });
+    const first = content(BOB);
+    await session.history.append(historyEntry(groupId, { eventId: 'original', account: SELF, content: first }));
+    await session.dispose();
+    session = make(groupId);
+    Object.assign(session.group, { admins: [SELF, BOB] });
+    const append = (eventId: string, account: string, body: string) =>
+      session.history.append(historyEntry(groupId, { eventId, account, content: body }));
+    await append('conflicting-subject', SELF, content(SELF));
+    await append('other-sponsor', BOB, first);
+    for (let i = 0; i < retries; i++) await append('retry-' + i, SELF, first);
+    const rows = async () => (await loadMessages(groupId)).messages;
+    const carriers = ev('original', ...Array.from({ length: retries }, (_, i) => 'retry-' + i));
+    expect(await rows()).toEqual([
+      expect.objectContaining({ senderPubkey: SELF, content: first, carrierEventIds: carriers }),
+      expect.objectContaining({ senderPubkey: BOB, content: first, carrierEventIds: ev('other-sponsor') }),
+    ]);
+    if (retractConflictFirst) await session.history.withdraw(groupId, ev('conflicting-subject'));
+    await session.history.withdraw(groupId, carriers);
+    if (!retractConflictFirst) await session.history.withdraw(groupId, ev('conflicting-subject'));
+    expect(await rows()).toEqual([expect.objectContaining({ senderPubkey: BOB, content: first })]);
+    await session.history.withdraw(groupId, ev('other-sponsor'));
+    expect(await rows()).toEqual([]);
+    await session.dispose();
+  }), { seed: 55802, numRuns: 200 });
+}, 30_000);
 
 it('reapplies only sending own reactions during a fold and drops a withdrawn own echo', async () => {
   const { group, groupId, history, sender, tracker } = make();

@@ -38,7 +38,7 @@
     },
     {
       "id": "join-requests",
-      "name": "Join-request protocol on the library inbox, auto-accept at most once",
+      "name": "Join-request protocol on the library inbox, at most one durable adoption per exact consent",
       "owning_module": "joinRequests",
       "type": "public_contract",
       "added_by_story": null
@@ -746,7 +746,9 @@
         "app/tests/unit/marmot/properties/invitationFlow.property.test.ts",
         "app/tests/unit/marmot/properties/lifecycleLease.property.test.ts",
         "app/tests/unit/marmot/properties/lifecycleEntryPoints.property.test.ts",
-        "app/tests/unit/marmot/invitations/admissionDecline.test.ts"
+        "app/tests/unit/marmot/invitations/admissionDecline.test.ts",
+        "app/tests/unit/marmot/invitations/autoAccept.test.ts",
+        "app/tests/unit/marmot/handlers/groupSessionHistory.test.ts"
       ]
     },
     {

@@ -3,7 +3,7 @@
   "status": "in_progress",
   "phase": "IN_PROGRESS",
   "created_at": "2026-11-17T08:07:10Z",
-  "updated_at": "2026-11-24T08:15:31.803Z",
+  "updated_at": "2026-12-12T19:51:15.958Z",
   "pre_existing_dirty_files": [
     ".clauded.yaml",
     "package.json.copy",
@@ -28,6 +28,7 @@
     "S16",
     "S17",
     "S18",
+    "S19",
     "S20",
     "S21",
     "S22",
@@ -105,7 +106,7 @@
     "note": "owner asked to pause after S13; resume with S14",
     "reached_at": "2026-11-17T22:44:05Z"
   },
-  "resume_point": "S11 is complete with Marmot alpha.6. S19 has production-entry-point lifecycle, own-send recovery and exact consent coverage. AC-OBS-3 still conflicts with retry of a pending accept, and AC-OBS-4 requires one physical publication across an uncertain relay acknowledgement. See the acceptance ledger for the remaining epic criteria and rollout decisions.",
+  "resume_point": "S19 is complete under the 2026-12-12 durable adoption and logical decline notice amendment. Six unrelated criteria remain unmet. Continue from ac_closure and the recorded release gate and rollout decisions.",
   "legacy_gate_runs": [
     {
       "gate_id": "s1_relay_bucket_baseline",
@@ -145,8 +146,9 @@
     },
     {
       "ac_id": "AC-OBS-4",
-      "status": "unmet",
-      "evidence": "The real SDK relay harness proves zero handoffs while cleanup proof is unproven and recovery of the same operation after restart. The production publisher passed 200 seeded cases including an interrupted app checkpoint after SDK confirmation. Receivers deduplicate logical notices across replacement carriers. Alpha.6 can retry following an uncertain transport result, and AC-OBS-4 still requires one physical publish."
+      "status": "met",
+      "evidence": "admissionDecline.test.ts covers offline startup, sync, lost cleanup replies, marker and publication checkpoint recovery. Its 200-run property (seed 190605) models an accepted handoff with a lost reply. Recovery can hand off the same logical notice twice, with zero sends before confirmed cleanup. Its separate SDK/FakeRelay case holds publication while cleanup is unproven. groupSessionHistory.test.ts (seed 55802, 200 runs) exercises actual receiver persistence across carriers and restarts, including sponsor isolation, conflicting recipient data and withdrawal down to the last carrier.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-GATE-3",
@@ -161,7 +163,7 @@
     {
       "ac_id": "AC-TEST-4",
       "status": "met",
-      "evidence": "All 83 ordinary kept specs are byte-for-byte identical to the baseline and groups-admin retains the same titles and executable assertions."
+      "evidence": "The 2026-11-18 cutover record (2b42346) compared against pre-marmot-library-adoption (65a0805, 2026-11-10). All 83 ordinary kept specs matched that baseline byte-for-byte and groups-admin retained its titles and executable assertions. After the 2026-12-10 card redesign in 230c662, the two pull-only invitation cases verify the enabled Accept and Decline actions in place of the removed badge. The accept title describes that change. The group title, inviter and flow-specific behavioral checks remain."
     },
     {
       "ac_id": "AC-LEAVE-6",
@@ -975,8 +977,9 @@
     },
     {
       "ac_id": "AC-OBS-3",
-      "status": "unmet",
-      "evidence": "Three 200-run seeded properties cover context ordering, held caps and exact consent over IndexedDB. A committed adoption with a lost reply does not trigger another accept. The separate recovery path retries the exact authorized invitation if the SDK leaves it pending after failure. The at-most-once call wording still conflicts with that case."
+      "status": "met",
+      "evidence": "invitationFlow.property.test.ts exercises authenticated context ordering, invitation lifecycle and the 8/64 caps. The 200-run restart property in autoAccept.test.ts (seed 55801) uses the production coordinator and durable consent, permits retry of the exact pending Welcome, rejects a conflicting group outcome and consumes only the original consent after durable adoption. A lost reply after adoption triggers no second accept. autoAccept.admissionProof.test.ts covers the interrupted joining case and sponsor binding.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-OBS-5",

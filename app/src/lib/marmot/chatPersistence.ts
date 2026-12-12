@@ -5,6 +5,7 @@
  * in the default idb-keyval store.
  */
 
+import { parseStructured } from './parseStructured';
 import { settleCleanup } from '@/src/lib/settleCleanup';
 import { get, set, del, keys, delMany } from 'idb-keyval';
 import { parseDirectPayload, directConversationId } from '@/src/lib/directMessages';
@@ -426,17 +427,27 @@ export async function loadMessages(
  * count "new messages" (chatHandler's version bump / unread) gate on it.
  */
 export function appendMessage(groupId: string, message: ChatMessage): Promise<boolean> {
-  return serialised(groupId, () => insertIfAbsentLocked(groupId, message));
+  return serialised(groupId, async () => (await insertIfAbsentLocked(groupId, message)) === 'inserted');
 }
 
 /**
  * The insert-if-absent step of `appendMessage`; MUST run inside a `serialised`
  * task for the group (it read-modify-writes the whole thread).
  */
-async function insertIfAbsentLocked(groupId: string, message: ChatMessage): Promise<boolean> {
+type DeliveryResult = 'inserted' | 'duplicate' | 'conflict';
+
+async function insertIfAbsentLocked(groupId: string, message: ChatMessage, declineId?: string): Promise<DeliveryResult> {
   const key = storageKey(groupId);
   const existing = (await get<ChatMessage[]>(key)) ?? [];
   const existingIndex = existing.findIndex((m) => m.id === message.id);
+  // Existing versions included the claimed recipient in the derived row id.
+  // Keep those ids addressable by withdrawal, but never let a sponsor change
+  // the recipient of a visible logical decline by sending a different carrier.
+  if (declineId && existing.some(row => {
+    if (row.id === message.id || row.materializedFromEdit || row.senderPubkey.toLowerCase() !== message.senderPubkey.toLowerCase()) return false;
+    const notice = parseStructured(row.content);
+    return notice?.type === 'invite_lifecycle' && notice.event === 'declined' && notice.id === declineId;
+  })) return 'conflict';
   if (existingIndex !== -1) {
     // Only a real group announcement supersedes a materialized-from-edit
     // placeholder; an ordinary arrival never clobbers it (see doc comment).
@@ -444,7 +455,7 @@ async function insertIfAbsentLocked(groupId: string, message: ChatMessage): Prom
       !existing[existingIndex].materializedFromEdit ||
       !isInformativeAnnouncementContent(message.content)
     ) {
-      return false; // real row already present, or arrival isn't an announcement — never clobber
+      return 'duplicate'; // real row already present, or arrival isn't an announcement — never clobber
     }
     const replaced = existing.slice();
     replaced[existingIndex] = message;
@@ -453,7 +464,7 @@ async function insertIfAbsentLocked(groupId: string, message: ChatMessage): Prom
     if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
       (window as any).__fewTest?.onChatIdbWrite?.({ groupId, messageId: message.id });
     }
-    return true;
+    return 'inserted';
   }
   await set(key, [...existing, message]);
   postStoreChanged('chat', groupId);
@@ -461,7 +472,7 @@ async function insertIfAbsentLocked(groupId: string, message: ChatMessage): Prom
   if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
     (window as any).__fewTest?.onChatIdbWrite?.({ groupId, messageId: message.id });
   }
-  return true;
+  return 'inserted';
 }
 
 /** Runs `task` on the per-group queue shared with appendMessage / removeMessages. */
@@ -530,11 +541,11 @@ async function addCarrierLocked(groupId: string, rumorId: string, eventId: strin
 // Residual (documented): a byte-identical copy delivered by a DIFFERENT sender registers no carrier and stores
 // no effect, so when the real author's carrier is withdrawn the row goes and the copy is not re-applied as the
 // copier's own message (attribution-safe; plain kind-9 rows are outside the AC-WDR-7 recompute oracle).
-export function appendOrAddCarrier(groupId: string, message: ChatMessage, eventId: string): Promise<'inserted' | 'duplicate'> {
+export function appendOrAddCarrier(groupId: string, message: ChatMessage, eventId: string, declineId?: string): Promise<DeliveryResult> {
   return serialised(groupId, async () => {
-    if (await insertIfAbsentLocked(groupId, message)) return 'inserted';
-    await addCarrierLocked(groupId, message.id, eventId, message.senderPubkey);
-    return 'duplicate';
+    const result = await insertIfAbsentLocked(groupId, message, declineId);
+    if (result === 'duplicate') await addCarrierLocked(groupId, message.id, eventId, message.senderPubkey);
+    return result;
   });
 }
 

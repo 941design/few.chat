@@ -9,6 +9,7 @@
  * stubbed.
  */
 import 'fake-indexeddb/auto';
+import fc from 'fast-check';
 import { set, setMany } from 'idb-keyval';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InvitationOutcome, PendingInvitation } from '@941design/marmot';
@@ -441,6 +442,60 @@ describe('durable outbound consent over IndexedDB', () => {
     consume: consumeOutboundJoinRequestClaim,
   };
   const options = { names: { gx: 'Club', gy: 'Club' }, outbound };
+
+  it('recovers ambiguous SDK replies across restarts with one adoption of the exact bound Welcome', async () => {
+    await fc.assert(fc.asyncProperty(fc.integer({ min: 1, max: 3 }), fc.boolean(), fc.integer({ min: 1, max: 3 }),
+      async (incompleteCalls, loseCommittedReply, duplicateEvents) => {
+        await clearAllOutboundJoinRequests();
+        const consent = rec('join', ADMIN, 'Club');
+        const unrelated = rec('other', OTHER, 'Unrelated');
+        await saveOutboundJoinRequest(consent);
+        await saveOutboundJoinRequest(unrelated);
+        const outcomes = new Map<string, InvitationOutcome>();
+        const port = { ...outbound, claim: claimOutboundJoinRequest };
+        const calls: string[] = [];
+        let adoptions = 0;
+        for (let attempt = 0; attempt <= incompleteCalls; attempt++) {
+          const t = setup({ ...options, outbound: port, outcomes, list: attempt === 0 ? [original] : [other, original] });
+          t.invitations.accept.mockImplementation(async id => {
+            calls.push(id);
+            expect(await port.loadBound(ACCOUNT)).toMatchObject([{
+              nonce: consent.nonce, claimedInvitationId: original.id, claimedGroupId: original.groupId, claimedSponsor: ADMIN,
+            }]);
+            if (attempt < incompleteCalls) throw new Error('incomplete SDK accept');
+            adoptions++;
+            outcomes.set(id, { status: 'joined', via: 'adoption', groupId: original.groupId });
+            if (loseCommittedReply) {
+              t.auto.dispose(); // stop before the coordinator can observe the committed outcome
+              throw new Error('reply lost');
+            }
+            return { id } as never;
+          });
+          for (let i = 0; i < duplicateEvents; i++) t.auto.onInboxDisposition({ kind: 'pending' });
+          await t.runJobs();
+          t.auto.dispose();
+          if (attempt < incompleteCalls) {
+            // A stale same-name card or contradictory SDK outcome must not redirect this binding.
+            const wrong = setup({ ...options, outbound: port, outcomes: new Map([[original.id,
+              { status: 'joined', via: 'adoption', groupId: other.groupId }]]), list: [other] });
+            await wrong.auto.reconcileJoinedAtStartup();
+            expect(wrong.attachJoined).not.toHaveBeenCalled();
+            expect(await port.loadBound(ACCOUNT)).toHaveLength(1);
+            wrong.auto.dispose();
+          }
+        }
+        const restarted = setup({ ...options, outbound: port, outcomes, list: [other, original] });
+        await restarted.auto.reconcileJoinedAtStartup();
+        restarted.auto.evaluate();
+        await restarted.runJobs();
+        expect(calls).toEqual(Array(incompleteCalls + 1).fill(original.id));
+        expect(adoptions).toBe(1);
+        expect(restarted.accepts).toEqual([]);
+        expect(await port.loadUnexpiredForAdmin(ACCOUNT, ADMIN)).toEqual([]);
+        expect(await port.loadUnexpiredForAdmin(ACCOUNT, OTHER)).toEqual([unrelated]);
+        restarted.auto.dispose();
+      }), { seed: 55801, numRuns: 200 });
+  }, 30_000);
 
   it('reclaims capacity from a terminal binding while preserving uncertain claims', async () => {
     await clearAllOutboundJoinRequests();

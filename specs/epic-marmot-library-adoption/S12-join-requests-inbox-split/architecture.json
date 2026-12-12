@@ -19,8 +19,8 @@
     },
     {
       "name": "createAutoAccept",
-      "signature": "(deps: { view: Pick<PendingInvitationView,'refresh'|'scheduleRefresh'>; actions: Pick<InvitationActions,'accept'>; enqueue; outbound: {loadUnexpiredForAdmin, consume}; groupNameOf: (inv)=>string|undefined; onError? }) => { onInboxDisposition(d), evaluate(), idle(), dispose() }",
-      "description": "invitations/autoAccept.ts. onInboxDisposition is a frame-safe listener (pending only; enqueue last, collapsing). The job refreshes the view (shown set only: a blocked sponsor is never auto-accepted), correlates on sponsorAccount === admin and the sanitised group name (known name: exactly one record of that name; unknown name: exactly one record), accepts through actions.accept at most once per invitation id, consumes the record after a successful accept, and ends with view.scheduleRefresh()."
+      "signature": "(deps: AutoAcceptDeps) => AutoAccept",
+      "description": "Queue reconciliation outside the pending-invitation listener. For a new claim, require exactly one unexpired request from this account with a matching nonempty sponsor-provided group name. The Welcome must have arrived at or after the request was sent. The authenticated Welcome sponsor must be the invite URL's admin or a co-admin authorized by a valid admission proof on that same outbound request. Bind the exact Welcome, group and sponsor before accept. On startup, retry an authorized pending Welcome, resume its existing joining outcome under the same binding, or attach a confirmed joined group and consume the bound consent. Reject a conflicting group or sponsor, and retire a bound request after its exact declined or rejected outcome."
     },
     {
       "name": "dispatchDmGiftWrap / DM_PLANE_SKIPPED_KINDS",

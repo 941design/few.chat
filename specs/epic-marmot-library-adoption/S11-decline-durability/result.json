@@ -99,7 +99,7 @@
   "verification_evidence": {
     "marker_reconciliation": "Confirmed alpha.3 Welcome outcomes carry exact candidate identity. The live event and paged delivery recovery promote matching provisional markers. Candidate changes are transactional and scoped to sponsor, group, recipient, reference and ID. The 30-day deadline starts even for an actionable decline first discovered while fenced. A revisable cleanup can be announced and the marker stays declined until the matching digest settles, unless another retirement condition applies.",
     "same_key_package": "A real SDK and FakeRelay harness recovers an authenticated decline after restart. The later invitation uses the same KeyPackage event, has a different candidate ID and retains its marker and admission through replay and another restart.",
-    "open": "Pre-upgrade issuance records without a durable Add anchor stay unproven and cannot authorize delivery-specific actions. Reference-less legacy sends still require a rollout decision. AC-OBS-4 still asks for one physical publish, separate from Few’s stable logical notice ID.",
+    "open": "Pre-upgrade issuance records without a durable Add anchor stay unproven and cannot authorize delivery-specific actions. Reference-less legacy sends still require a rollout decision. The single physical publication required at the November checkpoint was superseded by the AC-OBS-4 amendment on 2026-12-12.",
     "alpha3_checks": [
       "make test-unit passed with 7,446 checks and one skip before the final retirement and expiry changes.",
       "All 198 affected tests in seven suites passed after the final source changes. The Marmot test type check and export guard passed.",

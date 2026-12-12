@@ -319,6 +319,17 @@ describe('a resumed claim uses the sponsor of the Welcome that acquired it (clai
     expect((await loadOutboundJoinRequest(ACCOUNT, NONCE))?.claimedSponsor).toBeUndefined();
   });
 
+  it('rejects a pending Welcome whose persisted co-admin sponsor changed to the otherwise authorized maker', async () => {
+    await interrupted(CO_ADMIN);
+    const changed = setup({ list: [inv('inv-r', ADMIN)] });
+    await evaluate(changed);
+    expect(changed.accepts).toEqual([]);
+    expect(await loadOutboundJoinRequest(ACCOUNT, NONCE)).toMatchObject({ claimedInvitationId: 'inv-r', claimedSponsor: CO_ADMIN });
+    const exact = setup({ list: [inv('inv-r', CO_ADMIN)] });
+    await evaluate(exact);
+    expect(exact.accepts).toEqual(['inv-r']);
+  });
+
   it('co-admin Y blocked before the resume: vetoed', async () => {
     const outcomes = await interrupted(CO_ADMIN);
     const t = setup({ list: [], outcomes, blocked: [CO_ADMIN] });

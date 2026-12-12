@@ -396,8 +396,11 @@ are silently declined.
 
 An explicit decline removes the invitation and sends a private decline. For a tracked
 direct invitation, the sponsor's app removes that invitation's membership after syncing
-the group, then announces the decline in the group. Once the sponsor records the
-decline locally, cleanup can resume when the app reopens. Ignoring a Welcome leaves
+the group. The sponsor announces the decline only after Marmot confirms cleanup of
+that specific admission. If the sponsor goes offline before receiving confirmation of
+delivery, it may send the same notice again. Members see one decline for that sponsor
+and invitation. Once the sponsor records the decline locally, cleanup can resume
+when the app reopens. Ignoring a Welcome leaves
 it pending within the rules above.
 
 ### 5.2 Accepting your own request automatically
@@ -418,8 +421,11 @@ of these holds:
   accepted when the proof arrives.
 
 The app binds the request to one invitation before joining and keeps that binding
-across reloads. Earlier requests without account ownership remain available for manual
-handling.
+across reloads. After an interrupted join, the app checks that exact Welcome. If the
+membership was saved, it completes the request without accepting again. If the same
+Welcome is still pending and the consent is still valid, it can retry the join.
+If Marmot has already started joining, the app resumes that same operation.
+Earlier requests without account ownership remain available for manual handling.
 
 If the context has yet to arrive, the Welcome waits with its generic label and is
 checked again when the context arrives. A different sponsor without a valid proof, a

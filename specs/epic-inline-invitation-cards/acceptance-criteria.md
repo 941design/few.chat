@@ -1,5 +1,7 @@
 # Acceptance Criteria — Inline Invitation Cards
 
+The shared card layout introduced on December 10, 2026 (commit `230c662`) supersedes the separate invitation badge in AC-CARD-1 and AC-TEST-1. The pending invitation card shows the group name and inviter and offers Accept and Decline. The browser checks exercise both actions and verify the resulting membership.
+
 ## Pre-join group data
 
 **AC-DATA-1** — A pre-join helper decodes a stored Welcome (`welcomeEventJson`) and

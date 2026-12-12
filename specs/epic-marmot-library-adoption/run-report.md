@@ -1,5 +1,13 @@
 # Marmot library adoption run report
 
+## Current acceptance status — 2026-12-12
+
+S19 is complete under the amended AC-OBS-3 and AC-OBS-4. The invitation properties exercise persisted consent and recovery of the exact authorized Welcome both before and after durable adoption. The decline tests exercise cleanup-conditioned handoff and a single receiver row across multiple carriers, restart and carrier withdrawal. The focused runs passed 46 admission-decline checks and 179 auto-accept, admission-proof and history checks. The new restart and receiver properties and the extended sender property each ran 200 cases (seeds 55801, 55802 and 190605 respectively). The sender models delivery with a lost reply and allows two handoffs of the same logical notice. A separate SDK/FakeRelay harness tests the cleanup condition at the transport boundary.
+
+All 29 story records are complete. Six other criteria remain unmet in the epic ledger: AC-GATE-3, AC-WDR-7, AC-WDR-9, AC-CTX-3, AC-WIPE-1 and AC-CTXT-1. The epic remains in progress. This focused verification did not rerun the canonical release gate.
+
+## Historical cutover checkpoints
+
 The cutover checkpoint ran against strfry and the pinned Chromium browser. It passed 26 checks and stopped when an accepted member remained marked Pending. Ten checks did not run. The provider now invokes its group-join profile callback. A fresh integrated run is pending.
 
 The next checkpoint returned 27 passed, 4 failed and 5 not run. The multi-tab case reached the waiting banner and group overlay, then expected null from a hook that is installed only after lease acquisition. Three nickname update cases kept the old value. The rerun uses waiting UI assertions before lease transfer and tests a dispatched sink row after transfer. The provider now waits for the leased session before publishing an interactive profile change and uses the live group list.
@@ -159,7 +167,7 @@ The recovery checkpoint passed against the pinned Chromium browser and strfry. I
 - Existing NIP-46 sessions that lack the current permission set require reconnection. The set includes Blossom upload authorization and call signaling, in addition to the Marmot kinds.
 - Fork withdrawal can restore an earlier poll, reaction, edit or deletion result. The topic-specific behaviour pages were outside this epic's documentation scope.
 
-## Remaining acceptance questions
+## Acceptance questions at the November checkpoint
 
 The original deferred decisions are recorded in `epic-state.json`. One acceptance wording conflict surfaced during the resumed work. If the process stops after a decline announcement reaches the relay and before the local marker clears, recovery can publish a second encrypted carrier for the same announcement. Receivers now store one logical decline row per authenticated sponsor and decline ID, with both carriers tracked for retraction. The implementation therefore provides one visible announcement, while AC-OBS-4 literally calls for one network send.
 
@@ -265,7 +273,7 @@ The latest review follow-up preserves bounded pending own-send correlation acros
 
 The structural and fresh adversarial reviews cleared the final queued-send change. The final production build and encrypted static-export round trip passed. The targeted Chromium run passed 15 invite-link, live approval and two-tab cases. An earlier attempt was invalidated by Fast Refresh when the development server compiled its error route for a missing version stamp. The passing run served the generated stamp temporarily, and the fixture was removed afterwards. The final `make test-unit` exited zero with 7,543 Vitest passes and one skip across 350 files after TypeScript and the Marmot export check passed.
 
-S19 remains open under AC-OBS-3 and AC-OBS-4. The first criterion counts calls to `accept`, including the second call when an incomplete attempt leaves the exact authorized invitation pending. The second requires one physical publish even if the sponsor has no authoritative delivery result. The implementation preserves pending invitation recovery and cleanup-conditioned publication. The epic has 28 of 29 stories complete and eight unmet criteria in the acceptance ledger.
+At the November checkpoint, S19 remained open under the original AC-OBS-3 and AC-OBS-4. The first criterion counts calls to `accept`, including the second call when an incomplete attempt leaves the exact authorized invitation pending. The second requires one physical publish even if the sponsor has no authoritative delivery result. The implementation preserves pending invitation recovery and cleanup-conditioned publication. That checkpoint recorded 28 of 29 stories complete and eight unmet criteria in the acceptance ledger.
 
 ## Mutation audit
 

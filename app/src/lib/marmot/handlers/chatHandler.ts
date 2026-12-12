@@ -274,7 +274,7 @@ type ChatHandleOutcome =
 const sameKey = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** Atomic delivery write of the sink path (chatPersistence.appendOrAddCarrier). */
-type AppendOrAddCarrier = (groupId: string, message: ChatMessage, eventId: string) => Promise<'inserted' | 'duplicate'>;
+type AppendOrAddCarrier = typeof import('../chatPersistence').appendOrAddCarrier;
 
 /**
  * The sink path's carrier registration: the carrier event id and the port that
@@ -376,9 +376,10 @@ export async function applyChatRumor(rumor: ApplicationRumor, ctx: DispatcherCon
   // Sink path: insert-or-add-carrier atomically (a duplicate under another
   // event id adds that carrier, so a later withdraw of one carrier does not
   // drop a row the other still backs).
-  const inserted = sink
-    ? (await sink.appendOrAddCarrier(ctx.groupId, msg, sink.eventId)) === 'inserted'
-    : await deps.appendMessage(ctx.groupId, msg);
+  const logicalDecline = structured?.type === 'invite_lifecycle' && structured.event === 'declined' ? structured.id : undefined;
+  const delivery = sink && await sink.appendOrAddCarrier(ctx.groupId, msg, sink.eventId, logicalDecline);
+  if (delivery === 'conflict') return 'rejected';
+  const inserted = sink ? delivery === 'inserted' : await deps.appendMessage(ctx.groupId, msg);
 
   // S5: resolve-after-append (see ChatHandlerDeps.resolvePendingSignalsForSlot
   // doc comment above). appendMessage is insert-if-absent with no signal for

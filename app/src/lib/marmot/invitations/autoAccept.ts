@@ -246,6 +246,8 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
     const bound = bindings.get(invitation.id);
     if (bound === null) return undefined;
     const sponsor = lower(invitation.sponsorAccount);
+    if (bound && ((bound.claimedGroupId !== undefined && bound.claimedGroupId !== invitation.groupId) ||
+      (bound.claimedSponsor !== undefined && lower(bound.claimedSponsor) !== sponsor))) return undefined;
     const candidates = bound ? [bound] : await unclaimedCandidates(sponsor);
     const checkedAt = now();
     const eligible = candidates.filter((record) => match(record, checkedAt));
@@ -398,7 +400,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
     try {
       assertLease();
       const outcome = await invitations.outcome(id);
-      if (outcome.status === 'joined') await consumeJoined(record, id, outcome.groupId);
+      if (outcome.status === 'joined' && outcome.groupId === groupId) await consumeJoined(record, id, groupId);
     } catch (e) {
       scheduleRetry();
       throw e;
@@ -419,6 +421,7 @@ export function createAutoAccept(deps: AutoAcceptDeps): AutoAccept {
         assertLease();
         const outcome = await invitations.outcome(id);
         if (disposed) break;
+        if ('groupId' in outcome && outcome.groupId && record.claimedGroupId && outcome.groupId !== record.claimedGroupId) continue;
         if (outcome.status === 'pending') {
           skipPending.delete(id);
           if (record.claimedGroupId === undefined && outbound.associateGroup) {
