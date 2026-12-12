@@ -40,8 +40,9 @@ import { listThemes } from '@/src/lib/theme';
 import type { AppThemeName } from '@/src/lib/theme';
 import { DYNAMIC_GENERATORS } from '@/src/themes/treatments/dynamicVisuals';
 import NpubQrButton from '@/src/components/groups/NpubQrButton';
+import RelayBackupStatus from '@/src/components/RelayBackupStatus';
 import NpubQrModal from '@/src/components/groups/NpubQrModal';
-import { truncateNpub, derivePublicKeyHex } from '@/src/lib/nostrKeys';
+import { truncateNpub, derivePublicKeyHex, loadStoredIdentity } from '@/src/lib/nostrKeys';
 import { useProfile } from '@/src/context/ProfileContext';
 import { STORAGE_KEYS, DEFAULT_RELAYS, type LanguageCode } from '@/src/types';
 import { MAINTAINER_ACTIVE_PUBKEY_HEX } from '@/src/config/maintainer';
@@ -52,7 +53,7 @@ import { useMarmot } from '@/src/context/MarmotContext';
 import { NDKRelayStatus } from '@nostr-dev-kit/ndk';
 import { relayStatusFor, relayStatusCategory } from '@/src/lib/relayStatus';
 import { getDeviceResetGeneration, getPendingDeviceWipe } from '@/src/lib/storage';
-import type { BackupLookup } from '@/src/lib/backup/relayBackup';
+import type { BackupLookup, BackupPayload } from '@/src/lib/backup/relayBackup';
 import {
   getStoredTurnServer,
   setTurnServer,
@@ -135,6 +136,11 @@ export type BackupNotice = 'none' | 'unreachable' | 'unusable';
 
 export function backupNoticeFor(lookup: BackupLookup): BackupNotice | null {
   return lookup.status === 'found' ? null : lookup.status;
+}
+
+function isCurrentRestoreAccount(owner: string): boolean {
+  const signerMode = localStorage.getItem(STORAGE_KEYS.signerMode);
+  return getPendingDeviceWipe() === null && (!signerMode || signerMode === 'local') && loadStoredIdentity()?.pubkeyHex === owner;
 }
 
 export default function SettingsPage() {
@@ -283,7 +289,7 @@ export default function SettingsPage() {
   const [restoreSuccess, setRestoreSuccess] = useState(false);
 
   // Relay backup restore state
-  const [pendingBackupPayload, setPendingBackupPayload] = useState<import('@/src/lib/backup/relayBackup').BackupPayload | null>(null);
+  const [pendingBackup, setPendingBackup] = useState<{ owner: string; payload: BackupPayload } | null>(null);
   const backupRestoreDisclosure = useDisclosure();
   const [backupNotice, setBackupNotice] = useState<BackupNotice | null>(null);
   const [backupChecking, setBackupChecking] = useState(false);
@@ -483,12 +489,16 @@ export default function SettingsPage() {
 
   /** Look up the recovered identity's backup and show the dialog or outcome notice. */
   const presentBackupLookup = useCallback(async (keyHex: string, pkHex: string) => {
-    const { lookupBackup, settleRestoreGuard } = await import('@/src/lib/backup/relayBackup');
-    const lookup = await lookupBackup(keyHex, pkHex);
-    settleRestoreGuard(lookup);
+    const generation = getDeviceResetGeneration();
+    const stillCurrent = () => isCurrentRestoreAccount(pkHex) && getDeviceResetGeneration() === generation;
+    const { isRestorePending, lookupBackup, settleRestoreGuard } = await import('@/src/lib/backup/relayBackup');
+    const lookup = await lookupBackup(keyHex, pkHex, stillCurrent);
+    if (!stillCurrent()) return;
+    settleRestoreGuard(lookup, pkHex);
     if (lookup.status === 'found') {
+      if (!isRestorePending(pkHex)) return;
       setBackupNotice(null);
-      setPendingBackupPayload(lookup.payload);
+      setPendingBackup({ owner: pkHex, payload: lookup.payload });
       backupRestoreDisclosure.onOpen();
       return;
     }
@@ -615,11 +625,12 @@ export default function SettingsPage() {
   }, [isLocalMode, privateKeyHex, pubkeyHex, presentBackupLookup]);
 
   const handleConfirmBackupRestore = useCallback(async () => {
-    if (!pendingBackupPayload) return;
+    if (!pendingBackup) return;
     try {
-      const { restoreFromBackup, clearRestorePending } = await import('@/src/lib/backup/relayBackup');
-      await restoreFromBackup(pendingBackupPayload);
-      clearRestorePending();
+      const { restoreFromBackup, clearRestorePending, isRestorePending } = await import('@/src/lib/backup/relayBackup');
+      if (!isCurrentRestoreAccount(pendingBackup.owner) || !isRestorePending(pendingBackup.owner)) return;
+      await restoreFromBackup(pendingBackup.payload);
+      clearRestorePending(pendingBackup.owner);
       window.location.reload();
     } catch (err) {
       // Restore FAILED — surface the error, never a false-positive success.
@@ -627,23 +638,27 @@ export default function SettingsPage() {
       // backup-payload application failed here, so the honest signal is an error.)
       console.error('[Settings] Backup restore failed:', err);
       backupRestoreDisclosure.onClose();
-      setPendingBackupPayload(null);
+      setPendingBackup(null);
       setRestoreError(copy.identity.backupApplyError);
     }
-  }, [pendingBackupPayload, backupRestoreDisclosure, copy.identity.backupApplyError]);
+  }, [pendingBackup, backupRestoreDisclosure, copy.identity.backupApplyError]);
 
   // Closing the dialog (X, Escape, backdrop) is not a decision: the backup stays
   // protected and is offered again on the next Settings visit.
   const handleCloseBackupRestore = useCallback(() => {
     backupRestoreDisclosure.onClose();
-    setPendingBackupPayload(null);
+    setPendingBackup(null);
   }, [backupRestoreDisclosure]);
 
   // Skipping is a decision: the device's own state may now be backed up.
   const handleSkipBackupRestore = useCallback(() => {
     handleCloseBackupRestore();
-    void import('@/src/lib/backup/relayBackup').then((m) => m.clearRestorePending());
-  }, [handleCloseBackupRestore]);
+    if (pendingBackup) {
+      void import('@/src/lib/backup/relayBackup').then((m) => {
+        if (isCurrentRestoreAccount(pendingBackup.owner)) m.clearRestorePending(pendingBackup.owner);
+      });
+    }
+  }, [handleCloseBackupRestore, pendingBackup]);
 
   return (
     <>
@@ -805,6 +820,8 @@ export default function SettingsPage() {
                     <AlertDescription fontSize="sm">{copy.identity.externalSignerBackupOff}</AlertDescription>
                   </Alert>
                 )}
+
+                {isLocalMode && pubkeyHex && <RelayBackupStatus pubkeyHex={pubkeyHex} />}
 
                 {/* Backup Section — only shown in local signer mode */}
                 {isLocalMode && (
@@ -1598,7 +1615,7 @@ export default function SettingsPage() {
 
       {/* Relay backup restore confirmation dialog */}
       <Modal
-        isOpen={backupRestoreDisclosure.isOpen}
+        isOpen={backupRestoreDisclosure.isOpen && isLocalMode && pendingBackup?.owner === pubkeyHex}
         onClose={handleCloseBackupRestore}
         isCentered
       >

@@ -6,6 +6,7 @@
  * and publishes/fetches it as a kind 30078 replaceable event.
  */
 
+import { notifyRestoreGuardChanged, notifyBackupStatus } from './status';
 import { STORAGE_KEYS } from '@/src/types';
 import { getEffectiveRelays } from '@/src/lib/relay';
 import type { EventSigner } from 'applesauce-core';
@@ -30,12 +31,13 @@ export interface BackupPayload {
 // localStorage helpers
 // ---------------------------------------------------------------------------
 
-function readJsonItem<T>(key: string): T | null {
+function readJsonItem<T>(key: string, strict: boolean): T | null {
   try {
     const raw = localStorage.getItem(key);
-    if (raw === null) return null;
-    return JSON.parse(raw) as T;
-  } catch {
+    return raw === null ? null : JSON.parse(raw) as T;
+  } catch (error) {
+    // When replacing a relay backup, an unreadable record must never look absent.
+    if (strict) throw error;
     return null;
   }
 }
@@ -44,12 +46,12 @@ function readJsonItem<T>(key: string): T | null {
 // Payload assembly
 // ---------------------------------------------------------------------------
 
-export async function collectBackupPayload(): Promise<BackupPayload> {
+export async function collectBackupPayload(strict = false): Promise<BackupPayload> {
   return {
     version: 1,
     createdAt: Math.floor(Date.now() / 1000),
-    settings: readJsonItem<BackupPayload['settings']>(STORAGE_KEYS.settings),
-    userProfile: readJsonItem<BackupPayload['userProfile']>(STORAGE_KEYS.userProfile),
+    settings: readJsonItem<BackupPayload['settings']>(STORAGE_KEYS.settings, strict),
+    userProfile: readJsonItem<BackupPayload['userProfile']>(STORAGE_KEYS.userProfile, strict),
   };
 }
 
@@ -93,7 +95,10 @@ export async function publishBackup(
   mayPublish?: () => boolean,
 ): Promise<{ ok: boolean; error?: string; skipped?: true }> {
   try {
-    const payload = await collectBackupPayload();
+    const payload = await collectBackupPayload(true);
+    if (!canPublishPayload(payload)) {
+      return { ok: false, error: 'Local backup data is missing or unreadable' };
+    }
     const eventTemplate = await createBackupEvent(payload, signer, pubkeyHex);
     const signedEvent = await signer.signEvent(eventTemplate);
 
@@ -112,8 +117,8 @@ export async function publishBackup(
 
     // Signing may take long enough for a wipe or identity replacement.
     if (mayPublish && !mayPublish()) return { ok: false, skipped: true };
-    await ndkEvent.publish(relaySet);
-    return { ok: true };
+    const accepted = await ndkEvent.publish(relaySet);
+    return accepted.size > 0 ? { ok: true } : { ok: false, error: 'No relay accepted the backup' };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'publish failed';
     return { ok: false, error: message };
@@ -206,13 +211,30 @@ export function getBackupRelays(): string[] {
   return getEffectiveRelays();
 }
 
+/** Legacy mood/avatar-id records still carry a usable preference or profile image. */
+function canPublishPayload(payload: BackupPayload): boolean {
+  if (!parseBackupPayload(payload)) return false;
+  const nonBlank = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+  const { settings, userProfile } = payload;
+  if (settings && ![settings.theme, settings.language, ('mood' in settings && settings.mood)].some(nonBlank)) return false;
+  const avatar: unknown = userProfile?.avatar;
+  const hasAvatar = isRecord(avatar) && (nonBlank(avatar.imageUrl) || nonBlank(avatar.id));
+  if (avatar != null && !hasAvatar) return false;
+  return !!settings || nonBlank(userProfile?.nickname) || hasAvatar;
+}
+
 /** Look up and decrypt the identity's backup using the configured relays. */
-export async function lookupBackup(privateKeyHex: string, pubkeyHex: string): Promise<BackupLookup> {
+export async function lookupBackup(
+  privateKeyHex: string, pubkeyHex: string, stillCurrent: () => boolean = () => true,
+): Promise<BackupLookup> {
   try {
     const { createPrivateKeySigner } = await import('@/src/lib/marmot/signerAdapter');
+    if (!stillCurrent()) return { status: 'unreachable' };
     const ndk = await connectNdk(privateKeyHex);
+    if (!stillCurrent()) return { status: 'unreachable' };
     const relays = getBackupRelays();
     const lookup = await fetchBackup(createPrivateKeySigner(privateKeyHex), pubkeyHex, ndk, relays);
+    if (!stillCurrent()) return { status: 'unreachable' };
     if (lookup.status === 'unusable') console.warn('[Backup] relay backup unusable:', lookup.reason);
     return lookup;
   } catch (err) {
@@ -231,11 +253,17 @@ export async function lookupBackup(privateKeyHex: string, pubkeyHex: string): Pr
 // ---------------------------------------------------------------------------
 
 export function markRestorePending(pubkeyHex: string): void {
+  const previous = localStorage.getItem(STORAGE_KEYS.backupRestorePending);
   localStorage.setItem(STORAGE_KEYS.backupRestorePending, pubkeyHex);
+  if (previous && previous !== pubkeyHex) notifyRestoreGuardChanged(previous);
+  else notifyBackupStatus();
 }
 
-export function clearRestorePending(): void {
+export function clearRestorePending(expectedOwner?: string): void {
+  const previous = localStorage.getItem(STORAGE_KEYS.backupRestorePending);
+  if (!previous || (expectedOwner && previous !== expectedOwner)) return;
   localStorage.removeItem(STORAGE_KEYS.backupRestorePending);
+  notifyRestoreGuardChanged(previous);
 }
 
 export function isRestorePending(pubkeyHex: string): boolean {
@@ -248,12 +276,12 @@ export function isRestorePending(pubkeyHex: string): boolean {
  * decision; an unreachable lookup proves nothing; a backup from a newer app
  * version is kept so an older app never overwrites it.
  */
-export function settleRestoreGuard(lookup: BackupLookup): void {
+export function settleRestoreGuard(lookup: BackupLookup, expectedOwner?: string): void {
   if (
     lookup.status === 'none' ||
     (lookup.status === 'unusable' && lookup.reason === 'unreadable')
   ) {
-    clearRestorePending();
+    clearRestorePending(expectedOwner);
   }
 }
 
@@ -300,15 +328,15 @@ const COLD_START_RETRY_MS = 5 * 1000;
 /**
  * Debounces backup publishes and retries failed ones.
  *
- * `publishFn` reports failure by resolving `false` or rejecting; anything else
- * counts as success. The debounce window runs from the last *successful*
+ * `publishFn` reports failure by resolving `false` or rejecting. A paused attempt
+ * waits for the next change without opening the successful-publish debounce window. The debounce window runs from the last *successful*
  * publish; after a failure, retries follow their own backoff and further
  * changes wait for the pending retry rather than bypassing it. The first
  * failure before any success gets one extra early retry (COLD_START_RETRY_MS)
  * ahead of that backoff.
  */
 export class BackupScheduler {
-  private publishFn: () => Promise<boolean | void>;
+  private publishFn: () => Promise<boolean | void | 'paused'>;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastPublishAt = 0;
   private disposed = false;
@@ -319,7 +347,11 @@ export class BackupScheduler {
   /** True until the first success, or until the early cold-start retry is spent. */
   private coldStart = true;
 
-  constructor(publishFn: () => Promise<boolean | void>) {
+  constructor(
+    publishFn: () => Promise<boolean | void | 'paused'>,
+    private readonly progress?: (phase: 'retrying' | 'exhausted') => void,
+    private readonly onMark?: () => void,
+  ) {
     this.publishFn = publishFn;
   }
 
@@ -330,6 +362,7 @@ export class BackupScheduler {
    */
   markDirty(immediate?: boolean): void {
     if (this.disposed) return;
+    this.onMark?.();
     this.retriesLeft = MAX_RETRIES;
 
     if (this.inFlight) {
@@ -377,23 +410,28 @@ export class BackupScheduler {
     this.timer = null;
     this.retryPending = false;
     this.inFlight = true;
-    let ok: boolean;
+    let result: boolean | void | 'paused';
     try {
-      ok = (await this.publishFn()) !== false;
+      result = await this.publishFn();
     } catch (err) {
       console.warn('[BackupScheduler] publish failed:', err);
-      ok = false;
+      result = false;
     }
     this.inFlight = false;
     if (this.disposed) return;
 
+    const pending = this.dirtyDuringFlight;
+    this.dirtyDuringFlight = false;
+    if (result === 'paused') {
+      if (pending) this.markDirty(true);
+      return;
+    }
+    const ok = result !== false;
     if (ok) {
       this.lastPublishAt = Date.now();
       this.coldStart = false;
     }
 
-    const pending = this.dirtyDuringFlight;
-    this.dirtyDuringFlight = false;
     if (pending && ok) {
       this.markDirty();
       return;
@@ -408,6 +446,7 @@ export class BackupScheduler {
     if (!ok && this.coldStart) {
       this.coldStart = false;
       this.retryPending = true;
+      this.progress?.('retrying');
       this.timer = setTimeout(() => void this.doPublish(), COLD_START_RETRY_MS);
       return;
     }
@@ -417,7 +456,10 @@ export class BackupScheduler {
       this.retriesLeft--;
       const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
       this.retryPending = true;
+      this.progress?.('retrying');
       this.timer = setTimeout(() => void this.doPublish(), delay);
+    } else if (!ok) {
+      this.progress?.('exhausted');
     }
   }
 }

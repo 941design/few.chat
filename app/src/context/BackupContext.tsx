@@ -11,7 +11,7 @@
  * hand-off silently dropped changes marked before the scheduler existed.
  */
 
-import React, { createContext, useContext, useEffect } from 'react';
+import React, { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
 import {
   BackupScheduler,
   isRestorePending,
@@ -19,6 +19,9 @@ import {
   publishBackup,
   settleRestoreGuard,
 } from '@/src/lib/backup/relayBackup';
+import { DEVICE_WIPE_KEY, RESET_GENERATION_KEY } from '@/src/lib/deviceWipeLock';
+import { STORAGE_KEYS } from '@/src/types';
+import { getRelayBackupStatus, notifyBackupStatus, onRestoreGuardChanged, resetBackupStatusMemory, recordBackupAccepted, recordBackupPhase, subscribeBackupStatus, type RelayBackupStatus } from '@/src/lib/backup/status';
 import { clearDirtyMarkIfUnchanged, readDirtyMark, readDirtyToken, writeDirtyMark } from '@/src/lib/backup/dirtyMark';
 import {
   bindBackupIdentity,
@@ -27,6 +30,26 @@ import {
   onBackupsSuspended,
 } from '@/src/lib/backup/suspension';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
+
+let boundGeneration: string | null = null;
+let bindingRevision = 0;
+let hadStoredIdentity = false;
+let lastOwner: string | null = null;
+let settlingGuardFor: string | null = null;
+
+function currentLocalAccount(pubkey: string): boolean {
+  if (isBackupsSuspended() || !isBackupIdentityCurrent(pubkey)) return false;
+  try {
+    const mode = localStorage.getItem(STORAGE_KEYS.signerMode);
+    const identity = localStorage.getItem(STORAGE_KEYS.nostrIdentity);
+    if ((mode && mode !== 'local') || localStorage.getItem(DEVICE_WIPE_KEY) !== null) return false;
+    if (activeOwner === pubkey && localStorage.getItem(RESET_GENERATION_KEY) !== boundGeneration) return false;
+    if (!identity) return activeOwner !== pubkey || !hadStoredIdentity;
+    if (JSON.parse(identity)?.pubkeyHex !== pubkey) return false;
+    if (activeOwner === pubkey) hadStoredIdentity = true;
+    return true;
+  } catch { return typeof localStorage === 'undefined'; }
+}
 
 type BackupContextValue = {
   markDirty: (immediate?: boolean) => void;
@@ -47,28 +70,38 @@ export async function publishScheduledBackup(
   privateKeyHex: string,
   pubkeyHex: string,
 ): Promise<boolean> {
+  return (await runBackupAttempt(privateKeyHex, pubkeyHex)) !== false;
+}
+
+async function runBackupAttempt(privateKeyHex: string, pubkeyHex: string): Promise<boolean | 'paused'> {
   // Suspended (local data wiped / account switching away) or no longer the
   // scheduler's identity: nothing to publish or retry, and no connectNdk(old
   // key) that would rebind the shared NDK signer away from the new identity.
-  const stale = () => isBackupsSuspended() || !isBackupIdentityCurrent(pubkeyHex);
-  if (stale()) return true;
+  const startedWith = bindingRevision;
+  const stale = () => bindingRevision !== startedWith || !currentLocalAccount(pubkeyHex);
+  if (stale()) return 'paused';
   // A change marked after this point (by this tab or another: the key is
   // shared) is not guaranteed to be in the snapshot this attempt publishes, so
   // only the mark that existed now may be cleared by a success.
-  const dirtyTokenAtStart = readDirtyToken();
+  const dirtyTokenAtStart = readDirtyToken(pubkeyHex);
   if (isRestorePending(pubkeyHex)) {
-    const lookup = await lookupBackup(privateKeyHex, pubkeyHex);
-    if (stale()) return true;
+    const lookup = await lookupBackup(privateKeyHex, pubkeyHex, () => !stale());
+    if (stale()) return 'paused';
     if (lookup.status === 'unreachable') return false;
-    settleRestoreGuard(lookup);
-    if (isRestorePending(pubkeyHex)) return true;
+    settlingGuardFor = pubkeyHex;
+    try { settleRestoreGuard(lookup, pubkeyHex); } finally { settlingGuardFor = null; }
+    if (isRestorePending(pubkeyHex)) {
+      recordBackupPhase(pubkeyHex, 'pending');
+      return 'paused';
+    }
   }
   const { createPrivateKeySigner } = await import('@/src/lib/marmot/signerAdapter');
-  if (stale()) return true;
+  if (stale()) return 'paused';
   const signer = createPrivateKeySigner(privateKeyHex);
   // Connect first: right after start-up the shared client may not be connected
   // yet, and an unconnected publish reaches no relay.
   const { connectNdk } = await import('@/src/lib/ndkClient');
+  if (stale()) return 'paused';
   let ndk;
   try {
     ndk = await connectNdk(privateKeyHex);
@@ -76,26 +109,30 @@ export async function publishScheduledBackup(
     console.warn('[Backup] relay connection failed:', err);
     return false;
   }
-  if (stale()) return true;
+  if (stale()) return 'paused';
   // Re-checked by publishBackup as its last step, right before the network
   // publish: the wipe or identity switch may have happened meanwhile.
   const result = await publishBackup(
     signer,
     pubkeyHex,
     ndk,
-    () => !stale(),
+    () => !stale() && !isRestorePending(pubkeyHex) && readDirtyToken(pubkeyHex) === dirtyTokenAtStart,
   );
   // Dropped by the guard: not a failure (nothing to retry), and the mark stays.
-  if (result.skipped) return true;
+  if (result.skipped || stale() || isRestorePending(pubkeyHex)) return 'paused';
   if (!result.ok) console.warn('[Backup] publish failed:', result.error);
   // The persisted mark is cleared only by a publish that really happened (not
   // by a failure, nor by the restore-pending pause above) and only if nothing
   // was marked (re-tokened) since the attempt began.
-  if (result.ok) clearDirtyMarkIfUnchanged(dirtyTokenAtStart);
+  if (result.ok) {
+    clearDirtyMarkIfUnchanged(dirtyTokenAtStart);
+    recordBackupAccepted(pubkeyHex);
+  }
   return result.ok;
 }
 
 let activeScheduler: BackupScheduler | null = null;
+let activeOwner: string | null = null;
 let pendingDirty: { immediate: boolean } | null = null;
 
 /**
@@ -106,7 +143,9 @@ let pendingDirty: { immediate: boolean } | null = null;
  */
 export function markBackupDirty(immediate?: boolean): void {
   if (isBackupsSuspended()) return;
-  writeDirtyMark(!!immediate);
+  if (activeOwner && !currentLocalAccount(activeOwner)) return;
+  writeDirtyMark(!!immediate, activeOwner ?? undefined);
+  notifyBackupStatus();
   if (activeScheduler) {
     activeScheduler.markDirty(immediate);
   } else {
@@ -124,16 +163,38 @@ export function activateBackupScheduler(scheduler: BackupScheduler, pubkeyHex: s
     scheduler.dispose();
     return () => {};
   }
+  if (lastOwner && lastOwner !== pubkeyHex) resetBackupStatusMemory();
+  lastOwner = pubkeyHex;
+  bindingRevision++;
   activeScheduler = scheduler;
+  activeOwner = pubkeyHex;
+  try {
+    hadStoredIdentity = localStorage.getItem(STORAGE_KEYS.nostrIdentity) !== null;
+    boundGeneration = localStorage.getItem(RESET_GENERATION_KEY);
+  } catch { hadStoredIdentity = false; boundGeneration = null; }
   bindBackupIdentity(pubkeyHex);
-  const persisted = readDirtyMark();
+  const persisted = readDirtyMark(pubkeyHex);
   const pending = pendingDirty || persisted
     ? { immediate: !!pendingDirty?.immediate || !!persisted?.immediate }
     : null;
   pendingDirty = null;
-  if (pending) scheduler.markDirty(pending.immediate);
+  if (pending && getRelayBackupStatus(pubkeyHex).phase !== 'exhausted') scheduler.markDirty(pending.immediate);
+
+  const resumeAfterRestore = (previous: string | null) => {
+    if (previous !== pubkeyHex || settlingGuardFor === pubkeyHex || !currentLocalAccount(pubkeyHex) || isRestorePending(pubkeyHex)) return;
+    if (readDirtyMark(pubkeyHex)) scheduler.markDirty(true);
+  };
+  const unsubscribe = onRestoreGuardChanged(resumeAfterRestore);
+  const onStorage = ({ key, oldValue }: StorageEvent) => {
+    if (key === STORAGE_KEYS.backupRestorePending) resumeAfterRestore(oldValue);
+  };
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStorage);
   return () => {
+    unsubscribe();
+    if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage);
     if (activeScheduler === scheduler) {
+      bindingRevision++;
+      activeOwner = null;
       activeScheduler = null;
       bindBackupIdentity(null);
     }
@@ -143,8 +204,10 @@ export function activateBackupScheduler(scheduler: BackupScheduler, pubkeyHex: s
 // Suspension (wipe / account-changed reload) tears the running scheduler down
 // and forgets any mark made before it, so nothing replays in this page life.
 onBackupsSuspended(() => {
+  resetBackupStatusMemory();
   activeScheduler?.dispose();
   activeScheduler = null;
+  activeOwner = null;
   pendingDirty = null;
   bindBackupIdentity(null);
 });
@@ -163,24 +226,34 @@ export function shouldScheduleBackups(identity: {
   return identity.isLocalMode && !!identity.privateKeyHex && !!identity.pubkeyHex;
 }
 
+export function createAccountBackupScheduler(privateKeyHex: string, pubkeyHex: string): BackupScheduler {
+  let markedToken: string | null = null;
+  let attemptedToken: string | null = null;
+  return new BackupScheduler(
+    async () => {
+      attemptedToken = readDirtyToken(pubkeyHex);
+      // A sibling may have acknowledged the change while this tab's retry was queued.
+      if (!attemptedToken || attemptedToken !== markedToken) return 'paused';
+      const result = await runBackupAttempt(privateKeyHex, pubkeyHex);
+      return result === false && readDirtyToken(pubkeyHex) !== attemptedToken ? 'paused' : result;
+    },
+    phase => { if (currentLocalAccount(pubkeyHex)) recordBackupPhase(pubkeyHex, phase, attemptedToken); },
+    () => { markedToken = readDirtyToken(pubkeyHex); },
+  );
+}
+
 export function BackupProvider({ children }: { children: React.ReactNode }) {
   const { privateKeyHex, pubkeyHex, isLocalMode } = useNostrIdentity();
 
   useEffect(() => {
     if (!privateKeyHex || !pubkeyHex || !shouldScheduleBackups({ privateKeyHex, pubkeyHex, isLocalMode })) return;
 
-    const currentPubkey = pubkeyHex;
-    const currentPrivKey = privateKeyHex;
-
-    const scheduler = new BackupScheduler(() =>
-      publishScheduledBackup(currentPrivKey, currentPubkey),
-    );
-
-    const deactivate = activateBackupScheduler(scheduler, currentPubkey);
+    const scheduler = createAccountBackupScheduler(privateKeyHex, pubkeyHex);
+    const deactivate = activateBackupScheduler(scheduler, pubkeyHex);
 
     // Visibility change listener — backup on page hide
     function onVisibilityChange() {
-      if (document.visibilityState === 'hidden') {
+      if (document.visibilityState === 'hidden' && getRelayBackupStatus(pubkeyHex).phase !== 'exhausted') {
         markBackupDirty(true);
       }
     }
@@ -206,4 +279,20 @@ export function useBackup(): BackupContextValue {
   // Outside the provider (ProfileProvider, tests) the module-level hand-off
   // still reaches the scheduler once one is running.
   return useContext(BackupContext) ?? BACKUP_CONTEXT_VALUE;
+}
+
+/** Retry only the active local account's exhausted backup; every attempt still runs the restore guard. */
+export function retryRelayBackup(pubkeyHex: string): void {
+  if (!activeScheduler || !currentLocalAccount(pubkeyHex) ||
+      getRelayBackupStatus(pubkeyHex).phase !== 'exhausted') return;
+  markBackupDirty(true);
+}
+
+const EMPTY_STATUS = JSON.stringify({ phase: 'idle', lastAcceptedAt: null });
+
+export function useRelayBackupStatus(pubkeyHex: string | null): RelayBackupStatus {
+  // A primitive snapshot stays referentially stable between notifications.
+  const snapshot = useSyncExternalStore(subscribeBackupStatus,
+    () => JSON.stringify(getRelayBackupStatus(pubkeyHex)), () => EMPTY_STATUS);
+  return JSON.parse(snapshot) as RelayBackupStatus;
 }

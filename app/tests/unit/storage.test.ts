@@ -15,6 +15,7 @@ import {
   getDeviceResetGeneration,
 } from '@/src/lib/storage';
 import { resetBackupSuspensionForTests } from '@/src/lib/backup/suspension';
+import { BACKUP_STATUS_PREFIX } from '@/src/lib/backup/status';
 import { STORAGE_KEYS } from '@/src/types';
 import { NICKNAME_MAX_BYTES } from '@/src/config/profile';
 import { FOREIGN_INBOX_RELAY_LIST_PREFIX } from '@/src/lib/marmot/client/inboxRelayOwnership';
@@ -359,6 +360,8 @@ describe('resetAllData', () => {
     store[FOREIGN_INBOX_RELAY_LIST_PREFIX + 'bob'] = 'list';
     store['few:group-send:alice:group:message'] = 'unfinished message';
     store['unrelated-origin-setting'] = 'keep';
+    store[BACKUP_STATUS_PREFIX + 'alice'] = 'progress';
+    store[BACKUP_STATUS_PREFIX + 'bob:accepted'] = '123';
     store[KEY_PACKAGE_COVERAGE_PREFIX + 'alice'] = '{"relays":[],"slotIds":[]}';
     store[KEY_PACKAGE_COVERAGE_PREFIX + 'bob'] = '{"relays":[],"slotIds":[]}';
 
@@ -370,6 +373,7 @@ describe('resetAllData', () => {
     expect(Object.keys(store).filter((key) => key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX))).toEqual([]);
     expect(store['few:group-send:alice:group:message']).toBeUndefined();
     expect(store['unrelated-origin-setting']).toBe('keep');
+    expect(Object.keys(store).some(key => key.startsWith(BACKUP_STATUS_PREFIX))).toBe(false);
   });
 });
 

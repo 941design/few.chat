@@ -179,13 +179,13 @@ describe('an identity replace in the same tab (no suspension)', () => {
     backup.markBackupDirty(true);
     expect(next.markDirty).toHaveBeenCalledWith(true);
 
-    let guard: (() => boolean) | undefined;
-    publishBackup.mockImplementation(async (_s: unknown, _p: unknown, _n: unknown, g?: () => boolean) => {
-      guard = g;
+    let allowedAtHandoff = false;
+    publishBackup.mockImplementation(async (_s: unknown, _p: unknown, _n: unknown, guard?: () => boolean) => {
+      allowedAtHandoff = guard?.() === true;
       return { ok: true };
     });
     expect(await backup.publishScheduledBackup('aa', 'new')).toBe(true);
-    expect(guard?.()).toBe(true);
+    expect(allowedAtHandoff).toBe(true);
   });
 });
 

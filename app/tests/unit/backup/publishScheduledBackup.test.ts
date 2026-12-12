@@ -29,11 +29,13 @@ import {
   markBackupDirty,
   activateBackupScheduler,
 } from '@/src/context/BackupContext';
+import { resetBackupStatusMemory } from '@/src/lib/backup/status';
 import { bindBackupIdentity } from '@/src/lib/backup/suspension';
 import type { BackupScheduler } from '@/src/lib/backup/relayBackup';
 
 beforeEach(() => {
   // As BackupProvider does: the attempt's identity is the active scheduler's.
+  resetBackupStatusMemory();
   bindBackupIdentity('bb');
   connectNdk.mockReset();
   publishBackup.mockReset();
@@ -127,13 +129,13 @@ describe('markBackupDirty — changes are never dropped for want of a scheduler'
     expect(first.markDirty).toHaveBeenCalledTimes(1);
   });
 
-  it('does not replay a change twice', () => {
+  it('replays an unacknowledged change after the scheduler is replaced', () => {
     markBackupDirty(true);
     const a = fakeScheduler();
     activateBackupScheduler(a as unknown as BackupScheduler, 'bb')();
     const b = fakeScheduler();
     activateBackupScheduler(b as unknown as BackupScheduler, 'bb')();
     expect(a.markDirty).toHaveBeenCalledTimes(1);
-    expect(b.markDirty).not.toHaveBeenCalled();
+    expect(b.markDirty).toHaveBeenCalledOnce();
   });
 });

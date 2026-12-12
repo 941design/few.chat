@@ -7,7 +7,8 @@ import type {
 } from '@/src/types';
 import { INTERRUPTED_TEXT_PREFIX } from './marmot/send/interruptedText';
 import { DM_SEND_PREFIX } from './dmInterruptedSend';
-import { withDeviceWipeLock } from './deviceWipeLock';
+import { DEVICE_WIPE_KEY, RESET_GENERATION_KEY, withDeviceWipeLock } from './deviceWipeLock';
+import { BACKUP_STATUS_PREFIX } from './backup/status';
 import { isBackupsSuspended, suspendBackups } from '@/src/lib/backup/suspension';
 import { STORAGE_KEYS } from '@/src/types';
 import { DEFAULT_THEME_NAME, normalizeThemeName } from '@/src/lib/theme';
@@ -132,13 +133,12 @@ export function writeUserProfile(profile: UserProfile): void {
   writeItem(STORAGE_KEYS.userProfile, normalizeUserProfile(profile));
 }
 
-const RESET_GENERATION_KEY = 'lp_deviceResetGeneration_v1';
 export const INVALID_DEVICE_WIPE = 'invalid-checkpoint';
 export const DEVICE_WIPE_STARTED_EVENT = 'few:device-wipe-started';
-export const DEVICE_WIPE_KEY = 'lp_deviceWipe_v1';
+export { DEVICE_WIPE_KEY };
 
 function clearLocalData(): void {
-  const prefixes = [INTERRUPTED_TEXT_PREFIX, DM_SEND_PREFIX, 'lp_marmotInboxDiscovery:',
+  const prefixes = [BACKUP_STATUS_PREFIX, INTERRUPTED_TEXT_PREFIX, DM_SEND_PREFIX, 'lp_marmotInboxDiscovery:',
     FOREIGN_INBOX_RELAY_LIST_PREFIX, KEY_PACKAGE_COVERAGE_PREFIX];
   const scopedKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
     .filter((key): key is string => key !== null && prefixes.some((prefix) => key.startsWith(prefix)));

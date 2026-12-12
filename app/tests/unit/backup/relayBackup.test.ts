@@ -6,7 +6,7 @@ import { DEFAULT_RELAYS, STORAGE_KEYS } from '@/src/types';
 // ---------------------------------------------------------------------------
 
 const mockFetchEventsWithTimeout = vi.fn();
-const mockPublish = vi.fn();
+const mockPublish = vi.fn().mockResolvedValue(new Set([{}]));
 
 vi.mock('@nostr-dev-kit/ndk', () => ({
   NDKEvent: class {
@@ -57,7 +57,8 @@ const { recordStore } = await vi.hoisted(async () => {
   return { recordStore: callableRecordStore };
 });
 
-vi.mock('idb-keyval', () => ({
+vi.mock('idb-keyval', async (importOriginal) => ({
+  promisifyRequest: (await importOriginal<typeof import('idb-keyval')>()).promisifyRequest,
   // A transaction-capable store that still coerces to its name for the Record-backed mocks below.
   createStore: (dbName: string, storeName: string) =>
     recordStore(`${dbName}:${storeName}`, () => getOrCreateStore(`${dbName}:${storeName}`)),
@@ -154,6 +155,7 @@ beforeEach(() => {
   localStorageMock.clear();
   Object.keys(stores).forEach((k) => delete stores[k]);
   vi.resetAllMocks();
+  mockPublish.mockResolvedValue(new Set([{}]));
 });
 
 // ---------------------------------------------------------------------------
@@ -246,8 +248,55 @@ describe('publishBackup', () => {
     await expect(otherSigner.nip44!.decrypt(owner, event.content)).rejects.toThrow();
   });
 
+  it('keeps the previous relay backup when stored profile data cannot be parsed', async () => {
+    localStore[STORAGE_KEYS.userProfile] = '{bad';
+    expect((await publishBackup(makeMockSigner(), 'deadbeef', mockNdk as never)).ok).toBe(false);
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '[]', '{"nickname":123}', '{"nickname":"","avatar":null}'])('refuses to publish missing or malformed local data', async profile => {
+    if (profile !== undefined) localStore[STORAGE_KEYS.userProfile] = profile;
+    expect((await publishBackup(makeMockSigner(), 'deadbeef', mockNdk as never)).ok).toBe(false);
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
+
+  it('refuses to replace a recoverable backup with an empty settings object', async () => {
+    localStore[STORAGE_KEYS.settings] = '{}';
+    expect((await publishBackup(makeMockSigner(), 'deadbeef', mockNdk as never)).ok).toBe(false);
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
+
+  it('accepts a fresh profile with its generated avatar before any other settings were saved', async () => {
+    localStore[STORAGE_KEYS.userProfile] = JSON.stringify({ nickname: '', avatar: { imageUrl: '/fresh-avatar.png' } });
+    expect((await publishBackup(makeMockSigner(), 'deadbeef', mockNdk as never)).ok).toBe(true);
+    expect(mockPublish).toHaveBeenCalledOnce();
+  });
+
+  it('does not connect the shared client if the lookup loses its owner during signer import', async () => {
+    let current = true;
+    const pending = lookupBackup('secret', 'old-owner', () => current);
+    current = false;
+    expect(await pending).toEqual({ status: 'unreachable' });
+    expect(mockConnectNdk).not.toHaveBeenCalled();
+    expect(mockFetchEventsWithTimeout).not.toHaveBeenCalled();
+  });
+
+  it('does not count an empty resolved relay acknowledgement set as acceptance', async () => {
+    localStore[STORAGE_KEYS.userProfile] = JSON.stringify({ nickname: 'Ada', avatar: null });
+    mockPublish.mockResolvedValueOnce(new Set());
+    expect((await publishBackup(makeMockSigner(), 'deadbeef', mockNdk as never)).ok).toBe(false);
+  });
+
+  it('does not clear another account’s restore decision after a stale lookup', () => {
+    markRestorePending('new-owner');
+    settleRestoreGuard({ status: 'none' }, 'old-owner');
+    clearRestorePending('old-owner');
+    expect(isRestorePending('new-owner')).toBe(true);
+  });
+
   it('returns failure indicator when publish throws', async () => {
     const signer = makeMockSigner();
+    localStore[STORAGE_KEYS.userProfile] = JSON.stringify({ nickname: 'Ada', avatar: null });
     signer.signEvent.mockRejectedValueOnce(new Error('signing failed'));
 
     const result = await publishBackup(signer, 'deadbeef', mockNdk as never);

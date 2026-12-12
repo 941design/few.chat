@@ -22,8 +22,9 @@ vi.mock('@nostr-dev-kit/ndk', () => ({
     sig?: string;
     constructor(_ndk: unknown) {}
     async publish(relaySet: unknown) {
-      await ndkPublish(relaySet);
+      const accepted = await ndkPublish(relaySet);
       published.push({ kind: this.kind, content: this.content, tags: this.tags, relaySet });
+      return accepted;
     }
   },
   NDKRelaySet: { fromRelayUrls: (relays: string[], ndk: unknown) => fromRelayUrls(relays, ndk) },
@@ -104,10 +105,11 @@ beforeEach(() => {
   vi.useFakeTimers();
   connectNdk.mockReset().mockResolvedValue(NDK);
   fetchEventsWithTimeout.mockReset().mockResolvedValue(fetched());
-  ndkPublish.mockReset().mockResolvedValue(undefined);
+  ndkPublish.mockReset().mockResolvedValue(new Set([{}]));
   fromRelayUrls.mockClear();
   published.length = 0;
   local.clear();
+  local.set(STORAGE_KEYS.userProfile, JSON.stringify({ nickname: '', avatar: { imageUrl: '/avatar.png' } }));
   Object.keys(idb).forEach((k) => delete idb[k]);
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });

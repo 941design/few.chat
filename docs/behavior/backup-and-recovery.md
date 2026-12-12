@@ -72,7 +72,7 @@ inside that window, may **not** be captured at that moment; and a change to sett
 not by itself trigger a save — it rides along with the next one that does.
 
 **A change that has not been saved yet survives a reload.** The need for a backup is recorded on
-the device (a bare flag — no backup contents) the moment something changes, including
+the device the moment something changes, including
 changes made while the app is still starting up and has not yet loaded your identity. The flag
 is removed only after a backup was really published, not when a save fails or is paused for a
 pending restore decision, and it is not removed if something changed again while that save was
@@ -105,12 +105,20 @@ up to five times; changes made meanwhile are included in the next retry, and a c
 last retry starts a fresh round. Right after the app starts the relays may still be connecting, so
 the first failure before any backup has succeeded in this session is retried once early, after
 about five seconds, ahead of that round. Each retry uses the currently configured relays.
-The app does not report a backup that keeps failing.
+In Settings, **Automatic relay backup** shows whether changes are waiting, a retry is underway,
+or automatic retries have stopped. After retries stop, **Retry backup** starts a fresh attempt.
+If the relays could not be reached during a restore check, a retry checks for the existing backup
+before it can save. A found backup stays protected until you choose whether to restore it.
+The last relay confirmation shows when at least one configured relay accepted this account's
+backup from this device. A later pending or failed save keeps the previous confirmation visible.
+A device with no recorded confirmation says so. When the browser refuses local storage writes,
+the page can still show the latest status and confirmation for this session. Reloading can lose
+those updates. The seed phrase has its own separate backup controls.
 
 **Only with the app's own key:** automatic backups are made only when the app holds your key
 itself. If you sign in with an **external signer** (a browser extension or a remote signer), no
-relay backup is saved; Settings says so ("Automatic backup is off while an external signer is
-connected.").
+relay backup is saved. Settings shows that automatic backup is off while that signer is
+selected, including while its connection is unavailable.
 
 ---
 
@@ -144,7 +152,7 @@ leave before deciding — or the relays could not be reached — the question co
 you open Settings, and automatic backups stay paused until then. Closing the dialog without choosing
 counts as leaving, not as skipping. A backup written by a newer app version is never overwritten by
 an older one. **Known limit:** the open question is raised only in Settings — someone who never
-opens Settings again keeps automatic backups paused without being told.
+opens Settings again can leave automatic backups paused. Settings displays the pause and offers the restore choices in §4.
 
 The "relays could not be reached" message is inferred from the relays not answering in time. When
 only some of your relays are down, the app may report that no backup was found even though a relay
@@ -238,8 +246,7 @@ are told the backup can't be used by this app version (§4).
 relays could not be reached and can check again (§4).
 
 **Relays are unreachable when a backup is due.** The backup is retried in the background a few
-times; the next change to your profile, or putting the app in the background, tries
-again (§3).
+times. Once retries stop, Settings offers **Retry backup**. A new profile change or putting the app in the background can also start a fresh round (§3).
 
 **A new device restores, but relays have aged out old messages.** The inbound half of DM
 history returns only as far as relays still hold it (§6).

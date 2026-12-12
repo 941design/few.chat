@@ -51,7 +51,7 @@ async function load(): Promise<{ backup: Backup; suspension: Suspension }> {
 }
 
 beforeEach(() => {
-  store = new Map([[KEY, 'debounced:tok']]);
+  store = new Map([[KEY, 'debounced:tok'], ['lp_userProfile_v1', JSON.stringify({ nickname: 'Ada', avatar: null })]]);
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => store.get(k) ?? null,
     setItem: (k: string, v: string) => void store.set(k, v),
@@ -59,7 +59,7 @@ beforeEach(() => {
     key: () => null,
     length: 0,
   });
-  netPublish.mockReset().mockResolvedValue(undefined);
+  netPublish.mockReset().mockResolvedValue(new Set([{}]));
   connectNdk.mockReset().mockResolvedValue({ ndk: true });
   fetchEvents.mockReset();
   sign.mockReset().mockImplementation((draft) => new Promise((resolve) => {

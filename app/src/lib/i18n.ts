@@ -88,6 +88,17 @@ export type Copy = {
     qrGenerationError: string;
     backupHeading: string;
     externalSignerBackupOff: string;
+    relayBackup: {
+      heading: string;
+      idle: string;
+      pending: string;
+      retrying: string;
+      exhausted: string;
+      paused: string;
+      lastConfirmed: string;
+      noConfirmation: string;
+      retry: string;
+    };
     backupDescription: string;
     generatePhrase: string;
     backupWarning: string;
@@ -851,7 +862,18 @@ const copy: Record<LanguageCode, Copy> = {
       qrModalTitle: 'Npub QR Code',
       qrGenerationError: 'Failed to generate QR code.',
       backupHeading: 'Back Up Your Identity',
-      externalSignerBackupOff: 'Automatic backup is off while an external signer is connected.',
+      relayBackup: {
+        heading: 'Automatic relay backup',
+        idle: 'No changes are waiting to be saved.',
+        pending: 'Changes are waiting for relay confirmation.',
+        retrying: 'Retrying the relay backup.',
+        exhausted: 'This backup is still pending. Automatic retries have stopped.',
+        paused: 'Backup is paused until the restore check is resolved.',
+        lastConfirmed: 'Last relay confirmation:',
+        noConfirmation: 'No relay confirmation recorded on this device yet.',
+        retry: 'Retry backup',
+      },
+      externalSignerBackupOff: 'Automatic backup is off while an external signer is selected.',
       backupDescription:
         'Generate a recovery phrase to restore your identity if you clear browser data.',
       generatePhrase: 'Generate Backup Phrase',
@@ -1501,7 +1523,18 @@ const copy: Record<LanguageCode, Copy> = {
       qrModalTitle: 'Npub-QR-Code',
       qrGenerationError: 'QR-Code konnte nicht erstellt werden.',
       backupHeading: 'Identität sichern',
-      externalSignerBackupOff: 'Automatische Sicherung ist aus, solange ein externer Signierer verbunden ist.',
+      relayBackup: {
+        heading: 'Automatische Relay-Sicherung',
+        idle: 'Es stehen keine Änderungen zur Sicherung aus.',
+        pending: 'Änderungen warten auf eine Bestätigung vom Relay.',
+        retrying: 'Die Relay-Sicherung wird erneut versucht.',
+        exhausted: 'Die Sicherung steht noch aus. Die automatischen Versuche sind beendet.',
+        paused: 'Die Sicherung pausiert, bis die Wiederherstellung geklärt ist.',
+        lastConfirmed: 'Letzte Relay-Bestätigung:',
+        noConfirmation: 'Auf diesem Gerät wurde noch keine Relay-Bestätigung erfasst.',
+        retry: 'Sicherung erneut versuchen',
+      },
+      externalSignerBackupOff: 'Die automatische Sicherung ist aus, solange ein externer Signierer ausgewählt ist.',
       backupDescription:
         'Erstelle eine Wiederherstellungsphrase, um deine Identität bei gelöschten Browser-Daten zurückzugewinnen.',
       generatePhrase: 'Wiederherstellungsphrase erstellen',

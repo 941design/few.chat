@@ -4,7 +4,7 @@
  * BackupContext keeps an unsent dirty mark here (localStorage
  * `few-backup-dirty`) so a reload between "state changed" and "backup
  * published" does not silently drop the change. The value is
- * `<immediate|debounced>:<random token>` — no profile, identity or group
+ * `<immediate|debounced>:<random token>[:<owner pubkey>]`. It contains no backup
  * data. The token is fresh on every write so that a publish can clear the mark
  * by compare-and-clear: the key is shared by every open tab, and a tab whose
  * publish succeeded must not erase a mark another tab wrote meanwhile. The
@@ -17,6 +17,7 @@
  */
 
 import { STORAGE_KEYS } from '@/src/types';
+import { clearBackupDirtyToken, readBackupLocalState, writeBackupLocalState } from './localState';
 
 export type DirtyMark = { immediate: boolean };
 
@@ -31,41 +32,31 @@ function freshToken(): string {
 }
 
 /** The raw stored value (the compare-and-clear token), or null. */
-export function readDirtyToken(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEYS.backupDirty);
-  } catch {
-    return null;
-  }
+export function readDirtyToken(owner?: string): string | null {
+  const raw = readBackupLocalState(STORAGE_KEYS.backupDirty);
+  const markedOwner = raw?.split(':')[2];
+  return owner && markedOwner && markedOwner !== owner ? null : raw;
 }
 
 /** The persisted mark, or null when none is stored (or storage is unreadable). */
-export function readDirtyMark(): DirtyMark | null {
-  const raw = readDirtyToken();
+export function readDirtyMark(owner?: string): DirtyMark | null {
+  const raw = readDirtyToken(owner);
   if (raw === null) return null;
   return { immediate: raw.startsWith(IMMEDIATE) };
 }
 
 /** Persist a mark with a fresh token. An already stored 'immediate' is never downgraded. */
-export function writeDirtyMark(immediate: boolean): void {
-  try {
-    const already = (localStorage.getItem(STORAGE_KEYS.backupDirty) ?? '').startsWith(IMMEDIATE);
-    localStorage.setItem(
-      STORAGE_KEYS.backupDirty,
-      `${immediate || already ? IMMEDIATE : DEBOUNCED}:${freshToken()}`,
-    );
-  } catch {
-    // Best effort only.
-  }
+export function writeDirtyMark(immediate: boolean, owner?: string): void {
+  const already = readDirtyMark(owner)?.immediate;
+  writeBackupLocalState(
+    STORAGE_KEYS.backupDirty,
+    `${immediate || already ? IMMEDIATE : DEBOUNCED}:${freshToken()}${owner ? ':' + owner : ''}`,
+  );
 }
 
 /** Unconditionally remove the mark (account wipe). */
 export function clearDirtyMark(): void {
-  try {
-    localStorage.removeItem(STORAGE_KEYS.backupDirty);
-  } catch {
-    // Best effort only.
-  }
+  writeBackupLocalState(STORAGE_KEYS.backupDirty, null);
 }
 
 /**
@@ -73,12 +64,5 @@ export function clearDirtyMark(): void {
  * publish began). A mark written since — by this tab or another — survives.
  */
 export function clearDirtyMarkIfUnchanged(token: string | null): void {
-  if (token === null) return;
-  try {
-    if (localStorage.getItem(STORAGE_KEYS.backupDirty) === token) {
-      localStorage.removeItem(STORAGE_KEYS.backupDirty);
-    }
-  } catch {
-    // Best effort only.
-  }
+  if (token !== null) clearBackupDirtyToken(token);
 }

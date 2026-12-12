@@ -1,3 +1,6 @@
+export const DEVICE_WIPE_KEY = 'lp_deviceWipe_v1';
+export const RESET_GENERATION_KEY = 'lp_deviceResetGeneration_v1';
+
 /**
  * Serialize device-wide cleanup across tabs. IndexedDB serializes read-write
  * transactions on one object store even when the browser lacks Web Locks.
