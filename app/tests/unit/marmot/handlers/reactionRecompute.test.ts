@@ -16,12 +16,13 @@
  */
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { get } from 'idb-keyval';
 import { snapshotHeldReactions, applyOptimistic, HELD_REACTION_SENDER_CAP, HELD_REACTION_TTL_MS, loadReactions, subscribeReactions } from '@/src/lib/reactions/api';
 import { createReactionGroupHandler } from '@/src/lib/marmot/handlers/reactionHandler';
 import { createHistoryBackend, createIdbHistoryStore } from '@/src/lib/marmot/history';
 import type { RealApp } from './realApp';
-import { ALICE, BOB, buildRealApp, installLocalStorage, MALLORY, SELF, unreadOf } from './realApp';
-import { append, expectOracle, runSteps, snapshot, withdraw, type Step } from './oracle';
+import { ALICE, BOB, buildRealApp, ev, installLocalStorage, MALLORY, SELF, unreadOf } from './realApp';
+import { append, expectOracle, runOracle, runSteps, snapshot, withdraw, type Step } from './oracle';
 
 vi.mock('react', () => ({ useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot() }));
 
@@ -173,35 +174,90 @@ describe('shared held-reaction capacity', () => {
     }
   });
 
-  it('restores the surviving reaction when startup resumes the interrupted withdrawal', async () => {
-    const app = make();
-    const steps = [...crowded(app), append(message(app))];
-    await runSteps(app, steps);
-    await app.sink.dispose();
-    const onRecoveryError = vi.fn();
-    const open = (handlers: typeof app.dispatcher) =>
-      createHistoryBackend({ handlers, store: createIdbHistoryStore(`s5-${app.groupId}`), onError: onRecoveryError });
-    const interrupted = open({
-      ...app.dispatcher,
-      retract: async () => { throw new Error('interrupted after marking'); },
-    });
-    try {
-      await expect(interrupted.withdraw(app.groupId, [Buffer.from('pressure-0').toString('hex')]))
-        .rejects.toThrow('interrupted after marking');
-    } finally {
-      await interrupted.dispose();
-    }
-    const recovered = open(app.dispatcher);
-    try {
-      expect(await recovered.sweep()).toEqual({ redispatched: 0, failed: 0 });
-      expect(onRecoveryError).not.toHaveBeenCalled();
-      expect(await app.row('pressure-0')).toBeUndefined();
-      expect(await liveOf(app)).toEqual([[BOB, '👍']]);
-      await expectOracle(app, [...steps, withdraw('pressure-0')], make);
-    } finally {
-      await recovered.dispose();
-    }
-  });
+  it.each([
+    { boundary: 'reaction rows', baseTiming: 'before' },
+    { boundary: 'held queue', baseTiming: 'before' },
+    { boundary: 'held queue', baseTiming: 'after' },
+    { boundary: 'final marker', baseTiming: 'after' },
+  ])('two startups converge after failure at $boundary with the base arriving $baseTiming recovery',
+    async ({ boundary, baseTiming }) => {
+      const app = make();
+      const originalBase = message(app, 'existing-base', 'existing');
+      const [oldest, ...pressure] = crowded(app);
+      const steps = [
+        append(originalBase),
+        oldest,
+        append(add(app, 'oldest-copy', BOB, '👍', T, { rumorId: 'r-oldest' })),
+        ...pressure,
+        ...(baseTiming === 'before' ? [append(message(app))] : []),
+        append(add(app, 'visible', ALICE, '❤️', T, { target: 'existing' })),
+      ];
+      const drop = withdraw('oldest-copy', 'pressure-0', 'visible');
+      const oracle = await runOracle([...steps, drop], make);
+      const expected = await snapshot(oracle);
+      await runSteps(app, steps);
+
+      const rowsKey = `few:reactions:group:${app.groupId}`;
+      const heldKey = `few:reactions:held:group:${app.groupId}`;
+      const rowKey = `${app.groupId}:${ev('visible')[0]}`;
+      const put = IDBObjectStore.prototype.put;
+      const remove = IDBObjectStore.prototype.delete;
+      const putFault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+        if ((boundary === 'reaction rows' && key === rowsKey) || (boundary === 'held queue' && key === heldKey)) {
+          throw new Error('injected storage failure');
+        }
+        return put.call(this, value, key);
+      });
+      const deleteFault = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(function (this: IDBObjectStore, key) {
+        if (boundary === 'final marker' && key === rowKey) throw new Error('injected storage failure');
+        return remove.call(this, key);
+      });
+      try {
+        await expect(runSteps(app, [drop])).rejects.toThrow('injected storage failure');
+      } finally {
+        putFault.mockRestore();
+        deleteFault.mockRestore();
+        await app.sink.dispose();
+      }
+
+      // Check the durable boundary before restart. The two projections are separate IDB writes.
+      expect((await app.row('visible'))?.withdrawing).toBe(true);
+      expect(!!(await app.row('pressure-0'))).toBe(boundary !== 'final marker');
+      const rows = await get<Array<{ eventId: string }>>(rowsKey);
+      expect(rows?.map(row => row.eventId)).toEqual(boundary === 'reaction rows' ? ['r-visible'] :
+        baseTiming === 'before' ? ['r-oldest'] : []);
+      const held = await get<Array<{ rumor: { id: string } }>>(heldKey);
+      expect(held?.some(entry => entry.rumor.id === 'r-oldest')).toBe(boundary === 'final marker' && baseTiming === 'after');
+      expect(held?.some(entry => entry.rumor.id === 'r-pressure-0')).toBe(boundary !== 'final marker');
+
+      const unreadBefore = unreadOf(app.groupId);
+      for (let restart = 0; restart < 2; restart++) {
+        const fresh = buildRealApp({ groupId: app.groupId });
+        apps.push(fresh);
+        expect(await fresh.sink.sweep()).toEqual({ redispatched: 0, failed: 0 });
+        expect(await fresh.row('oldest-copy')).toBeUndefined();
+        expect(await fresh.row('visible')).toBeUndefined();
+        expect(await fresh.row('pressure-0')).toBeUndefined();
+        expect(await snapshot(fresh)).toEqual(expected);
+        expect(fresh.spies.rememberKnownPeer).not.toHaveBeenCalled();
+        expect(fresh.spies.incrementUnread).not.toHaveBeenCalled();
+        expect(fresh.spies.markAsRead).not.toHaveBeenCalled();
+        expect(fresh.spies.recomputeUnread).not.toHaveBeenCalled();
+        expect(unreadOf(fresh.groupId)).toBe(unreadBefore);
+        expect(fresh.calls).toEqual([]);
+        expect(fresh.jobs).toEqual([]);
+        expect(fresh.spies.sendAnnouncement).not.toHaveBeenCalled();
+        expect(fresh.spies.sendSelfProfile).not.toHaveBeenCalled();
+        if (restart === 1 && baseTiming === 'after') {
+          await fresh.sink.append(message(fresh));
+          await oracle.sink.append(message(oracle));
+          expect(await liveOf(fresh)).toEqual([[BOB, '👍']]);
+          expect(await snapshot(fresh)).toEqual(await snapshot(oracle));
+        }
+        await fresh.sink.dispose();
+      }
+    },
+  );
 });
 
 /** Runs `steps` against a fresh app and asserts the oracle equivalence; returns the app for further checks. */

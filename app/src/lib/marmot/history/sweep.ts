@@ -13,7 +13,8 @@
  * Contract:
  *   - only groups with a recoverable row (`dispatched:false` and not abandoned, or a
  *     `withdrawing` row whose retract/delete never finished) that this backend
- *     instance has not recovered yet are processed; groups in ascending id order;
+ *     instance has not recovered yet are processed, including previously touched groups
+ *     that still have an unfinished withdrawal; groups in ascending id order;
  *     the recovery finishes withdrawing rows BEFORE it re-dispatches anything;
  *   - the per-group recovery runs inside the backend's per-group serialised
  *     job, so no newer entry of that group is dispatched ahead of it;
@@ -25,7 +26,7 @@ import type { HistoryStore } from './historyStore';
 
 interface SweepDeps {
   store: HistoryStore;
-  /** True once this backend instance has run (or started) the first-touch recovery of the group. */
+  /** True when first-touch recovery already ran and no unfinished withdrawal needs another pass. */
   isTouched: (groupId: string) => boolean;
   /** Runs the group's first-touch recovery inside its serialised job; a no-op for a touched group. */
   recoverGroup: (groupId: string) => Promise<SweepResult>;

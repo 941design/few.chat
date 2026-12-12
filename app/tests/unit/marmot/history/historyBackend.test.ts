@@ -48,6 +48,7 @@ vi.mock('idb-keyval', async () => {
 
 import type { MapUseStore } from './mapIdbStore';
 import { createHistoryBackend, HISTORY_DB_NAME, HISTORY_SETTLE_TIMEOUT_MS, type GroupHistoryHandlers, type GroupRumorInput } from '@/src/lib/marmot/history';
+import { createIdbHistoryStore } from '@/src/lib/marmot/history/historyStore';
 import { APP_RUMOR_KINDS } from '@/src/lib/marmot/kinds';
 
 const G1 = 'a1'.repeat(32);
@@ -334,6 +335,75 @@ describe('AC-HIST-5: withdraw deletes rows and retracts once per withdrawn row',
     await sink.withdraw(G1, ['e1']);
     expect(row(G1, 'e1')).toBeUndefined();
     expect(fx.chat.has('rumor-e1')).toBe(false);
+  });
+
+  it('retries an interrupted withdrawal on the next sweep without redispatching a touched group', async () => {
+    const fx = fixture();
+    const sink = createHistoryBackend({ accountPubkey: ALICE, handlers: fx.handlers, onError: vi.fn() });
+    await sink.append(entry({ eventId: 'e1' }));
+    fx.hooks.onRetract = () => { throw new Error('injected storage failure'); };
+    await expect(sink.withdraw(G1, ['e1'])).rejects.toThrow('injected storage failure');
+    expect(await sink.sweep()).toEqual({ redispatched: 0, failed: 1 });
+    expect(row(G1, 'e1')).toMatchObject({ withdrawing: true });
+    fx.hooks.onRetract = undefined;
+    expect(await sink.sweep()).toEqual({ redispatched: 0, failed: 0 });
+    expect(row(G1, 'e1')).toBeUndefined();
+    const retracts = fx.retractCalls.length;
+    expect(await sink.sweep()).toEqual({ redispatched: 0, failed: 0 });
+    expect(fx.retractCalls).toHaveLength(retracts);
+    expect(fx.dispatchCalls).toHaveLength(1);
+    await sink.dispose();
+  });
+
+  it('retries a marked withdrawal when its rows could not be read during startup', async () => {
+    const fx = fixture();
+    const store = createIdbHistoryStore(`${HISTORY_DB_NAME}:${ALICE}`);
+    db().set(rowKey(G1, 'e1'), { entry: entry({ eventId: 'e1' }), seq: 1, dispatched: true, withdrawing: true });
+    const read = store.listRows.bind(store);
+    vi.spyOn(store, 'listRows').mockImplementationOnce(read).mockRejectedValueOnce(new Error('interrupted read'));
+    const sink = createHistoryBackend({ store, handlers: fx.handlers, onError: vi.fn() });
+    expect(await sink.sweep()).toEqual({ redispatched: 0, failed: 1 });
+    expect(row(G1, 'e1')).toMatchObject({ withdrawing: true });
+    expect(await sink.sweep()).toEqual({ redispatched: 0, failed: 0 });
+    expect(row(G1, 'e1')).toBeUndefined();
+    expect(fx.retractCalls).toHaveLength(1);
+    expect(fx.dispatchCalls).toHaveLength(0);
+    await sink.dispose();
+  });
+
+  it('sweeps a marked row after a timed-out re-append skips its deletion', async () => {
+    vi.useFakeTimers();
+    const fx = fixture();
+    const store = createIdbHistoryStore(`${HISTORY_DB_NAME}:${ALICE}`);
+    const sink = createHistoryBackend({ store, handlers: fx.handlers, settleTimeoutMs: 50, onError: vi.fn() });
+    const e1 = entry({ eventId: 'e1' });
+    await sink.append(e1);
+    const releaseRetract = deferred();
+    fx.hooks.onRetract = vi.fn()
+      .mockRejectedValueOnce(new Error('interrupted withdrawal'))
+      .mockRejectedValueOnce(new Error('interrupted retry'))
+      .mockReturnValueOnce(releaseRetract.promise);
+    await expect(sink.withdraw(G1, ['e1'])).rejects.toThrow('interrupted withdrawal');
+
+    const read = store.getRow.bind(store);
+    vi.spyOn(store, 'getRow').mockImplementationOnce(async (groupId, eventId) => {
+      // Start the nested retract after its enclosing append's deadline is already running.
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+      return read(groupId, eventId);
+    });
+    const appendResult = sink.append(e1).catch((error: Error) => error.message);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await appendResult).toMatch(/append e1 did not settle within 50 ms/);
+    expect(fx.retractCalls).toHaveLength(3);
+    releaseRetract.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(row(G1, 'e1')).toMatchObject({ withdrawing: true });
+
+    expect(await sink.sweep()).toEqual({ redispatched: 0, failed: 0 });
+    expect(row(G1, 'e1')).toBeUndefined();
+    expect(fx.retractCalls).toHaveLength(4);
+    expect(fx.dispatchCalls).toHaveLength(1);
+    await sink.dispose();
   });
 
   it('retracts an undispatched row too (a crash mid-handler may have left effects)', async () => {

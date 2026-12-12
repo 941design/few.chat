@@ -63,7 +63,7 @@
  *                   BEFORE `client.dispose()`. Late retracts still pending at dispose are dropped:
  *                   a withdrawn message whose dispatch completes after dispose keeps its effects;
  *                   accepted: the account's stores are closing.
- *  sweep()          startup recovery of the groups no live call touched yet (sweep.ts).
+ *  sweep()          startup recovery of untouched groups and retry of unfinished withdrawals (sweep.ts).
  *
  * Undispatched-row recovery (AC-HIST-7). Per backend instance, before the first
  * `append` or `withdraw` of a group runs, that group's `dispatched:false` rows
@@ -508,9 +508,12 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
     skipEventIds: ReadonlySet<string> = new Set(),
   ): Promise<void> => {
     // `skipEventIds`: rows another step of the same call finishes itself (they stay marked, so `remaining()` omits them).
+    // Keep this group eligible for retry even if reading its marked rows fails.
+    leftover.add(groupId);
     const marked = (await store.listRows(groupId))
       .filter((row) => row.withdrawing && !skipEventIds.has(row.entry.eventId))
       .sort((a, b) => a.seq - b.seq);
+    if (parent?.abandoned || disposed) return;
     if (marked.length === 0) {
       if (skipEventIds.size === 0) leftover.delete(groupId);
       return;
@@ -520,27 +523,20 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
       ...inputOf(row.entry, undefined, receivedAtOf(row)),
       ...(row.reactionDispatch && { reactionDispatch: row.reactionDispatch }),
     }));
-    try {
-      for (const [i, row] of marked.entries()) {
-        if (parent?.abandoned || disposed) {
-          leftover.add(groupId);
-          return;
+    for (const [i, row] of marked.entries()) {
+      if (parent?.abandoned || disposed) return;
+      await bounded(`withdraw ${row.entry.eventId}`, settleMs, async (state) => {
+        const cancelled = () => disposed || state.abandoned || !!parent?.abandoned;
+        // A still-running dispatch retracts itself when it finishes (retractOnSettle); retracting now would be a no-op.
+        if (isRegisteredKind(row.entry) && !lateRetract.has(rowKey(groupId, row.entry.eventId))) {
+          await handlers.retract({ ...batch[i], remaining, batch, cancelled });
         }
-        await bounded(`withdraw ${row.entry.eventId}`, settleMs, async (state) => {
-          const cancelled = () => disposed || state.abandoned || !!parent?.abandoned;
-          // A still-running dispatch retracts itself when it finishes (retractOnSettle); retracting now would be a no-op.
-          if (isRegisteredKind(row.entry) && !lateRetract.has(rowKey(groupId, row.entry.eventId))) {
-            await handlers.retract({ ...batch[i], remaining, batch, cancelled });
-          }
-          if (cancelled()) return; // the row stays marked; a retried withdraw retracts again
-          await store.deleteRow(groupId, row.entry.eventId);
-        });
-      }
-    } catch (error) {
-      leftover.add(groupId);
-      throw error;
+        if (cancelled()) return; // the row stays marked; a retried withdraw retracts again
+        await store.deleteRow(groupId, row.entry.eventId);
+      });
     }
-    if (skipEventIds.size === 0) leftover.delete(groupId);
+    // The final retract can settle successfully after the parent timed out and skip its delete.
+    if (skipEventIds.size === 0 && !parent?.abandoned) leftover.delete(groupId);
   };
 
   /**
@@ -772,8 +768,21 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
       return sweepUndispatched({
         store,
         onError: report,
-        isTouched: (groupId) => touched.has(groupId),
-        recoverGroup: (groupId) => serial.run(groupId, () => (disposed ? Promise.reject(disposedError()) : recoverGroup(groupId))),
+        isTouched: (groupId) => touched.has(groupId) && !leftover.has(groupId),
+        recoverGroup: (groupId) => serial.run(groupId, async () => {
+          if (disposed) throw disposedError();
+          if (!touched.has(groupId)) return recoverGroup(groupId);
+          // First touch may already have dispatched unrelated rows. Retry just the unfinished withdrawal.
+          if (leftover.has(groupId)) {
+            try {
+              await finishWithdrawing(groupId);
+            } catch (error) {
+              report(error, { groupId, eventId: '' });
+              return { redispatched: 0, failed: 1 };
+            }
+          }
+          return { redispatched: 0, failed: 0 };
+        }),
       });
     },
 

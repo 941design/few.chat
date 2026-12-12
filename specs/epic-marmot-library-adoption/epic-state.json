@@ -506,7 +506,7 @@
     {
       "ac_id": "AC-WDR-9",
       "status": "unmet",
-      "evidence": "Atomic IDB marker tests exercise rollback of an interrupted multi-row mark and full recorded batch replay. Startup replays the same narrow retract and retains the AC-WDR-7 shared-buffer discrepancy. Reactions need group-wide ordered replay across base arrivals. Delete/edit eviction also spans DMs, outside the group history source."
+      "evidence": "Real-store tests interrupt a saturated edit recovery after the shared queue, DM body, slot metadata and pressure-record writes. Reaction tests interrupt the confirmed rows, held queue and final marker. Two fresh backends recover the survivor projection within the retained evidence window. A further sweep also retries a previously failed withdrawal without redispatching unrelated rows. AC-WDR-7’s legacy and discarded-evidence limits still prevent unrestricted closure."
     },
     {
       "ac_id": "AC-SEND-1",

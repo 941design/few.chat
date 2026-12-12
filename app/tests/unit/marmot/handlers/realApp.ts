@@ -92,6 +92,10 @@ export function buildRealApp(options: RealAppOptions = {}) {
     return live.held ? { admins: live.admins, members: () => live.members } : undefined;
   });
   const spies = {
+    incrementUnread: vi.fn(incrementUnread),
+    markAsRead: vi.fn(markAsRead),
+    rememberKnownPeer: vi.fn(rememberKnownPeer),
+    recomputeUnread: vi.fn((g: string) => recomputeUnread(g, SELF)),
     onOwnEcho: vi.fn(),
     onOwnWithdrawn: vi.fn(),
     sendSelfProfile: vi.fn(async () => undefined),
@@ -115,8 +119,8 @@ export function buildRealApp(options: RealAppOptions = {}) {
 
   const chatDeps: ChatGroupHandlerDeps = {
   appendMessage: chat.appendMessage,
-  incrementUnread,
-  markAsRead,
+  incrementUnread: spies.incrementUnread,
+  markAsRead: spies.markAsRead,
   setChatVersion: bumpChat,
   applyDeleteEditSignal: edits.applyDeleteEditSignal,
   resolvePendingSignalsForSlot: edits.resolvePendingSignalsForSlot,
@@ -136,8 +140,8 @@ export function buildRealApp(options: RealAppOptions = {}) {
   retractMessageCarrier: chat.retractMessageCarrier,
   removeMessages: chat.removeMessages,
   hasMessage: chat.hasMessage,
-  recomputeUnread: (g) => recomputeUnread(g, SELF),
-  rememberKnownPeer,
+  recomputeUnread: spies.recomputeUnread,
+  rememberKnownPeer: spies.rememberKnownPeer,
   onOwnEcho: spies.onOwnEcho,
   onOwnWithdrawn: spies.onOwnWithdrawn,
   recomputeSlot: edits.recomputeSlot,

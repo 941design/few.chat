@@ -89,6 +89,11 @@ another message's reaction. Earlier, unrelated chat activity can retain its exis
 reactions during this replay. If an older or interrupted delivery has an unknown effect
 on the shared queue, the device reconstructs the directly affected messages independently.
 
+If the app closes partway through a withdrawal, it finishes updating the reaction rows
+and held queue when it next opens the group history. A restored reaction can then appear
+when its message arrives. Recovery itself leaves the unread count alone and sends no
+notification or message.
+
 ---
 
 ## 5. Who a reaction is attributed to — and how trustworthy that is

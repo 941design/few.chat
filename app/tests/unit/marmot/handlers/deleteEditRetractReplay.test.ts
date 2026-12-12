@@ -14,7 +14,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // One-shot failure injection of an idb write: the (skip+1)th write of `key` after arming rejects.
-const fault = vi.hoisted(() => ({ key: null as string | null, skip: 0 }));
+const fault = vi.hoisted(() => ({ key: null as string | null, skip: 0, afterCommit: false }));
 vi.mock('idb-keyval', async (importOriginal) => {
   const real = await importOriginal<typeof import('idb-keyval')>();
   return {
@@ -24,6 +24,9 @@ vi.mock('idb-keyval', async (importOriginal) => {
         if (fault.skip > 0) fault.skip -= 1;
         else {
           fault.key = null;
+          if (fault.afterCommit) {
+            return real.set(key, value, store).then(() => { throw new Error('interrupted after write'); });
+          }
           return Promise.reject(new Error('disk full'));
         }
       }
@@ -34,9 +37,10 @@ vi.mock('idb-keyval', async (importOriginal) => {
 vi.mock('react', () => ({ useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot() }));
 
 import { createHistoryBackend, createIdbHistoryStore, type AppHistoryBackend, type GroupHistoryHandlers } from '@/src/lib/marmot/history';
-import { applyDeleteEditSignal, clearAllMessageEditsState, groupIdFor, PENDING_SIGNAL_CAP, resolvePendingSignalsForSlot } from '@/src/lib/messageEdits/api';
-import { get } from 'idb-keyval';
-import { appendMessage, loadMessages } from '@/src/lib/marmot/chatPersistence';
+import { applyDeleteEditSignal, clearAllMessageEditsState, groupIdFor, PENDING_SIGNAL_CAP, resolvePendingSignalsForSlot, snapshotMessageEditsState } from '@/src/lib/messageEdits/api';
+import { get, set } from 'idb-keyval';
+import type { PendingSignal } from '@/src/lib/messageEdits/pendingQueue';
+import { appendMessage, clearMessages, loadMessages } from '@/src/lib/marmot/chatPersistence';
 import { ALICE, BOB, buildRealApp, ev, installLocalStorage, type RealApp } from './realApp';
 import { append, expectOracle, runOracle, runSteps, snapshot, withdraw, type Step } from './oracle';
 
@@ -56,6 +60,7 @@ beforeEach(async () => {
   sinks = [];
   fault.key = null;
   fault.skip = 0;
+  fault.afterCommit = false;
   await clearAllMessageEditsState();
 });
 afterEach(async () => {
@@ -206,6 +211,84 @@ describe('withdrawal under shared queue pressure', { timeout: 30_000 }, () => {
     if (when === 'after') await putBase();
     expect((await loadMessages(dm)).messages[0]).toMatchObject({ content: when === 'before a newer direct edit' ? 'newer' : 'DM replacement', edited: true });
   });
+
+  // All crash boundaries start from the same real, fully populated pending
+  // queue. Capture it once so the oracle and each restart case can reuse it.
+  let crowdedDmQueue: PendingSignal[] | undefined;
+  it.each(['pending queue', 'DM body', 'DM slot metadata', 'pressure record'] as const)(
+    'resumes after the %s was committed and remains quiet on the next startup', async (boundary) => {
+      const thread = { kind: 'dm', peerPubkeyHex: '5'.repeat(64) } as const;
+      const dm = groupIdFor(thread);
+      const pressureKey = 'few:messageEditsPressure:v1';
+      const pendingKey = 'few:messageEditsPendingSignals:v1';
+      const prepare = async (app: RealApp, includeWithdrawn: boolean) => {
+        await clearMessages(dm);
+        if (crowdedDmQueue) {
+          await set(pendingKey, crowdedDmQueue);
+        } else {
+          for (let i = 0; i < PENDING_SIGNAL_CAP; i++) {
+            await applyDeleteEditSignal(thread, {
+              id: `dm-edit-${i}`, kind: 14, pubkey: ALICE, created_at: T, content: `replacement ${i}`,
+              tags: [['e', `dm-base-${i}`, '', 'edit'], ['rev', String(T)]],
+            });
+          }
+          crowdedDmQueue = await get<PendingSignal[]>(pendingKey);
+          expect(crowdedDmQueue).toHaveLength(PENDING_SIGNAL_CAP);
+        }
+        if (includeWithdrawn) await app.sink.append(edit(app, 'pressure', T + 1, 'group pressure'));
+        await appendMessage(dm, { groupId: dm, senderPubkey: ALICE, id: 'dm-base-0', content: 'original', createdAt: T * 1000 });
+        await resolvePendingSignalsForSlot(thread, 'dm-base-0', ALICE);
+      };
+      const projection = async (app: RealApp) => ({
+        group: await snapshot(app),
+        dm: (await loadMessages(dm)).messages,
+        dmEdits: await snapshotMessageEditsState(dm),
+      });
+      const oracle = make();
+      await prepare(oracle, false);
+      const expected = await projection(oracle);
+      expect(expected.dm[0]).toMatchObject({ content: 'replacement 0', edited: true });
+      await oracle.sink.dispose();
+      await clearAllMessageEditsState();
+
+      const first = make();
+      await prepare(first, true);
+      expect((await loadMessages(dm)).messages[0].content).toBe('original');
+      fault.key = {
+        'pending queue': pendingKey, 'DM body': `few:messages:${dm}`,
+        'DM slot metadata': SLOT_META, 'pressure record': pressureKey,
+      }[boundary];
+      // The first pending write drops the withdrawn slot. The next replaces
+      // the shared queue with the projection over the surviving offers.
+      fault.skip = boundary === 'pending queue' ? 1 : 0;
+      fault.afterCommit = true;
+      await expect(first.sink.withdraw(first.groupId, ev('pressure'))).rejects.toThrow('interrupted after write');
+      expect((await first.row('pressure'))?.withdrawing).toBe(true);
+      expect(fault.key).toBeNull();
+      const pending = await get<Array<{ rumorId: string }>>(pendingKey);
+      expect(pending).toHaveLength(PENDING_SIGNAL_CAP - 1);
+      expect(pending?.some((entry) => entry.rumorId === 'r-pressure')).toBe(false);
+      const dmRow = (await loadMessages(dm)).messages[0];
+      expect(dmRow.content).toBe(boundary === 'pending queue' ? 'original' : 'replacement 0');
+      const meta = await get<Array<{ threadKey: string; slotId: string }>>(SLOT_META);
+      expect(meta?.some((e) => e.threadKey === dm && e.slotId === dmRow.id) ?? false)
+        .toBe(boundary === 'DM slot metadata' || boundary === 'pressure record');
+      const evidence = await get<{ events: Array<{ entry?: { rumorId: string } }> }>(pressureKey);
+      expect(evidence?.events.some((e) => e.entry?.rumorId === 'r-pressure')).toBe(boundary !== 'pressure record');
+      await first.sink.dispose();
+
+      for (let startup = 0; startup < 2; startup++) {
+        const app = buildRealApp({ groupId: first.groupId });
+        apps.push(app);
+        expect(await app.sink.sweep()).toEqual({ redispatched: 0, failed: 0 });
+        expect(await app.row('pressure')).toBeUndefined();
+        expect(await projection(app)).toEqual(expected);
+        for (const effect of Object.values(app.spies)) expect(effect).not.toHaveBeenCalled();
+        expect(app.jobs).toHaveLength(0);
+        await app.sink.dispose();
+      }
+    },
+  );
 
   it('preserves the prior replacement when the winning offer predates the first eviction', async () => {
     const app = make();

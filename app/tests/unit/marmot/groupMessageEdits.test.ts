@@ -58,6 +58,9 @@ vi.mock('idb-keyval', () => ({
   set: vi.fn(async (key: string, value: unknown) => {
     idbStore.set(key, value);
   }),
+  setMany: vi.fn(async (entries: [string, unknown][]) => {
+    for (const [key, value] of entries) idbStore.set(key, value);
+  }),
   del: vi.fn(async (key: string) => {
     idbStore.delete(key);
   }),
