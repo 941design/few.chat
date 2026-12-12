@@ -12,4 +12,4 @@ For local runs, start the app server first, leave it running, then start the gat
 
 The public-relay server target uses the defaults in `app/src/types/index.ts`. The Mac relay target uses `wss://markus-mbp4.fritz.box`; set `MACBOOK_RELAY=wss://your-relay-host` to override it. The phone and VM need to resolve the relay hostname and trust its certificate. Restart the local app server with the corresponding target when switching relay sets. Start a fresh simulator session for a new test. Existing groups retain their saved relay lists.
 
-For a physical phone joining a local deployment, connect to the Mac's LAN and trust the public CA certificate printed by the gateway. See [LAN access](../.agents/skills/present-local-app/references/lan-access.md) for the Mac prerequisites.
+For a physical phone joining a local deployment, connect to the Mac's LAN and trust the public CA certificate printed by the gateway. See [LAN access](../.agents/skills/present-local-app/references/lan-access.md) for the Mac prerequisites. To investigate a request that stays pending on a handset, follow the [physical-phone join request trace](physical-phone-join-request.md).

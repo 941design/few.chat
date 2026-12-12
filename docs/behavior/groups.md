@@ -351,6 +351,7 @@ and the product refuses to add an admin-only broadcast to the group, ADR-010).
   and public credential-free secure WebSocket relays. A missing or unusable
   signed list produces a send error for a keyed link. Existing keyed URLs
   without a relay hint use the requester's configured relays for discovery.
+  For a request reported as pending on a phone, follow the [physical-phone delivery checks](../physical-phone-join-request.md).
 
 **Who learns what (honest limits).** All traffic carrying names or keys is encrypted and
 addressed; no profile information is published. What the design does expose or accept:
