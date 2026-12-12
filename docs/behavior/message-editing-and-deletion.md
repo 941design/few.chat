@@ -119,6 +119,22 @@ the oldest can be dropped, so this preservation is best-effort rather than unlim
 well-formed, sanely-timed signals the outcome converges: whatever the arrival order of
 original, edit, and delete, every participant ends at the same final state.
 
+Group chats and direct messages share 256 pending edit/delete entries. Withdrawing
+a group event can therefore free the slot that originally displaced an edit in
+another conversation. The app records queue order when slots first collide or
+overflow and uses that record to recover displaced edits, including edits whose
+original message has since arrived. A newer direct edit keeps its revision.
+
+The device keeps up to 512 queue changes, including the text of replacement
+messages, so it can recover an edit after it leaves the pending queue. This
+record rolls forward at capacity. Its earliest entry sets a 24-hour deadline.
+The next queue access clears the expired record, so its local copy can remain
+on disk beyond that deadline. Purging a participating thread clears the record. An older installation starts
+with its next collision or overflow. A withdrawal that needs discarded evidence
+can leave a different result from replaying the complete original event stream.
+If reversing an already applied DM edit would require the original text, the
+stored DM keeps its current revision.
+
 ---
 
 ## 7. Privacy and reach

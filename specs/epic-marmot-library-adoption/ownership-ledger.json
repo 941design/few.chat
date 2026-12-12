@@ -227,7 +227,7 @@
     },
     {
       "id": "reactions.held",
-      "name": "Reactions to unknown targets held (TTL 7 d, cap 200/thread, dedup by rumor id), released after each kind-9 insert",
+      "name": "Hold reactions to missing targets for seven days, up to 50 per sender and 200 per thread. Deduplicate by rumor ID and authenticated sender. A base delivery releases its target and expires old holds across the thread.",
       "owning_module": "reactions",
       "type": "invariant",
       "added_by_story": "S5"
@@ -248,14 +248,14 @@
     },
     {
       "id": "history.RetractInput",
-      "name": "retract({groupId,eventId,rumor,sender,receivedAt,reason?,remaining,batch?}); remaining()=dispatched non-withdrawing rows in seq order",
+      "name": "remaining() returns dispatched, non-withdrawing rows in sequence order. Completed first deliveries can also carry their observed reaction dispatch order and base release time. Batch entries retain the withdrawn rows’ observations.",
       "owning_module": "history",
       "type": "public_contract",
       "added_by_story": "S5"
     },
     {
       "id": "handlers.recompute-on-retract",
-      "name": "Dependent kinds 5/edit-9/7/10-12 recompute aggregate = base + fold(remaining()) via dispatch core; effect-free; clock = persisted receivedAt (live dispatch too); contribution=(rumor id, sender); depends on pre-adoption purge before first sink delivery",
+      "name": "Rebuild edits, deletes, reactions and polls from surviving authenticated contributions without sending messages or raising notifications. Use receipt times for signal classification and observed base release times for held reactions.",
       "owning_module": "handlers",
       "type": "invariant",
       "added_by_story": "S5"

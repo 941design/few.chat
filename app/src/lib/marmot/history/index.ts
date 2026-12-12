@@ -11,7 +11,7 @@ export {
   type GroupRumorInput,
   type RetractInput,
 } from './historyBackend';
-export { createAccountHistoryStore, createIdbHistoryStore, historyDbName, HISTORY_DB_NAME, type HistoryRow, type HistoryStore } from './historyStore';
+export { createAccountHistoryStore, createIdbHistoryStore, historyDbName, HISTORY_DB_NAME, type HistoryRow, type HistoryStore, type ReactionDispatch } from './historyStore';
 export { type SweepResult } from './sweep';
 
 import { createAccountHistoryStore } from './historyStore';

@@ -142,7 +142,7 @@ export function buildRealApp(options: RealAppOptions = {}) {
   onOwnWithdrawn: spies.onOwnWithdrawn,
   recomputeSlot: edits.recomputeSlot,
   recomputeMessageReactions: reactions.recomputeMessageReactions,
-  releaseHeldReactions: (g, id) => reactions.releaseHeldReactions({ kind: 'group', groupId: g }, id),
+  releaseHeldReactions: (g, id, releasedAt) => reactions.releaseHeldReactions({ kind: 'group', groupId: g }, id, releasedAt),
   setReactionsVersion: bumpReactions,
   };
   // The held poll_close announcements replay through the same live-accessor gates as the chat handler's own.

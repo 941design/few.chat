@@ -279,6 +279,7 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
   function withPendingSignals(groupId: string, signals: readonly RecomputeSignal[]): RecomputeSignal[] {
     const echoed = new Set(signals.filter((signal) => signal.sender.toLowerCase() === pubkey).map((signal) => signal.rumor.id));
     let seq = signals.reduce((max, signal) => Math.max(max, signal.seq), 0);
+    let reactionOrder = signals.reduce((max, signal) => Math.max(max, signal.reactionDispatch?.order ?? 0), 0);
     return [
       ...signals,
       ...tracker.pendingSignals(groupId).filter((rumor) => !echoed.has(rumor.id)).map((rumor) => ({
@@ -286,6 +287,8 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
         sender: pubkey,
         eventId: rumor.id,
         seq: ++seq,
+        // Local pending signals follow the durable fold. A pending edit never releases the held queue.
+        reactionDispatch: { kind: rumor.kind === 7 ? 'direct' as const : 'noop' as const, order: ++reactionOrder },
         receivedAt: rumor.created_at * 1000,
       })),
     ];
@@ -293,8 +296,8 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
 
   const recomputeSlot: typeof edits.recomputeSlot = (thread, slots, signals, options) =>
     edits.recomputeSlot(thread, slots, thread.kind === 'group' ? withPendingSignals(thread.groupId, signals) : signals, options);
-  const recomputeMessageReactions: typeof reactions.recomputeMessageReactions = (thread, id, signals, cancelled) =>
-    reactions.recomputeMessageReactions(thread, id, thread.kind === 'group' ? withPendingSignals(thread.groupId, signals) : signals, cancelled);
+  const recomputeMessageReactions: typeof reactions.recomputeMessageReactions = (thread, id, signals, cancelled, otherTargets) =>
+    reactions.recomputeMessageReactions(thread, id, thread.kind === 'group' ? withPendingSignals(thread.groupId, signals) : signals, cancelled, otherTargets);
 
   const pollDeps = {
     savePoll: polls.savePoll,
@@ -339,7 +342,7 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
     onOwnEcho: tracker.onOwnEcho,
     onOwnWithdrawn: tracker.onOwnWithdrawn,
     recomputeMessageReactions,
-    releaseHeldReactions: (groupId, id) => reactions.releaseHeldReactions({ kind: 'group', groupId }, id),
+    releaseHeldReactions: (groupId, id, releasedAt) => reactions.releaseHeldReactions({ kind: 'group', groupId }, id, releasedAt),
     setReactionsVersion: deps.onReactionsChanged,
   };
   const pollHandlerDeps = {

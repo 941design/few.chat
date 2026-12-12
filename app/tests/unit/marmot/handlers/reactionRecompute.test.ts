@@ -16,12 +16,12 @@
  */
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyOptimistic, HELD_REACTION_SENDER_CAP, loadReactions, subscribeReactions } from '@/src/lib/reactions/api';
+import { snapshotHeldReactions, applyOptimistic, HELD_REACTION_SENDER_CAP, HELD_REACTION_TTL_MS, loadReactions, subscribeReactions } from '@/src/lib/reactions/api';
 import { createReactionGroupHandler } from '@/src/lib/marmot/handlers/reactionHandler';
 import { createHistoryBackend, createIdbHistoryStore } from '@/src/lib/marmot/history';
 import type { RealApp } from './realApp';
 import { ALICE, BOB, buildRealApp, installLocalStorage, MALLORY, SELF, unreadOf } from './realApp';
-import { append, expectOracle, runOracle, runSteps, snapshot, withdraw, type Step } from './oracle';
+import { append, expectOracle, runSteps, snapshot, withdraw, type Step } from './oracle';
 
 vi.mock('react', () => ({ useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot() }));
 
@@ -54,8 +54,7 @@ const remove = (app: RealApp, label: string, account: string, emoji: string, at:
 const liveOf = async (app: RealApp) =>
   (await app.reactionRows()).filter((r) => !r.removed).map((r) => [r.reactorPubkey, r.emoji]).sort();
 
-// Characterize the current divergence. Replace these assertions with oracle equality when the findings are fixed.
-describe('Backlog reproductions for cross-target reaction eviction', () => {
+describe('shared held-reaction capacity', () => {
   const crowded = (app: RealApp): Step[] => [
     append(add(app, 'oldest', BOB, '👍', T)),
     ...Array.from({ length: HELD_REACTION_SENDER_CAP }, (_, i) =>
@@ -63,18 +62,118 @@ describe('Backlog reproductions for cross-target reaction eviction', () => {
   ];
 
   for (const baseFirst of [false, true]) {
-    it(`loses the surviving reaction when the base arrives ${baseFirst ? 'before' : 'after'} withdrawal`, async () => {
+    it(`restores the surviving reaction when the base arrives ${baseFirst ? 'before' : 'after'} withdrawal`, async () => {
       const app = make();
       const base = append(message(app));
       const drop = withdraw('pressure-0');
       const steps = [...crowded(app), ...(baseFirst ? [base, drop] : [drop, base])];
       await runSteps(app, steps);
-      expect(await liveOf(app)).toEqual([]);
-      expect(await liveOf(await runOracle(steps, make))).toEqual([[BOB, '👍']]);
+      expect(await liveOf(app)).toEqual([[BOB, '👍']]);
+      await expectOracle(app, steps, make);
     });
   }
 
-  it('still loses the surviving reaction when startup resumes the interrupted withdrawal', async () => {
+  for (const dispatched of [true, false]) {
+    it(`recovers under pressure with a ${dispatched ? 'legacy' : 'redispatched'} unrelated chat row`, async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(T * 1000);
+      const app = make();
+      const unrelated = message(app, 'unrelated', 'elsewhere');
+      await app.sink.append(unrelated);
+      await app.sink.append(add(app, 'earlier-reaction', ALICE, '❤️', T, { target: 'elsewhere' }));
+      await app.sink.append(add(app, 'earlier-hold', ALICE, '❤️', T, { target: 'still-missing' }));
+      await app.sink.dispose();
+      const store = createIdbHistoryStore(`s5-${app.groupId}`);
+      for (const id of ['unrelated', 'earlier-reaction', 'earlier-hold']) {
+        const original = (await app.row(id))!;
+        const { reactionDispatch: _, ...legacy } = original;
+        await store.putRow({ ...legacy, dispatched });
+      }
+      const reopened = createHistoryBackend({ handlers: app.dispatcher, store });
+      try {
+        await runSteps({ ...app, sink: reopened }, [...crowded(app), append(message(app))]);
+        vi.setSystemTime(T * 1000 + HELD_REACTION_TTL_MS);
+        // A direct reaction and an edit of a stored message both bypass the held queue.
+        await reopened.append(add(app, 'late-direct', MALLORY, '🔥', T, { target: MSG }));
+        await reopened.append(app.entry({ eventId: 'late-edit', kind: 9, account: ALICE, content: 'edited', tags: [['e', MSG, '', 'edit']] }));
+        await runSteps({ ...app, sink: reopened }, [withdraw('pressure-0')]);
+        expect(await liveOf(app)).toEqual([[ALICE, '❤️'], [BOB, '👍'], [MALLORY, '🔥']].sort());
+        expect(await snapshotHeldReactions(app.groupId)).toEqual(expect.arrayContaining([expect.objectContaining({
+          rumor: expect.objectContaining({ id: 'r-earlier-hold' }),
+        })]));
+      } finally {
+        vi.useRealTimers();
+        await reopened.dispose();
+      }
+    });
+  }
+
+  it.each(['recorded', 'legacy', 'uncertain'])('withdraws the expiry sweep of a %s own duplicate without a carrier', async (observation) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const app = make();
+      const start = T * 1000;
+      vi.setSystemTime(start);
+      const original = message(app, 'original', 'other-message');
+      const duplicate = app.entry({ eventId: 'copy', account: SELF, rumorId: 'other-message', content: 'hello', at: T - 100 });
+      await app.sink.append(original);
+      await app.sink.append(add(app, 'held', BOB, '👍', T));
+      vi.setSystemTime(start + HELD_REACTION_TTL_MS);
+      await app.sink.append(duplicate);
+      expect(await snapshotHeldReactions(app.groupId)).toEqual([]);
+      if (observation !== 'recorded') {
+        const { reactionDispatch, ...row } = (await app.row('copy'))!;
+        const store = createIdbHistoryStore(`s5-${app.groupId}`);
+        await store.putRow(observation === 'legacy' ? row : {
+          ...row, reactionDispatch: { kind: 'uncertain', order: reactionDispatch!.order, completedAt: Date.now() },
+        });
+      }
+      await runSteps(app, [withdraw('copy')]);
+      expect(await snapshotHeldReactions(app.groupId)).toMatchObject([{ rumor: { id: 'r-held' } }]);
+      expect(app.spies.onOwnWithdrawn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('withdrawing the first base carrier delays release until the surviving duplicate', async () => {
+    const app = make();
+    const [oldest, ...pressure] = crowded(app);
+    const steps = [oldest, append(message(app)), ...pressure, append(message(app, 'duplicate')), withdraw('em1')];
+    await runSteps(app, steps);
+    expect(await liveOf(app)).toEqual([]);
+    await expectOracle(app, steps, make);
+  });
+
+  it('uses the release clock when an earlier receipt expires during chat dispatch', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const app = make();
+    const start = T * 1000;
+    vi.setSystemTime(start);
+    await app.sink.dispose();
+    const sink = createHistoryBackend({
+      store: createIdbHistoryStore(`s5-${app.groupId}`),
+      handlers: {
+        ...app.dispatcher,
+        async dispatch(input) {
+          if (input.rumor.kind === 9) vi.setSystemTime(start + HELD_REACTION_TTL_MS);
+          await app.dispatcher.dispatch(input);
+        },
+      },
+    });
+    try {
+      await sink.append(add(app, 'oldest', BOB, '👍', T));
+      await sink.append(message(app));
+      await sink.append(add(app, 'other', BOB, '🎉', T, { target: 'other-message' }));
+      await sink.withdraw(app.groupId, [Buffer.from('other').toString('hex')]);
+      expect(await liveOf(app)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      await sink.dispose();
+    }
+  });
+
+  it('restores the surviving reaction when startup resumes the interrupted withdrawal', async () => {
     const app = make();
     const steps = [...crowded(app), append(message(app))];
     await runSteps(app, steps);
@@ -97,8 +196,8 @@ describe('Backlog reproductions for cross-target reaction eviction', () => {
       expect(await recovered.sweep()).toEqual({ redispatched: 0, failed: 0 });
       expect(onRecoveryError).not.toHaveBeenCalled();
       expect(await app.row('pressure-0')).toBeUndefined();
-      expect(await liveOf(app)).toEqual([]);
-      expect(await liveOf(await runOracle([...steps, withdraw('pressure-0')], make))).toEqual([[BOB, '👍']]);
+      expect(await liveOf(app)).toEqual([[BOB, '👍']]);
+      await expectOracle(app, [...steps, withdraw('pressure-0')], make);
     } finally {
       await recovered.dispose();
     }

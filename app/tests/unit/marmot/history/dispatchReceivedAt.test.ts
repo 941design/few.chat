@@ -88,3 +88,27 @@ describe('GroupRumorInput.receivedAt', () => {
     ]);
   });
 });
+
+it('continues observed reaction order after restart without inventing facts for an interrupted dispatch', async () => {
+  const handlers: GroupHistoryHandlers = {
+    async dispatch(input) {
+      input.recordReactionDispatch?.({ kind: 'release', targetMessageId: input.rumor.id, releasedAt: 123 });
+    },
+    async retract() {},
+  };
+  const open = () => createHistoryBackend({ accountPubkey: ALICE, handlers });
+  const first = open();
+  await first.append(entry('one'));
+  await first.dispose();
+  db().set(rowKey('partial'), { entry: entry('partial'), seq: 2, dispatched: false });
+  db().set(rowKey('bad-meta'), {
+    entry: entry('bad-meta'), seq: 3, dispatched: true, reactionDispatch: { kind: 'direct', order: 'invalid' },
+  });
+  const next = open();
+  await next.sweep();
+  await next.append(entry('two'));
+  expect(db().get(rowKey('one'))).toMatchObject({ reactionDispatch: { order: 1, releasedAt: 123 } });
+  expect(db().get(rowKey('partial'))).toMatchObject({ reactionDispatch: { kind: 'uncertain', order: 2, completedAt: expect.any(Number) } });
+  expect(db().get(rowKey('two'))).toMatchObject({ reactionDispatch: { order: 3, targetMessageId: 'rumor-two' } });
+  await next.dispose();
+});

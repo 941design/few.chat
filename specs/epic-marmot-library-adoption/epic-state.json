@@ -501,7 +501,7 @@
     {
       "ac_id": "AC-WDR-7",
       "status": "unmet",
-      "evidence": "A cap-evicted pending signal for message A does not return after withdrawing a later signal for B, although the survivor oracle includes A. Independent review reproduced the shared reaction quota and global edit quota cases using production helpers. The slot oracle also excludes prior replacement IDs with pending entries. Exact stored-state equality for those sequences remains open."
+      "evidence": "The real-sink reaction and edit tests now recover the 51st-reaction and 257th-edit pressure cases, including DM bases arriving before or after a group withdrawal. Group reactions use recorded dispatch order and release times. Edit recovery uses a bounded record with the pending queue’s expiry. Ambiguous legacy history, expired evidence, and a released DM edit whose original text is unavailable limit exact replay."
     },
     {
       "ac_id": "AC-WDR-9",

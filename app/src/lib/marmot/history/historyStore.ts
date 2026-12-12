@@ -45,6 +45,21 @@ export const HISTORY_DB_NAME = 'few-group-history';
 const OBJECT_STORE_NAME = 'rows';
 const COUNTER_PREFIX = '#seq:';
 
+/** How a completed first dispatch interacted with the held-reaction queue. */
+export type ReactionDispatchFact =
+  | { kind: 'noop' | 'held' | 'direct' }
+  | { kind: 'uncertain'; completedAt?: number }
+  | { kind: 'release'; targetMessageId: string; releasedAt: number };
+
+export type ReactionDispatch = ReactionDispatchFact & { order: number };
+
+/** Damaged optional metadata must not hide an otherwise readable history row. */
+function validReactionDispatch(fact: ReactionDispatch): boolean {
+  if (!Number.isSafeInteger(fact.order) || fact.order <= 0) return false;
+  if (fact.kind === 'release') return typeof fact.targetMessageId === 'string' && Number.isFinite(fact.releasedAt);
+  return fact.kind === 'noop' || fact.kind === 'held' || fact.kind === 'direct' || fact.kind === 'uncertain';
+}
+
 /** One retained message plus the sink's bookkeeping. */
 export interface HistoryRow {
   entry: HistoryEntry;
@@ -68,6 +83,8 @@ export interface HistoryRow {
    * re-dispatch anything. Cleared only by deleting the row.
    */
   withdrawing?: boolean;
+  /** Legacy rows lack this field. A retry records an upper bound on when the original effects occurred. */
+  reactionDispatch?: ReactionDispatch;
 }
 
 export interface HistoryStore {
@@ -149,6 +166,11 @@ export function createIdbHistoryStore(dbName: string): HistoryStore {
     for (const value of values) {
       if (!isRow(value)) continue;
       if (groupId !== undefined && value.entry.groupId !== groupId) continue;
+      const fact = value.reactionDispatch;
+      if (fact && !validReactionDispatch(fact)) delete value.reactionDispatch;
+      else if (fact?.kind === 'uncertain' && !Number.isFinite(fact.completedAt)) {
+        value.reactionDispatch = { kind: 'uncertain', order: fact.order };
+      }
       rows.push(value);
     }
     return rows;

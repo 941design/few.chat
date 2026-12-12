@@ -122,11 +122,14 @@
 import { isMarmotError, type HistoryBackend, type HistoryEntry } from '@941design/marmot';
 import type { Rumor } from '@941design/nostr-events/event';
 import { APP_RUMOR_KINDS } from '../kinds';
-import { assertAccountPubkey, createAccountHistoryStore, rowKey, type HistoryRow, type HistoryStore } from './historyStore';
+import { assertAccountPubkey, createAccountHistoryStore, rowKey, type HistoryRow, type HistoryStore, type ReactionDispatchFact } from './historyStore';
 import { sweepUndispatched, type SweepResult } from './sweep';
 
 /** What the app handlers receive per accepted (or withdrawn) group rumor. */
 export interface GroupRumorInput {
+  /** The original observation, when retracting a completed delivery. */
+  reactionDispatch?: HistoryRow['reactionDispatch'];
+  recordReactionDispatch?: (fact: ReactionDispatchFact) => void;
   groupId: string;
   /** kind-445 event id that carried the rumor (not `rumor.id`). */
   eventId: string;
@@ -154,6 +157,7 @@ type RetractReason = 'withdrawn' | 'purged';
 
 /** A history row that survives a withdraw: what a recompute folds (dispatched, not withdrawing). */
 interface RemainingRow {
+  reactionDispatch?: HistoryRow['reactionDispatch'];
   entry: HistoryEntry;
   /** Per-group delivery counter (the fold order). */
   seq: number;
@@ -350,7 +354,14 @@ const isRegisteredKind = (entry: HistoryEntry): boolean => REGISTERED_KINDS.incl
 /** The row's clock: its persisted first-append time; a row written before it existed reads as `rumor.created_at * 1000`. */
 const receivedAtOf = (row: HistoryRow): number => row.receivedAt ?? row.entry.rumor.created_at * 1000;
 
-const toRemaining = (row: HistoryRow): RemainingRow => ({ entry: row.entry, seq: row.seq, receivedAt: receivedAtOf(row) });
+function toRemaining(row: HistoryRow): RemainingRow {
+  return {
+    entry: row.entry,
+    seq: row.seq,
+    receivedAt: receivedAtOf(row),
+    ...(row.reactionDispatch && { reactionDispatch: row.reactionDispatch }),
+  };
+}
 
 function inputOf(entry: HistoryEntry, reason?: RetractReason, receivedAt?: number): GroupRumorInput {
   const input: GroupRumorInput = {
@@ -377,6 +388,7 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
   const serial = createGroupSerializer();
   /** Groups whose first-touch recovery this instance has run. */
   const touched = new Set<string>();
+  const lastReactionOrder = new Map<string, number>();
   /** Dispatches still running (possibly past their timeout), keyed `groupId:eventId`. */
   const inFlight = new Map<string, Promise<void>>();
   /**
@@ -422,14 +434,16 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
   };
 
   /** Starts the handlers for a row, or joins the dispatch of the same id that is still running. */
-  const runDispatch = (entry: HistoryEntry, receivedAt: number): Promise<void> => {
+  const runDispatch = (entry: HistoryEntry, receivedAt: number, recordReactionDispatch?: GroupRumorInput['recordReactionDispatch']): Promise<void> => {
     const key = `${entry.groupId}:${entry.eventId}`;
     let running = inFlight.get(key);
     if (running) {
       // The id is wanted again (a re-append / recovery joined it): a pending late retract no longer applies.
       retractOnSettle.delete(running);
     } else {
-      const started = Promise.resolve().then(() => handlers.dispatch(inputOf(entry, undefined, receivedAt)));
+      const input = inputOf(entry, undefined, receivedAt);
+      if (recordReactionDispatch) input.recordReactionDispatch = recordReactionDispatch;
+      const started = Promise.resolve().then(() => handlers.dispatch(input));
       running = started;
       inFlight.set(key, started);
       const settle = () => {
@@ -502,7 +516,10 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
       return;
     }
     const remaining = remainingReader(groupId);
-    const batch = marked.map((row) => inputOf(row.entry, undefined, receivedAtOf(row)));
+    const batch = marked.map((row) => ({
+      ...inputOf(row.entry, undefined, receivedAtOf(row)),
+      ...(row.reactionDispatch && { reactionDispatch: row.reactionDispatch }),
+    }));
     try {
       for (const [i, row] of marked.entries()) {
         if (parent?.abandoned || disposed) {
@@ -564,10 +581,29 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
   };
 
   /** Runs the handlers for a persisted, undispatched row and marks it dispatched. */
-  const dispatchRow = async (row: HistoryRow, state: CallState): Promise<void> => {
-    if (isRegisteredKind(row.entry)) await runDispatch(row.entry, receivedAtOf(row));
+  const dispatchRow = async (row: HistoryRow, state: CallState, firstAttempt = false): Promise<void> => {
+    const { entry } = row;
+    let reactionDispatch: HistoryRow['reactionDispatch'];
+    // A retry can observe a base or queue already modified by the interrupted attempt.
+    // Only a completed initial dispatch can supply authoritative replay facts.
+    const observesReactions = entry.rumor.kind === 7 || entry.rumor.kind === 9;
+    const record = (fact: ReactionDispatchFact) => {
+      const order = (lastReactionOrder.get(entry.groupId) ?? 0) + 1;
+      lastReactionOrder.set(entry.groupId, order);
+      reactionDispatch = { ...fact, order };
+    };
+    if (isRegisteredKind(entry)) {
+      await runDispatch(entry, receivedAtOf(row), firstAttempt && observesReactions ? record : undefined);
+    }
     if (state.abandoned) return;
-    await store.putRow({ entry: row.entry, seq: row.seq, dispatched: true, ...(row.receivedAt !== undefined ? { receivedAt: row.receivedAt } : {}) });
+    if (!firstAttempt && observesReactions) record({ kind: 'uncertain', completedAt: Date.now() });
+    await store.putRow({
+      entry,
+      seq: row.seq,
+      dispatched: true,
+      ...(reactionDispatch && { reactionDispatch }),
+      ...(row.receivedAt !== undefined && { receivedAt: row.receivedAt }),
+    });
   };
 
   /** Counts a failed recovery on the row; at the cap the row is abandoned and reported once. */
@@ -603,6 +639,7 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
     if (touched.has(groupId)) return result;
     const all = await store.listRows(groupId);
     touched.add(groupId);
+    lastReactionOrder.set(groupId, all.reduce((last, row) => Math.max(last, row.reactionDispatch?.order ?? 0), 0));
     // Withdrawals first: a row marked `withdrawing` (a crash inside a withdraw, or this very call's own batch) is
     // retracted and deleted BEFORE anything is re-dispatched, and is never re-dispatched itself (its irreversible
     // effects must not fire). A failure leaves the rows marked for the next withdraw / sweep and does not abort recovery.
@@ -655,7 +692,7 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
     const row: HistoryRow = { entry, seq, dispatched: false, receivedAt: Date.now() };
     await store.putRow(row);
     if (state.abandoned) return; // the undispatched row stays; recovery runs it
-    await dispatchRow(row, state);
+    await dispatchRow(row, state, true);
   };
 
   return {

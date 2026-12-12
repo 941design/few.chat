@@ -362,7 +362,7 @@ describe('idempotency by event id', () => {
     expect([...app.reactionStore.values()].map((r) => [r.sender, r.target])).toEqual([[BOB, 'rumor-e1']]);
     expect(app.heldReactions.size).toBe(0);
     expect(app.versions.reactions).toBe(1); // the reactions UI re-reads
-    expect(app.chatDeps.releaseHeldReactions).toHaveBeenCalledWith(G, 'rumor-e1');
+    expect(app.chatDeps.releaseHeldReactions).toHaveBeenCalledWith(G, 'rumor-e1', expect.any(Number));
   });
 
   it('a held reaction that is withdrawn before its target lands is not revived by the target', async () => {

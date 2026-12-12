@@ -20,6 +20,9 @@
 
 import type { Reaction, ReactionThreadKey } from '@/src/lib/reactions/types';
 import type { AuthenticatedSender } from '@/src/lib/marmot/handlers/types';
+import type { ChatMessage } from '@/src/lib/marmot/chatPersistence';
+import { parseStructured } from '@/src/lib/marmot/parseStructured';
+import { hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
 import type { ApplicationRumor, RecomputeSignal } from '@/src/lib/marmot/handlers/types';
 import * as walledGarden from '@/src/lib/walledGarden';
 import { postStoreChanged } from '@/src/lib/crossTab';
@@ -971,7 +974,7 @@ export function holdReaction(
  * was applied; a failure rejects and leaves the unapplied ones held. Resolves
  * true iff at least one produced a visible change.
  */
-export function releaseHeldReactions(thread: ReactionThreadKey, messageId: string): Promise<boolean> {
+export function releaseHeldReactions(thread: ReactionThreadKey, messageId: string, releasedAt?: number): Promise<boolean> {
   const sameEntry = (a: HeldReaction, b: HeldReaction) => a.rumor.id === b.rumor.id && a.sender.pubkey === b.sender.pubkey;
   return modifyHeld<boolean>(
     heldKeyFor(thread),
@@ -997,14 +1000,15 @@ export function releaseHeldReactions(thread: ReactionThreadKey, messageId: strin
       return { next: entries.filter((e) => !applied.some((a) => sameEntry(a, e))), result: visible };
     },
     false,
+    { now: releasedAt },
   );
 }
 
 /** Sorted signature of the LIVE reactions of one message: what a reader can see (emoji, reactor, order key). */
-function visibleSignature(rows: Reaction[], messageId: string): string {
+function visibleSignature(rows: Reaction[], messageId?: string): string {
   return rows
-    .filter((r) => r.messageId === messageId && !r.removed)
-    .map((r) => `${r.emoji}\u0000${r.reactorPubkey}\u0000${r.createdAt}`)
+    .filter((r) => (messageId === undefined || r.messageId === messageId) && !r.removed)
+    .map((r) => `${r.messageId}\u0000${r.emoji}\u0000${r.reactorPubkey}\u0000${r.createdAt}`)
     .sort()
     .join('\u0001');
 }
@@ -1016,35 +1020,171 @@ async function targetMessageStored(thread: ReactionThreadKey, messageId: string)
   return (await loadMessages(thread.groupId)).messages.some((m) => m.id === messageId);
 }
 
+type RecordedReactionSignal = RecomputeSignal & { reactionDispatch: NonNullable<RecomputeSignal['reactionDispatch']> };
+
 /**
- * RECOMPUTES every reaction of one message from the group's surviving history (AC-WDR-1..9, replacing the
- * per-rumor undo a withdraw used to apply). The result equals dispatching only `signals` (the surviving kind-7
- * rumors, `seq` order) into an empty store, whatever was withdrawn, in whatever order.
- *
- * Inside the thread's serialisation (held queue, then the rows queue; rows read ONCE):
- *   1. RESET the aggregate to its base: no reaction row for `targetMessageId` and none of its held entries,
- *      except the local user's own optimistic rows that no sink delivery confirmed yet (eventId ''), which are
- *      carried over unchanged. Known residual: an optimistic REMOVAL of an already confirmed row is not
- *      distinguishable from a confirmed one and reverts to the add until the removal's echo is folded.
- *   2. FOLD the signals naming the target (kind 7, first e-tag) in `seq` order through `foldInboundRumor`, the
- *      same core as dispatch; the sender is the signal's (the history row's account), never the rumor's pubkey.
- *      A contribution is (rumor id, sender): duplicate carriers of one rumor fold once, and a forged copy of
- *      another member's reaction neither shadows nor is shadowed by the real one.
- *   3. If the target message is NOT stored (its base was withdrawn, or never arrived) nothing is folded: the
- *      reactions are HELD instead, and `releaseHeldReactions` applies them when the base is stored again.
- *
- * The fold orders by the rumors' own created_at and the history order. Held reactions keep the history row's
- * receipt time. Expiry runs on normal queue access (e.g. release) without refreshing the held time. Nothing but the
- * two stores is touched: no listener beyond the store's own, no bell, no unread, no send (AC-WDR-6).
- * Resolves true iff the visible reactions of the message changed. Live-state gates do not apply to reactions.
+ * Replay the queue in dispatch order. Releasing a different target also sweeps the
+ * entire queue for expiry. Its actual release time can be much later than first receipt.
  */
+async function replaySharedReactions(
+  thread: Extract<ReactionThreadKey, { kind: 'group' }>,
+  withdrawnTargets: readonly string[],
+  signals: readonly RecomputeSignal[],
+  cancelled?: () => boolean,
+): Promise<boolean | undefined> {
+  const { loadMessages } = await import('@/src/lib/marmot/chatPersistence');
+  const messages = (await loadMessages(thread.groupId)).messages;
+  const stored = new Map(messages.map((message) => [message.id, message]));
+  const ownsBase = (id: string, sender: string) => stored.get(id)?.senderPubkey.toLowerCase() === sender.toLowerCase();
+  return modifyHeld<boolean | undefined>(heldKeyFor(thread), async (entries) => {
+    const plan = replayableSignals(signals, withdrawnTargets, messages, entries);
+    if (!plan) return { next: null, result: undefined };
+    const ordered = plan.recorded.sort((a, b) => a.reactionDispatch.order - b.reactionDispatch.order);
+    const targets = new Set(withdrawnTargets);
+    const historyBases = new Set<string>();
+    for (const signal of ordered) {
+      const fact = signal.reactionDispatch;
+      if (fact.kind === 'release' && ownsBase(fact.targetMessageId, signal.sender)) historyBases.add(fact.targetMessageId);
+      if (signal.rumor.kind === 7) {
+        const target = firstETag(signal.rumor);
+        if (target) targets.add(target);
+      }
+    }
+    const available = new Set(plan.priorBases);
+    let held = entries.filter(entry => plan.priorHolds.has(entry));
+    const applied: HeldReaction[] = [];
+    for (const signal of ordered) {
+      const fact = signal.reactionDispatch;
+      if (fact.kind === 'release') {
+        held = held.filter(entry => entry.heldAt > fact.releasedAt - HELD_REACTION_TTL_MS);
+        // A duplicate from another sender could observe the real row but cannot carry it.
+        if (!ownsBase(fact.targetMessageId, signal.sender)) continue;
+        available.add(fact.targetMessageId);
+        applied.push(...held.filter(entry => firstETag(entry.rumor) === fact.targetMessageId));
+        held = held.filter(entry => firstETag(entry.rumor) !== fact.targetMessageId);
+      } else if (fact.kind === 'held' || fact.kind === 'direct') {
+        const target = firstETag(signal.rumor);
+        if (!target) continue;
+        const entry: HeldReaction = {
+          rumor: signal.rumor, sender: { pubkey: signal.sender, authenticity: 'mls' },
+          heldAt: signal.receivedAt,
+        };
+        // Optimistically inserted chat rows may have no carrier in this history.
+        const existingBase = fact.kind === 'direct' && !historyBases.has(target) && stored.has(target);
+        if (available.has(target) || existingBase) applied.push(entry);
+        else {
+          held = held.filter(previous => previous.heldAt > signal.receivedAt - HELD_REACTION_TTL_MS);
+          held = addHeldEntry(held, entry);
+        }
+      }
+    }
+    let visible = false;
+    await enqueue(idbKeyFor(thread), async (current) => {
+      let rows = current.filter(row => row.eventId === '' || !targets.has(row.messageId));
+      for (const entry of applied) {
+        const folded = foldInboundRumor(rows, entry.rumor, entry.sender.pubkey, firstETag(entry.rumor)!);
+        if (folded.rows) rows = folded.rows;
+      }
+      visible = visibleSignature(rows) !== visibleSignature(current);
+      return JSON.stringify(rows) === JSON.stringify(current) ? null : rows;
+    }, cancelled);
+    const next = [...entries.filter(entry => !plan.priorHolds.has(entry) && !targets.has(firstETag(entry.rumor)!)), ...held];
+    return { next: JSON.stringify(next) === JSON.stringify(entries) ? null : next, result: visible };
+  }, false, { cancelled, keepExpired: true });
+}
+
+function replayableSignals(
+  signals: readonly RecomputeSignal[], withdrawnTargets: readonly string[],
+  messages: readonly ChatMessage[], entries: readonly HeldReaction[],
+) {
+  const recorded: RecordedReactionSignal[] = [];
+  const unknown: RecomputeSignal[] = [];
+  for (const signal of signals) {
+    const fact = signal.reactionDispatch;
+    if (fact && fact.kind !== 'uncertain') recorded.push({ ...signal, reactionDispatch: fact });
+    else unknown.push(signal);
+  }
+  const priorBases = new Set<string>();
+  const priorHolds = new Set<HeldReaction>();
+  if (!unknown.length) return { recorded, priorBases, priorHolds };
+  const reactions = recorded.filter(signal => signal.rumor.kind === 7);
+  const firstObservationSeq = recorded.reduce((first, signal) => Math.min(first, signal.seq), Infinity);
+  const firstOrder = recorded.reduce((first, signal) => Math.min(first, signal.reactionDispatch.order), Infinity);
+  const precedesRecorded = (signal: RecomputeSignal) => signal.reactionDispatch
+    ? signal.reactionDispatch.order < firstOrder : signal.seq < firstObservationSeq;
+  const legacyCarrierIds = new Set(unknown.filter(signal => signal.rumor.kind === 9 && precedesRecorded(signal))
+    .map(signal => signal.eventId));
+  for (const message of messages) {
+    if (message.carrierEventIds?.some(id => legacyCarrierIds.has(id))) priorBases.add(message.id);
+  }
+
+  const reactionTargets = new Set(reactions.map(signal => firstETag(signal.rumor)));
+  const reactionSenders = new Set(reactions.map(signal => signal.sender));
+  const belowThreadCap = signals.filter(signal => signal.rumor.kind === 7).length <= HELD_REACTION_CAP;
+
+  for (const signal of unknown) {
+    if (signal.rumor.kind === 7) {
+      const target = firstETag(signal.rumor);
+      if (!target) continue;
+      if (!precedesRecorded(signal) || reactionTargets.has(target) || withdrawnTargets.includes(target)) return;
+      if (priorBases.has(target)) continue; // the earlier projection already settled
+      // A retained earlier hold from another sender is independent of the recorded
+      // capacity decisions. Seed it so the replay's actual queue accesses age it.
+      const independent = belowThreadCap && !reactionSenders.has(signal.sender) &&
+        !recorded.some(row => row.reactionDispatch.kind === 'release' && row.reactionDispatch.targetMessageId === target);
+      const retained = entries.find(entry => entry.rumor.id === signal.rumor.id && entry.sender.pubkey === signal.sender &&
+        entry.heldAt === signal.receivedAt);
+      if (independent && retained) {
+        priorHolds.add(retained);
+        continue;
+      }
+      return;
+    }
+    if (hasEditMarkerTag(signal.rumor.tags)) continue;
+    // At the upgrade boundary no later holds could have been swept. An existing
+    // carrier establishes a base independently of when its release occurred.
+    if (precedesRecorded(signal)) continue;
+    const parsed = parseStructured(signal.rumor.content);
+    if (reactionTargets.has(signal.rumor.id) || parsed?.type === 'invite_lifecycle' && parsed.event === 'declined') return;
+    const fact = signal.reactionDispatch;
+    if (fact?.kind !== 'uncertain') return;
+    // A retry gives an upper bound on the time and order of all of its attempts.
+    if (reactions.some(reaction => reaction.reactionDispatch.order < fact.order &&
+      (fact.completedAt === undefined || reaction.receivedAt <= fact.completedAt - HELD_REACTION_TTL_MS))) return;
+  }
+  return { recorded, priorBases, priorHolds };
+}
+
+/** Rebuild the shared queue when its relevant observations can be recovered.
+ * Ambiguous legacy history retains the original target-scoped fold. */
 export async function recomputeMessageReactions(
   thread: ReactionThreadKey,
   targetMessageId: string,
   signals: readonly RecomputeSignal[],
   cancelled?: () => boolean,
+  otherTargets: readonly string[] = [],
 ): Promise<boolean> {
   if (cancelled?.()) return false;
+  const targets = [targetMessageId, ...otherTargets];
+  const relevant = signals.filter(signal => signal.rumor.kind === 7 || signal.rumor.kind === 9);
+  if (thread.kind === 'group') {
+    const changed = await replaySharedReactions(thread, targets, relevant, cancelled);
+    if (changed !== undefined) return changed;
+  }
+  let changed = false;
+  for (const target of targets) {
+    if (cancelled?.()) break;
+    if (await recomputeLegacyTarget(thread, target, relevant, cancelled)) changed = true;
+  }
+  return changed;
+}
+
+async function recomputeLegacyTarget(
+  thread: ReactionThreadKey,
+  targetMessageId: string,
+  signals: readonly RecomputeSignal[],
+  cancelled?: () => boolean,
+): Promise<boolean> {
   const mine = signals
     .filter((s) => s.rumor.kind === 7 && firstETag(s.rumor) === targetMessageId)
     .slice()
@@ -1131,10 +1271,8 @@ export async function purgeHeldReactionsForGroup(groupId: string): Promise<void>
 
 /**
  * Test/oracle port: the held queue of one group without its time fields (`heldAt`), as `{ rumor, sender }`,
- * grouped by target message (targets in name order) and in held order within a target. The order ACROSS targets
- * is not part of the queue's meaning (a release applies one target's entries, in their held order, and nothing
- * else) and differs between a live hold and a recompute, so the port does not expose it. Waits for the queue's
- * in-flight turns first.
+ * grouped by target message (targets in name order) and in held order within each target.
+ * Cross-target eviction order is observable by delivering additional reactions under pressure.
  */
 export async function snapshotHeldReactions(groupId: string): Promise<unknown> {
   const hkey = heldKeyFor({ kind: 'group', groupId });

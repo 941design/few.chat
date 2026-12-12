@@ -65,6 +65,9 @@ const idbStore = new Map<string, unknown>();
 
 vi.mock('idb-keyval', () => ({
   get: vi.fn(async (key: string) => idbStore.get(key) ?? undefined),
+  setMany: vi.fn(async (entries: [string, unknown][]) => {
+    for (const [key, value] of entries) idbStore.set(key, value);
+  }),
   set: vi.fn(async (key: string, value: unknown) => {
     idbStore.set(key, value);
   }),

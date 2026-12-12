@@ -1,5 +1,7 @@
 /** Shared rumor and authenticated sender types for group history handlers. */
 
+import type { ReactionDispatch } from '@/src/lib/marmot/history';
+
 export interface ApplicationRumor {
   id: string;
   pubkey: string;
@@ -28,6 +30,7 @@ export interface AuthenticatedSender {
  * `receivedAt` (ms) is the row's persisted first-append time, the deterministic clock of the fold.
  */
 export interface RecomputeSignal {
+  reactionDispatch?: ReactionDispatch;
   rumor: ApplicationRumor;
   sender: string;
   /** kind-445 event id of the carrier row. */

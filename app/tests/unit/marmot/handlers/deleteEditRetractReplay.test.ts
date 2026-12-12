@@ -34,9 +34,11 @@ vi.mock('idb-keyval', async (importOriginal) => {
 vi.mock('react', () => ({ useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot() }));
 
 import { createHistoryBackend, createIdbHistoryStore, type AppHistoryBackend, type GroupHistoryHandlers } from '@/src/lib/marmot/history';
-import { clearAllMessageEditsState, PENDING_SIGNAL_CAP } from '@/src/lib/messageEdits/api';
+import { applyDeleteEditSignal, clearAllMessageEditsState, groupIdFor, PENDING_SIGNAL_CAP, resolvePendingSignalsForSlot } from '@/src/lib/messageEdits/api';
+import { get } from 'idb-keyval';
+import { appendMessage, loadMessages } from '@/src/lib/marmot/chatPersistence';
 import { ALICE, BOB, buildRealApp, ev, installLocalStorage, type RealApp } from './realApp';
-import { append, expectOracle, runOracle, runSteps, withdraw, type Step } from './oracle';
+import { append, expectOracle, runOracle, runSteps, snapshot, withdraw, type Step } from './oracle';
 
 const T = 1_700_000_000;
 const SLOT_META = 'few:messageEditsSlotMeta:v1';
@@ -130,38 +132,209 @@ async function interrupted(
   return { app, steps: [...steps, withdraw(...labels)], recovered };
 }
 
-// Characterize the current divergence. Replace these assertions with oracle equality when the findings are fixed.
-it.each(['ordinary withdraw', 'restart after marking'] as const)('loses an edit evicted across slots on %s', async (mode) => {
-  const crowded = (app: RealApp) => Array.from({ length: PENDING_SIGNAL_CAP + 1 }, (_, idx) => append(
-    app.entry({
-      eventId: `pending-${idx}`, kind: 9, account: ALICE, rumorId: `rp-${idx}`,
-      content: `replacement ${idx}`, tags: [['e', idx === 0 ? 'm1' : `other-${idx}`, '', 'edit'], ['rev', String(T)]], at: T,
-    }),
-  ));
-  const last = `pending-${PENDING_SIGNAL_CAP}`;
-  let app: RealApp;
-  let sink: AppHistoryBackend;
-  let steps: Step[];
-  if (mode === 'restart after marking') {
-    const result = await interrupted(crowded, [last], 'after-mark');
-    ({ app, steps } = result);
-    sink = result.recovered;
-  } else {
-    app = make();
-    sink = app.sink;
-    steps = [...crowded(app), withdraw(last)];
-    await runSteps(app, steps);
-  }
-  const base = message(app);
-  await sink.append(base);
-  expect(await app.row(last)).toBeUndefined();
-  expect(await row(app)).toMatchObject({ content: 'orig m1' });
+describe('withdrawal under shared queue pressure', { timeout: 30_000 }, () => {
+  it.each(['ordinary withdraw', 'restart after marking'] as const)('restores an edit displaced by another slot on %s', async (mode) => {
+    const crowded = (app: RealApp) => Array.from({ length: PENDING_SIGNAL_CAP + 1 }, (_, idx) => append(
+      app.entry({
+        eventId: `pending-${idx}`, kind: 9, account: ALICE, rumorId: `rp-${idx}`,
+        content: `replacement ${idx}`, tags: [['e', idx === 0 ? 'm1' : `other-${idx}`, '', 'edit'], ['rev', String(T)]], at: T,
+      }),
+    ));
+    const last = `pending-${PENDING_SIGNAL_CAP}`;
+    let app: RealApp;
+    let sink: AppHistoryBackend;
+    let steps: Step[];
+    if (mode === 'restart after marking') {
+      const result = await interrupted(crowded, [last], 'after-mark');
+      ({ app, steps } = result);
+      sink = result.recovered;
+    } else {
+      app = make();
+      sink = app.sink;
+      steps = [...crowded(app), withdraw(last)];
+      await runSteps(app, steps);
+    }
+    const base = message(app);
+    await sink.append(base);
+    expect(await app.row(last)).toBeUndefined();
+    const actual = await snapshot(app);
 
-  // Both groups share the edit queue. Start the oracle with an empty queue.
-  await sink.dispose();
-  await clearAllMessageEditsState();
-  const oracle = await runOracle([...steps, append(base)], make);
-  expect(await row(oracle)).toMatchObject({ content: 'replacement 0', edited: true });
+    // Both groups share the edit queue. Start the oracle with an empty queue.
+    await sink.dispose();
+    await clearAllMessageEditsState();
+    const oracle = await runOracle([...steps, append(base)], make);
+    expect(await row(oracle)).toMatchObject({ content: 'replacement 0', edited: true });
+    expect(actual).toEqual(await snapshot(oracle));
+  });
+
+  it.each(['before', 'after', 'between duplicate carriers', 'before a newer direct edit'])('restores a DM edit with base arrival %s withdrawal or redelivery', async (when) => {
+    const app = make();
+    const thread = { kind: 'dm', peerPubkeyHex: when === 'before' ? ALICE : when === 'after' ? BOB : when === 'between duplicate carriers' ? 'c'.repeat(64) : 'e'.repeat(64) } as const;
+    const dm = groupIdFor(thread);
+    await applyDeleteEditSignal(thread, {
+      id: 'dm-edit', kind: 14, pubkey: ALICE, created_at: T, content: 'DM replacement',
+      tags: [['e', 'dm-base', '', 'edit'], ['rev', String(T)]],
+    });
+    const putBase = async () => {
+      await appendMessage(dm, { id: 'dm-base', senderPubkey: ALICE, content: 'DM base', groupId: dm, createdAt: (T - 1) * 1000 });
+      await resolvePendingSignalsForSlot(thread, 'dm-base', ALICE);
+    };
+    for (let n = 0; n < PENDING_SIGNAL_CAP; n++) {
+      await app.sink.append(app.entry({
+        eventId: `pressure-${n}`, rumorId: `edit-${n}`, kind: 9, account: BOB,
+        tags: [['e', `slot-${n}`, '', 'edit'], ['rev', String(T)]], content: 'group edit', at: T,
+      }));
+    }
+    if (when !== 'after') {
+      await putBase();
+      expect((await loadMessages(dm)).messages[0].content).toBe('DM base');
+    }
+    if (when === 'before a newer direct edit') {
+      await applyDeleteEditSignal(thread, {
+        id: 'later', kind: 14, pubkey: ALICE, created_at: T + 1, content: 'newer',
+        tags: [['e', 'dm-base', '', 'edit'], ['rev', String(T + 1)]],
+      });
+    }
+    if (when === 'between duplicate carriers') {
+      const n = PENDING_SIGNAL_CAP - 1;
+      await app.sink.append(app.entry({
+        eventId: 'duplicate', rumorId: `edit-${n}`, kind: 9, account: BOB,
+        tags: [['e', `slot-${n}`, '', 'edit'], ['rev', String(T)]], content: 'group edit', at: T,
+      }));
+    }
+    await app.sink.withdraw(app.groupId, ev(`pressure-${PENDING_SIGNAL_CAP - 1}`));
+    if (when === 'after') await putBase();
+    expect((await loadMessages(dm)).messages[0]).toMatchObject({ content: when === 'before a newer direct edit' ? 'newer' : 'DM replacement', edited: true });
+  });
+
+  it('preserves the prior replacement when the winning offer predates the first eviction', async () => {
+    const app = make();
+    const filler = (n: number) => app.entry({
+      eventId: `filler-${n}`, rumorId: `edit-${n}`, kind: 9, account: BOB,
+      tags: [['e', `slot-${n}`, '', 'edit'], ['rev', String(T)]], content: 'filler', at: T,
+    });
+    const steps = [
+      append(filler(0)), append(edit(app, 'e1', T, 'first')), append(edit(app, 'e2', T + 1, 'second')),
+      ...Array.from({ length: PENDING_SIGNAL_CAP - 1 }, (_, idx) => append(filler(idx + 1))),
+      withdraw('e2'), append(message(app)),
+    ];
+    await runSteps(app, steps);
+    const actual = await snapshot(app);
+    await clearAllMessageEditsState();
+    const oracle = await runOracle(steps, make);
+    expect(await row(oracle)).toMatchObject({ content: 'first', edited: true });
+    expect(actual).toEqual(await snapshot(oracle));
+  });
+
+  const filler = (app: RealApp, n: number) => app.entry({
+    eventId: `fill-${n}`, rumorId: `edit-${n}`, kind: 9, account: BOB,
+    tags: [['e', `slot-${n}`, '', 'edit'], ['rev', String(T)]], content: 'filler', at: T,
+  });
+
+  it.each(['absent', 'before', 'after'])('returns each named ID of a direct delete once on withdraw, with alias arrival %s', async (aliasBase) => {
+    const app = make();
+    const alias = append(app.entry({ eventId: 'alias-base', rumorId: 'r-e2', account: ALICE, content: 'alias', at: T }));
+    const steps = [
+      append(edit(app, 'e1', T, 'one')), append(edit(app, 'e2', T + 1, 'two')), append(message(app)),
+      ...(aliasBase === 'before' ? [alias] : []),
+      append(app.entry({
+        eventId: 'delete', kind: 5, rumorId: 'delete', account: ALICE,
+        tags: [['e', 'm1'], ['e', 'r-e2']], content: '', at: T + 2,
+      })),
+      ...(aliasBase === 'after' ? [alias] : []),
+      withdraw('eb'),
+    ];
+    await runSteps(app, steps);
+    const actual = await snapshot(app);
+    await clearAllMessageEditsState();
+    const oracle = await runOracle(steps, make);
+    expect(actual).toEqual(await snapshot(oracle));
+  });
+
+  it('resets a released group slot and folds later direct edits when another group withdraws pressure', async () => {
+    const app = make();
+    const other = make();
+    await app.sink.append(edit(app, 'old', T + 10, 'higher'));
+    for (let i = 0; i < PENDING_SIGNAL_CAP; i++) await other.sink.append(filler(other, i));
+    await app.sink.append(edit(app, 'new', T + 5, 'lower'));
+    await other.sink.append(filler(other, PENDING_SIGNAL_CAP));
+    await app.sink.append(message(app));
+    await app.sink.append(edit(app, 'direct', T + 1, 'direct'));
+    expect(await row(app)).toMatchObject({ content: 'lower' });
+    await other.sink.withdraw(other.groupId, ev(`fill-${PENDING_SIGNAL_CAP - 1}`));
+    expect(await row(app)).toMatchObject({ content: 'direct', rev: T + 1, edited: true });
+  });
+
+  it('moves edit resolution to the surviving base carrier', async () => {
+    const app = make();
+    const base2 = app.entry({ eventId: 'base2', account: ALICE, rumorId: 'm1', content: 'orig m1', at: T - 100 });
+    const steps = [
+      append(edit(app, 'first', T, 'first')), append(edit(app, 'newer', T + 1, 'newer')),
+      append(message(app)), ...Array.from({ length: PENDING_SIGNAL_CAP }, (_, i) => append(filler(app, i))),
+      append(base2), withdraw('eb'),
+    ];
+    await runSteps(app, steps);
+    const actual = await snapshot(app);
+    await clearAllMessageEditsState();
+    const oracle = await runOracle(steps, make);
+    expect(await row(oracle)).toMatchObject({ content: 'orig m1' });
+    expect(actual).toEqual(await snapshot(oracle));
+  });
+
+  it('preserves an applied DM revision when the original DM body has already been discarded', async () => {
+    const app = make();
+    const thread = { kind: 'dm', peerPubkeyHex: 'f'.repeat(64) } as const;
+    const dm = groupIdFor(thread);
+    const offer = (rev: number, content: string) => applyDeleteEditSignal(thread, {
+      id: content, pubkey: ALICE, kind: 14, created_at: rev, content,
+      tags: [['e', 'base', '', 'edit'], ['rev', String(rev)]],
+    });
+    await offer(T + 10, 'higher');
+    for (let i = 0; i < PENDING_SIGNAL_CAP; i++) await app.sink.append(filler(app, i));
+    await offer(T, 'lower');
+    await app.sink.append(filler(app, PENDING_SIGNAL_CAP));
+    await appendMessage(dm, { groupId: dm, senderPubkey: ALICE, id: 'base', content: 'original', createdAt: T * 1000 });
+    await resolvePendingSignalsForSlot(thread, 'base', ALICE);
+    expect((await loadMessages(dm)).messages[0]).toMatchObject({ content: 'lower' });
+    await app.sink.withdraw(app.groupId, ev(`fill-${PENDING_SIGNAL_CAP - 1}`));
+    const visible = (await loadMessages(dm)).messages[0];
+    expect(visible.content).toBe('lower');
+    expect(visible.original).toBeUndefined();
+    expect(await get('few:messageEditsPressure:v1')).toBeNull();
+  });
+
+  it('removes a released base from the queue timeline when its last carrier is withdrawn', async () => {
+    const app = make();
+    const steps = [
+      append(edit(app, 'e1', T, 'first')),
+      ...Array.from({ length: PENDING_SIGNAL_CAP }, (_, idx) => append(filler(app, idx))),
+      append(message(app)), withdraw('eb'), withdraw(`fill-${PENDING_SIGNAL_CAP - 1}`), append(message(app)),
+    ];
+    await runSteps(app, steps);
+    const actual = await snapshot(app);
+    await clearAllMessageEditsState();
+    const oracle = await runOracle(steps, make);
+    expect(await row(oracle)).toMatchObject({ content: 'first', edited: true });
+    expect(actual).toEqual(await snapshot(oracle));
+  });
+
+  it('keeps the surviving edit evicted when replay resumes after the pressure update committed', async () => {
+    const build = (app: RealApp) => [
+      append(filler(app, 0)), append(edit(app, 'e1', T, 'older')),
+      ...Array.from({ length: PENDING_SIGNAL_CAP - 1 }, (_, idx) => append(filler(app, idx + 1))),
+      append(edit(app, 'e2', T + 1, 'newer')), append(filler(app, PENDING_SIGNAL_CAP)),
+      append(app.entry({ account: BOB, eventId: 'release', rumorId: 'slot-4', content: 'released', at: T })),
+    ];
+    const { app, steps, recovered } = await interrupted(build, ['e2'], 'after-retract');
+    const base = message(app);
+    await recovered.append(base);
+    const actual = await snapshot(app);
+    await clearAllMessageEditsState();
+    const oracle = await runOracle([...steps, append(base)], make);
+    expect(await row(oracle)).toMatchObject({ content: 'orig m1' });
+    expect(actual).toEqual(await snapshot(oracle));
+  });
+
 });
 
 describe('(11) a withdraw interrupted at any step converges to the oracle in a new instance', () => {
@@ -194,7 +367,7 @@ describe('(11) a withdraw interrupted at any step converges to the oracle in a n
     it(`the whole stack withdrawn in one batch, crash ${crash}`, async () => {
       const { app, steps } = await interrupted(stacked, ['e1', 'e2'], crash, 0);
       await expectOracle(app, steps, make);
-      expect(await row(app)).toMatchObject({ content: 'orig m1' });
+      const actual = await snapshot(app);
       expect((await row(app))?.original).toBeUndefined();
     });
 

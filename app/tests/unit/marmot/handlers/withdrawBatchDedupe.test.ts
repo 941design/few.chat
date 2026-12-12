@@ -139,7 +139,7 @@ describe('30 withdrawn reactions on one message', () => {
     await expectOracle(app, [...steps, drop], make);
   });
 
-  it('reactions of different messages recompute once each', async () => {
+  it('reactions of different messages share one group replay', async () => {
     const recompute = vi.spyOn(reactions, 'recomputeMessageReactions');
     const app = make();
     const steps: Step[] = [
@@ -151,7 +151,7 @@ describe('30 withdrawn reactions on one message', () => {
     recompute.mockClear();
     const drop = withdraw('x0', 'x1', 'x2');
     await runSteps(app, [drop]);
-    expect(recompute).toHaveBeenCalledTimes(2);
+    expect(recompute).toHaveBeenCalledTimes(1);
     await expectOracle(app, [...steps, drop], make);
   });
 });
@@ -215,9 +215,10 @@ describe('a failing recompute mid-batch', () => {
     const steps: Step[] = [
       ...['m1', 'm2', 'm3'].map((id, i) => append(app.entry({ eventId: `b${i}`, account: BOB, rumorId: id, content: id }))),
       ...['m1', 'm2', 'm3'].map((id, i) => append(app.entry({ eventId: `x${i}`, kind: 7, account: ALICE, rumorId: `rx${i}`, content: '👍', tags: [['e', id]] }))),
+      append(app.entry({ eventId: 'final-base', account: BOB, rumorId: 'm4', content: 'm4' })),
     ];
     await runSteps(app, steps);
-    const drop = withdraw('x0', 'x1', 'x2');
+    const drop = withdraw('x0', 'x1', 'x2', 'final-base');
     await expect(runSteps(app, [drop])).rejects.toThrow('storage down');
     expect(await app.row('x0')).toBeUndefined(); // its aggregate was finished before the failure
     expect((await app.row('x1'))?.withdrawing).toBe(true);

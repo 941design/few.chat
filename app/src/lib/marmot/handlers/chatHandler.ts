@@ -66,7 +66,7 @@ export interface ChatHandlerDeps {
    * BEFORE the chatVersion bump, so ChatStoreContext's re-read reflects the
    * resolved (possibly tombstoned/edited) state, not the raw just-appended row.
    */
-  resolvePendingSignalsForSlot: (thread: MessageEditsThreadKey, slotId: string, originalAuthorPubkeyHex: string) => Promise<ChangeResult>;
+  resolvePendingSignalsForSlot: (thread: MessageEditsThreadKey, slotId: string, originalAuthorPubkeyHex: string, carrierEventId?: string) => Promise<ChangeResult>;
   /**
    * S6 (epic: group-message-author-auth-app-layer, AC-ANNOUNCE-1..5) —
    * announcement ingest-gate deps. isGroupAdmin/isGroupMember answer
@@ -330,7 +330,7 @@ export async function applyChatRumor(rumor: ApplicationRumor, ctx: DispatcherCon
     try {
       await (sink?.receivedAt === undefined
         ? deps.applyDeleteEditSignal(thread, rumor as InboundDeleteEditRumor, sender)
-        : deps.applyDeleteEditSignal(thread, rumor as InboundDeleteEditRumor, sender, { receivedAt: sink.receivedAt }));
+        : deps.applyDeleteEditSignal(thread, rumor as InboundDeleteEditRumor, sender, { receivedAt: sink.receivedAt, carrierEventId: sink.eventId }));
     } finally {
       // S5 gate-remediation (finding 5): bump unconditionally — mirrors
       // deleteEditHandler.ts's identical fix. The sweep inside
@@ -391,7 +391,7 @@ export async function applyChatRumor(rumor: ApplicationRumor, ctx: DispatcherCon
   let resolveError: { err: unknown } | undefined;
   if (sink) {
     try {
-      await deps.resolvePendingSignalsForSlot(thread, msg.id, msg.senderPubkey);
+      await deps.resolvePendingSignalsForSlot(thread, msg.id, msg.senderPubkey, sink.eventId);
     } catch (err) {
       resolveError = { err };
     }
@@ -463,7 +463,7 @@ export interface ChatGroupHandlerDeps extends Omit<ChatHandlerDeps, 'isGroupAdmi
    * visible change. Called after every delivery of a kind-9 original (also a
    * duplicate: a retry after a failed release re-runs it); idempotent.
    */
-  releaseHeldReactions: (groupId: string, messageId: string) => Promise<boolean>;
+  releaseHeldReactions: (groupId: string, messageId: string, releasedAt?: number) => Promise<boolean>;
   /** Bumped when `releaseHeldReactions` applied a reaction. */
   setReactionsVersion: (updater: (v: number) => number) => void;
   /**
@@ -566,10 +566,14 @@ export function createChatGroupHandler(deps: ChatGroupHandlerDeps): GroupKindHan
         try {
           const decoded = parseStructured(input.rumor.content);
           const messageId = declineMessageId(decoded, ctx.groupId, sender.pubkey) ?? input.rumor.id;
-          if (await deps.releaseHeldReactions(ctx.groupId, messageId)) deps.setReactionsVersion((v) => v + 1);
+          const releasedAt = Date.now();
+          input.recordReactionDispatch?.({ kind: 'release', targetMessageId: messageId, releasedAt });
+          if (await deps.releaseHeldReactions(ctx.groupId, messageId, releasedAt)) deps.setReactionsVersion((v) => v + 1);
         } catch (err) {
           releaseFailure = { err };
         }
+      } else {
+        input.recordReactionDispatch?.({ kind: 'noop' });
       }
       const finish = () => {
         if (releaseFailure) throw releaseFailure.err;
@@ -627,9 +631,14 @@ export function createChatGroupHandler(deps: ChatGroupHandlerDeps): GroupKindHan
       if (!declineId && sameKey(sender.pubkey, env.selfPubkeyHex)) {
         // Never applied (no own row, or the stored row of that id is another sender's copy): nothing to hand back,
         // nothing to bump (AC-WDR-8: a row is only ever removed / handed back on behalf of its own sender).
-        if (!(await deps.hasMessage(ctx.groupId, rumor.id, sender.pubkey)) || cancelled?.()) return;
+        if (!(await deps.hasMessage(ctx.groupId, rumor.id, sender.pubkey)) || cancelled?.()) {
+          // A duplicate may have swept unrelated expired holds without owning a chat carrier.
+          if (input.reactionDispatch?.kind !== 'noop') await recomputeBaseReactions(deps, input, messageId);
+          return;
+        }
         deps.onOwnWithdrawn(ctx.groupId, rumor.id, input.eventId);
-        deps.setChatVersion((v) => v + 1);
+        await recomputeBaseReactions(deps, input, messageId);
+        if (!cancelled?.()) deps.setChatVersion((v) => v + 1);
         return;
       }
       // The removal count only says whether THIS carrier changed rows; the
@@ -637,13 +646,16 @@ export function createChatGroupHandler(deps: ChatGroupHandlerDeps): GroupKindHan
       // recompute threw) still recomputes and bumps. Both are idempotent.
       const removed = await deps.retractMessageCarrier(ctx.groupId, messageId, input.eventId, sender.pubkey, ...(cancelled ? [cancelled] : []));
       if (cancelled?.()) return;
-      // The base message is gone (this retract removed it, or an earlier attempt did and its tail failed): the
-      // slot and the reactions that depended on it recompute with the target absent. Its remaining dependents are
-      // re-held (pending / held) by the same fold, so they re-apply if the message is appended again. A row that is
-      // still stored (another carrier remains, or another sender's copy) has no dependent to recompute.
-      if (removed > 0 || !(await deps.hasMessage(ctx.groupId, messageId))) {
-        await recomputeBaseDependents(deps, thread, input, messageId);
-      }
+      // A missing base sends surviving edit/delete signals back to the pending queue.
+      // Retry the fold even if a previous attempt already removed the base.
+      const retainedBase = !removed && await deps.hasMessage(ctx.groupId, messageId);
+      const slotSignals = await remainingSignals(input, (r) => namesTarget(r, messageId));
+      if (cancelled?.()) return;
+      await deps.recomputeSlot(thread, [messageId], slotSignals, {
+        withdrawnBaseCarriers: [input.eventId], retainedBase, ...(cancelled && { cancelled }),
+      });
+      // A duplicate carrier can keep the base while moving its first release later.
+      await recomputeBaseReactions(deps, input, messageId);
       if (cancelled?.()) return;
       await deps.recomputeUnread(ctx.groupId);
       if (!cancelled?.()) deps.setChatVersion((v) => v + 1);
@@ -651,19 +663,10 @@ export function createChatGroupHandler(deps: ChatGroupHandlerDeps): GroupKindHan
   };
 }
 
-/**
- * Recomputes everything that depends on the withdrawn base message `input.rumor.id`: its delete/edit slot and its
- * reactions, both from the remaining history rows. The slot recompute runs first so that, should the reactions
- * recompute fail, a retry converges (both are idempotent).
- */
-async function recomputeBaseDependents(deps: ChatGroupHandlerDeps, thread: MessageEditsThreadKey, input: RetractInput, targetId: string): Promise<void> {
+async function recomputeBaseReactions(deps: ChatGroupHandlerDeps, input: RetractInput, targetId: string): Promise<void> {
   const { cancelled } = input;
   if (cancelled?.()) return;
-  const slotSignals = await remainingSignals(input, (r) => namesTarget(r, targetId));
-  if (cancelled?.()) return;
-  await deps.recomputeSlot(thread, [targetId], slotSignals, ...(cancelled ? [{ cancelled }] : []));
-  if (cancelled?.()) return;
-  const reactionSignals = await remainingSignals(input, (r) => r.kind === 7 && namesTarget(r, targetId));
+  const reactionSignals = await remainingSignals(input, (r) => r.kind === 7 || r.kind === 9);
   if (cancelled?.()) return;
   await deps.recomputeMessageReactions({ kind: 'group', groupId: input.groupId }, targetId, reactionSignals, ...(cancelled ? [cancelled] : []));
   // Always re-read the reaction state: a retry after a partial failure may find nothing changed any more.

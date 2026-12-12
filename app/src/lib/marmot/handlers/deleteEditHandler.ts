@@ -31,7 +31,7 @@ interface DeleteEditHandlerDeps {
   setChatVersion: (updater: (v: number) => number) => void;
 }
 
-async function handle(rumor: ApplicationRumor, ctx: DispatcherContext, sender: AuthenticatedSender, deps: DeleteEditHandlerDeps, receivedAt?: number): Promise<void> {
+async function handle(rumor: ApplicationRumor, ctx: DispatcherContext, sender: AuthenticatedSender, deps: DeleteEditHandlerDeps, receivedAt?: number, carrierEventId?: string): Promise<void> {
   const thread: MessageEditsThreadKey = { kind: 'group', groupId: ctx.groupId };
 
   // Storage failures propagate (bug: reaction-storage-failures): the
@@ -43,7 +43,7 @@ async function handle(rumor: ApplicationRumor, ctx: DispatcherContext, sender: A
   try {
     await (receivedAt === undefined
       ? deps.applyDeleteEditSignal(thread, rumor as InboundDeleteEditRumor, sender)
-      : deps.applyDeleteEditSignal(thread, rumor as InboundDeleteEditRumor, sender, { receivedAt }));
+      : deps.applyDeleteEditSignal(thread, rumor as InboundDeleteEditRumor, sender, { receivedAt, carrierEventId }));
   } finally {
     // S5 gate-remediation (finding 5): bump unconditionally for ANY
     // outcome, not only 'delete'/'edit'. applyDeleteEditSignal's sweep
@@ -69,7 +69,7 @@ export interface DeleteEditGroupHandlerDeps extends DeleteEditHandlerDeps {
     thread: MessageEditsThreadKey,
     slotIds: readonly string[],
     signals: readonly RecomputeSignal[],
-    options?: { withdrawnRumorIds?: readonly string[]; cancelled?: () => boolean },
+    options?: { withdrawnRumorIds?: readonly string[]; withdrawnBaseCarriers?: readonly string[]; retainedBase?: boolean; cancelled?: () => boolean },
   ) => Promise<void>;
 }
 
@@ -121,7 +121,7 @@ export function createDeleteEditGroupHandler(deps: DeleteEditGroupHandlerDeps): 
     kind: KIND,
     async dispatch(input: GroupRumorInput, env) {
       const { ctx, sender } = toHandlerArgs(input, env);
-      await handle(input.rumor as ApplicationRumor, ctx, sender, deps, input.receivedAt);
+      await handle(input.rumor as ApplicationRumor, ctx, sender, deps, input.receivedAt, input.eventId);
     },
     retractKey: slotRetractKey,
     async retract(input: RetractInput, env) {

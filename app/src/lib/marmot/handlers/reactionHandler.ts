@@ -36,7 +36,7 @@ export interface ReactionGroupHandlerDeps extends ReactionHandlerDeps {
    * Recomputes every reaction of one message from the surviving kind-7 signals (the withdrawn rumor's own effect,
    * own or another member's, is simply absent from them). Resolves true iff a visible reaction changed.
    */
-  recomputeMessageReactions: (thread: ReactionThreadKey, targetMessageId: string, signals: readonly RecomputeSignal[], cancelled?: () => boolean) => Promise<boolean>;
+  recomputeMessageReactions: (thread: ReactionThreadKey, targetMessageId: string, signals: readonly RecomputeSignal[], cancelled?: () => boolean, otherTargets?: readonly string[]) => Promise<boolean>;
   /** Keeps a reaction whose target message is not stored yet, until it lands. */
   holdReaction: (thread: ReactionThreadKey, rumor: ApplicationRumor, sender: AuthenticatedSender, receivedAt?: number) => Promise<void>;
   /** Applies the held reactions of a message that is now stored; true iff one changed the visible state. */
@@ -54,18 +54,24 @@ async function targetIsStored(deps: ReactionHandlerDeps, groupId: string, messag
  * arrives. The target is re-checked after the hold: it may have landed between
  * the first check and the hold, in which case nothing else would release it.
  */
-async function dispatchGroup(rumor: ApplicationRumor, ctx: DispatcherContext, sender: AuthenticatedSender, deps: ReactionGroupHandlerDeps, receivedAt?: number): Promise<void> {
+async function dispatchGroup(rumor: ApplicationRumor, ctx: DispatcherContext, sender: AuthenticatedSender, deps: ReactionGroupHandlerDeps, input: GroupRumorInput): Promise<void> {
   const targetMessageId = rumor.tags?.find((t: string[]) => t[0] === 'e')?.[1];
-  if (!targetMessageId) return; // malformed rumor — no e-tag
+  if (!targetMessageId) {
+    input.recordReactionDispatch?.({ kind: 'noop' });
+    return;
+  }
   const thread: ReactionThreadKey = { kind: 'group', groupId: ctx.groupId };
 
   if (await targetIsStored(deps, ctx.groupId, targetMessageId)) {
+    input.recordReactionDispatch?.({ kind: 'direct' });
     if ((await deps.applyInboundRumor(thread, rumor, sender)) !== null) deps.setReactionsVersion((v) => v + 1);
     return;
   }
 
-  await deps.holdReaction(thread, rumor, sender, ...(receivedAt === undefined ? [] : [receivedAt]));
+  input.recordReactionDispatch?.({ kind: 'held' });
+  await deps.holdReaction(thread, rumor, sender, ...(input.receivedAt === undefined ? [] : [input.receivedAt]));
   if (await targetIsStored(deps, ctx.groupId, targetMessageId)) {
+    input.recordReactionDispatch?.({ kind: 'uncertain' });
     if (await deps.releaseHeldReactions(thread, targetMessageId)) deps.setReactionsVersion((v) => v + 1);
   }
 }
@@ -90,13 +96,16 @@ export function createReactionGroupHandler(deps: ReactionGroupHandlerDeps): Grou
     kind: REACTION_RUMOR_KIND,
     async dispatch(input: GroupRumorInput, env) {
       const { ctx, sender } = toHandlerArgs(input, env);
-      await dispatchGroup(input.rumor as ApplicationRumor, ctx, sender, deps, input.receivedAt);
+      await dispatchGroup(input.rumor as ApplicationRumor, ctx, sender, deps, input);
     },
     // The aggregate a retract recomputes: every reaction of one target message. One recompute per target and batch.
     retractKey(input: RetractInput) {
       if (input.reason === 'purged') return undefined;
       const target = (input.rumor as ApplicationRumor).tags?.find((t: string[]) => t[0] === 'e')?.[1];
-      return target ? `reactions:${input.groupId}:${target}` : undefined;
+      if (!target) return;
+      return input.batch?.every(row => row.rumor.kind === REACTION_RUMOR_KIND)
+        ? `reactions:${input.groupId}:batch`
+        : `reactions:${input.groupId}:${target}`;
     },
     async retract(input: RetractInput, env) {
       // A purged group is going away whole: nothing to recompute (the group-leave purge removes the rest).
@@ -104,10 +113,20 @@ export function createReactionGroupHandler(deps: ReactionGroupHandlerDeps): Grou
       const { ctx } = toHandlerArgs(input, env);
       const target = (input.rumor as ApplicationRumor).tags?.find((t: string[]) => t[0] === 'e')?.[1];
       if (!target) return; // malformed rumor: dispatch discarded it, nothing to undo
-      const signals = await remainingSignals(input, (rumor) => rumor.kind === REACTION_RUMOR_KIND);
+      const signals = await remainingSignals(input, (rumor) => rumor.kind === REACTION_RUMOR_KIND || rumor.kind === 9);
       const { cancelled } = input;
       if (cancelled?.()) return;
-      const changed = await deps.recomputeMessageReactions({ kind: 'group', groupId: ctx.groupId }, target, signals, ...(cancelled ? [cancelled] : []));
+      const targets = new Set<string>();
+      if (input.batch?.every(row => row.rumor.kind === REACTION_RUMOR_KIND)) {
+        for (const row of input.batch) {
+          const id = row.rumor.tags.find(tag => tag[0] === 'e')?.[1];
+          if (id && id !== target) targets.add(id);
+        }
+      }
+      const thread = { kind: 'group' as const, groupId: ctx.groupId };
+      const changed = targets.size
+        ? await deps.recomputeMessageReactions(thread, target, signals, cancelled, [...targets])
+        : await deps.recomputeMessageReactions(thread, target, signals, ...(cancelled ? [cancelled] : []));
       if (changed && !cancelled?.()) deps.setReactionsVersion((v) => v + 1);
     },
   };

@@ -33,6 +33,9 @@ vi.mock('idb-keyval', async () => ({
   createStore: vi.fn(() => (callableMapStore as typeof import('../helpers/callableMapStore').callableMapStore)(idbStore)),
   promisifyRequest: (await vi.importActual<typeof import('idb-keyval')>('idb-keyval')).promisifyRequest,
   get: vi.fn(async (key: string) => idbStore.get(key) ?? undefined),
+  setMany: vi.fn(async (entries: [string, unknown][]) => {
+    for (const [key, value] of entries) idbStore.set(key, value);
+  }),
   set: vi.fn(async (key: string, value: unknown) => {
     idbStore.set(key, value);
   }),
@@ -596,6 +599,33 @@ describe('AC-ORDER-2 — pending buffer is capped, keyed per target id, collapse
     await appendMessage(DM_THREAD_GROUP_ID, makeOriginal(DM_THREAD_GROUP_ID, { id: 'evict-slot-overflow' }));
     const newestResolved = await resolvePendingSignalsForSlot(DM_THREAD, 'evict-slot-overflow', AUTHOR);
     expect(newestResolved.kind).toBe('delete');
+  });
+});
+
+describe('recovery evidence for the shared pending queue', () => {
+  const key = 'few:messageEditsPressure:v1';
+  const inspect = () => idbStore.get(key) as { events: unknown[]; expiresAt: number } | null | undefined;
+  const offer = (n: number) => applyDeleteEditSignal(GROUP_THREAD, makeDeleteRumor({ id: `pressure-${n}`, tags: [['e', `slot-${n}`]] }));
+
+  it('starts on displacement, keeps a bounded window, and purges the captured group on teardown', async () => {
+    for (let i = 0; i < PENDING_SIGNAL_CAP; i++) await offer(i);
+    expect(inspect()).toBeFalsy();
+    for (let i = PENDING_SIGNAL_CAP; i <= 2 * PENDING_SIGNAL_CAP; i++) {
+      await offer(i);
+      expect(inspect()?.events.length).toBeLessThanOrEqual(2 * PENDING_SIGNAL_CAP);
+    }
+    await clearMessages(GROUP_THREAD.groupId);
+    expect(inspect()).toBeFalsy();
+  });
+
+  it('expires the witness at the oldest captured payload’s deadline despite later offers', async () => {
+    await applyDeleteEditSignal(DM_THREAD, makeEditRumor({ content: 'temporary DM replacement' }));
+    vi.advanceTimersByTime(60_000);
+    for (let i = 0; i < PENDING_SIGNAL_CAP; i++) await offer(i);
+    expect(inspect()?.expiresAt).toBe(BASE_TIME_MS + PENDING_SIGNAL_TTL_MS);
+    vi.setSystemTime(BASE_TIME_MS + PENDING_SIGNAL_TTL_MS);
+    await offer(PENDING_SIGNAL_CAP);
+    expect(JSON.stringify(inspect())).not.toContain('temporary DM replacement');
   });
 });
 

@@ -81,6 +81,14 @@ carries a **count** of how many people used it and the list of **who** reacted (
 order they reacted). Your own reactions are distinguished from other people's. A reaction only ever attaches to the specific message
 it targets.
 
+A group can receive a reaction before the message it belongs to. The device holds up to
+50 such reactions per sender and 200 per group for up to seven days. If group history
+changes, the device replays the surviving reactions and message arrivals in their
+recorded dispatch order. This can restore a reaction that previously lost its place to
+another message's reaction. Earlier, unrelated chat activity can retain its existing
+reactions during this replay. If an older or interrupted delivery has an unknown effect
+on the shared queue, the device reconstructs the directly affected messages independently.
+
 ---
 
 ## 5. Who a reaction is attributed to — and how trustworthy that is

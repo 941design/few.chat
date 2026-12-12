@@ -139,7 +139,12 @@
  * resolve call above.
  */
 
-import { createStore, get, promisifyRequest, set, type UseStore } from 'idb-keyval';
+import {
+  PENDING_SIGNAL_CAP, PENDING_SIGNAL_TTL_MS, PRESSURE_KEY, discardPressureForThreads, evictOldestIfOverCap,
+  isGroupThreadKey, pressureAfterOffer, readPressure, recordDirect, recordRelease, replayPressure, representedEntries, sameAuthor, sameContribution,
+  samePendingSlot, signalBeats, type PendingSignal,
+} from './pendingQueue';
+import { createStore, get, promisifyRequest, set, setMany, type UseStore } from 'idb-keyval';
 import {
   appendMessage,
   loadMessages,
@@ -205,27 +210,7 @@ export interface ChangeResult {
 
 // ─── Tunable constants ────────────────────────────────────────────────────
 
-/**
- * Global cap (across every thread) on the number of distinct pending-signal
- * target-id entries. Modeled directly on pendingInvitations.ts's
- * GLOBAL_CAP=256 (drop-oldest-on-overflow). Also reused, unmodified, as the
- * cap for the persisted delete-marker set (AC-ORDER-4: same cap as the
- * pending buffer; markers are never TTL'd).
- */
-export const PENDING_SIGNAL_CAP = 256;
-
-/**
- * Net-new TTL constant — pendingInvitations.ts has a cap but no TTL, so
- * there is no existing "buffered-state bound" to literally reuse for the
- * time half; this names a fresh one instead. 24 hours is long enough to
- * cover a typical app-closed / offline gap between a signal's arrival and
- * the recipient's next sync, short enough to bound unresolved-buffer
- * growth. Swept lazily on next access for the same thread (mirrors
- * chatPersistence's own on-first-access self-heal pass); there is no
- * setInterval/background-timer precedent in this codebase to mirror
- * instead.
- */
-export const PENDING_SIGNAL_TTL_MS = 24 * 60 * 60 * 1000;
+export { PENDING_SIGNAL_CAP, PENDING_SIGNAL_TTL_MS } from './pendingQueue';
 
 /**
  * Ingest-time rev ceiling (S2 review carry-forward obligation). An accepted
@@ -271,25 +256,6 @@ interface PinnedRev {
   rev: number;
   receivedAt: number;
 }
-
-interface PendingSignalBase {
-  threadKey: string;
-  targetId: string;
-  rev: number;
-  rumorId: string;
-  authorPubkeyHex: string;
-  receivedAt: number;
-}
-interface PendingDeleteSignal extends PendingSignalBase {
-  kind: 'delete';
-}
-interface PendingEditSignal extends PendingSignalBase {
-  kind: 'edit';
-  content: string;
-  /** Unix SECONDS — the pinned wire created_at of the buffered replacement. */
-  createdAtSeconds: number;
-}
-type PendingSignal = PendingDeleteSignal | PendingEditSignal;
 
 /**
  * A marker is intentionally cap-bounded (`PENDING_SIGNAL_CAP`, shared with
@@ -367,13 +333,6 @@ async function readArray<T>(key: string): Promise<T[]> {
   return stored ?? [];
 }
 
-function evictOldestIfOverCap<T extends { receivedAt: number }>(entries: T[]): T[] {
-  if (entries.length <= PENDING_SIGNAL_CAP) return entries;
-  // Keep the newest PENDING_SIGNAL_CAP entries by receivedAt — evicts oldest
-  // TARGETS (one entry == one target id), per AC-ORDER-2.
-  return [...entries].sort((a, b) => a.receivedAt - b.receivedAt).slice(entries.length - PENDING_SIGNAL_CAP);
-}
-
 /**
  * Pending-signal-buffer-specific cap eviction. Identical "keep newest
  * PENDING_SIGNAL_CAP" policy to `evictOldestIfOverCap`, EXCEPT: an entry
@@ -416,16 +375,6 @@ async function writePendingAll(all: PendingSignal[]): Promise<void> {
   await set(PENDING_SIGNALS_KEY, all);
 }
 
-/**
- * Contribution identity is `(rumorId, author)`: a forged byte-identical copy of a rumor under another
- * sender is a different contribution (it shares the rumor id but not the author), so no store below may
- * match on the rumor id alone. `undefined` (an entry written before the field existed) matches any author.
- */
-function sameAuthor(a: string | undefined, b: string | undefined): boolean {
-  if (a === undefined || b === undefined) return true;
-  return a.toLowerCase() === b.toLowerCase();
-}
-
 /** Every pending entry buffered for the target, one per author (see `insertOrCollapsePending`). */
 async function findPendingAll(threadKey: string, targetId: string): Promise<PendingSignal[]> {
   const all = await readPendingAll();
@@ -458,26 +407,30 @@ async function findPendingAll(threadKey: string, targetId: string): Promise<Pend
  * self-reported clock; well-behaved devices never trigger this because
  * their revs never approach the skew ceiling.
  */
-async function insertOrCollapsePending(candidate: PendingSignal, cancelled?: () => boolean): Promise<void> {
+async function insertOrCollapsePending(candidate: PendingSignal, cancelled?: () => boolean, live = true): Promise<void> {
   const all = await readPendingAll();
   if (cancelled?.()) return;
-  const idx = all.findIndex(
-    (e) => e.threadKey === candidate.threadKey && e.targetId === candidate.targetId && sameAuthor(e.authorPubkeyHex, candidate.authorPubkeyHex),
-  );
-  if (idx === -1) {
-    const next = await evictOldestPendingIfOverCap([...all, candidate]);
-    if (!cancelled?.()) await writePendingAll(next);
-    return;
-  }
+  const idx = all.findIndex((other) => samePendingSlot(candidate, other));
   const existing = all[idx];
-  if (existing.rumorId === candidate.rumorId) {
-    return; // re-delivery of the same contribution — no-op regardless of rev drift
-  }
-  if (signalBeats(candidate, existing)) {
-    const next = all.slice();
+  const duplicate = existing?.rumorId === candidate.rumorId;
+  if (duplicate && existing.carrierEventId === candidate.carrierEventId) return;
+
+  const pressure = live ? await pressureAfterOffer(all, candidate, idx >= 0 || all.length >= PENDING_SIGNAL_CAP) : undefined;
+  if (cancelled?.()) return;
+  let next: PendingSignal[] | undefined;
+  if (!existing) {
+    next = await evictOldestPendingIfOverCap([...all, candidate]);
+  } else if (!duplicate && signalBeats(candidate, existing)) {
+    next = all.slice();
     next[idx] = candidate;
-    await writePendingAll(next);
   }
+  if (cancelled?.()) return;
+  // A crash cannot leave a successfully logged offer that never entered
+  // the real queue, or a displacement whose replay evidence was lost.
+  if (next && pressure !== undefined) await setMany([[PENDING_SIGNALS_KEY, next], [PRESSURE_KEY, pressure]]);
+  else if (next) await writePendingAll(next);
+  else if (pressure !== undefined) await set(PRESSURE_KEY, pressure);
+
 }
 
 /**
@@ -665,47 +618,11 @@ async function removePinsForThread(threadKey: string, canMutate = () => true): P
 
 // ─── Comparison / tie-break (AC-ORDER-3, D15) ────────────────────────────
 
-/**
- * Returns true iff signal `a` beats signal `b` under the reconciliation
- * ordering: higher rev always wins; at equal rev, delete beats edit
- * (safety — never leave visible a message the author tried to retract);
- * edit-vs-edit at equal rev is broken by the lexicographically higher
- * replacement rumor id (D15, content-independent so all recipients
- * converge); delete-vs-delete at equal rev has no real ordering need
- * (either is a correct "tombstoned" outcome) so the candidate simply wins,
- * keeping the freshest arrival.
- */
-function signalBeats(
-  a: { kind: 'delete' | 'edit'; rev: number; rumorId: string },
-  b: { kind: 'delete' | 'edit'; rev: number; rumorId: string },
-): boolean {
-  if (a.rev !== b.rev) return a.rev > b.rev;
-  if (a.kind === b.kind) {
-    if (a.kind === 'delete') return true;
-    return a.rumorId > b.rumorId;
-  }
-  return a.kind === 'delete';
-}
-
 function pubkeysMatch(a: string, b: string): boolean {
   return typeof a === 'string' && typeof b === 'string' && a.length > 0 && a.toLowerCase() === b.toLowerCase();
 }
 
 // ─── S8 (DD-11): announcement-immutability gate + admin carve-out ───────────
-
-/**
- * A DM thread's flattened `threadKey` is always `dm:<peerHexLower>`
- * (`groupIdFor`); a group thread's is the raw MLS groupId, which never
- * legitimately collides with that prefix — the same assumption
- * `chatPersistence.ts` (`loadMessages`) and `purgeStrangerDmThreads` already
- * rely on. Used to scope the whole announcement-immutability gate to group
- * threads only, mirroring S7's `isGroupContext` UI carve-out: a DM has no
- * admin concept and no shared announcement history, so a DM's own
- * announcement-shaped message keeps its pre-S8 own-author rule untouched.
- */
-function isGroupThreadKey(threadKey: string): boolean {
-  return !threadKey.startsWith('dm:');
-}
 
 /** True iff `content` is a GROUP-thread informative announcement (see `isGroupThreadKey`). */
 function isAnnouncementInThread(threadKey: string, content: string): boolean {
@@ -1100,7 +1017,9 @@ async function resolveKnownRowAgainstStores(
   threadKey: string,
   row: ChatMessage,
   authorPubkeyHex: string,
+  carrierEventId?: string,
 ): Promise<{ slotId: string; kind: ChangeResultKind }> {
+  await recordRelease({ kind: 'release', threadKey, targetId: row.id, carrierEventId });
   const pendingEntries = await findPendingAll(threadKey, row.id);
   const marker = await findMarker(threadKey, row.id);
 
@@ -1472,6 +1391,7 @@ async function sweepExpiredForThreadKeyLocked(threadKey: string, skipTargetId?: 
       (e) => e.rumorId === entry.rumorId && sameAuthor(e.authorPubkeyHex, entry.authorPubkeyHex),
     );
     if (!stillThere) continue;
+    await recordRelease({ kind: 'expire', threadKey, rumorId: entry.rumorId, author: entry.authorPubkeyHex });
     await persistExpiredEntryEffect(entry, undefined);
     await removePendingByRumorId(entry.rumorId, entry.authorPubkeyHex);
   }
@@ -1491,7 +1411,15 @@ let globalQueue: Promise<unknown> = Promise.resolve();
 
 function serialize<T>(task: () => Promise<T>): Promise<T> {
   const prev = globalQueue.catch(() => {});
-  const run = prev.then(task);
+  // A background group withdrawal and DM ingestion in another tab share
+  // the same queue and pressure record. Keep their complete read/write
+  // sequences ordered when browser-wide locking is available.
+  const run = prev.then(async () => {
+    if (typeof navigator !== 'undefined' && navigator.locks) {
+      return await navigator.locks.request('few-message-edits', task);
+    }
+    return await task();
+  });
   globalQueue = run.catch(() => {});
   return run;
 }
@@ -1523,6 +1451,7 @@ interface FoldEnv {
    * folded history row's `receivedAt`, so the same remaining rows re-buffer identical entries whatever the clock.
    */
   bufferedAtMs: number;
+  carrierEventId?: string;
   cancelled?: () => boolean;
 }
 
@@ -1551,7 +1480,19 @@ async function foldClassifiedSignal(
   // validity check that cannot be made without storage.
   const messages = await env.readRows();
   if (cancelled?.()) return { thread, slotId: null, kind: 'noop' };
+  const candidate = (targetId: string): PendingSignal => {
+    const base = {
+      threadKey, targetId, rev: classification.rev, rumorId: rumor.id, authorPubkeyHex: senderPubkey,
+      receivedAt: pendingStamp, ...(env.carrierEventId && { carrierEventId: env.carrierEventId }),
+    };
+    return classification.type === 'delete' ? { ...base, kind: 'delete' } : {
+      ...base, kind: 'edit', content: classification.content, createdAtSeconds: classification.createdAtSeconds,
+    };
+  };
   const applyKnown = async (row: ChatMessage, incoming: KnownSlotIncoming): Promise<ChangeResult> => {
+    if (!slots && thread.kind === 'group') {
+      await recordDirect(candidate(row.id), classification.type === 'delete' ? classification.targetIds : [row.id]);
+    }
     const result = await applyToKnownSlot(thread, threadKey, row, captureOriginal === undefined ? incoming : { ...incoming, captureOriginal }, cancelled, receivedAt);
     if (result.kind === 'edit') env.applied?.(row.id, editPatch(incoming.content ?? '', incoming.rev));
     else if (result.kind === 'delete') env.applied?.(row.id, { tombstone: incoming.rev });
@@ -1569,15 +1510,7 @@ async function foldClassifiedSignal(
       // insert is idempotent per contribution, so an already-buffered one is left as it is).
       for (const targetId of classification.targetIds) {
         if (cancelled?.()) break;
-        await insertOrCollapsePending({
-          kind: 'delete',
-          threadKey,
-          targetId,
-          rev: classification.rev,
-          rumorId: rumor.id,
-          authorPubkeyHex: senderPubkey,
-          receivedAt: pendingStamp,
-        }, cancelled);
+        await insertOrCollapsePending(candidate(targetId), cancelled, !slots);
       }
       return { thread, slotId: null, kind: 'pending' as const };
     }
@@ -1621,17 +1554,7 @@ async function foldClassifiedSignal(
   if (!touches(targetId)) return { thread, slotId: knownRow?.id ?? null, kind: 'noop' as const };
 
   if (!knownRow) {
-    await insertOrCollapsePending({
-      kind: 'edit',
-      threadKey,
-      targetId,
-      rev: classification.rev,
-      rumorId: rumor.id,
-      authorPubkeyHex: senderPubkey,
-      content: classification.content,
-      createdAtSeconds: classification.createdAtSeconds,
-      receivedAt: pendingStamp,
-    }, cancelled);
+    await insertOrCollapsePending(candidate(targetId), cancelled, !slots);
     return { thread, slotId: null, kind: 'pending' as const };
   }
 
@@ -1651,6 +1574,7 @@ async function foldClassifiedSignal(
 
 /** Options of the live dispatch. */
 export interface ApplyDeleteEditOptions {
+  carrierEventId?: string;
   /**
    * The history row's persisted first-append time (ms): THE clock of the dispatch, the very one `recomputeSlot` folds
    * the same row with, so a live dispatch and a later recompute classify (rev cap) identically even when the dispatch
@@ -1715,6 +1639,7 @@ export function applyDeleteEditSignal(
         // optimistic write mutates the row before its echo, so only it can capture the true original); never for a DM.
         captureOriginal: thread.kind === 'group',
         bufferedAtMs: Date.now(),
+        carrierEventId: options?.carrierEventId,
       },
       rumor,
       senderPubkey,
@@ -1786,7 +1711,7 @@ export function recomputeSlot(
   thread: MessageEditsThreadKey,
   slotIds: readonly string[],
   signals: readonly RecomputeSignal[],
-  options?: { withdrawnRumorIds?: readonly string[]; cancelled?: () => boolean },
+  options?: { withdrawnRumorIds?: readonly string[]; withdrawnBaseCarriers?: readonly string[]; retainedBase?: boolean; cancelled?: () => boolean },
 ): Promise<void> {
   return serialize(async () => {
     const cancelled = options?.cancelled;
@@ -1798,6 +1723,31 @@ export function recomputeSlot(
       .filter((s) => deleteEditSlotIds(s.rumor).some((id) => slots.has(id)))
       .slice()
       .sort((a, b) => a.seq - b.seq);
+
+    const record = await readPressure();
+    if (options?.retainedBase && !record?.events.some((e) => e.kind === 'release' && e.threadKey === threadKey &&
+      slots.has(e.targetId) && e.carrierEventId && options.withdrawnBaseCarriers?.includes(e.carrierEventId))) return;
+    // A surviving base no longer needs a queue offer. Conversely, when the
+    // last base carrier is removed, replay its pending offers without the
+    // release that base originally caused.
+    const currentBaseIds = record && !options?.withdrawnRumorIds?.length &&
+      record.events.some((event) => event.kind === 'release' && event.threadKey === threadKey && slots.has(event.targetId))
+      ? new Set((await loadMessages(threadKey)).messages.map((m) => m.id)) : undefined;
+    const surviving = record?.events.filter((event) => {
+      if (event.kind === 'release' && event.threadKey === threadKey && slots.has(event.targetId) &&
+        ((currentBaseIds && !currentBaseIds.has(event.targetId)) ||
+          (event.carrierEventId && options?.withdrawnBaseCarriers?.includes(event.carrierEventId)))) return false;
+      if (!('entry' in event)) return true;
+      const { entry } = event;
+      return entry.threadKey !== threadKey || !options?.withdrawnRumorIds?.includes(entry.rumorId) ||
+        folded.some((signal) => signal.rumor.id === entry.rumorId && sameAuthor(signal.sender, entry.authorPubkeyHex) &&
+          (!entry.carrierEventId || signal.eventId === entry.carrierEventId));
+    });
+    const captured = record?.events.flatMap(representedEntries) ?? [];
+    const targetTracked = captured.some((entry) => entry.threadKey === threadKey && slots.has(entry.targetId));
+    // Retry the queue fold even when the previous attempt already committed
+    // the filtered evidence but its history marks have yet to be cleared.
+    const projection = record && surviving && targetTracked ? replayPressure(surviving) : undefined;
 
     // ── Phase 1: reset to base ──
     await dropSlotAuxState(threadKey, slots, [...folded.map((s) => s.rumor.id), ...(options?.withdrawnRumorIds ?? [])], cancelled);
@@ -1825,9 +1775,60 @@ export function recomputeSlot(
       clockMs = nowMs;
       const classification = classifySignal(signal.rumor, Math.floor(nowMs / 1000));
       if (classification.type === 'discard') continue;
+      if (projection && captured.some((entry) => entry.threadKey === threadKey && entry.carrierEventId === signal.eventId)) {
+        const ids = classification.type === 'delete' ? classification.targetIds : [classification.targetId];
+        const target = ids.map((id) => rows.find((row) => row.id === id)).find((row) => row !== undefined);
+        if (target && !projection.released.some((entry) => entry.threadKey === threadKey && entry.targetId === target.id &&
+          entry.rumorId === signal.rumor.id && sameAuthor(entry.authorPubkeyHex, signal.sender))) continue;
+      }
       env.bufferedAtMs = nowMs;
+      env.carrierEventId = signal.eventId;
       await foldClassifiedSignal(env, signal.rumor, signal.sender, classification);
     }
+    if (!record || !projection || !surviving || cancelled?.()) return;
+    // Keep unrelated state that predates the pressure record, including
+    // slots later restored by a base withdrawal.
+    const current = await readPendingAll();
+    const outside = current.filter((entry) => !captured.some((e) => samePendingSlot(e, entry) && sameContribution(e, entry)));
+    if (outside.some((e) => captured.some((candidate) => samePendingSlot(e, candidate)))) {
+      // The slot also has unrecorded provenance (legacy input, base withdrawal
+      // or a checkpoint taken after an earlier replacement). Preserve the
+      // existing reconciliation result rather than guessing its position.
+      await set(PRESSURE_KEY, null);
+      return;
+    }
+    if (cancelled?.()) return;
+    await writePendingAll(evictOldestIfOverCap([...outside, ...projection.pending]));
+
+    const original = replayPressure(record.events);
+    const matches = (entry: PendingSignal, other: PendingSignal) => sameContribution(entry, other) && entry.targetId === other.targetId;
+    const disappeared = original.released.filter((old) =>
+      !(old.threadKey === threadKey && slots.has(old.targetId)) && !projection.released.some((e) => matches(old, e)));
+    const resets = new Map<string, Set<string>>();
+    for (const entry of disappeared) {
+      if (!isGroupThreadKey(entry.threadKey)) continue;
+      const targets = resets.get(entry.threadKey) ?? new Set();
+      targets.add(entry.targetId);
+      resets.set(entry.threadKey, targets);
+    }
+    for (const [group, targets] of resets) {
+      const metas = await readSlotMetaAll();
+      if (cancelled?.()) return;
+      await set(SLOT_META_KEY, metas.filter((m) => m.threadKey !== group || !targets.has(m.slotId)));
+      await resetSlotsToOriginal(group, [...targets], cancelled);
+    }
+    for (const entry of projection.released) {
+      if (cancelled?.()) return;
+      if (!resets.get(entry.threadKey)?.has(entry.targetId) && original.released.some((e) => matches(e, entry))) continue;
+      const { messages } = await loadMessages(entry.threadKey);
+      if (cancelled?.()) return;
+      const base = messages.find((row) => row.id === entry.targetId);
+      if (base) await persistExpiredEntryEffect(entry, base);
+    }
+    if (cancelled?.() || surviving.length === record.events.length) return;
+    // A DM keeps no original body with which to reverse a release. Stop
+    // using a timeline whose released DM projections can no longer agree.
+    await set(PRESSURE_KEY, disappeared.some((entry) => !isGroupThreadKey(entry.threadKey)) ? null : { ...record, events: surviving });
   });
 }
 
@@ -1873,7 +1874,7 @@ export function snapshotMessageEditsState(groupId: string): Promise<unknown> {
       rows.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => !fields.includes(k)))).sort(order);
     const mine = <T extends { threadKey: string }>(rows: T[]) => rows.filter((r) => r.threadKey === groupId);
     return {
-      pending: strip(mine(await readPendingAll()), 'receivedAt'),
+      pending: strip(mine(await readPendingAll()), 'receivedAt', 'carrierEventId'),
       markers: strip(mine(await readMarkersAll()), 'receivedAt'),
       slotMeta: strip(mine(await readSlotMetaAll()), 'lastTouchedAt'),
       pins: strip(mine(await readArray<PinnedRev>(PINNED_REVS_KEY)), 'receivedAt'),
@@ -1932,6 +1933,7 @@ export function resolvePendingSignalsForSlot(
   thread: MessageEditsThreadKey,
   slotId: string,
   originalAuthorPubkeyHex: string,
+  carrierEventId?: string,
 ): Promise<ChangeResult> {
   return serialize(async () => {
     const threadKey = groupIdFor(thread);
@@ -1946,7 +1948,7 @@ export function resolvePendingSignalsForSlot(
       return { thread, slotId, kind: 'noop' as const };
     }
 
-    const result = await resolveKnownRowAgainstStores(threadKey, row, originalAuthorPubkeyHex);
+    const result = await resolveKnownRowAgainstStores(threadKey, row, originalAuthorPubkeyHex, carrierEventId);
 
     // THEN sweep the rest of the thread (self-heal / TTL-expiry) — slotId
     // itself is already fully resolved above (and excluded here as a
@@ -1966,12 +1968,13 @@ export function resolvePendingSignalsForSlot(
  * clearAllMessages's existing account-switch hygiene).
  */
 export async function clearAllMessageEditsState(): Promise<void> {
-  await Promise.allSettled([
+  await serialize(() => Promise.allSettled([
     set(PENDING_SIGNALS_KEY, []),
+    set(PRESSURE_KEY, null),
     set(DELETE_MARKERS_KEY, []),
     set(SLOT_META_KEY, []),
     set(PINNED_REVS_KEY, []),
-  ]);
+  ]));
 }
 
 /** Remove group edit metadata, including entries without a surviving chat row. */
@@ -1981,6 +1984,7 @@ export async function clearGroupMessageEditsState(): Promise<void> {
       readPendingAll(), readMarkersAll(), readSlotMetaAll(),
     ]);
     await Promise.all([
+      discardPressureForThreads(isGroupThreadKey),
       writePendingAll(pending.filter((entry) => !isGroupThreadKey(entry.threadKey))),
       writeMarkersAll(markers.filter((entry) => !isGroupThreadKey(entry.threadKey))),
       set(SLOT_META_KEY, slots.filter((entry) => !isGroupThreadKey(entry.threadKey))),
@@ -2019,6 +2023,7 @@ export async function clearMessageEditsStateForThread(threadKey: string, canMuta
     if (nextPending.length !== pending.length) writes.push(writePendingAll(nextPending));
     if (nextMarkers.length !== markers.length) writes.push(writeMarkersAll(nextMarkers));
     if (nextSlotMeta.length !== slotMeta.length) writes.push(set(SLOT_META_KEY, nextSlotMeta));
+    writes.push(discardPressureForThreads((key) => key === threadKey));
     writes.push(removePinsForThread(threadKey, canMutate));
     await Promise.all(writes);
   });

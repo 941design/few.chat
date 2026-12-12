@@ -83,6 +83,7 @@ export async function remainingSignals(
       eventId: row.entry.eventId,
       seq: row.seq,
       receivedAt: row.receivedAt,
+      ...(row.reactionDispatch && { reactionDispatch: row.reactionDispatch }),
     }));
 }
 

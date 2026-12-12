@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updated_at": "2026-12-01T14:28:14Z",
+  "updated_at": "2026-12-12T19:16:06Z",
   "epics": [
     {
       "path": "specs/epic-cancel-pending-invitations/",
@@ -468,8 +468,8 @@
       "text": "Marmot withdrawal replay loses surviving signals under shared pending limits",
       "created_at": "2026-11-24",
       "motivation": "AC-WDR-7 requires stored-state equality with ordered replay of surviving history. A group branch rewind can leave an edit or reaction missing when capacity contributed to eviction.",
-      "behavior": "Reproduced reaction loss with 51 entries from one sender and edit loss with 257 distinct pending slots. Withdraw a later contribution to another target, then deliver the oldest base. The surviving contribution stays missing. The reaction also stays missing if its base arrived before withdrawal. The real-sink tests compare the observed state with survivor-only replay.",
-      "approach": "Capture actual chat-release time and dispatch order before rebuilding the shared reaction queue. Preserve projections when old or interrupted history lacks those facts. The edit queue also spans group and DM threads, and existing per-group histories cannot recover the payload or original position of evicted DM entries. Preserve the shared quota and prior replacement IDs.",
+      "behavior": "The original 51-reaction and 257-edit regressions now recover the surviving contribution. New deliveries record reaction ordering and releases. A bounded edit queue record recovers mixed group and DM pressure while its evidence survives. Legacy ambiguity, discarded evidence and reversing a released edit without a saved original can still prevent exact replay.",
+      "approach": "Settle the DM retention guarantee before extending the recovery window or retaining pre-edit DM bodies. Keep the existing authenticated carrier, expiry and purge rules.",
       "success_signal": "Ordinary withdrawal and the survivor oracle agree for reactions and edits, late bases, duplicate carriers, and mixed DM and group quota pressure."
     },
     {

@@ -112,6 +112,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const uncertainDispatch = () => ({ kind: 'uncertain', order: expect.any(Number), completedAt: expect.any(Number) });
+
 describe('AC-HIST-1: append persists, dispatches once, marks dispatched', () => {
   it('writes the row undispatched BEFORE the handlers run, then rewrites it dispatched:true', async () => {
     const fx = fixture();
@@ -126,7 +128,7 @@ describe('AC-HIST-1: append persists, dispatches once, marks dispatched', () => 
 
     expect(seenDuringDispatch).toEqual([{ seq: 1, dispatched: false }]);
     expect(row(G1, 'e1')).toEqual({ entry: e, seq: 1, dispatched: true, receivedAt: expect.any(Number) });
-    expect(fx.dispatchCalls).toEqual([{ groupId: G1, eventId: 'e1', rumor: e.rumor, sender: ALICE, receivedAt: expect.any(Number) }]);
+    expect(fx.dispatchCalls).toEqual([{ groupId: G1, eventId: 'e1', rumor: e.rumor, sender: ALICE, receivedAt: expect.any(Number), recordReactionDispatch: expect.any(Function) }]);
     expect(fx.chat.get('rumor-e1')).toBe(ALICE);
     // the order of writes: row (false) then rewrite (true); counter written first
     expect(writeLog.filter((w) => w.key === rowKey(G1, 'e1')).map((w) => w.dispatched)).toEqual([false, true]);
@@ -198,7 +200,7 @@ describe('AC-HIST-3: a throwing handler rejects append and leaves the row for re
     fail = false;
     await sink.append(e);
     expect(fx.dispatchCalls).toHaveLength(2);
-    expect(row(G1, 'e1')).toEqual({ entry: e, seq: 1, dispatched: true, receivedAt: expect.any(Number) });
+    expect(row(G1, 'e1')).toEqual({ entry: e, seq: 1, dispatched: true, reactionDispatch: uncertainDispatch(), receivedAt: expect.any(Number) });
   });
 
   it('a synchronous handler throw also rejects the call; other rows of the group are untouched', async () => {
@@ -576,7 +578,7 @@ describe('AC-HIST-7: first-touch recovery, poison bound', () => {
     const fx = fixture();
     seed(G1, 'a', 1, { recoveryFailures: 3 });
     await createHistoryBackend({ accountPubkey: ALICE, handlers: fx.handlers }).sweep();
-    expect(row(G1, 'a')).toEqual({ entry: entry({ eventId: 'a' }), seq: 1, dispatched: true });
+    expect(row(G1, 'a')).toEqual({ entry: entry({ eventId: 'a' }), seq: 1, dispatched: true, reactionDispatch: uncertainDispatch() });
   });
 });
 
@@ -1239,7 +1241,7 @@ describe('a LIVE re-append of an abandoned row is a legitimate retry', () => {
     expect(fx.dispatchCalls).toHaveLength(0);
     await sink.append(entry({ eventId: 'e1' }));
     expect(fx.dispatchCalls.map((d) => d.eventId)).toEqual(['e1']);
-    expect(row(G1, 'e1')).toEqual({ entry: expect.anything(), seq: 4, dispatched: true });
+    expect(row(G1, 'e1')).toEqual({ entry: expect.anything(), seq: 4, dispatched: true, reactionDispatch: uncertainDispatch() });
   });
 
   it('a failing live retry rejects and leaves the row abandoned', async () => {
