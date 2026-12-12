@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updated_at": "2026-12-12T19:52:43Z",
+  "updated_at": "2026-12-12T21:59:42Z",
   "epics": [
     {
       "path": "specs/epic-cancel-pending-invitations/",
@@ -470,20 +470,6 @@
       "approach": "Choose globally oldest-first or trust-ranked eviction with age ordering and amend the spec or implementation accordingly. Preserve sender binding, expiry and disposition cleanup.",
       "success_signal": "Mixed-trust fixtures verify exact retained sets at both caps, seven-day expiry and cleanup on accept, decline or pending-list departure.",
       "kind": "spec-gap"
-    },
-    {
-      "slug": "marmot-retained-post-leave-browser-locator",
-      "scope": "quizzl",
-      "anchor": {
-        "path": "app/tests/e2e/groups-poll-after-leave.spec.ts",
-        "line": 143
-      },
-      "text": "Retained post-leave browser locator blocks Marmot delivery gate",
-      "created_at": "2026-11-24",
-      "motivation": "AC-GATE-3 requires a valid green full suite. The retained locator can fail in strict mode before checking whether the group disappears, skipping later serial assertions.",
-      "behavior": "After confirming soft leave, getByText(GROUP_NAME) may match both the group heading and the Next.js route announcer. A clean-relay combined run reproduced the strict-mode error after 16 passes, although all seven post-leave cases passed in isolation.",
-      "approach": "Reconcile the locator change with AC-TEST-4's retained-test constraint. Target the actual group UI while preserving the title and disappearance assertion. Recheck the combined run and the full canonical command.",
-      "success_signal": "The retained assertion fails if the group stays visible and ignores the route announcement. The canonical make test exits zero without an invalid browser run."
     },
     {
       "slug": "pin-content-hash-rotheric-visuals-legacy",

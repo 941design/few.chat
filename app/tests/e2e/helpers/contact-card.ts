@@ -25,11 +25,8 @@ export const BASE_URL = process.env.BASE_URL || 'http://localhost:3000';
 /** Marker used to locate the embedded card payload inside a card link. */
 const CARD_LINK_MARKER = '#c=';
 
-/**
- * Boot a fresh browser context with a deterministic identity and an optional
- * nickname pre-seeded, and land on `/`.
- */
-export async function bootIdentity(
+/** Seed identity and profile before the page's first navigation, including direct card-link visits. */
+export async function newIdentityPage(
   browser: Browser,
   user: typeof USER_A,
   nickname?: string,
@@ -59,7 +56,12 @@ export async function bootIdentity(
       avatarUrl: options?.avatarUrl,
     },
   );
-  const page = await context.newPage();
+  return { context, page: await context.newPage() };
+}
+
+/** Boot a seeded identity on the app's home route. */
+export async function bootIdentity(...args: Parameters<typeof newIdentityPage>) {
+  const { context, page } = await newIdentityPage(...args);
   await page.goto('/');
   await page.waitForLoadState('networkidle');
   return { context, page };

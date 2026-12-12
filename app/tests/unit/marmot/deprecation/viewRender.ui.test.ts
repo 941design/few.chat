@@ -17,6 +17,7 @@ import ReactionBadgeRow from '@/src/components/chat/ReactionBadgeRow';
 import DeleteDeprecatedGroupButton from '@/src/components/groups/DeleteDeprecatedGroupButton';
 import { deleteStepAfter } from '@/src/components/groups/deprecatedGroupView';
 import { getCopy } from '@/src/lib/i18n';
+import { AppThemeProvider } from '@/src/hooks/useMoodTheme';
 import { createGroupSessionHistory } from '@/src/lib/marmot/groupSessionHistory';
 import type { Group } from '@/src/types';
 import { installLocalStorage } from '../handlers/realApp';
@@ -52,7 +53,9 @@ vi.mock('@/src/context/PollStoreContext', async (importOriginal) => ({
 const row = (extra: Partial<Group> = {}): Group => ({ id: 'old', name: 'Old group', createdAt: 1, relays: [], memberPubkeys: [OWN, OTHER], deprecated: DEPRECATED, ...extra });
 const poll = { id: 'p1', groupId: 'old', title: 'Which?', options: [{ id: 'A', label: 'one' }], pollType: 'singlechoice', creatorPubkey: OTHER, createdAt: 1, closed: false };
 
-const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(ChakraProvider, null, element));
+const render = (element: React.ReactElement) => renderToStaticMarkup(
+  createElement(AppThemeProvider, { children: createElement(ChakraProvider, null, element) }),
+);
 const page = () => render(createElement(GroupsPage));
 const testids = (html: string) => new Set([...html.matchAll(/data-testid="([^"]+)"/g)].map((m) => m[1]));
 

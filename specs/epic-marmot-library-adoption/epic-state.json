@@ -3,7 +3,7 @@
   "status": "in_progress",
   "phase": "IN_PROGRESS",
   "created_at": "2026-11-17T08:07:10Z",
-  "updated_at": "2026-12-12T19:51:15.958Z",
+  "updated_at": "2026-12-12T22:01:26.463117+00:00",
   "pre_existing_dirty_files": [
     ".clauded.yaml",
     "package.json.copy",
@@ -72,8 +72,13 @@
     },
     {
       "gate_id": "e2e",
-      "outcome": "escalated",
-      "detail": "Retained post-leave assertion again fails Playwright strict mode when a text locator matches both the group and the Next.js route announcer. Isolated retained suite passed 7 cases once. Combined clean-relay checkpoint reported 16 passes, 1 failure, and 5 serial cases unrun. Canonical retries were interrupted for code-review corrections or the reproduced browser failure."
+      "outcome": "fired_remediated",
+      "detail": "The 2026-12-12 production build and complete make test exited zero after repairing five failing unit fixtures. All 479 unit files passed (9,693 passes, one skip). Chromium recorded 83 passes and one skip without the relay, then 393 passes and 19 skips with the relay. The reload detector remained enabled. All seven retained post-leave cases passed."
+    },
+    {
+      "gate_id": "pre_commit_review",
+      "outcome": "fired_remediated",
+      "detail": "Sol reviewed the gate fixture changes, retained checks, build and test outputs, backlog closure and migration records. The review identified an invalid gate outcome and a stale receipt. Both were corrected, and the independent final review confirmed the canonical handover check passed."
     }
   ],
   "ownership_ledger_path": "ownership-ledger.json",
@@ -106,7 +111,7 @@
     "note": "owner asked to pause after S13; resume with S14",
     "reached_at": "2026-11-17T22:44:05Z"
   },
-  "resume_point": "S19 is complete under the 2026-12-12 durable adoption and logical decline notice amendment. Six unrelated criteria remain unmet. Continue from ac_closure and the recorded release gate and rollout decisions.",
+  "resume_point": "S19 is complete under the 2026-12-12 durable adoption and logical decline notice amendment. The canonical release gate passed on December 12. Five criteria remain unmet. Continue from ac_closure and the recorded rollout decisions.",
   "legacy_gate_runs": [
     {
       "gate_id": "s1_relay_bucket_baseline",
@@ -152,8 +157,9 @@
     },
     {
       "ac_id": "AC-GATE-3",
-      "status": "unmet",
-      "evidence": "The final build and unit stage passed. The unchanged groups-poll-after-leave suite passed seven cases in isolation during the S19 run. On the next clean-relay targeted run, 16 cases passed and the retained soft-leave assertion failed in Playwright strict mode because its text locator matched the group and the Next.js route announcer. The five later serial cases did not run. This reproduces the earlier canonical gate failure. A canonical pass remains unverified."
+      "status": "met",
+      "evidence": "The December 12 production static build and the complete make test both exited zero. Vitest passed 9,693 checks with one skip. The two valid Playwright buckets passed 476 cases with 20 skips, including seven passes for groups-poll-after-leave. See run-report.md for the environment and earlier cutover result.",
+      "closure_basis": "evidence"
     },
     {
       "ac_id": "AC-TEST-1",
@@ -503,12 +509,12 @@
     {
       "ac_id": "AC-WDR-7",
       "status": "unmet",
-      "evidence": "The real-sink reaction and edit tests now recover the 51st-reaction and 257th-edit pressure cases, including DM bases arriving before or after a group withdrawal. Group reactions use recorded dispatch order and release times. Edit recovery uses a bounded record with the pending queue’s expiry. Ambiguous legacy history, expired evidence, and a released DM edit whose original text is unavailable limit exact replay."
+      "evidence": "The real-sink reaction and edit tests now recover the 51st-reaction and 257th-edit pressure cases, including DM bases arriving before or after a group withdrawal. Group reactions use recorded dispatch order and release times. Edit recovery uses a bounded record with the pending queue\u2019s expiry. Ambiguous legacy history, expired evidence, and a released DM edit whose original text is unavailable limit exact replay."
     },
     {
       "ac_id": "AC-WDR-9",
       "status": "unmet",
-      "evidence": "Real-store tests interrupt a saturated edit recovery after the shared queue, DM body, slot metadata and pressure-record writes. Reaction tests interrupt the confirmed rows, held queue and final marker. Two fresh backends recover the survivor projection within the retained evidence window. A further sweep also retries a previously failed withdrawal without redispatching unrelated rows. AC-WDR-7’s legacy and discarded-evidence limits still prevent unrestricted closure."
+      "evidence": "Real-store tests interrupt a saturated edit recovery after the shared queue, DM body, slot metadata and pressure-record writes. Reaction tests interrupt the confirmed rows, held queue and final marker. Two fresh backends recover the survivor projection within the retained evidence window. A further sweep also retries a previously failed withdrawal without redispatching unrelated rows. AC-WDR-7\u2019s legacy and discarded-evidence limits still prevent unrestricted closure."
     },
     {
       "ac_id": "AC-SEND-1",

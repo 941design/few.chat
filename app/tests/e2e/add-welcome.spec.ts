@@ -22,7 +22,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
-import { bootIdentity, newAnonymousContext, getShareCardLink, extractCardPayload } from './helpers/contact-card';
+import { newIdentityPage, newAnonymousContext, getShareCardLink, extractCardPayload } from './helpers/contact-card';
 
 async function readContactPubkeys(page: Page): Promise<string[]> {
   return page.evaluate(() => {
@@ -59,7 +59,7 @@ test.describe('/add first-visit welcome screen — contact-card variant', () => 
     browser,
   }) => {
     // ── A shares a real, named contact card. ────────────────────────────
-    const sharer = await bootIdentity(browser, USER_A, 'Alice-Welcome');
+    const sharer = await newIdentityPage(browser, USER_A, 'Alice-Welcome');
     const cardLink = await getShareCardLink(sharer.page);
     const payload = extractCardPayload(cardLink);
 
@@ -175,14 +175,14 @@ test.describe('/add first-visit welcome screen — contact-card variant', () => 
   test('AC-RETURN-1: a returning user (identity already on disk) opening a contact card link never sees the welcome screen', async ({
     browser,
   }) => {
-    const sharer = await bootIdentity(browser, USER_A, 'Alice-Returning');
+    const sharer = await newIdentityPage(browser, USER_A, 'Alice-Returning');
     const cardLink = await getShareCardLink(sharer.page);
     const payload = extractCardPayload(cardLink);
 
-    // A visitor with an identity ALREADY seeded (bootIdentity, nameless) —
+    // A visitor with an identity ALREADY seeded (nameless) —
     // isFreshIdentity is false for this load, so today's pre-epic behavior
     // must apply unchanged.
-    const visitor = await bootIdentity(browser, USER_B);
+    const visitor = await newIdentityPage(browser, USER_B);
     await visitor.page.goto(`/add#c=${payload}`);
 
     // Give the page every chance to render the welcome screen if the gate

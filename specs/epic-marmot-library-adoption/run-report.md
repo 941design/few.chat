@@ -4,7 +4,19 @@
 
 S19 is complete under the amended AC-OBS-3 and AC-OBS-4. The invitation properties exercise persisted consent and recovery of the exact authorized Welcome both before and after durable adoption. The decline tests exercise cleanup-conditioned handoff and a single receiver row across multiple carriers, restart and carrier withdrawal. The focused runs passed 46 admission-decline checks and 179 auto-accept, admission-proof and history checks. The new restart and receiver properties and the extended sender property each ran 200 cases (seeds 55801, 55802 and 190605 respectively). The sender models delivery with a lost reply and allows two handoffs of the same logical notice. A separate SDK/FakeRelay harness tests the cleanup condition at the transport boundary.
 
-All 29 story records are complete. Six other criteria remain unmet in the epic ledger: AC-GATE-3, AC-WDR-7, AC-WDR-9, AC-CTX-3, AC-WIPE-1 and AC-CTXT-1. The epic remains in progress. This focused verification did not rerun the canonical release gate.
+All 29 story records are complete. Five criteria remain open in the epic ledger (AC-WDR-7, AC-WDR-9, AC-CTX-3, AC-WIPE-1 and AC-CTXT-1). The epic remains in progress.
+
+### December 12 release gate
+
+The production static build passed. The first complete unit run exposed ten failures across five fixtures. After correcting those fixtures, the unfiltered `make test` exited zero. The Marmot test typecheck and export check passed. All seven retained post-leave browser cases passed, including leaving the group, publishing a poll, voting and closing it.
+
+| Gate | Passed | Skipped |
+| --- | ---: | ---: |
+| Vitest (479 files) | 9,693 | 1 |
+| Chromium without relay (20 files) | 83 | 1 |
+| Chromium with strfry and Blossom (92 files) | 393 | 19 |
+
+Both browser runs used the normal reload detector and neither was invalidated. The non-relay skip was the physical LAN-phone scenario. The Linux ARM64 VM ran the gate in an isolated checkout with the reviewed changes and fresh relay services. A clean dependency install could not authenticate to a private Git dependency. The run used installed copies checked against the lockfile for direct dependency versions, with the native Rollup and esbuild runtimes verified before use. Local, uncommitted changes to the default public relay list were outside this checkout.
 
 ## Historical cutover checkpoints
 

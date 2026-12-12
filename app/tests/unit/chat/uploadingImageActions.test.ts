@@ -74,7 +74,8 @@ describe('uploading image rows', () => {
   it('the chat gates the reaction picker, long-press and badges on it; both reaction handlers refuse an uploading row', () => {
     const box = read('components/chat/ChatBox.tsx');
     expect(box).toContain('const reactable = !!onReact && canReactToMessage(msg);');
-    expect(box).toContain('if (!reactable) return;');
+    const beforeLongPress = between(box, 'onPointerDown=', 'longPressTimerRef.current = setTimeout(');
+    expect(beforeLongPress).toMatch(/if\s*\(\s*!reactable\s*(?:\|\|[^\n]+)?\)\s*return;/);
     expect(box).toMatch(/\{onReact && reactable && \(\s*<Box alignSelf="center" flexShrink=\{0\}>\s*<EmojiReactionPicker/);
     expect(box).toMatch(/\{aggregates\.length > 0 && \(readOnly \? canReactToMessage\(msg\) : reactable\) && \(\s*<ReactionBadgeRow/);
     const dm = between(read('components/contacts/ContactChat.tsx'), 'const handleReact = useCallback(', 'connectNdk(');

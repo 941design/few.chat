@@ -42,6 +42,7 @@ it('AC-OBS-6: generated real-client flow sequences keep profiles out of publishe
       const avatar = `https://example.test/private-avatar-${avatarSuffix}.png`;
       const profile = { nickname, avatar: { imageUrl: avatar } };
       const tracker = createOwnRowTracker({ ports: { setStatus: () => undefined } });
+      let backupPool: NDK['pool'] | undefined;
       vi.stubGlobal('localStorage', localStore());
       try {
         const { url } = await startRelay();
@@ -69,6 +70,7 @@ it('AC-OBS-6: generated real-client flow sequences keep profiles out of publishe
           download: async attachment => { const bytes = uploads.find(blob => createHash('sha256').update(blob).digest('hex') === attachment.ciphertextSha256); if (!bytes) throw new Error('missing Blossom blob'); return bytes; },
         });
         const ndk = new NDK({ explicitRelayUrls: [url] });
+        backupPool = ndk.pool;
         // Capture the signed NDKEvent at its real publish boundary, then forward it over
         // the same real transport as the clients. The backup code constructs/signs it.
         const backupPublish = vi.spyOn(NDKEvent.prototype, 'publish').mockImplementation(async function (this: NDKEvent) {
@@ -76,8 +78,11 @@ it('AC-OBS-6: generated real-client flow sequences keep profiles out of publishe
           expect(verifyEvent(event)).toBe(true);
           attempts.push(structuredClone(event));
           const result = await alice.account.transport.publish(getEffectiveRelays(), event);
-          expect(Object.values(result).some(value => value.ok)).toBe(true);
-          return new Set();
+          const accepted = new Set(Object.entries(result)
+            .filter(([, response]) => response.ok)
+            .map(([url]) => ndk.pool.getRelay(url, false)));
+          expect(accepted.size).toBeGreaterThan(0);
+          return accepted;
         });
         let configuredRelays = [url];
         for (const [index, operation] of order.entries()) {
@@ -144,7 +149,8 @@ it('AC-OBS-6: generated real-client flow sequences keep profiles out of publishe
             expect((await bob.actions.accept(bob.view.pending()[0].id)).id).toBe(extra.id);
           } else {
             const before = backupPublish.mock.calls.length;
-            expect(await publishBackup(signer, alice.pubkey, ndk)).toEqual({ ok: true });
+            const result = await publishBackup(signer, alice.pubkey, ndk);
+            expect(result, result.error).toEqual({ ok: true });
             expect(backupPublish.mock.calls.length).toBe(before + 1);
             const backup = attempts.filter(e => e.kind === 30078).at(-1)!;
             expect(backup).toBeDefined();
@@ -165,6 +171,7 @@ it('AC-OBS-6: generated real-client flow sequences keep profiles out of publishe
         expect(attempts.some(e => e.kind === 10050)).toBe(true);
         backupPublish.mockRestore();
       } finally {
+        if (backupPool) for (const url of backupPool.relays.keys()) backupPool.removeRelay(url);
         tracker.dispose();
         await cleanup();
         vi.restoreAllMocks();

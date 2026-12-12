@@ -1,7 +1,12 @@
 {
   "e2e": {
-    "tree": "3615a0727fde92a651f9b5159938a52e2e12c9924f7870938f9a2a202ed054d6",
-    "outcome": "escalated",
-    "detail": "Retained post-leave assertion again fails Playwright strict mode when a text locator matches both the group and the Next.js route announcer. Isolated retained suite passed 7 cases once. Combined clean-relay checkpoint reported 16 passes, 1 failure, and 5 serial cases unrun. Canonical retries were interrupted for code-review corrections or the reproduced browser failure."
+    "tree": "04c94ff37674904819022fad61e2017bca8ccf15dfe07ee72d78c3d47355c1cf",
+    "outcome": "fired_remediated",
+    "detail": "The 2026-12-12 production build and complete make test exited zero after repairing five failing unit fixtures. All 479 unit files passed (9,693 passes, one skip). Chromium recorded 83 passes and one skip without the relay, then 393 passes and 19 skips with the relay. The reload detector remained enabled. All seven retained post-leave cases passed."
+  },
+  "pre_commit_review": {
+    "tree": "04c94ff37674904819022fad61e2017bca8ccf15dfe07ee72d78c3d47355c1cf",
+    "outcome": "fired_remediated",
+    "detail": "Sol reviewed the gate fixture changes, retained checks, build and test outputs, backlog closure and migration records. The review identified an invalid gate outcome and a stale receipt. Both were corrected, and the independent final review confirmed the canonical handover check passed."
   }
 }

@@ -167,8 +167,9 @@ function ContactListView() {
               const sharedGroupNames = commonGroups(groups, contact.pubkeyHex).map((group) => group.name);
               // A blocked or pending contact has no openable detail page: the
               // row is NOT a link, and every action for that state is inline
-              // below (unblock; confirm + reject). Blocked wins over pending
-              // (spec.md Design Decision 9), so it is checked first. A direct
+              // below. Blocking is how a user declines a pending contact, so
+              // a blocked row offers Unblock even if its pending flag remains
+              // (spec.md Design Decision 9). A direct
               // /contacts?id=<hex> URL for such a contact is separately guarded
               // by ContactDetailView's redirect, so the two entry points agree.
               const isBlocked = contact.isArchived;

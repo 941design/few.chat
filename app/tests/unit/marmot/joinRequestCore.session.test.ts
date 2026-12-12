@@ -22,7 +22,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 const { createGroupSessionMembership } = await import('@/src/lib/marmot/groupSessionMembership');
 const { createJobQueue } = await import('@/src/lib/marmot/client/fifo');
 const { createGroupRumorSender, createOwnRowTracker } = await import('@/src/lib/marmot/send');
-const { saveInviteLink, buildNewInviteLink } = await import('@/src/lib/marmot/inviteLinkStorage');
+const { saveInviteLink, buildNewInviteLink, insertLinkRecordIfAbsent } = await import('@/src/lib/marmot/inviteLinkStorage');
 const { loadAllPendingJoinRequests } = await import('@/src/lib/marmot/joinRequestStorage');
 const { JOIN_REQUEST_KIND } = await import('@/src/lib/marmot/joinRequestHandler');
 const { useUnreadCounts } = await import('@/src/lib/unreadStore');
@@ -53,7 +53,8 @@ describe('session composition of the acceptance core', () => {
   const fresh = async () => {
     const group = `g-core-${++n}`;
     const nonce = `nonce-core-${n}`;
-    await saveInviteLink(buildNewInviteLink({ groupId: group, nonce, createdAt: Date.now() }));
+    const link = buildNewInviteLink({ groupId: group, nonce, createdAt: Date.now(), ownerPubkey: ADMIN });
+    await insertLinkRecordIfAbsent(link, undefined, ADMIN);
     return { ...startSession(group), group, nonce };
   };
   beforeAll(() => { memory.clear(); });
