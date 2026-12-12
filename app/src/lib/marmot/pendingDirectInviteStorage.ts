@@ -4,6 +4,7 @@
  * serialization protects updates and compare-and-clear writes.
  */
 
+import { settleCleanup } from '@/src/lib/settleCleanup';
 import { createStore, get, getMany, set, del, delMany, entries, clear, promisifyRequest } from 'idb-keyval';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
@@ -1169,7 +1170,7 @@ export async function clearSponsorPendingDirectInvites(pubkey: string, groupId?:
 async function clearInviteData(groupId: string | undefined, includesOwner: (owner?: string) => boolean): Promise<void> {
   const includesGroup = (id?: string) => groupId === undefined || id === groupId;
   const all = await entries<InviteStoreKey, unknown>(pendingInviteMarkerStore);
-  await Promise.all(all.flatMap(([key, value]) => typeof key === 'string' && includesGroup(groupIdOfKey(key)) && includesOwner(storedSponsor(value))
+  await settleCleanup(all.flatMap(([key, value]) => typeof key === 'string' && includesGroup(groupIdOfKey(key)) && includesOwner(storedSponsor(value))
     ? [serialisedOnKey(key, () => changeInviteRows([key], (store, [value]) => {
       if (!includesOwner(storedSponsor(value))) return false;
       store.delete(key);
@@ -1206,7 +1207,7 @@ export async function clearAllPendingDirectInvites(sponsorPubkey?: string): Prom
     return;
   }
   const all = await entries<InviteStoreKey, unknown>(pendingInviteMarkerStore);
-  await Promise.all(
+  await settleCleanup(
     all.flatMap(([key]) => typeof key === 'string' ? [serialisedOnKey(key, async () => {
       await del(key, pendingInviteMarkerStore);
       return true;

@@ -6,6 +6,7 @@
  * Uses idb-keyval. Key format: `${groupId}:${targetPubkey}`.
  */
 
+import { settleCleanup } from '@/src/lib/settleCleanup';
 import { createStore, get, set, del, entries, clear } from 'idb-keyval';
 import type { ProfileRequestMemo } from '@/src/lib/marmot/profileRequestSync';
 import { REQUEST_DEDUPE_MS } from '@/src/lib/marmot/profileRequestSync';
@@ -122,7 +123,7 @@ export async function clearProfileRequestMemos(groupId: string): Promise<void> {
     return;
   }
   const all = await entries<string, ProfileRequestMemo>(profileRequestMemoStore);
-  await Promise.all(
+  await settleCleanup(
     all
       .filter(([key]) => key.startsWith(`${groupId}:`))
       .map(([key]) => del(key, profileRequestMemoStore)),

@@ -1,3 +1,4 @@
+import { settleCleanup } from '@/src/lib/settleCleanup';
 import { createStore, get, set, del, keys, clear } from 'idb-keyval';
 
 const blobStore = createStore('few-media-blobs', 'blobs');
@@ -88,7 +89,7 @@ export async function clearGroupMedia(groupId: string): Promise<void> {
   const blobKeys = await keys<string>(blobStore);
   const metaKeys = await keys<string>(metaStore);
 
-  await Promise.all([
+  await settleCleanup([
     ...blobKeys.filter((k) => k.startsWith(prefix)).map((k) => del(k, blobStore)),
     ...metaKeys.filter((k) => k.startsWith(prefix)).map((k) => del(k, metaStore)),
   ]);
@@ -100,7 +101,7 @@ export async function clearGroupMedia(groupId: string): Promise<void> {
  * survive an identity reset on shared devices.
  */
 export async function clearAllMedia(): Promise<void> {
-  await Promise.all([clear(blobStore), clear(metaStore)]);
+  await settleCleanup([clear(blobStore), clear(metaStore)]);
 }
 
 /**
@@ -113,6 +114,6 @@ export const groupMediaCachePort = { getBlob, setBlob, addMessageRef };
 export async function clearAllGroupMedia(): Promise<void> {
   for (const store of [blobStore, metaStore]) {
     const all = await keys<string>(store);
-    await Promise.all(all.filter((key) => typeof key === 'string' && !key.startsWith('dm:')).map((key) => del(key, store)));
+    await settleCleanup(all.filter((key) => typeof key === 'string' && !key.startsWith('dm:')).map((key) => del(key, store)));
   }
 }

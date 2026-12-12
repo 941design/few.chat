@@ -28,6 +28,7 @@ const signers = vi.hoisted(() => ({
   derivePubkey: vi.fn(),
   saveIdentity: vi.fn(),
   resetGeneration: vi.fn(),
+  pendingWipe: vi.fn(),
   request: vi.fn(),
 }));
 
@@ -62,7 +63,7 @@ vi.mock('@/src/lib/nostrKeys', () => ({
 }));
 
 vi.mock('@/src/lib/backup/suspension', () => ({ detachBackupForReplace: vi.fn() }));
-vi.mock('@/src/lib/storage', () => ({ getDeviceResetGeneration: signers.resetGeneration }));
+vi.mock('@/src/lib/storage', () => ({ getDeviceResetGeneration: signers.resetGeneration, getPendingDeviceWipe: signers.pendingWipe }));
 
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>();
@@ -99,6 +100,7 @@ describe('verified signer account binding', () => {
     vi.resetAllMocks();
     signers.loadIdentity.mockReturnValue({ pubkeyHex: localAccount, privateKeyHex: 'local-private-key' });
     signers.resetGeneration.mockReturnValue(null);
+    signers.pendingWipe.mockReturnValue(null);
     const values = new Map<string, string>([[STORAGE_KEYS.nostrIdentity, 'stored-local-key']]);
     vi.stubGlobal('localStorage', {
       getItem: (key: string) => values.get(key) ?? null,
@@ -250,6 +252,17 @@ describe('verified signer account binding', () => {
     expect(read()).toMatchObject({ signerMode: 'local', signerAccountPubkey: null, signerReconnecting: false });
     expect(localStorage.getItem(STORAGE_KEYS.nip07Account)).toBeNull();
     expect(signers.apply).not.toHaveBeenCalled();
+    unmount?.();
+  });
+
+  it.each(['checkpoint', 'completed reset'])('refuses a stale Settings restore after a %s', async (stage) => {
+    const { read, unmount } = mountIdentity();
+    const replace = read().replaceIdentity;
+    if (stage === 'checkpoint') signers.pendingWipe.mockReturnValue('pending-generation');
+    else signers.resetGeneration.mockReturnValue('finished-generation');
+
+    await expect(replace({ pubkeyHex: extensionAccount, privateKeyHex: 'replacement' })).rejects.toThrow('device was reset');
+    expect(signers.saveIdentity).not.toHaveBeenCalled();
     unmount?.();
   });
 

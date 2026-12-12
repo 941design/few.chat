@@ -30,11 +30,12 @@ import { resumeWipeCleanup } from '@/src/lib/marmot/client/wipe';
 import type { WipeCheckpoint } from '@/src/lib/marmot/client/wipe';
 import { claimLegacyGroups, createIncompatibleWipePlan, deprecateAccountRows } from '@/src/lib/marmot/deprecation';
 import { clearAllGroupData } from '@/src/lib/marmot/groupSessionStores';
-import { groupSessionWipeCheckpoint, wipeApplicationGroups } from '@/src/lib/marmot/groupSessionWipeCheckpoint';
+import { groupSessionWipeCheckpoint, resumeDeviceWipeGroups, wipeApplicationGroups } from '@/src/lib/marmot/groupSessionWipeCheckpoint';
 import { loadAllGroups, loadGroup, saveGroup } from '@/src/lib/marmot/groupStorage';
 import { createAccountHistoryStore } from '@/src/lib/marmot/history';
 import { loadPendingJoinRequests, savePendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
-import type { Group } from '@/src/types';
+import { STORAGE_KEYS, type Group } from '@/src/types';
+import * as accountStorage from '@/src/lib/marmot/client/storage';
 import { createJobQueue } from '@/src/lib/marmot/client/fifo';
 import { createGroupSessionMembership, type GroupSessionMembershipDeps } from '@/src/lib/marmot/groupSessionMembership';
 import { createRecordingGroup } from '../../helpers/recordingGroup';
@@ -535,6 +536,51 @@ describe('AC-DEP-6: other local accounts are untouched', () => {
 });
 
 describe('AC-DEP-9: explicit wipes are unchanged and still delete deprecated groups and their history', () => {
+  it('resumes interrupted group cleanup only under the confirmed account lease', async () => {
+    const w = world();
+    const ids = await seed(w);
+    const persistence = createMemoryPersistence();
+    const initial = await memoryStores(persistence, w.A);
+    await expect(wipeApplicationGroups(initial, async () => { throw new Error('partial cleanup'); }))
+      .rejects.toThrow('partial cleanup');
+    await initial.close();
+    expect(await loadGroup(ids.g1, w.A)).toBeDefined();
+
+    let currentOwner = w.A;
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === STORAGE_KEYS.nostrIdentity
+        ? JSON.stringify({ pubkeyHex: currentOwner, privateKeyHex: hex(123) }) : null,
+      get length() { return 0; },
+      removeItem() {},
+    });
+    const reopened = await memoryStores(persistence, w.A);
+    const close = vi.spyOn(reopened, 'close');
+    const sdkWipe = vi.spyOn(reopened.account, 'wipe');
+    const open = vi.spyOn(accountStorage, 'openAccountStores');
+    try {
+      open.mockResolvedValueOnce({ status: 'lease-held' });
+      await expect(resumeDeviceWipeGroups(w.A)).rejects.toThrow('lease');
+      expect(await loadGroup(ids.g1, w.A)).toBeDefined();
+      open.mockImplementationOnce(async () => {
+        currentOwner = w.B;
+        return { status: 'opened', stores: reopened };
+      });
+      await expect(resumeDeviceWipeGroups(w.A)).rejects.toThrow('stored account');
+      expect(sdkWipe).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledOnce();
+      currentOwner = w.A;
+      const retry = await memoryStores(persistence, w.A);
+      open.mockResolvedValueOnce({ status: 'opened', stores: retry });
+      await resumeDeviceWipeGroups(w.A);
+      expect(open.mock.calls.map(([owner]) => owner)).toEqual([w.A, w.A, w.A]);
+      expect(await loadGroup(ids.g1, w.A)).toBeUndefined();
+      expect(await loadGroup(ids.gb, w.B)).toBeDefined();
+    } finally {
+      open.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('after an incompatible wipe, an explicit wipe removes the deprecated rows and their history', async () => {
     const w = world();
     const ids = await seed(w);

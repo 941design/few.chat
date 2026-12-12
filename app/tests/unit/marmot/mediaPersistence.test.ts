@@ -33,6 +33,7 @@ const {
   removeMessageRef,
   getMessageRefs,
   clearGroupMedia,
+  clearAllMedia,
 } = await import('@/src/lib/marmot/mediaPersistence');
 
 function makeEntry(type = 'image/webp') {
@@ -42,6 +43,19 @@ function makeEntry(type = 'image/webp') {
 describe('mediaPersistence', () => {
   beforeEach(() => {
     stores.clear();
+  });
+
+  it('keeps the wipe pending until both media stores settle when one rejects', async () => {
+    const { clear } = await import('idb-keyval');
+    let release!: () => void;
+    vi.mocked(clear).mockRejectedValueOnce(new Error('blob clear failed'))
+      .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    let finished = false;
+    const clearing = clearAllMedia().finally(() => { finished = true; });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(finished).toBe(false);
+    release();
+    await expect(clearing).rejects.toThrow('blob clear failed');
   });
 
   describe('setBlob / getBlob', () => {

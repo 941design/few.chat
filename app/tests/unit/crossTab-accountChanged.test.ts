@@ -24,7 +24,7 @@ import {
   type CrossTabChannel,
 } from '@/src/lib/crossTab';
 import { installAccountChangedReload } from '@/src/lib/crossTabReceiver';
-import { resetAllData } from '@/src/lib/storage';
+import { getPendingDeviceWipe, resumeDeviceWipe, resetAllData } from '@/src/lib/storage';
 import { postAccountChangedIfSwitched } from '@/src/lib/crossTab';
 
 type Listener = (event: { data: unknown }) => void;
@@ -332,7 +332,7 @@ describe('resetAllData waits for the IndexedDB clears before announcing', () => 
       new Promise<void>((resolve) => {
         release = () => { log.push('cleared'); resolve(); };
       });
-    const done = resetAllData({ clearIdb });
+    const done = resetAllData({ stores: { messages: clearIdb } });
     await Promise.resolve();
     expect(log).toEqual([]); // still waiting on the clears: nothing announced yet
     release();
@@ -345,9 +345,12 @@ describe('resetAllData waits for the IndexedDB clears before announcing', () => 
     const log: string[] = [];
     recordingPeer(log);
     const clearIdb = async () => { log.push('clear-attempted'); throw new Error('IDB blocked'); };
-    await expect(resetAllData({ clearIdb })).resolves.toBeUndefined();
+    await expect(resetAllData({ stores: { messages: clearIdb } })).rejects.toThrow('Device wipe incomplete');
     expect(log).toEqual(['clear-attempted', 'notice']);
-    expect(warn).toHaveBeenCalled();
+    const generation = getPendingDeviceWipe();
+    expect(generation).toEqual(expect.any(String));
+    await resumeDeviceWipe(generation!, { stores: { messages: async () => {} } });
+    expect(getPendingDeviceWipe()).toBeNull();
     warn.mockRestore();
   });
 
@@ -364,7 +367,7 @@ describe('resetAllData waits for the IndexedDB clears before announcing', () => 
   it('removes localStorage before the clears begin', async () => {
     lsStore['lp_userProfile_v1'] = 'x';
     let atClear: string | undefined = 'unset';
-    await resetAllData({ clearIdb: async () => { atClear = lsStore['lp_userProfile_v1']; } });
+    await resetAllData({ stores: { messages: async () => { atClear = lsStore['lp_userProfile_v1']; } } });
     expect(atClear).toBeUndefined();
   });
 });
@@ -410,7 +413,7 @@ describe('backup suspension on the wipe and reload paths', () => {
       presentAtSuspend = 'few-backup-dirty' in lsStore;
     });
 
-    await resetAllData({ clearIdb: async () => {} });
+    await resetAllData({ stores: { messages: async () => {} } });
 
     expect(presentAtSuspend).toBe(true);
     expect('few-backup-dirty' in lsStore).toBe(false);

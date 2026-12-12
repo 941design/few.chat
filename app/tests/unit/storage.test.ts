@@ -7,11 +7,20 @@ import {
   readUserProfile,
   writeUserProfile,
   resetAllData,
+  DEVICE_WIPE_KEY,
+  DEVICE_WIPE_STARTED_EVENT,
+  getPendingDeviceWipe,
+  getDeviceWipeLanguage,
+  resumeDeviceWipe,
   getDeviceResetGeneration,
 } from '@/src/lib/storage';
+import { resetBackupSuspensionForTests } from '@/src/lib/backup/suspension';
 import { STORAGE_KEYS } from '@/src/types';
 import { NICKNAME_MAX_BYTES } from '@/src/config/profile';
 import { FOREIGN_INBOX_RELAY_LIST_PREFIX } from '@/src/lib/marmot/client/inboxRelayOwnership';
+
+const { resumeDeviceWipeGroups } = vi.hoisted(() => ({ resumeDeviceWipeGroups: vi.fn(async (_owner: string) => {}) }));
+vi.mock('@/src/lib/marmot/groupSessionWipeCheckpoint', () => ({ resumeDeviceWipeGroups }));
 
 // Mock localStorage for Node environment
 const store: Record<string, string> = {};
@@ -28,6 +37,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock, wri
 
 beforeEach(() => {
   localStorageMock.clear();
+  resetBackupSuspensionForTests();
 });
 
 describe('Settings', () => {
@@ -168,6 +178,174 @@ describe('resetAllData', () => {
     expect(first).not.toEqual(initial);
     await resetAllData();
     expect(getDeviceResetGeneration()).not.toEqual(first);
+  });
+
+  it('retries only the failed stores after reloading and fences stale retry buttons', async () => {
+    const messages = vi.fn().mockRejectedValueOnce(new Error('blocked')).mockResolvedValue(undefined);
+    const media = vi.fn(async () => {});
+    await expect(resetAllData({ stores: { messages, media } })).rejects.toThrow('Device wipe incomplete');
+    const generation = getPendingDeviceWipe()!;
+    expect(JSON.parse(store[DEVICE_WIPE_KEY])).toMatchObject({ generation, pending: ['messages'] });
+    expect(getDeviceResetGeneration()).toBe(generation);
+    await expect(resumeDeviceWipe('old', { stores: { messages, media } })).rejects.toThrow('changed');
+    store[STORAGE_KEYS.nostrIdentity] = 'replacement';
+    await expect(resumeDeviceWipe(generation, { stores: { messages, media } })).rejects.toThrow('stored account');
+    expect(messages).toHaveBeenCalledOnce();
+    delete store[STORAGE_KEYS.nostrIdentity];
+    await resumeDeviceWipe(generation, { stores: { messages, media } });
+    expect(getPendingDeviceWipe()).toBeNull();
+
+    store[STORAGE_KEYS.nostrIdentity] = 'new user';
+    await resumeDeviceWipe(generation, { stores: { messages, media } });
+    expect(store[STORAGE_KEYS.nostrIdentity]).toBe('new user');
+    expect(messages).toHaveBeenCalledTimes(2);
+    expect(media).toHaveBeenCalledOnce();
+  });
+
+  it('notifies the initiating page before clearing and prevents a stale profile after completion', async () => {
+    const page = new EventTarget();
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('navigator', { locks: { request: async (_key: string, run: () => Promise<void>) => run() } });
+    store[STORAGE_KEYS.userProfile] = 'original';
+    const observations: unknown[] = [];
+    page.addEventListener(DEVICE_WIPE_STARTED_EVENT, () => {
+      observations.push(getPendingDeviceWipe(), store[STORAGE_KEYS.userProfile]);
+    });
+    try {
+      let release!: () => void;
+      let started!: () => void;
+      const clearing = new Promise<void>(resolve => { started = resolve; });
+      const wait = new Promise<void>(resolve => { release = resolve; });
+      const wipe = resetAllData({ stores: { media: async () => {
+        started();
+        await wait;
+        writeUserProfile({ nickname: 'stale', avatar: null });
+        expect(store[STORAGE_KEYS.userProfile]).toBeUndefined();
+        // Direct writes from providers in a pre-existing tab are swept on completion.
+        store[STORAGE_KEYS.userProfile] = 'late write';
+      } } });
+      await clearing;
+      writeSettings({ theme: 'spring', language: 'de' });
+      expect(store[STORAGE_KEYS.settings]).toBeUndefined();
+      release();
+      await wipe;
+      expect(observations).toEqual([expect.any(String), 'original']);
+      writeUserProfile({ nickname: 'stale', avatar: null });
+      expect(store[STORAGE_KEYS.userProfile]).toBeUndefined();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('protects replacement credentials written during IDB cleanup without replaying completed stores', async () => {
+    const media = vi.fn(async () => { store[STORAGE_KEYS.nostrIdentity] = 'replacement'; });
+    await expect(resetAllData({ stores: { media } })).rejects.toThrow('stored account');
+    const generation = getPendingDeviceWipe()!;
+    expect(JSON.parse(store[DEVICE_WIPE_KEY]).pending).toEqual([]);
+    await expect(resumeDeviceWipe(generation, { stores: { media } })).rejects.toThrow('stored account');
+    expect(store[STORAGE_KEYS.nostrIdentity]).toBe('replacement');
+    expect(media).toHaveBeenCalledOnce();
+  });
+
+  it('persists the verified owner before group cleanup and retries groups before removing credentials', async () => {
+    const owner = 'aa'.repeat(32);
+    store[STORAGE_KEYS.nostrIdentity] = 'credentials';
+    writeSettings({ theme: 'spring', language: 'de' });
+    const media = vi.fn(async () => {});
+    const group = {
+      owner,
+      assertCurrent: vi.fn(),
+      clear: async () => {
+        expect(JSON.parse(store[DEVICE_WIPE_KEY]).groupOwner).toBe(owner);
+        throw new Error('partial group wipe');
+      },
+    };
+    await expect(resetAllData({ group, stores: { media } })).rejects.toThrow('partial group wipe');
+    const generation = getPendingDeviceWipe()!;
+    expect(getDeviceWipeLanguage()).toBe('de');
+    expect(store[STORAGE_KEYS.nostrIdentity]).toBe('credentials');
+    expect(media).not.toHaveBeenCalled();
+    resumeDeviceWipeGroups.mockImplementationOnce(async account => {
+      expect(account).toBe(owner);
+      expect(store[STORAGE_KEYS.nostrIdentity]).toBe('credentials');
+    });
+    await resumeDeviceWipe(generation, { stores: { media } });
+    expect(resumeDeviceWipeGroups).toHaveBeenCalledWith(owner);
+    expect(store[STORAGE_KEYS.nostrIdentity]).toBeUndefined();
+    expect(media).toHaveBeenCalledOnce();
+    expect(getPendingDeviceWipe()).toBeNull();
+  });
+
+  it('checks the current signer after acquiring the device lock and before persisting consent', async () => {
+    let grant!: () => void;
+    const wait = new Promise<void>(resolve => { grant = resolve; });
+    vi.stubGlobal('navigator', { locks: { request: async (_key: string, run: () => Promise<void>) => {
+      await wait;
+      await run();
+    } } });
+    const clear = vi.fn(async () => {});
+    const owner = 'aa'.repeat(32);
+    let current = owner;
+    try {
+      const result = resetAllData({ group: { owner, clear, assertCurrent: () => {
+        if (owner !== current) throw new Error('signer changed');
+      } } });
+      current = 'bb'.repeat(32);
+      grant();
+      await expect(result).rejects.toThrow('signer changed');
+      expect(clear).not.toHaveBeenCalled();
+      expect(getPendingDeviceWipe()).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('retains the local cleanup step if an individual key could not be removed', async () => {
+    store[STORAGE_KEYS.nostrIdentity] = 'old user';
+    const original = localStorageMock.removeItem;
+    const removal = vi.spyOn(localStorageMock, 'removeItem').mockImplementation(key => {
+      if (key === STORAGE_KEYS.nostrIdentity) throw new Error('removal failed');
+      original(key);
+    });
+    try {
+      await expect(resetAllData()).rejects.toThrow('Device wipe incomplete');
+    } finally { removal.mockRestore(); }
+    const generation = getPendingDeviceWipe()!;
+    expect(JSON.parse(store[DEVICE_WIPE_KEY]).pending).toEqual(['local']);
+    await resumeDeviceWipe(generation);
+    expect(store[STORAGE_KEYS.nostrIdentity]).toBeUndefined();
+    expect(getPendingDeviceWipe()).toBeNull();
+  });
+
+  it('preserves new credentials on retry even after the group wipe has already completed', async () => {
+    const owner = 'aa'.repeat(32);
+    store[STORAGE_KEYS.nostrIdentity] = 'first user secret';
+    const group = { owner, assertCurrent: () => {}, clear: vi.fn(async () => {}) };
+    const original = localStorageMock.removeItem;
+    const removal = vi.spyOn(localStorageMock, 'removeItem').mockImplementation(key => {
+      if (key === STORAGE_KEYS.nostrIdentity) throw new Error('removal failed');
+      original(key);
+    });
+    try {
+      await expect(resetAllData({ group })).rejects.toThrow('Device wipe incomplete');
+    } finally { removal.mockRestore(); }
+    const generation = getPendingDeviceWipe()!;
+    expect(group.clear).toHaveBeenCalledOnce();
+    expect(store[DEVICE_WIPE_KEY]).not.toContain('first user secret');
+    store[STORAGE_KEYS.nostrIdentity] = 'replacement secret';
+    await expect(resumeDeviceWipe(generation)).rejects.toThrow('stored account');
+    expect(getPendingDeviceWipe()).toBe(generation);
+    expect(store[STORAGE_KEYS.nostrIdentity]).toBe('replacement secret');
+  });
+
+  it('keeps the original data when the checkpoint itself cannot be saved', async () => {
+    store[STORAGE_KEYS.userProfile] = 'profile';
+    const original = localStorageMock.setItem;
+    const write = vi.spyOn(localStorageMock, 'setItem').mockImplementation((key, value) => {
+      if (key === DEVICE_WIPE_KEY) throw new Error('storage full');
+      original(key, value);
+    });
+    try {
+      await expect(resetAllData()).rejects.toThrow('storage full');
+    } finally { write.mockRestore(); }
+    expect(store[STORAGE_KEYS.userProfile]).toBe('profile');
+    expect(getPendingDeviceWipe()).toBeNull();
   });
 
   it('handles already-empty storage gracefully', async () => {

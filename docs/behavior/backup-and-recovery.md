@@ -93,6 +93,12 @@ has changed or saving was stopped, and the new identity is backed up normally. O
 actually been handed to the relays it cannot be recalled. Other tabs and devices are not
 coordinated.
 
+**If a device wipe is interrupted.** Once device cleanup begins, Few remembers
+which storage still needs clearing. If a clear fails, open Few again on the same
+browser and choose **Finish device wipe** on the recovery screen. Opening a conversation or
+Settings in another tab also shows recovery while cleanup is pending. You can
+start using the app again after the remaining data has been cleared.
+
 **When saving fails:** if no relay accepts the backup (or the app is not yet connected), it is
 retried in the background — after about half a minute, then two minutes, then every ten minutes,
 up to five times; changes made meanwhile are included in the next retry, and a change after the

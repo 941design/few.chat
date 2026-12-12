@@ -1,4 +1,5 @@
 /** Pending requests and replay markers are isolated by the receiving admin account. */
+import { settleCleanup } from '@/src/lib/settleCleanup';
 import { clear, createStore, del, delMany, get, promisifyRequest, set, type UseStore } from 'idb-keyval';
 import { isPendingJoinRequestExpired } from './joinRequestTtl';
 
@@ -125,7 +126,7 @@ export async function clearLegacyPendingJoinRequestsForGroup(groupId: string): P
 
 /** A wipe with no other local group owner also removes unclaimed legacy data. */
 export async function clearLegacyPendingJoinRequests(): Promise<void> {
-  await Promise.all([joinRequestStore, seenRumorStore].map((db) => db('readwrite', (store) => {
+  await settleCleanup([joinRequestStore, seenRumorStore].map((db) => db('readwrite', (store) => {
     store.delete(legacyRange());
     return promisifyRequest(store.transaction);
   })));
@@ -137,12 +138,12 @@ export async function clearAccountPendingJoinRequests(account: string): Promise<
     store.delete(range);
     return promisifyRequest(store.transaction);
   });
-  await Promise.all([clearOwned(joinRequestStore), clearOwned(seenRumorStore)]);
+  await settleCleanup([clearOwned(joinRequestStore), clearOwned(seenRumorStore)]);
 }
 
 /** Device-wide reset. Also clears any unclaimed legacy rows and replay IDs. */
 export async function clearAllPendingJoinRequests(): Promise<void> {
-  await Promise.all([clear(joinRequestStore), clear(seenRumorStore)]);
+  await settleCleanup([clear(joinRequestStore), clear(seenRumorStore)]);
 }
 
 /** Most remembered rumor IDs per receiving account. */

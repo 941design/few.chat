@@ -1711,6 +1711,13 @@ describe('round-3 finding 2 — cap-eviction known-row branch respects a same/hi
 // ── clearAllMessageEditsState ──────────────────────────────────────────────
 
 describe('clearAllMessageEditsState — account-switch hygiene', () => {
+  it('rejects a failed edit-store transaction so device cleanup can retry it', async () => {
+    const { setMany } = await import('idb-keyval');
+    vi.mocked(setMany).mockRejectedValueOnce(new Error('edit cleanup failed'));
+    await expect(clearAllMessageEditsState()).rejects.toThrow('edit cleanup failed');
+    await expect(clearAllMessageEditsState()).resolves.toBeUndefined();
+  });
+
   it('clears the pending buffer so a previously-buffered signal no longer resolves', async () => {
     await applyDeleteEditSignal(
       DM_THREAD,

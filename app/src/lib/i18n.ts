@@ -607,6 +607,13 @@ export type Copy = {
       wipeCancel: string;
       wipeWarning: string;
       wipeError: string;
+      wipeRecoveryTitle: string;
+      wipeRecoveryMessage: string;
+      wipeRecoveryRetry: string;
+      wipeRecoveryProgress: string;
+      wipeRecoveryError: string;
+      wipeRecoveryCorrupt: string;
+      wipeRecoveryConflict: string;
     };
     nip46: {
       sectionTitle: string;
@@ -1257,6 +1264,13 @@ const copy: Record<LanguageCode, Copy> = {
       },
       dangerZone: {
         wipeError: 'Local data could not be cleared. Close other Few tabs or reconnect your signer, then try again.',
+        wipeRecoveryTitle: 'Device wipe incomplete',
+        wipeRecoveryConflict: 'A different account is now stored on this device. Cleanup stopped to protect its data. To erase Few data for all accounts here, clear this website’s data in your browser settings.',
+        wipeRecoveryCorrupt: 'The saved wipe instructions are damaged. To finish removing Few data from this device, clear this website’s data in your browser settings.',
+        wipeRecoveryMessage: 'Some Few data may still be on this device. Finish clearing it to use Few again.',
+        wipeRecoveryRetry: 'Finish device wipe',
+        wipeRecoveryProgress: 'Clearing local data…',
+        wipeRecoveryError: 'Some local data could still not be cleared. Close other Few tabs and try again.',
         title: 'Danger Zone',
         wipeBtn: 'Wipe this device',
         wipeConfirmPrompt: 'Type WIPE to confirm',
@@ -1899,6 +1913,13 @@ const copy: Record<LanguageCode, Copy> = {
       },
       dangerZone: {
         wipeError: 'Lokale Daten konnten nicht gelöscht werden. Schließe andere Few-Tabs oder verbinde deinen Signer erneut und versuche es dann noch einmal.',
+        wipeRecoveryTitle: 'Löschung unvollständig',
+        wipeRecoveryConflict: 'Auf diesem Gerät ist jetzt ein anderes Konto gespeichert. Zum Schutz seiner Daten wurde die Löschung gestoppt. Um hier die Daten von Few für alle Konten zu entfernen, lösche die Daten dieser Website in den Browser-Einstellungen.',
+        wipeRecoveryCorrupt: 'Die gespeicherten Angaben zur Löschung sind beschädigt. Lösche die Daten dieser Website in den Browser-Einstellungen, um die Daten von Few von diesem Gerät zu entfernen.',
+        wipeRecoveryMessage: 'Auf diesem Gerät können noch Daten von Few liegen. Schließe die Löschung ab, um Few wieder zu verwenden.',
+        wipeRecoveryRetry: 'Löschung abschließen',
+        wipeRecoveryProgress: 'Lokale Daten werden gelöscht …',
+        wipeRecoveryError: 'Einige lokale Daten konnten weiterhin nicht gelöscht werden. Schließe andere Few-Tabs und versuche es erneut.',
         title: 'Gefahrenzone',
         wipeBtn: 'Dieses Gerät löschen',
         wipeConfirmPrompt: 'Gib WIPE ein, um zu bestätigen',

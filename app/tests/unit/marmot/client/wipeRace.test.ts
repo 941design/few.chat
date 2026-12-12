@@ -33,10 +33,18 @@ function harness({ signerMode = 'local', signerAccountPubkey = null as string | 
   const wipeApplicationGroups = vi.fn(async () => {});
   const restartLifecycle = vi.fn();
   const resetAppData = vi.fn(async () => {});
-  const refs = { pubkeyHex: 'a', signerMode, signerAccountPubkey, resolvedAccount, wipeIdentity, wipeIdentityKey, activeLifecycle, explicitWipe, account, current, openAccountStores, wipeApplicationGroups, restartLifecycle, deviceResetGeneration, getDeviceResetGeneration, isStoredWipeAccount, clearAllGroupData: vi.fn(), setSession: vi.fn(), setStatus: vi.fn(), setUnavailableReason: vi.fn(), useCallback: (f: unknown) => f };
+  const resetAllData = async (options: { assertCurrent: () => void; group?: { assertCurrent: () => void; clear: () => Promise<void> } }) => {
+    options.assertCurrent();
+    options.group?.assertCurrent();
+    deviceGeneration.current = 'wipe-in-progress';
+    await options.group?.clear();
+    options.assertCurrent();
+    await resetAppData();
+  };
+  const refs = { resetAllData, pubkeyHex: 'a', signerMode, signerAccountPubkey, resolvedAccount, wipeIdentity, wipeIdentityKey, activeLifecycle, explicitWipe, account, current, openAccountStores, wipeApplicationGroups, restartLifecycle, deviceResetGeneration, getDeviceResetGeneration, isStoredWipeAccount, clearAllGroupData: vi.fn(), setSession: vi.fn(), setStatus: vi.fn(), setUnavailableReason: vi.fn(), useCallback: (f: unknown) => f };
   const body = provider.slice(provider.indexOf('  const wipeLocalGroups = useCallback'), provider.indexOf('  const sendGroupNotice'));
-  const wipeLocalGroups = compile(`${body}\nreturn wipeLocalGroups;`, Object.keys(refs), Object.values(refs)) as (reset: () => Promise<void>) => Promise<void>;
-  const wipe = () => wipeLocalGroups(resetAppData);
+  const wipeLocalGroups = compile(`${body}\nreturn wipeLocalGroups;`, Object.keys(refs), Object.values(refs)) as (assertCurrent: () => void) => Promise<void>;
+  const wipe = () => wipeLocalGroups(() => {});
   const closeBody = provider.slice(provider.indexOf('          async beforeStoresClose(stores) {'), provider.indexOf('          clientEvents:', provider.indexOf('          async beforeStoresClose(stores) {')));
   const hookRefs = { ...refs, lifecycle, live: true };
   const beforeClose = compile(`return ({ ${closeBody} }).beforeStoresClose;`, Object.keys(hookRefs), Object.values(hookRefs)) as (value: typeof stores) => Promise<void>;
@@ -70,7 +78,7 @@ describe('wipe handoffs', () => {
     expect(h.close).toHaveBeenCalledOnce();
     expect(h.restartLifecycle).not.toHaveBeenCalled();
   });
-  it('restarts the stopped lifecycle after a failed clear and lease release', async () => {
+  it('keeps the stopped lifecycle fenced after a checkpointed group clear fails', async () => {
     const h = harness();
     h.wipeApplicationGroups.mockRejectedValueOnce(new Error('IDB clear failed'));
     h.restartLifecycle.mockImplementation(() => {
@@ -81,7 +89,9 @@ describe('wipe handoffs', () => {
     await expect(h.wipe()).rejects.toThrow('IDB clear failed');
 
     expect(h.lifecycle.stop).toHaveBeenCalledOnce();
-    expect(h.restartLifecycle).toHaveBeenCalledOnce();
+    expect(h.close).toHaveBeenCalledOnce();
+    expect(h.restartLifecycle).not.toHaveBeenCalled();
+    expect(h.resetAppData).not.toHaveBeenCalled();
   });
   it('wipes the verified offline remote account and keeps its lease through app reset', async () => {
     const h = harness({ signerMode: 'nip46', signerAccountPubkey: 'remote', owner: 'remote' });
@@ -202,10 +212,24 @@ describe('settings reset handoff', () => {
     const body = settings.slice(start, end);
     const identity = { current: {} as object }; const mounted = { current: true };
     const wait = deferred<void>(); const reset = vi.fn(async () => {}); const reload = vi.fn(); const toast = vi.fn();
-    const refs = { wipeIdentity: identity, wipePageMounted: mounted, wipeLocalGroups: async (finish: () => Promise<void>) => { await wait.promise; await finish(); }, resetAllData: reset, window: { location: { reload } }, toast, copy: { advanced: { dangerZone: { wipeError: 'error' } } }, console: { warn: vi.fn() } };
+    const refs = { wipeIdentity: identity, wipePageMounted: mounted, wipeLocalGroups: async (assertCurrent: () => void) => { await wait.promise; assertCurrent(); await reset(); }, setWipingDevice: vi.fn(), getPendingDeviceWipe: () => null, getDeviceResetGeneration: () => null, window: { location: { reload } }, toast, copy: { advanced: { dangerZone: { wipeError: 'error' } } }, console: { warn: vi.fn() } };
     const run = compile(`return async () => { ${body} };`, Object.keys(refs), Object.values(refs)) as () => Promise<void>;
     const result = run(); identity.current = {}; wait.resolve(); await result;
     expect(reset).not.toHaveBeenCalled(); expect(reload).not.toHaveBeenCalled(); expect(toast).toHaveBeenCalledOnce();
+  });
+  it('reloads stale providers when Settings unmounts after the authorized cleanup starts', async () => {
+    const start = settings.indexOf('                            const identity = wipeIdentity.current;', settings.indexOf('data-testid="danger-zone-wipe-btn"'));
+    const end = settings.indexOf('\n                          }}', start);
+    const mounted = { current: true };
+    const reload = vi.fn();
+    const refs = {
+      wipeIdentity: { current: {} }, wipePageMounted: mounted,
+      wipeLocalGroups: async (assertCurrent: () => void) => { assertCurrent(); mounted.current = false; },
+      getDeviceResetGeneration: () => null, window: { location: { reload } },
+    };
+    const run = compile(`return async () => { ${settings.slice(start, end)} };`, Object.keys(refs), Object.values(refs)) as () => Promise<void>;
+    await run();
+    expect(reload).toHaveBeenCalledOnce();
   });
 });
 

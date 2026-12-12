@@ -5,6 +5,7 @@
  * remains readable only by the owner recorded on it.
  */
 
+import { settleCleanup } from '@/src/lib/settleCleanup';
 import { createStore, get, set, del, entries, clear, promisifyRequest } from 'idb-keyval';
 import { MAX_REPLICATED_RELAYS, MAX_REPLICATED_RELAY_URL_LENGTH, isRelayUrl } from './linkAdmission/relayLimits';
 
@@ -701,7 +702,7 @@ export async function clearInviteLinksForGroup(groupId: string, account?: string
 
 async function clearOwnedInviteLinkRows(account: string, groupId?: string): Promise<void> {
   const rows = (await linkEntries(account, true)).filter(([, link]) => groupId === undefined || link.groupId === groupId);
-  await Promise.all(rows.map(([key, link]) => withNonceLock(link.nonce, () => inviteLinkStore('readwrite', async (store) => {
+  await settleCleanup(rows.map(([key, link]) => withNonceLock(link.nonce, () => inviteLinkStore('readwrite', async (store) => {
     const current = await promisifyRequest<InviteLink | undefined>(store.get(key));
     if (current && (Array.isArray(key) || belongsTo(current, account)) && (groupId === undefined || current.groupId === groupId)) store.delete(key);
     await promisifyRequest(store.transaction);
@@ -759,7 +760,7 @@ export async function clearOwnerlessInviteLinks(groupId?: string): Promise<void>
  * call's cleanup clobber a later call's still-active barrier.
  */
 export async function clearAllInviteLinks(): Promise<void> {
-  const drain = Promise.all([...nonceLocks.values()]);
+  const drain = settleCleanup([...nonceLocks.values()]);
   const run = drain.then(() => clear(inviteLinkStore));
   clearInFlight = run;
   try {

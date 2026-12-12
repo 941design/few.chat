@@ -33,7 +33,7 @@ import { deriveIsFreshIdentity } from '@/src/lib/freshIdentity';
 import { buildNip46PermsParam, connectBunkerWithPermissions, loadNip46Session, loadVerifiedNip46Account, parseSignerAccountPubkey, requestVerifiedNip46Account, saveNip46Session } from '@/src/lib/nip46Perms';
 import { postAccountChangedIfSwitched } from '@/src/lib/crossTab';
 import { detachBackupForReplace } from '@/src/lib/backup/suspension';
-import { getDeviceResetGeneration } from '@/src/lib/storage';
+import { getDeviceResetGeneration, getPendingDeviceWipe } from '@/src/lib/storage';
 
 export type SignerMode = 'local' | 'nip46' | 'nip07';
 
@@ -153,7 +153,8 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
   const pendingNip46SignerRef = useRef<import('@nostr-dev-kit/ndk').NDKNip46Signer | null>(null);
   const signerAttempt = useRef(0);
   const [deviceGeneration] = useState(getDeviceResetGeneration);
-  const isCurrentDevice = useCallback(() => getDeviceResetGeneration() === deviceGeneration, [deviceGeneration]);
+  const isCurrentDevice = useCallback(() => getPendingDeviceWipe() === null &&
+    getDeviceResetGeneration() === deviceGeneration, [deviceGeneration]);
   const beginSignerAttempt = useCallback(() => {
     const attempt = ++signerAttempt.current;
     return () => signerAttempt.current === attempt && isCurrentDevice();
@@ -432,6 +433,7 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
   }
 
   const replaceIdentity = useCallback(async (newIdentity: StoredNostrIdentity) => {
+    if (!isCurrentDevice()) throw new Error('The device was reset before restoring the identity');
     const previousPubkey = loadStoredIdentity()?.pubkeyHex;
     // Before the new identity is persisted: an attempt of the old identity's
     // backup scheduler must not snapshot mixed state and publish it under the
@@ -447,11 +449,12 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
     // activeEventSignerOverride).
     if (typeof window !== 'undefined') {
       const { getNdk } = await import('@/src/lib/ndkClient');
+      if (!isCurrentDevice()) throw new Error('The device was reset during identity restore');
       getNdk(newIdentity.privateKeyHex);
     }
     setIdentity(newIdentity);
     // Privacy invariant: no kind-0 profile broadcast on restore (see CLAUDE.md).
-  }, []);
+  }, [isCurrentDevice]);
 
   const setSignerMode = useCallback((mode: SignerMode) => {
     if (!isCurrentDevice()) return;

@@ -5,14 +5,14 @@ import {
 import { useToast } from '@chakra-ui/react';
 import type { MarmotGroup, PendingInvitation } from '@941design/marmot';
 import type { WritableStores } from '@941design/marmot/storage';
-import { groupSessionWipeCheckpoint, resumeApplicationWipe, wipeApplicationGroups } from '@/src/lib/marmot/groupSessionWipeCheckpoint';
+import { groupSessionWipeCheckpoint, isStoredWipeAccount, resumeApplicationWipe, wipeApplicationGroups } from '@/src/lib/marmot/groupSessionWipeCheckpoint';
 import { startInviteExpirySweep } from '@/src/lib/marmot/inviteExpirySweep';
 import { clearAllGroupData } from '@/src/lib/marmot/groupSessionStores';
 import { deprecatedGroupPeers, rosterPeers, selectDmMembership } from '@/src/lib/walledGarden';
 import { useNostrIdentity } from './NostrIdentityContext';
 import { useProfile } from './ProfileContext';
 import { useCopy } from './LanguageContext';
-import { STORAGE_KEYS, type Group, type UserProfile } from '@/src/types';
+import { type Group, type UserProfile } from '@/src/types';
 import {
   bootstrapAccountClient, createStoreWipeGuard, inboxRelayList, createPublishedBuildGuard, reconcileOverlayGroups, openAccountStores,
   rebuildAccountForRelays, startAccountLifecycle, type AccountClient, type AccountClientHandle, type AccountLifecycle, type BootstrapInput, type LeaseState,
@@ -41,9 +41,8 @@ import type { PendingInviteSelection } from '@/src/lib/marmot/membership/cancelI
 import type { GroupRumorSender } from '@/src/lib/marmot/send';
 import { getActiveGroupId } from '@/src/lib/activeViewStore';
 import { getEffectiveRelays } from '@/src/lib/relay';
-import { getDeviceResetGeneration } from '@/src/lib/storage';
-import { loadStoredIdentity, npubToPubkeyHex } from '@/src/lib/nostrKeys';
-import { loadVerifiedNip46Account, parseSignerAccountPubkey } from '@/src/lib/nip46Perms';
+import { getDeviceResetGeneration, resetAllData } from '@/src/lib/storage';
+import { npubToPubkeyHex } from '@/src/lib/nostrKeys';
 import { loadKnownPeers, markKnownPeersMigrationComplete, rememberKnownPeers } from '@/src/lib/knownPeers';
 import { MAINTAINER_PUBKEYS_HEX } from '@/src/config/maintainer';
 import { purgeStrangerContacts } from '@/src/lib/contacts';
@@ -88,15 +87,6 @@ type ExplicitWipe = {
 };
 
 type UnavailableReason = Extract<LeaseState, { reason: string }>['reason'];
-
-function isStoredWipeAccount(mode: 'local' | 'nip07' | 'nip46', owner: string): boolean {
-  const storedMode = localStorage.getItem(STORAGE_KEYS.signerMode) ?? 'local';
-  if (storedMode !== mode) return false;
-  const storedOwner = mode === 'local' ? loadStoredIdentity()?.pubkeyHex
-    : mode === 'nip46' ? loadVerifiedNip46Account(localStorage)
-    : parseSignerAccountPubkey(localStorage.getItem(STORAGE_KEYS.nip07Account));
-  return storedOwner?.toLowerCase() === owner.toLowerCase();
-}
 
 /** The group ids with a pending invitation in the session's library (the one rule for keeping held invite contexts). */
 const pendingGroupIdsOf = (session: Session) => async () =>
@@ -161,7 +151,7 @@ interface MarmotContextValue {
   grantAdmin(groupId: string, pubkey: string): Promise<GroupActionResult>;
   renameGroup(groupId: string, name: string): Promise<GroupActionResult>;
   rebuildForRelays(relays: string[]): Promise<void>;
-  wipeLocalGroups(resetAppData: () => Promise<void>): Promise<void>;
+  wipeLocalGroups(assertPageCurrent: () => void): Promise<void>;
   knownPeersRevision: number;
   notifyKnownPeersChanged(): void;
   blockedPeersRevision: number;
@@ -838,13 +828,16 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     setRelays([...next]);
     return promise;
   }, []);
-  const wipeLocalGroups = useCallback(async (resetAppData: () => Promise<void>) => {
+  const wipeLocalGroups = useCallback(async (assertPageCurrent: () => void) => {
     const sameDeviceGeneration = () => deviceResetGeneration === getDeviceResetGeneration();
     if (!sameDeviceGeneration()) throw new Error('The device was already reset in another tab');
     const owner = signerMode === 'local' ? pubkeyHex : signerAccountPubkey;
     if (!owner) {
       if (signerMode !== 'local') throw new Error('Reconnect the signer to verify which group account to wipe');
-      await resetAppData();
+      await resetAllData({ assertCurrent() {
+        assertPageCurrent();
+        if (!isStoredWipeAccount('local', null)) throw new Error('The stored account changed before the wipe');
+      } });
       return;
     }
     if (explicitWipe.current !== null) throw new Error('A group wipe is already in progress');
@@ -865,10 +858,24 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       async run(stores) {
         assertBeforeReset();
         if (!stores.lease.held || stores.account.account !== owner) throw new Error('Group account lease is unavailable');
-        await wipeApplicationGroups(stores, clearAllGroupData);
-        assertBeforeReset();
-        if (!stores.lease.held) throw new Error('Group account lease was lost during the wipe');
-        await resetAppData();
+        const assertOwner = () => {
+          assertCurrent();
+          assertPageCurrent();
+          if (!stores.lease.held) throw new Error('Group account lease was lost during the wipe');
+          if (!isStoredWipeAccount(signerMode, owner)) throw new Error('The stored signer account changed during the wipe');
+        };
+        await resetAllData({
+          assertCurrent: assertOwner,
+          group: {
+            owner,
+            assertCurrent: assertBeforeReset,
+            async clear() {
+              assertOwner();
+              await wipeApplicationGroups(stores, clearAllGroupData);
+              assertOwner();
+            },
+          },
+        });
       },
     };
     // Acquire the lease before stopping a waiting lifecycle: a refused wipe

@@ -5,6 +5,7 @@
  * in the default idb-keyval store.
  */
 
+import { settleCleanup } from '@/src/lib/settleCleanup';
 import { get, set, del, keys, delMany } from 'idb-keyval';
 import { parseDirectPayload, directConversationId } from '@/src/lib/directMessages';
 import type { RoledAttachments } from '@/src/lib/media/imageMessage';
@@ -1011,7 +1012,7 @@ export function clearMessages(groupId: string): Promise<void> {
     .catch((err) => {
       console.warn('[chatPersistence] clearMessages: messageEdits aux cleanup failed', err);
     });
-  return Promise.all([next, auxCleanup]).then(() => undefined);
+  return settleCleanup([next, auxCleanup]);
 }
 
 // ─── Single-peer history wipe on block (epic-block-contact, S3) ────────────
@@ -1147,7 +1148,7 @@ export async function clearAllGroupMessages(): Promise<void> {
   const groupIds = allKeys.filter((key): key is string =>
     typeof key === 'string' && key.startsWith(prefix) && !key.slice(prefix.length).startsWith('dm:'),
   ).map((key) => key.slice(prefix.length));
-  await Promise.all(groupIds.map(clearMessages));
+  await settleCleanup(groupIds.map(clearMessages));
 }
 
 /**

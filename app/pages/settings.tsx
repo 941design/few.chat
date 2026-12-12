@@ -51,7 +51,7 @@ import { applyRelayChangesToPool, getNdk } from '@/src/lib/ndkClient';
 import { useMarmot } from '@/src/context/MarmotContext';
 import { NDKRelayStatus } from '@nostr-dev-kit/ndk';
 import { relayStatusFor, relayStatusCategory } from '@/src/lib/relayStatus';
-import { resetAllData } from '@/src/lib/storage';
+import { getDeviceResetGeneration, getPendingDeviceWipe } from '@/src/lib/storage';
 import type { BackupLookup } from '@/src/lib/backup/relayBackup';
 import {
   getStoredTurnServer,
@@ -181,6 +181,7 @@ export default function SettingsPage() {
   const toast = useToast();
   const [npubCopied, setNpubCopied] = useState(false);
   const [wipeConfirmInput, setWipeConfirmInput] = useState('');
+  const [wipingDevice, setWipingDevice] = useState(false);
   // Per-theme card watercolors, generated once on the client (SSR/first paint
   // uses each theme's static banner fallback, then upgrades to a fresh render).
   const [cardBanners, setCardBanners] = useState<Record<string, string>>({});
@@ -495,6 +496,8 @@ export default function SettingsPage() {
   }, [backupRestoreDisclosure]);
 
   const handleRestore = useCallback(async () => {
+    const generation = getDeviceResetGeneration();
+    const canRestore = () => getPendingDeviceWipe() === null && getDeviceResetGeneration() === generation;
     setRestoreLoading(true);
     setRestoreError(null);
     setBackupNotice(null);
@@ -539,7 +542,7 @@ export default function SettingsPage() {
         if (sorted.length > 0) {
           const meta = JSON.parse(sorted[0].content ?? '{}');
           const nickname = meta.name || meta.display_name || '';
-          if (nickname) {
+          if (nickname && canRestore()) {
             saveProfile({ nickname, avatar: savedProfile.avatar });
           }
         }
@@ -550,6 +553,7 @@ export default function SettingsPage() {
       // Pause scheduled backups for the recovered identity until the user has
       // decided on the backup that may exist on relays (see markRestorePending).
       const { markRestorePending } = await import('@/src/lib/backup/relayBackup');
+      if (!canRestore()) return;
       markRestorePending(restoredPubkey);
 
       await replaceIdentity({
@@ -557,6 +561,7 @@ export default function SettingsPage() {
         pubkeyHex: restoredPubkey,
         seedHex: restoredIdentity.seedHex,
       });
+      if (!canRestore()) return;
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEYS.nostrBackedUp, 'true');
       }
@@ -1552,23 +1557,28 @@ export default function SettingsPage() {
                           size="sm"
                           colorScheme="danger"
                           isDisabled={wipeConfirmInput !== copy.advanced.dangerZone.wipeConfirmWord}
+                          isLoading={wipingDevice}
+                          loadingText={copy.advanced.dangerZone.wipeRecoveryProgress}
                           onClick={async () => {
                             // Await the wipe: reloading first can abort the IndexedDB clears.
+                            setWipingDevice(true);
                             const identity = wipeIdentity.current;
+                            const startingGeneration = getDeviceResetGeneration();
                             const assertCurrent = () => {
                               if (!wipePageMounted.current || wipeIdentity.current !== identity) {
                                 throw new Error('The account changed while waiting to reset it');
                               }
                             };
                             try {
-                              await wipeLocalGroups(async () => {
-                                assertCurrent();
-                                await resetAllData();
-                              });
-                              assertCurrent();
+                              await wipeLocalGroups(assertCurrent);
                               window.location.reload();
                             } catch (error) {
                               console.warn('[Settings] local wipe failed', error);
+                              if (getPendingDeviceWipe() !== null || startingGeneration !== getDeviceResetGeneration()) {
+                                window.location.reload();
+                                return;
+                              }
+                              setWipingDevice(false);
                               toast({ title: copy.advanced.dangerZone.wipeError, status: 'error' });
                             }
                           }}

@@ -1,3 +1,5 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import type {
   LanguageCode,
   Settings,
@@ -5,7 +7,8 @@ import type {
 } from '@/src/types';
 import { INTERRUPTED_TEXT_PREFIX } from './marmot/send/interruptedText';
 import { DM_SEND_PREFIX } from './dmInterruptedSend';
-import { suspendBackups } from '@/src/lib/backup/suspension';
+import { withDeviceWipeLock } from './deviceWipeLock';
+import { isBackupsSuspended, suspendBackups } from '@/src/lib/backup/suspension';
 import { STORAGE_KEYS } from '@/src/types';
 import { DEFAULT_THEME_NAME, normalizeThemeName } from '@/src/lib/theme';
 import { AVATAR_BROWSER_CONFIG, capNickname } from '@/src/config/profile';
@@ -52,6 +55,7 @@ function readItem<T>(key: string, defaultValue: T): T {
 function writeItem<T>(key: string, value: T): void {
   if (!isStorageAvailable()) return;
   try {
+    if (isBackupsSuspended() || localStorage.getItem(DEVICE_WIPE_KEY) !== null) return;
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Silent fail — storage may be full or restricted
@@ -128,81 +132,194 @@ export function writeUserProfile(profile: UserProfile): void {
   writeItem(STORAGE_KEYS.userProfile, normalizeUserProfile(profile));
 }
 
-/** Test seam: the IndexedDB clear step. */
-export type ResetAllDataDeps = { clearIdb?: () => Promise<void> };
-
 const RESET_GENERATION_KEY = 'lp_deviceResetGeneration_v1';
+export const INVALID_DEVICE_WIPE = 'invalid-checkpoint';
+export const DEVICE_WIPE_STARTED_EVENT = 'few:device-wipe-started';
+export const DEVICE_WIPE_KEY = 'lp_deviceWipe_v1';
 
-// A device-only generation lets a tab reject stale in-memory credentials after a wipe.
+function clearLocalData(): void {
+  const prefixes = [INTERRUPTED_TEXT_PREFIX, DM_SEND_PREFIX, 'lp_marmotInboxDiscovery:',
+    FOREIGN_INBOX_RELAY_LIST_PREFIX, KEY_PACKAGE_COVERAGE_PREFIX];
+  const scopedKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
+    .filter((key): key is string => key !== null && prefixes.some((prefix) => key.startsWith(prefix)));
+  const errors: unknown[] = [];
+  for (const key of [...Object.values(STORAGE_KEYS), ...scopedKeys]) {
+    try {
+      localStorage.removeItem(key);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, 'Failed to remove local account data');
+}
+
+const clearStores = {
+  groups: async () => (await import('@/src/lib/marmot/groupStorage')).clearAllGroupData(),
+  messages: async () => (await import('@/src/lib/marmot/chatPersistence')).clearAllMessages(),
+  invites: async () => (await import('@/src/lib/marmot/inviteLinkStorage')).clearAllInviteLinks(),
+  admissions: async () => (await import('@/src/lib/marmot/linkAdmission/admissionStateWipe')).clearAllLinkAdmissionState(),
+  requests: async () => (await import('@/src/lib/marmot/joinRequestStorage')).clearAllPendingJoinRequests(),
+  polls: async () => (await import('@/src/lib/marmot/pollPersistence')).clearAllPollData(),
+  media: async () => (await import('@/src/lib/marmot/mediaPersistence')).clearAllMedia(),
+  reactions: async () => (await import('@/src/lib/reactions/api')).clearAllReactions(),
+  edits: async () => (await import('@/src/lib/messageEdits/api')).clearAllMessageEditsState(),
+};
+
+type ClearStep = 'local' | keyof typeof clearStores;
+const credentialKeys = [STORAGE_KEYS.signerMode, STORAGE_KEYS.nostrIdentity, STORAGE_KEYS.nip07Account,
+  STORAGE_KEYS.nip46Account, STORAGE_KEYS.nip46Session] as const;
+type CredentialBindings = Partial<Record<typeof credentialKeys[number], string>>;
+type WipeCheckpoint = {
+  generation: string;
+  pending: ClearStep[];
+  credentials: CredentialBindings;
+  groupOwner?: string;
+  language?: LanguageCode;
+};
+
+export class DeviceWipeAccountChangedError extends Error {
+  constructor() { super('The stored account changed during device cleanup'); }
+}
+
+// A failed local clear can leave any subset of credentials behind. Compare
+// only salted fingerprints so the checkpoint never becomes another key store.
+function credentialBindings(generation: string): CredentialBindings {
+  const values: CredentialBindings = {};
+  for (const key of credentialKeys) {
+    const raw = localStorage.getItem(key);
+    if (raw !== null) values[key] = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify([generation, key, raw]))));
+  }
+  return values;
+}
+
+function assertWipeCredentials(checkpoint: WipeCheckpoint): void {
+  const current = credentialBindings(checkpoint.generation);
+  for (const key of credentialKeys) {
+    if (current[key] !== undefined && (!checkpoint.pending.includes('local') || checkpoint.credentials[key] !== current[key])) {
+      throw new DeviceWipeAccountChangedError();
+    }
+  }
+}
+export type DeviceWipeGroup = { owner: string; assertCurrent: () => void; clear: () => Promise<void> };
+type ResetAllDataDeps = { stores?: Partial<typeof clearStores>; group?: DeviceWipeGroup; assertCurrent?: () => void };
+
+export function getDeviceWipeLanguage(): LanguageCode | undefined {
+  try {
+    const language = readCheckpoint()?.language;
+    return language === 'de' || language === 'en' ? language : undefined;
+  } catch { return undefined; }
+}
+
+function isHexDigest(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+function readCheckpoint(): WipeCheckpoint | null {
+  const raw = localStorage.getItem(DEVICE_WIPE_KEY);
+  if (raw === null) return null;
+  const checkpoint = JSON.parse(raw);
+  const credentials = checkpoint?.credentials;
+  const validCredentials = credentials && typeof credentials === 'object' && !Array.isArray(credentials) &&
+    Object.values(credentials).every(isHexDigest);
+  const knownSteps = Array.isArray(checkpoint?.pending) && checkpoint.pending.every((name: unknown) =>
+    name === 'local' || (typeof name === 'string' && Object.prototype.hasOwnProperty.call(clearStores, name)));
+  if (!validCredentials || !knownSteps || typeof checkpoint.generation !== 'string' || !checkpoint.generation ||
+    (checkpoint.groupOwner !== undefined && !isHexDigest(checkpoint.groupOwner))) {
+    throw new Error('Invalid device wipe checkpoint');
+  }
+  return checkpoint;
+}
+
+/** Startup can show the recovery view before constructing any account providers. */
+export function getPendingDeviceWipe(): string | null {
+  try {
+    return readCheckpoint()?.generation ?? null;
+  } catch {
+    // An existing but damaged marker still fences account startup.
+    try { return localStorage.getItem(DEVICE_WIPE_KEY) === null ? null : INVALID_DEVICE_WIPE; }
+    catch { return null; }
+  }
+}
+
 export function getDeviceResetGeneration(): string | null {
   try {
-    return localStorage.getItem(RESET_GENERATION_KEY);
+    return getPendingDeviceWipe() ?? localStorage.getItem(RESET_GENERATION_KEY);
   } catch {
     return null;
   }
 }
 
-export async function resetAllData(deps: ResetAllDataDeps = {}): Promise<void> {
-  // First, before anything is removed: a backup published from here on would
-  // snapshot the half-wiped storage under the old key.
-  suspendBackups();
-  if (!isStorageAvailable()) return;
-  const scopedKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
-    .filter((key): key is string => !!key &&
-      (key.startsWith(INTERRUPTED_TEXT_PREFIX) || key.startsWith(DM_SEND_PREFIX) || key.startsWith('lp_marmotInboxDiscovery:') || key.startsWith(FOREIGN_INBOX_RELAY_LIST_PREFIX) ||
-        key.startsWith(KEY_PACKAGE_COVERAGE_PREFIX)));
-  for (const key of [...Object.values(STORAGE_KEYS), ...scopedKeys]) {
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      // Silent fail
+async function finishWipe(checkpoint: WipeCheckpoint, deps: ResetAllDataDeps): Promise<void> {
+  const { generation, pending } = checkpoint;
+  try {
+    // The marker is already durable. Write the new generation before removing
+    // credentials so it still fences old tab handles after the marker is cleared.
+    assertWipeCredentials(checkpoint);
+    localStorage.setItem(RESET_GENERATION_KEY, generation);
+    if (checkpoint.groupOwner) {
+      if (deps.group) await deps.group.clear();
+      else {
+        const { resumeDeviceWipeGroups } = await import('./marmot/groupSessionWipeCheckpoint');
+        await resumeDeviceWipeGroups(checkpoint.groupOwner);
+      }
+      deps.assertCurrent?.();
+      assertWipeCredentials(checkpoint);
+      delete checkpoint.groupOwner;
+      localStorage.setItem(DEVICE_WIPE_KEY, JSON.stringify(checkpoint));
     }
-  }
-  // A page starting with the new generation must see the old credentials removed.
-  localStorage.setItem(RESET_GENERATION_KEY, globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
-
-  // Clear IndexedDB account-scoped data and WAIT for it: each clear runs
-  // regardless of whether another rejects (allSettled), so leftover data from
-  // the prior identity does not survive on disk, and the notice below is only
-  // sent once the data is really gone. A peer tab reloading on the notice
-  // therefore cannot rehydrate the wiped account from IndexedDB.
-  const clearIdb = deps.clearIdb ?? (typeof window !== 'undefined' ? clearAccountScopedIdbData : undefined);
-  if (clearIdb) {
-    try {
-      await clearIdb();
-    } catch (err) {
-      console.warn('[storage] resetAllData IDB clear failed:', err);
+    const results = await Promise.allSettled(pending.map(async (name) => {
+      if (name === 'local') clearLocalData();
+      else await (deps.stores?.[name] ?? clearStores[name])();
+    }));
+    const failed = pending.filter((_, index) => results[index].status === 'rejected');
+    if (failed.length) {
+      localStorage.setItem(DEVICE_WIPE_KEY, JSON.stringify({ ...checkpoint, pending: failed }));
+      throw new AggregateError(results.flatMap(result => result.status === 'rejected' ? [result.reason] : []),
+        'Device wipe incomplete');
     }
+    // A pre-existing tab can still finish a local write while IndexedDB clears.
+    // Recheck identity before sweeping those keys and releasing the fence.
+    const completed = { ...checkpoint, pending: [] };
+    localStorage.setItem(DEVICE_WIPE_KEY, JSON.stringify(completed));
+    assertWipeCredentials(completed);
+    clearLocalData();
+    localStorage.removeItem(DEVICE_WIPE_KEY);
+  } finally {
+    postAccountChanged();
   }
-
-  // Tell the other open tabs: their cached account state (reactions, groups,
-  // chat) is stale and they must reload. Posted even if a clear failed.
-  postAccountChanged();
 }
 
-async function clearAccountScopedIdbData(): Promise<void> {
-  const tasks: Array<Promise<unknown>> = [
-    import('@/src/lib/marmot/groupStorage').then(({ clearAllGroupData }) => clearAllGroupData()),
-    import('@/src/lib/marmot/chatPersistence').then(({ clearAllMessages }) => clearAllMessages()),
-    import('@/src/lib/marmot/inviteLinkStorage').then(({ clearAllInviteLinks }) => clearAllInviteLinks()),
-    // Tombstones, parked admin messages and link-key seen sets (few-link-tombstones, few-admin-parking, few-link-key-seen): account-scoped, never in the backup.
-    import('@/src/lib/marmot/linkAdmission/admissionStateWipe').then(({ clearAllLinkAdmissionState }) => clearAllLinkAdmissionState()),
-    import('@/src/lib/marmot/joinRequestStorage').then(({ clearAllPendingJoinRequests }) => clearAllPendingJoinRequests()),
-    import('@/src/lib/marmot/pollPersistence').then(({ clearAllPollData }) => clearAllPollData()),
-    import('@/src/lib/marmot/mediaPersistence').then(({ clearAllMedia }) => clearAllMedia()),
-    // Wipe both reaction namespaces (few:reactions:group:* and few:reactions:dm:*)
-    // so reactions from one identity do not survive an account switch (AC-14, D11).
-    import('@/src/lib/reactions/api').then(({ clearAllReactions }) => clearAllReactions()),
-    // Wipe the message-edits pending-signal buffer, delete-marker set, and
-    // slot-meta bookkeeping (epic-feature-request-message-edit-and-delete, S3)
-    // so a delete/edit signal buffered for a previous identity cannot leak
-    // into a newly-switched-to identity's session.
-    import('@/src/lib/messageEdits/api').then(({ clearAllMessageEditsState }) => clearAllMessageEditsState()),
-  ];
-  const results = await Promise.allSettled(tasks);
-  for (const result of results) {
-    if (result.status === 'rejected') {
-      console.warn('[storage] resetAllData IDB clear failed:', result.reason);
-    }
-  }
+export function resetAllData(deps: ResetAllDataDeps = {}): Promise<void> {
+  const before = getDeviceResetGeneration();
+  return withDeviceWipeLock(async () => {
+    if (getDeviceResetGeneration() !== before) throw new Error('The device reset changed in another tab');
+    deps.assertCurrent?.();
+    deps.group?.assertCurrent();
+    if (deps.group && !isHexDigest(deps.group.owner)) throw new Error('Invalid group wipe owner');
+    const pending = readCheckpoint();
+    if (pending) throw new Error('The device already has a pending wipe');
+    const generation = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    const stores = deps.stores ?? (typeof window !== 'undefined' ? clearStores : {});
+    const checkpoint: WipeCheckpoint = {
+      generation,
+      pending: ['local', ...Object.keys(stores) as (keyof typeof clearStores)[]],
+      credentials: credentialBindings(generation),
+      groupOwner: deps.group?.owner,
+      language: readStoredLanguage(),
+    };
+    localStorage.setItem(DEVICE_WIPE_KEY, JSON.stringify(checkpoint));
+    suspendBackups();
+    if (typeof window !== 'undefined') window.dispatchEvent?.(new Event(DEVICE_WIPE_STARTED_EVENT));
+    await finishWipe(checkpoint, deps);
+  });
+}
+
+export function resumeDeviceWipe(generation: string, deps: Pick<ResetAllDataDeps, 'stores'> = {}): Promise<void> {
+  return withDeviceWipeLock(async () => {
+    const checkpoint = readCheckpoint();
+    if (!checkpoint) return;
+    if (checkpoint.generation !== generation) throw new Error('The pending device wipe changed');
+    suspendBackups();
+    await finishWipe(checkpoint, deps);
+  });
 }

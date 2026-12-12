@@ -139,6 +139,7 @@
  * resolve call above.
  */
 
+import { settleCleanup } from '@/src/lib/settleCleanup';
 import {
   PENDING_SIGNAL_CAP, PENDING_SIGNAL_TTL_MS, PRESSURE_KEY, discardPressureForThreads, evictOldestIfOverCap,
   isGroupThreadKey, pressureAfterOffer, readPressure, recordDirect, recordRelease, replayPressure, representedEntries, sameAuthor, sameContribution,
@@ -1968,12 +1969,12 @@ export function resolvePendingSignalsForSlot(
  * clearAllMessages's existing account-switch hygiene).
  */
 export async function clearAllMessageEditsState(): Promise<void> {
-  await serialize(() => Promise.allSettled([
-    set(PENDING_SIGNALS_KEY, []),
-    set(PRESSURE_KEY, null),
-    set(DELETE_MARKERS_KEY, []),
-    set(SLOT_META_KEY, []),
-    set(PINNED_REVS_KEY, []),
+  await serialize(() => setMany([
+    [PENDING_SIGNALS_KEY, []],
+    [PRESSURE_KEY, null],
+    [DELETE_MARKERS_KEY, []],
+    [SLOT_META_KEY, []],
+    [PINNED_REVS_KEY, []],
   ]));
 }
 
@@ -1983,7 +1984,7 @@ export async function clearGroupMessageEditsState(): Promise<void> {
     const [pending, markers, slots] = await Promise.all([
       readPendingAll(), readMarkersAll(), readSlotMetaAll(),
     ]);
-    await Promise.all([
+    await settleCleanup([
       discardPressureForThreads(isGroupThreadKey),
       writePendingAll(pending.filter((entry) => !isGroupThreadKey(entry.threadKey))),
       writeMarkersAll(markers.filter((entry) => !isGroupThreadKey(entry.threadKey))),
@@ -2025,6 +2026,6 @@ export async function clearMessageEditsStateForThread(threadKey: string, canMuta
     if (nextSlotMeta.length !== slotMeta.length) writes.push(set(SLOT_META_KEY, nextSlotMeta));
     writes.push(discardPressureForThreads((key) => key === threadKey));
     writes.push(removePinsForThread(threadKey, canMutate));
-    await Promise.all(writes);
+    await settleCleanup(writes);
   });
 }
