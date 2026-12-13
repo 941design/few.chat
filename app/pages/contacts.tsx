@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Head from 'next/head';
 import NextLink from 'next/link';
-import { useRouter } from 'next/router';
+import Router, { useRouter } from 'next/router';
 import {
   Alert,
   AlertDescription,
@@ -22,6 +22,7 @@ import ThemeIcon from '@/src/components/ThemeIcon';
 import UserCard, { ConfirmButton } from '@/src/components/UserCard';
 import UnreadCountBadge from '@/src/components/UnreadCountBadge';
 import ContactChat from '@/src/components/contacts/ContactChat';
+import { clearedBannerRoute, navigationInFlightAfter, type NavigationEvent } from '@/src/components/contacts/addedBanner';
 import ShareContactCard from '@/src/components/contacts/ShareContactCard';
 import BlockContactButton from '@/src/components/contacts/BlockContactButton';
 // Voice/video calls are gated behind the CALLS_ENABLED feature toggle.
@@ -321,12 +322,34 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
   // flight"), never a "connected"/"paired" claim. Copy TEXT is S5's; this
   // story only wires the key and the trigger condition.
   const pairingEchoInFlight = router.query.pairing === 'sent' || router.query.pairing === 'pending';
-  const clearAddedBanner = useCallback(() => {
-    const query = { ...router.query };
-    delete query.added;
-    delete query.pairing;
-    void router.replace({ pathname: router.pathname, query }, undefined, { shallow: true, scroll: false });
-  }, [router]);
+  // Router.query/pathname only update when a navigation COMPLETES, so they cannot reveal an
+  // in-flight one. Track it via Router.events; a router.replace issued meanwhile would cancel
+  // the user's navigation and pull them back here.
+  const navigationInFlightRef = useRef(false);
+  useEffect(() => {
+    const on = (event: NavigationEvent) => () => {
+      navigationInFlightRef.current = navigationInFlightAfter(navigationInFlightRef.current, event);
+    };
+    const start = on('start');
+    const complete = on('complete');
+    const error = on('error');
+    Router.events.on('routeChangeStart', start);
+    Router.events.on('routeChangeComplete', complete);
+    Router.events.on('routeChangeError', error);
+    return () => {
+      Router.events.off('routeChangeStart', start);
+      Router.events.off('routeChangeComplete', complete);
+      Router.events.off('routeChangeError', error);
+    };
+  }, []);
+  // Returns true when the replace was issued (ContactChat latches its once-only dismissal
+  // on that); false = bailed, ContactChat retries on its next run.
+  const clearAddedBanner = useCallback((): boolean => {
+    const query = clearedBannerRoute(Router.query, contactPubkeyHex, navigationInFlightRef.current);
+    if (!query) return false;
+    void Router.replace({ pathname: Router.pathname, query }, undefined, { shallow: true, scroll: false });
+    return true;
+  }, [contactPubkeyHex]);
   const { pubkeyHex, privateKeyHex } = useNostrIdentity();
   const { profile: ownProfile } = useProfile();
   // Re-read the contact after block changes or incoming profile updates.

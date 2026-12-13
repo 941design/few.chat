@@ -1,0 +1,47 @@
+{
+  "root_cause": "The onPeerMessageVisible effect in ContactChat fired whenever ANY non-tombstoned peer message was in visibleMessages, with no notion of 'new since the view opened' and no regard for the loading state, so peer messages stored before the contact was added counted as a reply and stripped ?added/?pairing on first render. Separately, clearAddedBanner replaced using the render-time router snapshot and could fire (and re-fire) after the user had navigated away, cancelling that navigation.",
+  "fix_description": "Pure logic in app/src/components/contacts/addedBanner.ts. evaluatePeerReply snapshots peer message ids at the first non-loading render and signals dismissal when an id outside that baseline appears (id comparison, not createdAt: peer clocks untrusted, gift wraps backdated). The once-only latch (markPeerReplyDismissed) is set by ContactChat only when onPeerMessageVisible returns true, so a bailed dismissal is retried on the next effect run. On a threadId change the reply state resets and that render's evaluation is skipped (loading is stale-false from the previous thread). In contacts.tsx, clearAddedBanner returns false without replacing while a navigation is in flight (ref driven by Router.events routeChangeStart/Complete/Error, unsubscribed on unmount), when Router.query.id is not this contact, or when the banner params are gone. Note Router.query only updates after a navigation completes, so the id check is a secondary guard; the in-flight ref is what protects an ongoing navigation.",
+  "files_changed": [
+    "app/src/components/contacts/ContactChat.tsx",
+    "app/pages/contacts.tsx",
+    "app/src/components/contacts/addedBanner.ts (new)",
+    "app/tests/unit/contactAddedBanner.test.ts (new)",
+    "bug-reports/contact-added-banner-premature-dismiss-contract.json (new)"
+  ],
+  "tests_added": [
+    "app/tests/unit/contactAddedBanner.test.ts: 14 tests (reply evaluation, bailed-dismissal retry, thread-change reset, in-flight flag, clearedBannerRoute incl. in-flight guard)"
+  ],
+  "baseline_tests": {
+    "files": 479,
+    "passed": 9693,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 480,
+    "passed": 9707,
+    "skipped": 1
+  },
+  "lint_baseline": "npm run lint (next lint) is not configured (no ESLint config; it prompts interactively), so no lint baseline exists; nothing run or changed",
+  "typecheck_baseline": "npx tsc --noEmit and npx tsc -p tsconfig.tests-marmot.json --noEmit clean after remediation round 1",
+  "repro_red_evidence": "Extracted the original semantics verbatim into evaluatePeerReply (dismiss = any peer message id present) and clearedBannerRoute (strip params unconditionally), then ran the new test file: 6 of 8 failed, including 'does not dismiss for peer messages stored before the contact was added' (the reported bug) and 'returns null when the router is no longer on that contact view'. After implementing the fix all 8 pass.",
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine",
+    "scope": "project_specific",
+    "harder_than_needed": "",
+    "surprised_by": "",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "remediation_history": [
+    {
+      "round": 1,
+      "trigger": "Fable review B1: Router.query is state-backed so the id-mismatch guard cannot detect an in-flight navigation; plus non-blocking caveat on stale baseline at thread change",
+      "changes": "Router.events in-flight ref; boolean return + latch-on-success; thread-change skip; tests extended; original overclaiming comment and result claim corrected",
+      "full_suite": "480 files, 9707 passed, 1 skipped"
+    }
+  ],
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1
+}

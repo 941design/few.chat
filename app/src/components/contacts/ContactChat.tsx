@@ -61,6 +61,7 @@ import {
 } from '@/src/lib/messageEdits/api';
 import { DELETE_EDIT_RUMOR_KIND, hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
 import { useCopy } from '@/src/context/LanguageContext';
+import { INITIAL_PEER_REPLY_STATE, evaluatePeerReply, markPeerReplyDismissed, peerReplyEntryForThread, type PeerReplyState } from '@/src/components/contacts/addedBanner';
 
 type ContactChatProps = {
   peerPubkeyHex: string;
@@ -76,7 +77,7 @@ type ContactChatProps = {
   source?: 'feedback';
   /** Optional composer placeholder override (feedback surface supplies its own). */
   composerPlaceholder?: string;
-  onPeerMessageVisible?: () => void;
+  onPeerMessageVisible?: () => boolean;
 };
 
 function toMessage(
@@ -352,13 +353,23 @@ export default function ContactChat({
   // The open thread's rows only: until the thread-open seed runs, state can still hold
   // the previous conversation (the component is not keyed by peer).
   const visibleMessages = useMemo(() => messagesForThread(messages, threadId), [messages, threadId]);
+  // Banner dismissal: only a peer message that was NOT present when the thread finished
+  // loading counts as a reply (see evaluatePeerReply). Reset when the thread changes.
+  // The latch is set only when onPeerMessageVisible reports the dismissal was performed.
+  const peerReplyRef = useRef<{ threadId: string; state: PeerReplyState }>({ threadId, state: INITIAL_PEER_REPLY_STATE });
   useEffect(() => {
-    if (onPeerMessageVisible && visibleMessages.some((message) =>
-      !message.tombstoned && message.senderPubkey.toLowerCase() === peerPubkeyHex.toLowerCase(),
-    )) {
-      onPeerMessageVisible();
-    }
-  }, [onPeerMessageVisible, peerPubkeyHex, visibleMessages]);
+    if (!onPeerMessageVisible) return;
+    const { entry, reset } = peerReplyEntryForThread(peerReplyRef.current, threadId);
+    peerReplyRef.current = entry;
+    if (reset) return; // `loading` is stale (previous thread) in this render
+    const peer = peerPubkeyHex.toLowerCase();
+    const peerMessageIds = visibleMessages
+      .filter((message) => !message.tombstoned && message.senderPubkey.toLowerCase() === peer)
+      .map((message) => message.id);
+    const result = evaluatePeerReply(entry.state, { loading, peerMessageIds });
+    entry.state = result.state;
+    if (result.dismiss && onPeerMessageVisible()) entry.state = markPeerReplyDismissed(entry.state);
+  }, [onPeerMessageVisible, peerPubkeyHex, threadId, visibleMessages, loading]);
   const reactionsByMessageId = useDirectReactions(peerPubkeyHex, pubkeyHex, visibleMessages);
   // Ref to messages for use inside stable callbacks (avoids stale closure)
   const messagesRef = useRef<ChatMessage[]>(visibleMessages);

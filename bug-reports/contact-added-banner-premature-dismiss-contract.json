@@ -1,0 +1,26 @@
+{
+  "slug": "contact-added-banner-premature-dismiss",
+  "scope": "Dismiss the contact-added/pairing banner only on a genuine peer reply, and make the dismissal route a no-op when the router has left that contact view.",
+  "files_to_modify": [
+    "app/src/components/contacts/ContactChat.tsx (onPeerMessageVisible effect only)",
+    "app/pages/contacts.tsx (clearAddedBanner + imports only)"
+  ],
+  "files_to_create": [
+    "app/src/components/contacts/addedBanner.ts (pure decision logic)",
+    "app/tests/unit/contactAddedBanner.test.ts"
+  ],
+  "constraints": [
+    "Genuine reply = peer message id absent from the set captured at the first loaded render (not createdAt-based; peer clocks are untrusted)",
+    "Dismissal fires at most once",
+    "No new user-facing text; no changes to app/src/types/index.ts or other dirty files; unit tests are pure-function only (no jsdom)",
+    "clearAddedBanner bails while a navigation is in flight (tracked via Router.events routeChangeStart/Complete/Error), when query.id differs, or when banner params are gone; Router.query alone cannot detect an in-flight navigation",
+    "onPeerMessageVisible returns boolean; the once-only latch is set only when it returns true (bailed attempts retry on the next effect run)",
+    "On a threadId change the reply state resets and evaluation is skipped for that render (stale loading=false)"
+  ],
+  "non_goals": [
+    "Changing banner copy or the ?added/?pairing contract",
+    "Handling a peer switch inside one mounted ContactChat beyond resetting the baseline per threadId",
+    "Fixing e2e specs (lead runs the e2e gate)"
+  ],
+  "remediation_scope_growth": "Round 1: added Router.events in-flight tracking in contacts.tsx, boolean return from onPeerMessageVisible, thread-change skip in ContactChat effect."
+}
