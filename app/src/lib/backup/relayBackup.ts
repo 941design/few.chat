@@ -7,6 +7,7 @@
  */
 
 import { notifyRestoreGuardChanged, notifyBackupStatus } from './status';
+import { payloadFingerprint } from './acceptedFingerprint';
 import { STORAGE_KEYS } from '@/src/types';
 import { getEffectiveRelays } from '@/src/lib/relay';
 import type { EventSigner } from 'applesauce-core';
@@ -93,7 +94,7 @@ export async function publishBackup(
   pubkeyHex: string,
   ndk: NDK,
   mayPublish?: () => boolean,
-): Promise<{ ok: boolean; error?: string; skipped?: true }> {
+): Promise<{ ok: boolean; error?: string; skipped?: true; fingerprint?: string }> {
   try {
     const payload = await collectBackupPayload(true);
     if (!canPublishPayload(payload)) {
@@ -118,7 +119,7 @@ export async function publishBackup(
     // Signing may take long enough for a wipe or identity replacement.
     if (mayPublish && !mayPublish()) return { ok: false, skipped: true };
     const accepted = await ndkEvent.publish(relaySet);
-    return accepted.size > 0 ? { ok: true } : { ok: false, error: 'No relay accepted the backup' };
+    return accepted.size > 0 ? { ok: true, fingerprint: payloadFingerprint(payload, relayUrls) } : { ok: false, error: 'No relay accepted the backup' };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'publish failed';
     return { ok: false, error: message };

@@ -69,7 +69,12 @@ not of the backup's existence.
 background the app — but **debounced**, so it publishes at most once every few minutes. Two
 honest consequences follow: a change made and then immediately followed by closing the app,
 inside that window, may **not** be captured at that moment; and a change to settings alone does
-not by itself trigger a save — it rides along with the next one that does.
+not trigger a save at the moment it is made — it is saved the next time the app is backgrounded
+or with the next save that happens. Backgrounding the app saves only what is owed: a save
+already waiting is sent right away, and otherwise a save happens only if your backed-up data, or the list of relays it is saved to,
+differs from what was last confirmed from this device. A change to the relay list is therefore
+also saved the next time the app is backgrounded. Switching away and back with nothing changed
+neither publishes nor shows a waiting change.
 
 **A change that has not been saved yet survives a reload.** The need for a backup is recorded on
 the device the moment something changes, including

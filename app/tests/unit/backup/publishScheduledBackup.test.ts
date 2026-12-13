@@ -4,7 +4,7 @@
  * backup that was not published as a failure so BackupScheduler retries it, and
  * must never overwrite a relay backup the user has not yet restored or skipped.
  */
-import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
 
 const connectNdk = vi.fn();
 const publishBackup = vi.fn();
@@ -18,6 +18,8 @@ vi.mock('@/src/lib/backup/relayBackup', () => ({
   publishBackup: (...args: unknown[]) => publishBackup(...args),
   lookupBackup: (...args: unknown[]) => lookupBackup(...args),
   isRestorePending: (pk: string) => pendingFor === pk,
+  collectBackupPayload: async () => ({ version: 1, createdAt: 1, settings: null, userProfile: { nickname: 'n', avatar: null } }),
+  getBackupRelays: () => ['wss://r'],
   settleRestoreGuard: (lookup: { status: string }) => {
     if (lookup.status === 'none') pendingFor = null;
   },
@@ -137,5 +139,46 @@ describe('markBackupDirty — changes are never dropped for want of a scheduler'
     activateBackupScheduler(b as unknown as BackupScheduler, 'bb')();
     expect(a.markDirty).toHaveBeenCalledTimes(1);
     expect(b.markDirty).toHaveBeenCalledOnce();
+  });
+});
+
+describe('accepted fingerprint recording', () => {
+  const key = 'few:relay-backup-status:bb:fingerprint';
+  const stored = () => localStorage.getItem(key);
+  beforeEach(() => {
+    const mem = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => void mem.set(k, v),
+      removeItem: (k: string) => void mem.delete(k),
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('persists the fingerprint of a successful publish, so an unchanged hide marks nothing', async () => {
+    const { payloadFingerprint } = await import('@/src/lib/backup/acceptedFingerprint');
+    const fp = payloadFingerprint({ version: 1, createdAt: 9, settings: null, userProfile: { nickname: 'n', avatar: null } }, ['wss://r']);
+    publishBackup.mockResolvedValue({ ok: true, fingerprint: fp });
+    expect(await publishScheduledBackup('aa', 'bb')).toBe(true);
+    expect(stored()).toBe(fp);
+    const { flushOnPageHide } = await import('@/src/context/BackupContext');
+    await flushOnPageHide('bb');
+    expect(localStorage.getItem('few-backup-dirty')).toBeNull();
+  });
+
+  it.each([
+    ['refused', { ok: false, error: 'no relay' }],
+    ['skipped', { ok: false, skipped: true, fingerprint: 'x' }],
+  ])('records nothing for a %s attempt', async (_n, result) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    publishBackup.mockResolvedValue(result);
+    await publishScheduledBackup('aa', 'bb');
+    expect(stored()).toBeNull();
+  });
+
+  it('records nothing for a stale attempt', async () => {
+    publishBackup.mockImplementation(async () => { bindBackupIdentity('other'); return { ok: true, fingerprint: 'x' }; });
+    await publishScheduledBackup('aa', 'bb');
+    expect(stored()).toBeNull();
   });
 });

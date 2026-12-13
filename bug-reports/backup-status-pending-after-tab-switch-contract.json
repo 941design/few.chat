@@ -1,0 +1,14 @@
+{
+  "slug": "backup-status-pending-after-tab-switch",
+  "invariants": [
+    "Page hide with no pending dirty mark, a payload equal to the last confirmed one AND an unchanged relay list writes no dirty mark and schedules no publish (status stays saved).",
+    "Page hide with an existing dirty mark flushes it immediately (markBackupDirty(true)).",
+    "Page hide with a changed payload, a changed relay list, an unreadable payload, or nothing ever confirmed still marks dirty, so settings and relay-list changes (no marking writer) are never lost and corrupt records surface as failing saves.",
+    "Only a hash of the payload (createdAt excluded) plus sorted relay list is persisted, under the account-scoped backup-status prefix; no plaintext, no new publish channel.",
+    "The fingerprint is recorded only by a publish that at least one relay accepted; refused, skipped and stale attempts record nothing."
+  ],
+  "non_goals": [
+    "Changing which writers call markBackupDirty",
+    "Scheduler debounce semantics"
+  ]
+}

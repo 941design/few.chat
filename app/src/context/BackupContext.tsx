@@ -15,6 +15,8 @@ import React, { createContext, useContext, useEffect, useSyncExternalStore } fro
 import {
   BackupScheduler,
   isRestorePending,
+  collectBackupPayload,
+  getBackupRelays,
   lookupBackup,
   publishBackup,
   settleRestoreGuard,
@@ -22,6 +24,7 @@ import {
 import { DEVICE_WIPE_KEY, RESET_GENERATION_KEY } from '@/src/lib/deviceWipeLock';
 import { STORAGE_KEYS } from '@/src/types';
 import { getRelayBackupStatus, notifyBackupStatus, onRestoreGuardChanged, resetBackupStatusMemory, recordBackupAccepted, recordBackupPhase, subscribeBackupStatus, type RelayBackupStatus } from '@/src/lib/backup/status';
+import { payloadFingerprint, readAcceptedFingerprint, recordAcceptedFingerprint } from '@/src/lib/backup/acceptedFingerprint';
 import { clearDirtyMarkIfUnchanged, readDirtyMark, readDirtyToken, writeDirtyMark } from '@/src/lib/backup/dirtyMark';
 import {
   bindBackupIdentity,
@@ -127,6 +130,7 @@ async function runBackupAttempt(privateKeyHex: string, pubkeyHex: string): Promi
   if (result.ok) {
     clearDirtyMarkIfUnchanged(dirtyTokenAtStart);
     recordBackupAccepted(pubkeyHex);
+    if (result.fingerprint) recordAcceptedFingerprint(pubkeyHex, result.fingerprint);
   }
   return result.ok;
 }
@@ -242,6 +246,29 @@ export function createAccountBackupScheduler(privateKeyHex: string, pubkeyHex: s
   );
 }
 
+/**
+ * Page hide flushes what is owed, and invents nothing. A persisted dirty mark
+ * is upgraded to an immediate publish. Without one, a backup is owed only if
+ * the payload or the relay list differs from what was last confirmed: settings
+ * and relay-list changes have no writer that marks dirty, so this is their only
+ * trigger. An unreadable payload is marked too, so it surfaces as a failing
+ * save instead of silently owing nothing.
+ *
+ * Unload-safety: this runs on the hide event, so the compare path must stay
+ * free of real I/O (collectBackupPayload reads localStorage only); anything
+ * awaiting the network here could be cut off by the page going away.
+ */
+export async function flushOnPageHide(pubkeyHex: string): Promise<void> {
+  if (getRelayBackupStatus(pubkeyHex).phase === 'exhausted') return;
+  if (!readDirtyMark(pubkeyHex)) {
+    try {
+      const confirmed = readAcceptedFingerprint(pubkeyHex);
+      if (confirmed !== null && confirmed === payloadFingerprint(await collectBackupPayload(true), getBackupRelays())) return;
+    } catch { /* unreadable: owe a backup so the failure is visible */ }
+  }
+  markBackupDirty(true);
+}
+
 export function BackupProvider({ children }: { children: React.ReactNode }) {
   const { privateKeyHex, pubkeyHex, isLocalMode } = useNostrIdentity();
 
@@ -253,9 +280,7 @@ export function BackupProvider({ children }: { children: React.ReactNode }) {
 
     // Visibility change listener — backup on page hide
     function onVisibilityChange() {
-      if (document.visibilityState === 'hidden' && getRelayBackupStatus(pubkeyHex).phase !== 'exhausted') {
-        markBackupDirty(true);
-      }
+      if (document.visibilityState === 'hidden') void flushOnPageHide(pubkeyHex!);
     }
     document.addEventListener('visibilitychange', onVisibilityChange);
 

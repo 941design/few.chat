@@ -1,0 +1,62 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "The visibilitychange handler called markBackupDirty(true) unconditionally on page hide, writing a fresh dirty token (status pending + redundant publish). The unconditional mark was the original design (e36ceb04) and is not removable: today only ProfileContext calls markDirty, so settings changes have no marking writer and page-hide is their only backup trigger.",
+  "fix_description": "Page hide now goes through flushOnPageHide: an existing dirty mark is flushed immediately; otherwise a backup is owed only if the payload (createdAt excluded) differs from a persisted hash of the last relay-accepted payload (or none was ever recorded). publishBackup returns the published payload's fingerprint; runBackupAttempt records it on success. Only a hash is stored, under the account-scoped backup-status prefix (cleared by wipe). Behaviour doc updated. Remediation round 1 (reviewer B1/B2): the fingerprint now covers the sorted publish relay list (publishBackup hashes the relays it published to; flushOnPageHide compares against getBackupRelays()), so a relay-list change is migrated on the next hide. An unreadable payload on hide now marks dirty. Hash parts joined with '.'; comments corrected; unload-safety note added.",
+  "files_changed": [
+    "app/src/lib/backup/acceptedFingerprint.ts",
+    "app/src/lib/backup/relayBackup.ts",
+    "app/src/context/BackupContext.tsx",
+    "docs/behavior/backup-and-recovery.md",
+    "app/tests/unit/backup/relayBackup.test.ts",
+    "app/tests/unit/marmot/properties/privacy.harness.property.test.ts",
+    "app/tests/unit/backup/pageHideFlush.test.ts",
+    "app/tests/unit/backup/publishScheduledBackup.test.ts"
+  ],
+  "tests_added": [
+    "app/tests/unit/backup/pageHideFlush.test.ts (8 tests: relay-list change, unreadable payload, hash-only storage added)",
+    "app/tests/unit/backup/publishScheduledBackup.test.ts (+4: fingerprint persisted on success then same-payload hide marks nothing; refused, skipped, stale record nothing; verified non-vacuous by deleting the record line)"
+  ],
+  "baseline_tests": {
+    "files": 480,
+    "passed": 9712,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 481,
+    "passed": 9724,
+    "skipped": 1,
+    "note": "full make test-unit green after remediation; both tsc checks clean"
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "npx tsc --noEmit and tsc -p tsconfig.tests-marmot.json --noEmit both clean",
+  "repro_red_evidence": "pageHideFlush.test.ts 'does nothing when the payload equals the last accepted one' failed when the guard was bypassed (old unconditional markBackupDirty(true) behaviour); passes with the fix.",
+  "retrospective": {
+    "skipped": false,
+    "reason": "",
+    "scope": "project_specific",
+    "harder_than_needed": "The report implied simply not marking on hide, but only ProfileContext still calls markDirty (ACs say Marmot and settings do too), so the hide mark is the sole trigger for settings backups; spec and code have drifted.",
+    "surprised_by": "Changing publishBackup's return shape broke an unrelated privacy property test with a strict toEqual.",
+    "absorbed_from": [],
+    "lead_clarifications": [],
+    "outcome": "merged"
+  },
+  "decisions": [
+    "Fingerprint is recorded when at least one relay accepts the publish, consistent with the existing 'a publish counts when at least one relay accepts' rule (lead decision)."
+  ],
+  "followups_for_backlog": [
+    "Spec/code drift: specs/epic-relay-backup ACs list dirty-marking writers (Marmot group events, settings, quiz progress) that no longer exist; only ProfileContext calls markDirty, so settings and relay-list changes rely solely on page-hide. Decide whether to restore explicit writers or amend the ACs."
+  ],
+  "remediation_history": [
+    {
+      "round": 1,
+      "reviewer": "Fable",
+      "blocking": [
+        "B1 relay list not in fingerprint",
+        "B2 no test that a successful attempt records the fingerprint"
+      ],
+      "status": "addressed"
+    }
+  ]
+}

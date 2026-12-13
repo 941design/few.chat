@@ -150,7 +150,7 @@ it('AC-OBS-6: generated real-client flow sequences keep profiles out of publishe
           } else {
             const before = backupPublish.mock.calls.length;
             const result = await publishBackup(signer, alice.pubkey, ndk);
-            expect(result, result.error).toEqual({ ok: true });
+            expect(result, result.error).toMatchObject({ ok: true });
             expect(backupPublish.mock.calls.length).toBe(before + 1);
             const backup = attempts.filter(e => e.kind === 30078).at(-1)!;
             expect(backup).toBeDefined();

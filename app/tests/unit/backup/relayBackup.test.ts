@@ -233,7 +233,7 @@ describe('publishBackup', () => {
     localStore[STORAGE_KEYS.relays] = JSON.stringify(['wss://backup.example']);
     const { NDKRelaySet } = await import('@nostr-dev-kit/ndk');
 
-    expect(await publishBackup(signer, owner, mockNdk as never)).toEqual({ ok: true });
+    expect(await publishBackup(signer, owner, mockNdk as never)).toEqual({ ok: true, fingerprint: expect.any(String) });
 
     expect(NDKRelaySet.fromRelayUrls).toHaveBeenCalledWith(['wss://backup.example'], mockNdk);
     expect(mockFetchEventsWithTimeout).not.toHaveBeenCalled();
