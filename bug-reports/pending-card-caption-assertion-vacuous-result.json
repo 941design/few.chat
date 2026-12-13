@@ -1,0 +1,34 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 0,
+  "root_cause": "The spec asserted absence of the string 'Contact request', which never existed in the app (the removed badge was pendingBadge 'Pending'), so toHaveCount(0) passed trivially and the real caption 'Via contact card' (copy.contacts.pendingCaption) was never asserted.",
+  "fix_description": "Scoped to contact-card-<B>: assert getByText('Via contact card', {exact:true}) is visible and getByText('Pending', {exact:true}) has count 0.",
+  "files_changed": [
+    "app/tests/e2e/dm-pairing-pending-confirmation.spec.ts"
+  ],
+  "tests_added": [
+    "Strengthened assertions in the existing pending-list e2e test (no new test case)"
+  ],
+  "baseline_tests": {
+    "files": 480,
+    "passed": 9712,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 480,
+    "passed": 9712,
+    "skipped": 1
+  },
+  "repro_red_evidence": "grep -rn 'Contact request' app/src app/pages returned no hits, so the old assertion could never fail.",
+  "e2e_evidence": "Fresh strfry (down -v, up --wait). E2E_GROUPS=1 node scripts/run-e2e.mjs dm-pairing-pending-confirmation: 5 passed (2.4m), including the edited test. Filtered subset run, dev aid only. Relay left running.",
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine",
+    "scope": "project_specific",
+    "harder_than_needed": "",
+    "surprised_by": "",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  }
+}

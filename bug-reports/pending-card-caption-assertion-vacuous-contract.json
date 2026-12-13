@@ -1,0 +1,5 @@
+{"slug":"pending-card-caption-assertion-vacuous","story_id":"S1",
+"scope":"Replace the vacuous 'Contact request' absence assertion in the pending-contact e2e spec with scoped assertions on the real pending caption and the removed Pending badge.",
+"files":["app/tests/e2e/dm-pairing-pending-confirmation.spec.ts"],
+"constraints":["Test-only change; no app code edits","Scope to contact-card testid; use toHaveCount(0) for absence (route announcer trap)","Do not touch pre-existing dirty files","No commits"],
+"non_goals":["Changing copy or i18n","Adding unit tests","Running the full e2e gate"]}

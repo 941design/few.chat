@@ -121,7 +121,10 @@ test.describe('Pending contact confirmation — message hold, notification-count
       await a.page.reload();
       await expect(a.page.getByTestId(`contact-pending-confirm-${USER_B.pubkeyHex}`)).toBeVisible({ timeout: 15_000 });
       await expect(a.page.getByTestId(`contact-pending-reject-${USER_B.pubkeyHex}`)).toBeVisible();
-      await expect(a.page.getByTestId(`contact-card-${USER_B.pubkeyHex}`).getByText('Contact request', { exact: true })).toHaveCount(0);
+      // The pending card shows the "Via contact card" caption and no "Pending" badge (removed in the redesign).
+      const pendingCard = a.page.getByTestId(`contact-card-${USER_B.pubkeyHex}`);
+      await expect(pendingCard.getByText('Via contact card', { exact: true })).toBeVisible();
+      await expect(pendingCard.getByText('Pending', { exact: true })).toHaveCount(0);
       await expect(a.page.getByTestId(`contact-unread-badge-${USER_B.pubkeyHex}`)).toHaveCount(0);
       expect(await readBadgeCount(a.page)).toBe(1);
 
