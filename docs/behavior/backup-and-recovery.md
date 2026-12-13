@@ -85,7 +85,8 @@ running — including a change made in another tab of the same browser, since th
 app before the save ran delays the backup to the next start instead of losing the change. If
 the browser refuses to store the flag, the change is still remembered for the current session
 but a reload in that window loses it, as before. Only the *timing* of the already-described,
-self-encrypted backup is affected; nothing new is published.
+self-encrypted backup is affected; nothing new is published. A change made just before or during
+identity recovery is saved under the recovered identity once the restore decision is made.
 
 **Wiping or switching away stops saving.** From the moment this tab begins wiping the local
 data, or reloads because another tab of the same browser wiped it or switched to a different

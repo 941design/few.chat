@@ -1,0 +1,43 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "markBackupDirty guarded and tagged marks by activeOwner, which remains the OLD account until the new identity's scheduler activates. The restore flow saves the recovered profile before replaceIdentity, so that mark was tagged with the old owner and readDirtyMark(newOwner) ignored it. Marks made between detachBackupForReplace and activation were dropped by the currentLocalAccount(activeOwner) guard.",
+  "fix_description": "detachBackupForReplace now notifies onBackupReplace listeners (previous, next). BackupContext records an incomingOwner and re-tags a persisted mark owned by the outgoing identity to the incoming one (new retagDirtyMark in dirtyMark.ts). Until the next scheduler activates (or backups are suspended), marks are attributed to incomingOwner and skip the stale-owner guard. With no replace announced the 86cf12e guard is unchanged, so a mark for a wiped or switched account is still dropped. Round 1: the incoming-owner bypass applies only while storage confirms the incoming owner (local signer mode, no device-wipe key, stored identity pubkey equals it) via storageConfirmsLocalAccount, since currentLocalAccount needs the scheduler binding that is null in the window. Chained replaces retag from previous ?? incomingOwner. Added one sentence to the behaviour doc and an onBackupReplace line to the suspension.ts header.",
+  "files_changed": [
+    "app/src/lib/backup/suspension.ts",
+    "app/src/lib/backup/dirtyMark.ts",
+    "app/src/context/BackupContext.tsx",
+    "docs/behavior/backup-and-recovery.md"
+  ],
+  "tests_added": [
+    "app/tests/unit/backup/dirtyMarkAcrossIdentityReplace.test.ts"
+  ],
+  "baseline_tests": {
+    "files": 481,
+    "passed": 9724,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 482,
+    "passed": 9734,
+    "skipped": 1
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "npx tsc --noEmit and npx tsc -p tsconfig.tests-marmot.json --noEmit both clean, before and after",
+  "repro_red_evidence": "dirtyMarkAcrossIdentityReplace.test.ts before the fix: 'made just before the replace is replayed' failed (expected null not to be null), 'made inside the replace window' failed (expected null to deeply equal {immediate:true}); the guard-preserved case passed.",
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine",
+    "scope": "project_specific",
+    "harder_than_needed": "",
+    "surprised_by": "",
+    "outcome": null,
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "tests_added_detail": "Round 1 adds tests: other-account-in-storage window drop, bypass ends at activation, bypass ends on suspension, chained replace, real-guard Skip path (notifyRestoreGuardChanged -> markDirty(true)), retagDirtyMark foreign/untagged/absent, same-identity detach does not notify.",
+  "followups_for_backlog": [
+    "Product decision: should 'Skip' itself mark dirty for Few-native accounts with no recovered kind-0? It would overwrite the relay copy, so it needs an owner call."
+  ]
+}

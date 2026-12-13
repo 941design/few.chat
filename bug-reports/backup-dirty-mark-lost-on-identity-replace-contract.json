@@ -1,0 +1,19 @@
+{
+  "slug": "backup-dirty-mark-lost-on-identity-replace",
+  "root_cause": "markBackupDirty tags/guards marks by activeOwner, which stays the OLD account until the new identity's scheduler activates. Restore saves the recovered profile before replaceIdentity, so the mark is tagged with the old owner and readDirtyMark(newOwner) ignores it; marks inside the detach-to-activate window were dropped by the currentLocalAccount(activeOwner) guard (storage already holds the new key).",
+  "guard_purpose": "86cf12e: do not write/forward a mark under an account that is no longer local (wiped, switched by another tab) so it is never published under the wrong key. Preserved: with no announced replace the guard is unchanged.",
+  "intended_semantics": [
+    "detachBackupForReplace(next) to a different identity announces an incoming owner",
+    "a persisted mark owned by the outgoing identity is re-tagged to the incoming one (state now belongs to it)",
+    "until the next scheduler activates (or suspension), marks are attributed to the incoming owner and bypass the stale-owner guard only while storage confirms the incoming owner as the local-signer account (no wipe key)",
+    "no replace announced: marks for a non-local account are still dropped",
+    "chained replaces retag from previous ?? incomingOwner"
+  ],
+  "files": [
+    "app/src/lib/backup/suspension.ts",
+    "app/src/lib/backup/dirtyMark.ts",
+    "app/src/context/BackupContext.tsx",
+    "docs/behavior/backup-and-recovery.md"
+  ],
+  "privacy": "No new publish or log; only the owner tag of a local dirty flag changes."
+}

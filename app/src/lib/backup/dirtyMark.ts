@@ -54,6 +54,19 @@ export function writeDirtyMark(immediate: boolean, owner?: string): void {
   );
 }
 
+/**
+ * Hand a mark attributed to `from` over to `to` (an identity replace: the local
+ * state the mark covers now belongs to the incoming identity). Marks of any
+ * other owner, and untagged ones, are left alone. Returns whether one moved.
+ */
+export function retagDirtyMark(from: string, to: string): boolean {
+  const raw = readBackupLocalState(STORAGE_KEYS.backupDirty);
+  const [kind, token, owner] = raw?.split(':') ?? [];
+  if (!kind || !token || owner !== from) return false;
+  writeBackupLocalState(STORAGE_KEYS.backupDirty, `${kind}:${token}:${to}`);
+  return true;
+}
+
 /** Unconditionally remove the mark (account wipe). */
 export function clearDirtyMark(): void {
   writeBackupLocalState(STORAGE_KEYS.backupDirty, null);

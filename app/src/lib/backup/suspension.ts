@@ -11,6 +11,9 @@
  * NOT suspend — the binding below lets an attempt of the replaced identity
  * drop itself while the new identity's scheduler keeps working.
  *
+ * onBackupReplace lets BackupContext hand an unsent dirty mark from the outgoing
+ * identity to the incoming one when a replace is announced.
+ *
  * Lives in lib/ with no imports so storage.ts and crossTabReceiver.ts can call
  * it; BackupContext registers the scheduler teardown via onBackupsSuspended.
  */
@@ -18,6 +21,7 @@
 let suspended = false;
 let boundPubkey: string | null = null;
 const listeners = new Set<() => void>();
+const replaceListeners = new Set<(previous: string | null, next: string) => void>();
 
 /** Stop all backup publishing for the rest of this page lifetime. */
 export function suspendBackups(): void {
@@ -61,7 +65,28 @@ export function isBackupIdentityCurrent(pubkeyHex: string): boolean {
  * not from storage, so unreadable storage cannot leave backups off.
  */
 export function detachBackupForReplace(nextPubkeyHex: string): void {
-  if (boundPubkey !== nextPubkeyHex) boundPubkey = null;
+  if (boundPubkey === nextPubkeyHex) return;
+  const previous = boundPubkey;
+  boundPubkey = null;
+  for (const listener of [...replaceListeners]) {
+    try {
+      listener(previous, nextPubkeyHex);
+    } catch {
+      // Bookkeeping for the hand-off must not keep the identity replace from proceeding.
+    }
+  }
+}
+
+/**
+ * Run `listener(previous, next)` when a replace to a different identity is
+ * announced, so state attributed to the outgoing identity can be handed to the
+ * incoming one. Returns the unsubscribe function.
+ */
+export function onBackupReplace(listener: (previous: string | null, next: string) => void): () => void {
+  replaceListeners.add(listener);
+  return () => {
+    replaceListeners.delete(listener);
+  };
 }
 
 /** Test seam: clear the flag and the binding (listeners other modules registered stay). */

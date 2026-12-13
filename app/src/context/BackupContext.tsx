@@ -25,11 +25,12 @@ import { DEVICE_WIPE_KEY, RESET_GENERATION_KEY } from '@/src/lib/deviceWipeLock'
 import { STORAGE_KEYS } from '@/src/types';
 import { getRelayBackupStatus, notifyBackupStatus, onRestoreGuardChanged, resetBackupStatusMemory, recordBackupAccepted, recordBackupPhase, subscribeBackupStatus, type RelayBackupStatus } from '@/src/lib/backup/status';
 import { payloadFingerprint, readAcceptedFingerprint, recordAcceptedFingerprint } from '@/src/lib/backup/acceptedFingerprint';
-import { clearDirtyMarkIfUnchanged, readDirtyMark, readDirtyToken, writeDirtyMark } from '@/src/lib/backup/dirtyMark';
+import { clearDirtyMarkIfUnchanged, readDirtyMark, readDirtyToken, retagDirtyMark, writeDirtyMark } from '@/src/lib/backup/dirtyMark';
 import {
   bindBackupIdentity,
   isBackupIdentityCurrent,
   isBackupsSuspended,
+  onBackupReplace,
   onBackupsSuspended,
 } from '@/src/lib/backup/suspension';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
@@ -39,6 +40,17 @@ let bindingRevision = 0;
 let hadStoredIdentity = false;
 let lastOwner: string | null = null;
 let settlingGuardFor: string | null = null;
+
+/** Storage (not the scheduler binding) confirms `pubkey` as the local-signer account on this device. */
+function storageConfirmsLocalAccount(pubkey: string): boolean {
+  if (isBackupsSuspended()) return false;
+  try {
+    const mode = localStorage.getItem(STORAGE_KEYS.signerMode);
+    if ((mode && mode !== 'local') || localStorage.getItem(DEVICE_WIPE_KEY) !== null) return false;
+    const identity = localStorage.getItem(STORAGE_KEYS.nostrIdentity);
+    return !!identity && JSON.parse(identity)?.pubkeyHex === pubkey;
+  } catch { return false; }
+}
 
 function currentLocalAccount(pubkey: string): boolean {
   if (isBackupsSuspended() || !isBackupIdentityCurrent(pubkey)) return false;
@@ -138,6 +150,18 @@ async function runBackupAttempt(privateKeyHex: string, pubkeyHex: string): Promi
 let activeScheduler: BackupScheduler | null = null;
 let activeOwner: string | null = null;
 let pendingDirty: { immediate: boolean } | null = null;
+// The identity an announced replace is moving to, until its scheduler activates.
+// Module state: tests that exercise it reset the module registry (vi.resetModules).
+let incomingOwner: string | null = null;
+
+// A replace hands the local state (and so any unsent mark) to the incoming identity.
+onBackupReplace((previous, next) => {
+  if (isBackupsSuspended()) return;
+  // A chained replace (no scheduler bound in between) hands over from the earlier incoming owner.
+  const from = previous ?? incomingOwner;
+  incomingOwner = next;
+  if (from) retagDirtyMark(from, next);
+});
 
 /**
  * Mark backup state dirty. The mark is persisted (localStorage) until a
@@ -147,8 +171,10 @@ let pendingDirty: { immediate: boolean } | null = null;
  */
 export function markBackupDirty(immediate?: boolean): void {
   if (isBackupsSuspended()) return;
-  if (activeOwner && !currentLocalAccount(activeOwner)) return;
-  writeDirtyMark(!!immediate, activeOwner ?? undefined);
+  // During a replace the old owner is stale by design: attribute to the incoming
+  // one, but only while storage confirms it is the local account.
+  if (incomingOwner ? !storageConfirmsLocalAccount(incomingOwner) : activeOwner && !currentLocalAccount(activeOwner)) return;
+  writeDirtyMark(!!immediate, incomingOwner ?? activeOwner ?? undefined);
   notifyBackupStatus();
   if (activeScheduler) {
     activeScheduler.markDirty(immediate);
@@ -170,6 +196,7 @@ export function activateBackupScheduler(scheduler: BackupScheduler, pubkeyHex: s
   if (lastOwner && lastOwner !== pubkeyHex) resetBackupStatusMemory();
   lastOwner = pubkeyHex;
   bindingRevision++;
+  incomingOwner = null;
   activeScheduler = scheduler;
   activeOwner = pubkeyHex;
   try {
@@ -213,6 +240,7 @@ onBackupsSuspended(() => {
   activeScheduler = null;
   activeOwner = null;
   pendingDirty = null;
+  incomingOwner = null;
   bindBackupIdentity(null);
 });
 
