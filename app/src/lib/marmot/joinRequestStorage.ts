@@ -1,4 +1,7 @@
-/** Pending requests and replay markers are isolated by the receiving admin account. */
+/**
+ * Pending requests and replay markers are isolated by the receiving admin account, except pre-scoping bare seen marks,
+ * which are read device-wide until the last-owner wipe removes them.
+ */
 import { settleCleanup } from '@/src/lib/settleCleanup';
 import { clear, createStore, del, delMany, get, promisifyRequest, set, type UseStore } from 'idb-keyval';
 import { isPendingJoinRequestExpired } from './joinRequestTtl';
@@ -146,16 +149,22 @@ export async function clearAllPendingJoinRequests(): Promise<void> {
   await settleCleanup([clear(joinRequestStore), clear(seenRumorStore)]);
 }
 
-/** Most remembered rumor IDs per receiving account. */
+/** Most remembered rumor IDs per receiving account; legacy bare marks are outside the cap. */
 export const SEEN_JOIN_REQUEST_CAP = 512;
 
 export async function hasSeenJoinRequestRumor(account: string, rumorId: string): Promise<boolean> {
-  return (await get<number>(requestKey(account, rumorId), seenRumorStore)) !== undefined;
+  if ((await get<number>(requestKey(account, rumorId), seenRumorStore)) !== undefined) return true;
+  // Pre-account-scoping seen marks are bare string keys with no owner. They were device-wide then, so they still count
+  // as seen here until the last-owner wipe removes them; `forgetJoinRequestRumorsSeen` drops them too.
+  return (await get<number>(rumorId, seenRumorStore)) !== undefined;
 }
 
-/** Forget undecided requests dropped on demotion so a later promotion can recover them. */
+/**
+ * Forget undecided requests dropped on demotion so a later promotion can recover them.
+ * Also deletes the device-wide bare legacy key for each id.
+ */
 export async function forgetJoinRequestRumorsSeen(account: string, rumorIds: readonly string[]): Promise<void> {
-  await delMany(rumorIds.map((id) => requestKey(account, id)), seenRumorStore);
+  await delMany([...rumorIds.map((id) => requestKey(account, id)), ...rumorIds], seenRumorStore);
 }
 
 /** Remember the first time and prune the oldest IDs in one transaction. */

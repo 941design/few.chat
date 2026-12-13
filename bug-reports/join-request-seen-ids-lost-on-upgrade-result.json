@@ -1,0 +1,50 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 0,
+  "root_cause": "4fd5aad made hasSeenJoinRequestRumor read only the account-scoped key [account,id]; pre-upgrade seen marks are bare string keys that nothing migrates or consults, so a redelivered already-processed rumor looked unseen.",
+  "fix_description": "Option A. hasSeenJoinRequestRumor falls back to the legacy bare key (restores pre-upgrade device-wide semantics until the last-owner wipe deletes legacy keys). forgetJoinRequestRumorsSeen also deletes the legacy bare key so demotion/forget still makes the rumor recoverable. Legacy keys are not counted in the per-account cap (they are in the string key range, outside accountRange), and per-account wipe leaves them (other accounts may still need them). Chosen over B (migration) because legacy marks have no owner attribution, so migrating would need a claim gate and per-account duplication; A is 3 lines.",
+  "files_changed": [
+    "app/src/lib/marmot/joinRequestStorage.ts",
+    "app/tests/unit/marmot/joinRequestStorage.seen.test.ts"
+  ],
+  "tests_added": [
+    "a rumor marked seen before the upgrade is still seen for an account after it",
+    "forgetting a rumor also forgets its legacy mark so a later promotion can recover it",
+    "legacy marks do not count toward the per-account cap",
+    "a per-account wipe keeps the bare legacy mark",
+    "the last-owner legacy wipe removes bare marks but keeps other accounts' scoped marks"
+  ],
+  "baseline_tests": {
+    "files": 480,
+    "passed": 9707,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 480,
+    "passed": 9712,
+    "skipped": 1
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "tsc --noEmit and tsc -p tsconfig.tests-marmot.json --noEmit clean; check-marmot-exports clean",
+  "repro_red_evidence": "Against HEAD joinRequestStorage.ts: 'a rumor marked seen before the upgrade...' and 'legacy marks do not count toward the per-account cap' failed with 'expected false to be true'; 9 others passed. Green with fix.",
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine",
+    "scope": "project_specific",
+    "harder_than_needed": "",
+    "surprised_by": "",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "accepted_residuals": [
+    {
+      "id": "F2",
+      "text": "On a multi-account device, a per-account wipe keeps bare marks, so if that account signs in again, still-undecided pre-upgrade requests are rejected as seen."
+    },
+    {
+      "id": "F3",
+      "text": "When two local admin accounts share a group, a pre-upgrade rumor already claimed by A is rejected as seen for B. A legacy row dropped at claim by the cap or duplicate branch is unrecoverable."
+    }
+  ]
+}

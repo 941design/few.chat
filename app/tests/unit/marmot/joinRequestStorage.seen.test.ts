@@ -11,7 +11,10 @@ import { createStore, entries, set } from 'idb-keyval';
 import type { Rumor } from '@941design/nostr-events/event';
 import {
   SEEN_JOIN_REQUEST_CAP,
+  clearAccountPendingJoinRequests,
   clearAllPendingJoinRequests,
+  clearLegacyPendingJoinRequests,
+  forgetJoinRequestRumorsSeen,
   hasSeenJoinRequestRumor,
   loadPendingJoinRequests,
   markJoinRequestRumorSeen,
@@ -69,6 +72,46 @@ describe('seen rumor ids', () => {
     await markJoinRequestRumorSeen(ACCOUNT, 'r1', 1);
     await clearAllPendingJoinRequests();
     expect(await hasSeenJoinRequestRumor(ACCOUNT, 'r1')).toBe(false);
+  });
+});
+
+describe('legacy (pre-account-scoping) seen ids', () => {
+  const OTHER = 'b2'.repeat(32);
+
+  it('a rumor marked seen before the upgrade is still seen for an account after it', async () => {
+    await set('legacy-r1', 10, seenStore());
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'legacy-r1')).toBe(true);
+    expect(await hasSeenJoinRequestRumor(OTHER, 'legacy-r1')).toBe(true);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'legacy-r2')).toBe(false);
+  });
+
+  it('forgetting a rumor also forgets its legacy mark so a later promotion can recover it', async () => {
+    await set('legacy-r1', 10, seenStore());
+    await markJoinRequestRumorSeen(ACCOUNT, 'scoped-r2', 11);
+    await forgetJoinRequestRumorsSeen(ACCOUNT, ['legacy-r1', 'scoped-r2']);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'legacy-r1')).toBe(false);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'scoped-r2')).toBe(false);
+  });
+
+  it('a per-account wipe keeps the bare legacy mark', async () => {
+    await set('legacy-r1', 10, seenStore());
+    await clearAccountPendingJoinRequests(ACCOUNT);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'legacy-r1')).toBe(true);
+  });
+
+  it('the last-owner legacy wipe removes bare marks but keeps other accounts\' scoped marks', async () => {
+    await set('legacy-r1', 10, seenStore());
+    await markJoinRequestRumorSeen(OTHER, 'scoped-r2', 11);
+    await clearLegacyPendingJoinRequests();
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'legacy-r1')).toBe(false);
+    expect(await hasSeenJoinRequestRumor(OTHER, 'scoped-r2')).toBe(true);
+  });
+
+  it('legacy marks do not count toward the per-account cap', async () => {
+    await set('legacy-r1', 5000, seenStore()); // newer than n0, so n0 would be evicted first if legacy keys counted
+    for (let i = 0; i < SEEN_JOIN_REQUEST_CAP; i++) await markJoinRequestRumorSeen(ACCOUNT, `n${i}`, 100 + i);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'n0')).toBe(true);
+    expect(await hasSeenJoinRequestRumor(ACCOUNT, 'legacy-r1')).toBe(true);
   });
 });
 
