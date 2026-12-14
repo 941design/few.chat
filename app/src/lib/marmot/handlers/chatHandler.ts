@@ -516,6 +516,7 @@ export interface ChatGroupHandlerDeps extends Omit<ChatHandlerDeps, 'isGroupAdmi
     targetMessageId: string,
     signals: readonly RecomputeSignal[],
     cancelled?: () => boolean,
+    otherTargets?: readonly string[],
   ) => Promise<boolean>;
 }
 
@@ -634,7 +635,7 @@ export function createChatGroupHandler(deps: ChatGroupHandlerDeps): GroupKindHan
         // nothing to bump (AC-WDR-8: a row is only ever removed / handed back on behalf of its own sender).
         if (!(await deps.hasMessage(ctx.groupId, rumor.id, sender.pubkey)) || cancelled?.()) {
           // A duplicate may have swept unrelated expired holds without owning a chat carrier.
-          if (input.reactionDispatch?.kind !== 'noop') await recomputeBaseReactions(deps, input, messageId);
+          if (input.reactionDispatch?.kind !== 'noop' || (await reactionStep(input, messageId)).replay) await recomputeBaseReactions(deps, input, messageId);
           return;
         }
         deps.onOwnWithdrawn(ctx.groupId, rumor.id, input.eventId);
@@ -664,12 +665,44 @@ export function createChatGroupHandler(deps: ChatGroupHandlerDeps): GroupKindHan
   };
 }
 
+type ReactionStep = { replay: boolean; otherTargets: string[] };
+
+/**
+ * What this row does about reactions. A withdraw batch shares one `remaining()` snapshot, so on the recorded-fact path
+ * ONE group-wide replay covers every withdrawn message: the LAST plain row the call retracts runs it (after every earlier
+ * row's carrier removal) and names every withdrawn id; earlier rows skip. That row replays even where a single row would
+ * take the no-op shortcut, else a batch could run no replay at all. Without batch info, or when any remaining reaction
+ * signal lacks a recorded fact (legacy history: the replay may fall back to a target-scoped fold, which a retry after a
+ * partial batch could not rebuild for already-deleted rows), every row replays its own target as before.
+ */
+async function reactionStep(input: RetractInput, targetId: string): Promise<ReactionStep> {
+  const own: ReactionStep = { replay: true, otherTargets: [] };
+  if (!input.batch || !input.retracting) return own;
+  const plain = input.batch.filter((row) => input.retracting!.has(row.eventId) && row.rumor.kind === 9 && !hasEditMarkerTag((row.rumor as ApplicationRumor).tags));
+  if (plain.length < 2) return own;
+  const signals = await remainingSignals(input, (r) => r.kind === 7 || r.kind === 9);
+  if (signals.some((sig) => !sig.reactionDispatch || sig.reactionDispatch.kind === 'uncertain')) return own;
+  if (plain[plain.length - 1].eventId !== input.eventId) return { replay: false, otherTargets: [] };
+  const otherTargets: string[] = [];
+  for (const row of plain) {
+    const rumor = row.rumor as ApplicationRumor;
+    const id = declineMessageId(parseStructured(typeof rumor.content === 'string' ? rumor.content : ''), input.groupId, row.sender) ?? rumor.id;
+    if (id !== targetId && !otherTargets.includes(id)) otherTargets.push(id);
+  }
+  return { replay: true, otherTargets };
+}
+
 async function recomputeBaseReactions(deps: ChatGroupHandlerDeps, input: RetractInput, targetId: string): Promise<void> {
   const { cancelled } = input;
   if (cancelled?.()) return;
+  const step = await reactionStep(input, targetId);
+  if (!step.replay) return;
+  const { otherTargets } = step;
   const reactionSignals = await remainingSignals(input, (r) => r.kind === 7 || r.kind === 9);
   if (cancelled?.()) return;
-  await deps.recomputeMessageReactions({ kind: 'group', groupId: input.groupId }, targetId, reactionSignals, ...(cancelled ? [cancelled] : []));
+  const thread = { kind: 'group' as const, groupId: input.groupId };
+  if (otherTargets.length) await deps.recomputeMessageReactions(thread, targetId, reactionSignals, cancelled, otherTargets);
+  else await deps.recomputeMessageReactions(thread, targetId, reactionSignals, ...(cancelled ? [cancelled] : []));
   // Always re-read the reaction state: a retry after a partial failure may find nothing changed any more.
   if (!cancelled?.()) deps.setReactionsVersion((v) => v + 1);
 }

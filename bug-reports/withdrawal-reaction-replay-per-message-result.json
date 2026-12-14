@@ -1,0 +1,66 @@
+{
+  "slug": "withdrawal-reaction-replay-per-message",
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "Plain kind-9 retracts have no retractKey, so the dispatcher ran chatHandler.retract per row, and each row called recomputeBaseReactions -> recomputeMessageReactions -> replaySharedReactions (loadMessages + held-queue rewrite over the whole group history) for its single target: N replays per batch.",
+  "fix_description": "RetractInput gains optional `retracting` (event ids of batch rows that go through handlers.retract in this call, set by historyBackend.finishWithdrawing). recomputeBaseReactions, in batch mode, skips every plain kind-9 row except the last retracting one, which replays once with every withdrawn message id as otherTargets (ids via declineMessageId ?? rumor.id). Running at the last row means all earlier carrier removals are done; replay is a rebuild from the shared remaining() snapshot so final state equals per-row results. Rows skipped by lateRetract are excluded from the last-row choice; a retry is a new batch and reruns the last row. Non-batch (late) retracts keep the old per-row path. Round 1: logic moved to reactionStep(); designated row replays even on the noop shortcut; deferral only when all remaining reaction signals carry recorded facts, else per-row.",
+  "files_changed": [
+    "app/src/lib/marmot/handlers/chatHandler.ts",
+    "app/src/lib/marmot/history/historyBackend.ts",
+    "app/tests/unit/marmot/history/historyBackend.test.ts"
+  ],
+  "tests_added": [
+    "withdrawBatchDedupe.test.ts: 'a batch of withdrawn plain messages' (one replay for 5 withdrawn messages + oracle equality; failed replay retried by the retried withdraw converges on oracle)",
+    "withdrawBatchDedupe.test.ts: own-noop-last-row regression (oracle)",
+    "withdrawBatchDedupe.test.ts: otherTargets discriminator (ghost reaction row)",
+    "historyBackend.test.ts: updated retract-call expectation"
+  ],
+  "baseline_tests": {
+    "files": 483,
+    "passed": 9744,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 483,
+    "passed": 9748,
+    "skipped": 1,
+    "failed": 0,
+    "source": "make test-unit, log /tmp/claude-501/s/111720898599/scratchpad/unit-bug8-fixer.log (produced this round): 'Test Files 483 passed (483)', 'Tests 9748 passed | 1 skipped (9749)', exit=0",
+    "subset": "vitest tests/unit/marmot/handlers + history: 29 files, 729 tests passed; both tsc checks clean",
+    "supersedes": "earlier round's 9741 figure came from a stale log and is withdrawn"
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "tsc --noEmit and tsc -p tsconfig.tests-marmot.json --noEmit clean after round 1",
+  "repro_red_evidence": "New test withdrawing 5 plain messages with reactions: expected recomputeMessageReactions called 1 time, got 5 (before fix). After fix: 1, oracle equal.",
+  "retrospective": {
+    "skipped": false,
+    "reason": "",
+    "scope": "project_specific",
+    "harder_than_needed": "Choosing where the single replay may run took analysis: running at the first row would see later rows' messages still stored (replay consults loadMessages), and lateRetract rows skip handlers.retract, so a plain 'last row' rule needed the new `retracting` set.",
+    "surprised_by": "",
+    "outcome": "merged",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "remediation_history": [
+    {
+      "round": 1,
+      "findings": [
+        "B1: noop shortcut on a designated last own row left the batch with zero replays",
+        "B2: historyBackend.test.ts strict toEqual lacked `retracting`",
+        "Legacy fallback: deferred replay could leave stale reaction rows after a mid-batch retry"
+      ],
+      "fixes": [
+        "New reactionStep(): designated row replays even on the noop path; deferral only when every remaining kind-7/9 signal has a recorded (non-uncertain) fact and the batch has 2+ plain retracting rows, else per-row replay as before",
+        "historyBackend.test.ts expectation includes retracting: new Set(['e1'])",
+        "finishWithdrawing doc comment describes the deferred batch-wide step and its retry dependency"
+      ],
+      "tests_added": [
+        "own never-applied row last in the batch does not swallow the replay (oracle) - verified failing with the shortcut restored",
+        "otherTargets discriminator: seeded stored reaction row of a withdrawn message with no kind-7 history row is dropped - verified failing with otherTargets disabled"
+      ],
+      "not_tested": "legacy per-row fallback branch (signals without recorded facts) has no dedicated test"
+    }
+  ]
+}

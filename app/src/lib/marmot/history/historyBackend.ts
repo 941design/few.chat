@@ -181,6 +181,12 @@ export interface RetractInput extends GroupRumorInput {
    * it; a handler uses this to drop the state keyed to ALL of them (e.g. pinned revs). Absent on a late retract.
    */
   batch?: readonly GroupRumorInput[];
+  /**
+   * Event ids of the `batch` rows that go through `handlers.retract` in THIS call (a registered kind whose still-running
+   * dispatch does not retract itself). The last of them is the one a handler may use to run a batch-wide step once,
+   * AFTER every earlier row of the batch was retracted. Absent on a late retract.
+   */
+  retracting?: ReadonlySet<string>;
 }
 
 /**
@@ -499,6 +505,11 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
    * rest marked, and the next append / withdraw / restart of the group continues from there. All retracts of the call
    * share one memoised `remaining()` read (taken after every mark of the batch was written) and see the whole batch
    * through `RetractInput.batch`, so a handler can recompute an aggregate ONCE for every withdrawn row naming it.
+   * The plain-message reaction replay is DEFERRED to the last plain row this call retracts (`RetractInput.retracting`):
+   * earlier rows skip it and that row replays once for every withdrawn id. It therefore depends on a retry: if a
+   * row fails or times out before it, the call rejects and the retried withdraw (a new batch) reaches it again. The
+   * rows already deleted are no longer named, which is why a handler only defers when the group's reaction history
+   * carries recorded facts and otherwise replays per row.
    * MUST run inside the group's serialised job. `parent` (an enclosing bounded call) stops the loop when it timed out.
    */
   const finishWithdrawing = async (
@@ -523,13 +534,16 @@ export function createHistoryBackend(options: HistoryBackendOptions): AppHistory
       ...inputOf(row.entry, undefined, receivedAtOf(row)),
       ...(row.reactionDispatch && { reactionDispatch: row.reactionDispatch }),
     }));
+    const retracting = new Set(
+      marked.filter((row) => isRegisteredKind(row.entry) && !lateRetract.has(rowKey(groupId, row.entry.eventId))).map((row) => row.entry.eventId),
+    );
     for (const [i, row] of marked.entries()) {
       if (parent?.abandoned || disposed) return;
       await bounded(`withdraw ${row.entry.eventId}`, settleMs, async (state) => {
         const cancelled = () => disposed || state.abandoned || !!parent?.abandoned;
         // A still-running dispatch retracts itself when it finishes (retractOnSettle); retracting now would be a no-op.
         if (isRegisteredKind(row.entry) && !lateRetract.has(rowKey(groupId, row.entry.eventId))) {
-          await handlers.retract({ ...batch[i], remaining, batch, cancelled });
+          await handlers.retract({ ...batch[i], remaining, batch, retracting, cancelled });
         }
         if (cancelled()) return; // the row stays marked; a retried withdraw retracts again
         await store.deleteRow(groupId, row.entry.eventId);

@@ -1,0 +1,24 @@
+{
+  "slug": "withdrawal-reaction-replay-per-message",
+  "story_id": "S1",
+  "scope": "A withdraw batch of plain kind-9 group messages runs ONE group-wide reaction replay covering every withdrawn message, after all rows of the batch were retracted. Remediation round 1 extends scope to historyBackend.test.ts (strict retract-input equality now includes `retracting`).",
+  "files": [
+    "app/src/lib/marmot/handlers/chatHandler.ts",
+    "app/src/lib/marmot/history/historyBackend.ts",
+    "app/tests/unit/marmot/handlers/withdrawBatchDedupe.test.ts",
+    "app/tests/unit/marmot/history/historyBackend.test.ts"
+  ],
+  "constraints": [
+    "Final reactions/held-queue state equals the oracle (survivors dispatched into empty stores)",
+    "Replay runs at the last plain row actually retracted by the call, so it sees every earlier carrier removal",
+    "A failed/cancelled batch is redone by the retried withdraw (new batch reaches its last row again)",
+    "Slot recompute, unread and chat-version bumps stay per row; non-batch (late) retracts unchanged",
+    "The designated replay row always replays when the batch has 2+ plain rows, even for an own never-applied (noop) row",
+    "Deferral only on the recorded-fact path: if any remaining kind-7/9 signal lacks a recorded fact (or is 'uncertain'), every plain row replays its own target as before"
+  ],
+  "non_goals": [
+    "Batching slot/unread recompute",
+    "Changing replaySharedReactions",
+    "Pre-existing dirty files"
+  ]
+}

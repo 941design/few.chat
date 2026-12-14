@@ -14,6 +14,7 @@
  *    votes of one poll: one recompute each, and the stores still equal the oracle
  */
 import 'fake-indexeddb/auto';
+import { set } from 'idb-keyval';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as reactions from '@/src/lib/reactions/api';
 import * as edits from '@/src/lib/messageEdits/api';
@@ -21,7 +22,7 @@ import * as polls from '@/src/lib/marmot/pollPersistence';
 import { createGroupRumorDispatch, type GroupKindHandler } from '@/src/lib/marmot/handlers/groupRumorDispatch';
 import type { RetractInput } from '@/src/lib/marmot/history';
 import { POLL_OPEN_KIND, POLL_VOTE_KIND } from '@/src/lib/marmot/pollSync';
-import { ALICE, BOB, buildRealApp, installLocalStorage, type RealApp } from './realApp';
+import { ALICE, BOB, SELF, buildRealApp, installLocalStorage, type RealApp } from './realApp';
 import { append, expectOracle, runSteps, withdraw, type Step } from './oracle';
 
 vi.mock('react', () => ({ useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot() }));
@@ -199,6 +200,84 @@ describe('the votes of one poll', () => {
     await runSteps(app, [drop]);
     expect(recompute).toHaveBeenCalledTimes(1);
     expect(await app.votes('poll-1')).toEqual([]);
+    await expectOracle(app, [...steps, drop], make);
+  });
+});
+
+describe('a batch of withdrawn plain messages', () => {
+  const setup = (app: RealApp, n: number): Step[] => {
+    const messages = Array.from({ length: n }, (_, i) =>
+      app.entry({ eventId: `p${i}`, account: BOB, rumorId: `pm${i}`, content: `hi ${i}` }));
+    const reacts = messages.flatMap((_, i) => [
+      app.entry({ eventId: `rx${i}`, kind: 7, account: account(0x50 + i), rumorId: `prx${i}`, content: '👍', tags: [['e', `pm${i}`]] }),
+    ]);
+    // a reaction to a message that stays, so the replay has surviving state to preserve
+    const keep = app.entry({ eventId: 'keep', account: BOB, rumorId: 'pk', content: 'stays' });
+    const keepReact = app.entry({ eventId: 'krx', kind: 7, account: account(0x70), rumorId: 'pkrx', content: '❤️', tags: [['e', 'pk']] });
+    return [append(keep), append(keepReact), ...messages.map(append), ...reacts.map(append)];
+  };
+
+  it('replays the group reactions ONCE, and the stores equal the oracle', async () => {
+    const recompute = vi.spyOn(reactions, 'recomputeMessageReactions');
+    const app = make();
+    const steps = setup(app, 5);
+    await runSteps(app, steps);
+    recompute.mockClear();
+    const drop = withdraw('p0', 'p1', 'p2', 'p3', 'p4');
+    await runSteps(app, [drop]);
+    expect(recompute).toHaveBeenCalledTimes(1);
+    expect((await app.reactionRows()).filter((r) => !r.removed).map((r) => r.emoji)).toEqual(['❤️']);
+    await expectOracle(app, [...steps, drop], make);
+  });
+
+  it('an own never-applied row last in the batch does not swallow the replay (oracle)', async () => {
+    const app = make();
+    const base = app.entry({ eventId: 'p0', account: BOB, rumorId: 'pm0', content: 'hi' });
+    const react = app.entry({ eventId: 'rx0', kind: 7, account: account(0x50), rumorId: 'prx0', content: '👍', tags: [['e', 'pm0']] });
+    const close = app.entry({
+      eventId: 'own', account: SELF, rumorId: 'own-close',
+      content: JSON.stringify({ type: 'poll_close', pollId: 'unknown-poll', title: 'T', results: [], totalVoters: 0 }),
+    });
+    const steps: Step[] = [append(base), append(react), append(close)];
+    await runSteps(app, steps);
+    expect((await app.reactionRows()).filter((r) => !r.removed)).toHaveLength(1);
+    const drop = withdraw('p0', 'own');
+    await runSteps(app, [drop]);
+    expect((await app.reactionRows()).filter((r) => !r.removed)).toEqual([]);
+    await expectOracle(app, [...steps, drop], make);
+  });
+
+  it('names EVERY withdrawn message: a stored reaction row of an earlier withdrawn message with no kind-7 history row is dropped', async () => {
+    const app = make();
+    const steps: Step[] = [
+      append(app.entry({ eventId: 'p0', account: BOB, rumorId: 'pm0', content: 'a' })),
+      append(app.entry({ eventId: 'p1', account: BOB, rumorId: 'pm1', content: 'b' })),
+      append(app.entry({ eventId: 'keep', account: BOB, rumorId: 'pk', content: 'stays' })),
+      append(app.entry({ eventId: 'krx', kind: 7, account: account(0x60), rumorId: 'pkrx', content: '👍', tags: [['e', 'pk']] })),
+    ];
+    await runSteps(app, steps);
+    // A row whose kind-7 history row is gone (no surviving signal names pm0): only the explicit target list can clear it.
+    const [template] = await app.reactionRows();
+    await set(`few:reactions:group:${app.groupId}`, [...(await app.reactionRows()), { ...template, messageId: 'pm0', eventId: 'ghost' }]);
+    await runSteps(app, [withdraw('p0', 'p1')]);
+    expect((await app.reactionRows()).filter((r) => r.messageId === 'pm0')).toEqual([]);
+    expect((await app.reactionRows()).filter((r) => !r.removed).map((r) => r.messageId)).toEqual(['pk']);
+  });
+
+  it('a failed replay on the batch is retried by the retried withdraw (reactions still converge)', async () => {
+    const real = reactions.recomputeMessageReactions;
+    let calls = 0;
+    vi.spyOn(reactions, 'recomputeMessageReactions').mockImplementation(async (...args) => {
+      if (++calls === 1) throw new Error('storage down');
+      return real(...args);
+    });
+    const app = make();
+    const steps = setup(app, 3);
+    await runSteps(app, steps);
+    calls = 0;
+    const drop = withdraw('p0', 'p1', 'p2');
+    await expect(runSteps(app, [drop])).rejects.toThrow();
+    await runSteps(app, [drop]);
     await expectOracle(app, [...steps, drop], make);
   });
 });
