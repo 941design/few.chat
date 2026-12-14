@@ -172,7 +172,9 @@ function ContactListView() {
               // a blocked row offers Unblock even if its pending flag remains
               // (spec.md Design Decision 9). A direct
               // /contacts?id=<hex> URL for such a contact is separately guarded
-              // by ContactDetailView's redirect, so the two entry points agree.
+              // by ContactDetailView's redirect, with one exception: a rescan of
+              // a blocked contact (?exists=1) stays on the detail view to show
+              // the already-in-contacts notice, without mounting the chat.
               const isBlocked = contact.isArchived;
               const isPending = !isBlocked && contact.isPendingConfirmation;
               const restricted = isBlocked || isPending;
