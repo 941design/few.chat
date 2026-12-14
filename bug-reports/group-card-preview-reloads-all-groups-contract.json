@@ -1,0 +1,15 @@
+{
+ "story_id": "S1",
+ "slug": "group-card-preview-reloads-all-groups",
+ "invariants": [
+  "A write to thread G changes messageRevision(G) and no other thread's revision",
+  "Every write path in chatPersistence (append, carrier add/retract, edit in place, tombstone, reset, remove, clear, clearAll, stranger purge) bumps the revision",
+  "A GroupCard re-reads its history only when its thread revision moved, the language strings changed, or no read completed yet",
+  "A read that failed or was cancelled before rendering is retried on the next bump",
+  "A change in session readiness (`ready`) forces one re-read per card",
+  "Reader state is per card; the reader is injectable (loadMessages, messageRevision) and pure of React"
+ ],
+ "non_goals": [
+  "No change to chatVersion bump sites (they do not carry a group id; they still bump globally)"
+ ]
+}

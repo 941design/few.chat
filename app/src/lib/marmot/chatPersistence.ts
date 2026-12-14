@@ -7,7 +7,7 @@
 
 import { parseStructured } from './parseStructured';
 import { settleCleanup } from '@/src/lib/settleCleanup';
-import { get, set, del, keys, delMany } from 'idb-keyval';
+import { get, set as idbSet, del as idbDel, keys, delMany as idbDelMany } from 'idb-keyval';
 import { parseDirectPayload, directConversationId } from '@/src/lib/directMessages';
 import type { RoledAttachments } from '@/src/lib/media/imageMessage';
 import * as walledGarden from '@/src/lib/walledGarden';
@@ -114,6 +114,42 @@ export interface ChatMessage {
 
 function storageKey(groupId: string): string {
   return `few:messages:${groupId}`;
+}
+
+const MESSAGE_KEY_PREFIX = 'few:messages:';
+/** Per-thread count of completed writes to its stored message array (this tab only). */
+const messageRevisions = new Map<string, number>();
+
+function bumpRevisionOfKey(key: string): void {
+  if (!key.startsWith(MESSAGE_KEY_PREFIX)) return;
+  const id = key.slice(MESSAGE_KEY_PREFIX.length);
+  messageRevisions.set(id, (messageRevisions.get(id) ?? 0) + 1);
+}
+
+/**
+ * Change signal for one thread's stored messages: differs between two reads
+ * iff a write to that thread (append, edit, delete, withdrawal, clear, purge)
+ * completed in this tab in between. Lets a list view re-read only the thread
+ * that changed instead of every thread on any chat-version bump. Every write
+ * in this module goes through the wrappers below, so no path can skip it.
+ */
+export function messageRevision(groupId: string): number {
+  return messageRevisions.get(groupId) ?? 0;
+}
+
+async function set(key: string, value: unknown): Promise<void> {
+  await idbSet(key, value);
+  bumpRevisionOfKey(key);
+}
+
+async function del(key: string): Promise<void> {
+  await idbDel(key);
+  bumpRevisionOfKey(key);
+}
+
+async function delMany(deleted: string[]): Promise<void> {
+  await idbDelMany(deleted);
+  for (const key of deleted) bumpRevisionOfKey(key);
 }
 
 // ─── Self-heal pass (story-04, §3.4) ────────────────────────────────────────

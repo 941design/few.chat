@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   HStack,
   Text,
@@ -7,8 +7,8 @@ import {
 import type { Group } from '@/src/types';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useMarmot } from '@/src/context/MarmotContext';
-import { loadMessages } from '@/src/lib/marmot/chatPersistence';
-import { formatThreadPreviewText } from '@/src/lib/messageEdits/messageActionUi';
+import { loadMessages, messageRevision } from '@/src/lib/marmot/chatPersistence';
+import { createPreviewReader } from '@/src/lib/marmot/previewReader';
 import { useUnreadCounts } from '@/src/lib/unreadStore';
 import UnreadCountBadge from '@/src/components/UnreadCountBadge';
 import ThumbnailCard from '@/src/components/ThumbnailCard';
@@ -23,7 +23,7 @@ type GroupCardProps = {
 
 export default function GroupCard({ group }: GroupCardProps) {
   const copy = useCopy();
-  const { chatVersion } = useMarmot();
+  const { chatVersion, ready } = useMarmot();
   // Group card pill = unread messages + pending join requests + invite-link
   // expiries for this group (epic: obsolete-notification-bell, AC-CARD-3). This
   // is a net-new aggregate — the card previously showed only the `counts`
@@ -38,27 +38,24 @@ export default function GroupCard({ group }: GroupCardProps) {
   const memberCount = group.memberPubkeys.length;
   const nearLimit = memberCount >= 45;
 
-  // The session increments chatVersion after persisting group chat changes.
-  // Reread the preview even while the list is already open.
+  // The session increments chatVersion after persisting ANY group's chat change,
+  // so it re-runs this effect for every card. Only a card whose own thread was
+  // written (or whose language changed) re-reads its stored history.
   const [previewText, setPreviewText] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    loadMessages(group.id)
-      .then(({ messages }) => {
-        if (cancelled) return;
-        setPreviewText(formatThreadPreviewText(messages, {
-          emptyText: copy.groups.listPreviewEmpty,
-          photoText: copy.groups.listPreviewPhoto,
-          structuredText: copy.groups.listPreviewStructured,
-        }));
-      })
-      .catch(() => {
-        if (!cancelled) setPreviewText(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [group.id, chatVersion, copy.groups.listPreviewEmpty, copy.groups.listPreviewPhoto, copy.groups.listPreviewStructured]);
+  const reader = useMemo(() => createPreviewReader({ loadMessages, messageRevision }), []);
+  useEffect(
+    () => reader.run(
+      group.id,
+      {
+        emptyText: copy.groups.listPreviewEmpty,
+        photoText: copy.groups.listPreviewPhoto,
+        structuredText: copy.groups.listPreviewStructured,
+      },
+      ready,
+      setPreviewText,
+    ),
+    [reader, group.id, chatVersion, ready, copy.groups.listPreviewEmpty, copy.groups.listPreviewPhoto, copy.groups.listPreviewStructured],
+  );
 
   return (
     <ThumbnailCard

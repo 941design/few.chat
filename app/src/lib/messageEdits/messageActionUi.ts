@@ -214,6 +214,27 @@ export function formatThreadPreviewText(messages: ChatMessage[], strings: Thread
   return preview.content;
 }
 
+/** What a list card's preview was last rendered from. */
+export interface PreviewReadKey {
+  revision: number;
+  strings: ThreadPreviewStrings;
+  /** Session readiness: a lease/session transition forces one re-read. */
+  ready: boolean;
+}
+
+/**
+ * Whether a list card must re-read its thread: never read yet, the thread was
+ * written since the last read, the session readiness flipped, or the display strings (language) changed.
+ * Any other re-render trigger (a chat-version bump caused by a different
+ * thread) leaves the preview as is.
+ */
+export function shouldReloadPreview(last: PreviewReadKey | null, next: PreviewReadKey): boolean {
+  if (!last || last.revision !== next.revision || last.ready !== next.ready) return true;
+  return last.strings.emptyText !== next.strings.emptyText
+    || last.strings.photoText !== next.strings.photoText
+    || last.strings.structuredText !== next.strings.structuredText;
+}
+
 /** Events that drive the composer's "text send failed" notice. */
 export type MessageSendFailureEvent = 'attempt' | 'failed' | 'enterEdit' | 'cancelEdit' | 'attach';
 

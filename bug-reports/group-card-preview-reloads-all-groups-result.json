@@ -1,0 +1,42 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "1c02a17 made every GroupCard's preview effect depend on the global chatVersion; ~12 bump sites (chatHandler, deleteEditHandler, groupSessionHistory, sendGroupNotice) carry no group id, so each bump re-ran loadMessages (full-array IndexedDB read) for all mounted cards.",
+  "fix_description": "chatPersistence routes every set/del/delMany through local wrappers that bump a per-thread revision (exported messageRevision(groupId)). GroupCard records the revision (captured before the read) and display strings of its last read and skips the re-read via pure shouldReloadPreview unless its own thread revision moved or the language changed; unfinished or failed reads are forgotten so they retry. Bump sites unchanged: they still fire globally, but only the written thread's card reads. Covers new message, edit/delete/tombstone, withdrawal, image update (updateMessageInPlace), purge/clear and wipes since all use the wrapped writes. Same-tab only, as chatVersion itself is. Round 1: the card's effect state (lastRead/settled/cancelled) moved to the pure injectable createPreviewReader in app/src/lib/marmot/previewReader.ts (one reader per card); `ready` from useMarmot is part of the read key and effect deps so a lease/session transition forces one re-read.",
+  "files_changed": [
+    "app/src/lib/marmot/chatPersistence.ts",
+    "app/src/lib/messageEdits/messageActionUi.ts",
+    "app/src/components/groups/GroupCard.tsx",
+    "app/src/lib/marmot/previewReader.ts"
+  ],
+  "tests_added": [
+    "app/tests/unit/groupCardPreviewReload.test.ts (17 tests: revision signal incl. tombstone, carrier add/retract; source scan that raw idbSet/idbDel/idbDelMany appear only in the three wrappers; shouldReloadPreview incl. ready flip; createPreviewReader behavioural tests: G1 write does not load G2, rejected load retried, cancelled-before-settle re-read, write during in-flight read causes second load, readiness flip re-reads)"
+  ],
+  "baseline_tests": {
+    "files": 483,
+    "passed": 9753,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 484,
+    "summary": "Test Files 484 passed (484); Tests 9770 passed | 1 skipped (9771); log /tmp/claude-501/s/111720898599/scratchpad/unit-bug10-fixer-r1.log"
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "npx tsc --noEmit clean; tsc -p tsconfig.tests-marmot.json clean (run inside make test-unit)",
+  "repro_red_evidence": "With the shouldReloadPreview gate removed from createPreviewReader (HEAD semantics: every bump reloads), the test 'a write to G1 re-reads G1 only; G2 stays unread across the bump' fails (16/17 pass); restored, 17/17 pass.",
+  "e2e_specs_covering": [
+    "app/tests/e2e/groups-notification-domain-invariants.spec.ts (the only spec asserting the card preview)"
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine",
+    "scope": "project_specific",
+    "harder_than_needed": "",
+    "surprised_by": "",
+    "outcome": "merged",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "notes": "purgeStrangerDmThreads is covered by the source scan (it only writes via the delMany wrapper), not a behavioural row (needs walled-garden whitelist setup)."
+}
