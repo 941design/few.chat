@@ -33,7 +33,7 @@ export type PendingSignal = PendingDeleteSignal | PendingEditSignal;
  */
 export const PRESSURE_KEY = 'few:messageEditsPressure:v1';
 // One queue snapshot plus at most one queue's worth of subsequent changes.
-const PRESSURE_EVENT_CAP = 2 * PENDING_SIGNAL_CAP;
+export const PRESSURE_EVENT_CAP = 2 * PENDING_SIGNAL_CAP;
 type PressureEvent =
   | { kind: 'offer'; entry: PendingSignal }
   | { kind: 'release'; threadKey: string; targetId: string; carrierEventId?: string }
@@ -72,7 +72,8 @@ export function samePendingSlot(a: PendingSignal, b: PendingSignal): boolean {
 export async function pressureAfterOffer(all: PendingSignal[], entry: PendingSignal, losesInput: boolean): Promise<PressureRecord | null | undefined> {
   const prior = await readPressure();
   let record = prior;
-  if (record && record.events.length >= PRESSURE_EVENT_CAP) record = undefined;
+  // A full record rolls forward (carrying its pending entries) rather than being dropped.
+  if (record && record.events.length >= PRESSURE_EVENT_CAP) record = rollForward(record) ?? undefined;
   if (!record) {
     const containsGroup = isGroupThreadKey(entry.threadKey) || all.some((e) => isGroupThreadKey(e.threadKey));
     if (!losesInput || !containsGroup) return prior ? null : undefined;
@@ -97,8 +98,7 @@ export async function recordRelease(event: Extract<PressureEvent, { kind: 'relea
     (event.kind === 'release' ? entry.targetId === event.targetId : entry.rumorId === event.rumorId)))) return;
   const last = record.events[record.events.length - 1];
   if (event.kind === 'release' && last?.kind === 'release' && last.threadKey === event.threadKey && last.targetId === event.targetId && last.carrierEventId === event.carrierEventId) return;
-  if (record.events.length >= PRESSURE_EVENT_CAP) await set(PRESSURE_KEY, null);
-  else await set(PRESSURE_KEY, { ...record, events: [...record.events, event] });
+  await set(PRESSURE_KEY, appendOrRollForward(record, event));
 }
 
 /** Keep subsequent group contributions to a released slot, including changes
@@ -108,8 +108,46 @@ export async function recordDirect(entry: PendingSignal, targetIds: string[]): P
   if (!record?.events.some((e) => e.kind === 'release' && e.threadKey === entry.threadKey && e.targetId === entry.targetId)) return;
   const last = record.events[record.events.length - 1];
   if (last?.kind === 'direct' && sameContribution(last.entry, entry) && last.entry.carrierEventId === entry.carrierEventId) return;
-  if (record.events.length >= PRESSURE_EVENT_CAP) await set(PRESSURE_KEY, null);
-  else await set(PRESSURE_KEY, { ...record, events: [...record.events, { kind: 'direct', entry, targetIds }] });
+  await set(PRESSURE_KEY, appendOrRollForward(record, { kind: 'direct', entry, targetIds }));
+}
+
+/**
+ * Append `event`; at capacity roll the record forward first (see `rollForward`), so ordinary group
+ * traffic cannot discard the recovery evidence. A direct event is only classified as released when
+ * the release of its slot is still in the record, so those releases are always carried over.
+ */
+function appendOrRollForward(record: PressureRecord, event: PressureEvent): PressureRecord | null {
+  if (record.events.length < PRESSURE_EVENT_CAP) return { ...record, events: [...record.events, event] };
+  const rolled = rollForward(record, event.kind === 'direct'
+    ? (e) => e.kind === 'release' && e.threadKey === event.entry.threadKey && event.targetIds.includes(e.targetId)
+    : undefined);
+  return rolled && { ...rolled, events: [...rolled.events, event] };
+}
+
+/**
+ * Restart a full record from what recovery can still use, derived from the record itself (not from
+ * the live queue): the entries still pending after replaying it, as offers, behind the releases
+ * that `mustKeep` selects plus the most recent others. Kept releases are limited so the result has
+ * at least PENDING_SIGNAL_CAP events of headroom; every append would otherwise roll again. Evidence
+ * for entries already evicted or consumed (and older releases and expiries) is dropped.
+ * The deadline is the oldest carried entry's receivedAt plus 24 h: later than the prior record's
+ * if the oldest entry left, but never beyond 24 h of any entry it carries. Returns null when
+ * nothing is pending or that deadline has passed.
+ */
+function rollForward(record: PressureRecord, mustKeep?: (event: PressureEvent) => boolean): PressureRecord | null {
+  const { pending } = replayPressure(record.events);
+  if (pending.length === 0) return null;
+  const expiresAt = Math.min(...pending.map((e) => e.receivedAt)) + PENDING_SIGNAL_TTL_MS;
+  if (expiresAt <= Date.now()) return null;
+  const releases = record.events.filter((e) => e.kind === 'release');
+  const forced = new Set(releases.filter((e) => mustKeep?.(e)));
+  let room = Math.max(0, PENDING_SIGNAL_CAP - pending.length - forced.size);
+  const kept = new Set(forced);
+  for (let i = releases.length - 1; i >= 0 && room > 0; i--) if (!kept.has(releases[i])) { kept.add(releases[i]); room--; }
+  return {
+    events: [...releases.filter((e) => kept.has(e)), ...pending.map((entry): PressureEvent => ({ kind: 'offer', entry }))],
+    expiresAt,
+  };
 }
 
 export function replayPressure(events: readonly PressureEvent[]) {

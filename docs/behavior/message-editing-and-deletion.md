@@ -127,7 +127,10 @@ original message has since arrived. A newer direct edit keeps its revision.
 
 The device keeps up to 512 queue changes, including the text of replacement
 messages, so it can recover an edit after it leaves the pending queue. This
-record rolls forward at capacity. Its earliest entry sets a 24-hour deadline.
+record rolls forward at capacity on every kind of change: it restarts from the
+entries still pending plus the most recent releases, so ordinary group traffic
+cannot discard it. Evidence for entries already evicted or consumed, and older
+release history, is dropped at that point. Its earliest entry sets a 24-hour deadline.
 The next queue access clears the expired record, so its local copy can remain
 on disk beyond that deadline. Purging a participating thread clears the record. An older installation starts
 with its next collision or overflow. A withdrawal that needs discarded evidence

@@ -1,0 +1,53 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "recordRelease and recordDirect in pendingQueue.ts set PRESSURE_KEY to null at PRESSURE_EVENT_CAP instead of rolling forward like pressureAfterOffer. While a record is live, the groupCarrier bypass logs a release per ordinary group message, so ~500 messages in 24 h erased the recovery evidence.",
+  "fix_description": "appendOrRollForward (release/direct) and pressureAfterOffer both roll a full record via rollForward: replay the record, restart from the still-pending entries (as offers) behind carried releases. Kept releases are limited to PENDING_SIGNAL_CAP - pending (headroom, no re-roll per message); for a direct event the releases of its thread/targetIds are always kept (else it replays as a phantom offer). Deadline = oldest carried entry receivedAt + 24h (may be later than the prior record's, never beyond 24h of a carried entry); null when nothing pending or expired. Evidence for entries already evicted/consumed is dropped at a roll. pressureAfterOffer falls back to its old snapshot restart only if the roll yields nothing. Chosen over a doc-only fix: small, derived from the record alone, same single set. Doc section 6 states that older release history and evidence for evicted/consumed entries are dropped at a roll.",
+  "files_changed": [
+    "app/src/lib/messageEdits/pendingQueue.ts",
+    "docs/behavior/message-editing-and-deletion.md",
+    "app/tests/unit/messageEdits/pressureRecord.test.ts",
+    "app/tests/unit/marmot/handlers/deleteEditRetractReplay.test.ts",
+    "bug-reports/edit-pressure-record-dropped-at-cap-contract.json"
+  ],
+  "tests_added": [
+    "pressureRecord.test.ts (6 tests: release at cap, sustained traffic, direct with recent release, direct with OLDEST release, non-colliding offer at cap, empty-pending drop)",
+    "deleteEditRetractReplay.test.ts: withdrawal over a rolled record (integration smoke; passes with a null record too, since evicted evidence is dropped by design)"
+  ],
+  "baseline_tests": {
+    "files": 482,
+    "passed": 9737,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 483,
+    "passed": 9744,
+    "skipped": 1
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "tsc --noEmit and tsc -p tsconfig.tests-marmot.json --noEmit clean before and after",
+  "repro_red_evidence": "pressureRecord.test.ts before the fix: 3 of 4 failed (record null after a release/direct event at the 512-event cap; pendingIds on null record threw). After fix: 4/4 pass. Round 1: new tests for non-colliding offer at cap and oldest-release direct cover B1/B2.",
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine",
+    "scope": "project_specific",
+    "harder_than_needed": "",
+    "surprised_by": "",
+    "outcome": "merged",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "remediation_history": [
+    {
+      "round": 1,
+      "trigger": "reviewer REJECTED: B1 rolled record rebuilt to exactly 512 (re-roll per message) and pressureAfterOffer still dropped at cap; B2 direct could lose its slot's release and replay as phantom offer; plus test/comment/doc cleanups",
+      "outcome": "all addressed"
+    }
+  ],
+  "accepted_residuals": [
+    "A direct delete naming many released targets keeps every matching release, so a rolled record can briefly exceed PRESSURE_EVENT_CAP (probe 513, worst ~768); it heals on the next append and nothing is dropped.",
+    "With 256 pending entries no ordinary releases are carried at a roll (lossy by design, documented).",
+    "The api-level rolled-record test is a smoke test; pressureRecord.test.ts carries the evidence."
+  ]
+}

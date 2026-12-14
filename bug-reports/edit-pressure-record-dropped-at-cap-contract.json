@@ -1,0 +1,9 @@
+{
+  "slug": "edit-pressure-record-dropped-at-cap",
+  "root_cause": "recordRelease and recordDirect in app/src/lib/messageEdits/pendingQueue.ts set PRESSURE_KEY to null once the record holds PRESSURE_EVENT_CAP events, unlike pressureAfterOffer which restarts it from a snapshot. With a live record the groupCarrier bypass logs a release per ordinary group message, so ~500 messages erase the recovery evidence.",
+  "fix": "appendOrRollForward (release/direct) and pressureAfterOffer both roll a full record via rollForward: replay the record, restart from the still-pending entries (as offers) behind carried releases. Kept releases are limited to PENDING_SIGNAL_CAP - pending (headroom, no re-roll per message); for a direct event the releases of its thread/targetIds are always kept (else it replays as a phantom offer). Deadline = oldest carried entry receivedAt + 24h (may be later than the prior record's, never beyond 24h of a carried entry); null when nothing pending or expired. Evidence for entries already evicted/consumed is dropped at a roll. pressureAfterOffer falls back to its old snapshot restart only if the roll yields nothing.",
+  "regression_test": [
+    "app/tests/unit/messageEdits/pressureRecord.test.ts",
+    "app/tests/unit/marmot/handlers/deleteEditRetractReplay.test.ts"
+  ]
+}

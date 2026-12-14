@@ -39,7 +39,7 @@ vi.mock('react', () => ({ useSyncExternalStore: (_subscribe: unknown, getSnapsho
 import { createHistoryBackend, createIdbHistoryStore, type AppHistoryBackend, type GroupHistoryHandlers } from '@/src/lib/marmot/history';
 import { applyDeleteEditSignal, clearAllMessageEditsState, groupIdFor, PENDING_SIGNAL_CAP, resolvePendingSignalsForSlot, snapshotMessageEditsState } from '@/src/lib/messageEdits/api';
 import { get, set } from 'idb-keyval';
-import type { PendingSignal } from '@/src/lib/messageEdits/pendingQueue';
+import { PRESSURE_EVENT_CAP, PRESSURE_KEY, recordRelease, type PendingSignal } from '@/src/lib/messageEdits/pendingQueue';
 import { appendMessage, clearMessages, loadMessages } from '@/src/lib/marmot/chatPersistence';
 import { ALICE, BOB, buildRealApp, ev, installLocalStorage, type RealApp } from './realApp';
 import { append, expectOracle, runOracle, runSteps, snapshot, withdraw, type Step } from './oracle';
@@ -345,6 +345,26 @@ describe('withdrawal under shared queue pressure', { timeout: 30_000 }, () => {
     await app.sink.append(edit(app, 'direct', T + 1, 'direct'));
     expect(await row(app)).toMatchObject({ content: 'lower' });
     await other.sink.withdraw(other.groupId, ev(`fill-${PENDING_SIGNAL_CAP - 1}`));
+    expect(await row(app)).toMatchObject({ content: 'direct', rev: T + 1, edited: true });
+  });
+
+  it('withdraws an edit correctly over a record that ordinary group traffic rolled forward', async () => {
+    const app = make();
+    const other = make();
+    for (let i = 0; i <= PENDING_SIGNAL_CAP; i++) await other.sink.append(filler(other, i)); // overflow starts the record
+    await app.sink.append(edit(app, 'e1', T + 5, 'lower'));
+    // enough unrelated group messages to fill (and roll) the 512-event record
+    for (let i = 0; i < PRESSURE_EVENT_CAP + 20; i++) {
+      await recordRelease({ kind: 'release', threadKey: 'pad-group', targetId: `pad${i}`, carrierEventId: `pad-c${i}` });
+    }
+    const rolled = await get<{ events: unknown[] } | null>(PRESSURE_KEY);
+    expect(rolled).not.toBeNull();
+    expect(rolled!.events.length).toBeLessThan(PRESSURE_EVENT_CAP);
+    await other.sink.append(filler(other, PENDING_SIGNAL_CAP + 1));
+    await app.sink.append(message(app));
+    await app.sink.append(edit(app, 'direct', T + 1, 'direct'));
+    expect(await row(app)).toMatchObject({ content: 'lower' });
+    await app.sink.withdraw(app.groupId, ev('e1'));
     expect(await row(app)).toMatchObject({ content: 'direct', rev: T + 1, edited: true });
   });
 
