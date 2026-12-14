@@ -1,0 +1,16 @@
+{
+  "story_id": "S1",
+  "slug": "modal-close-button-untranslated-label",
+  "contract": [
+    "No module under app/src or app/pages except src/components/LocalizedModalCloseButton.tsx references Chakra's ModalCloseButton (comments excluded).",
+    "LocalizedModalCloseButton renders ModalCloseButton with aria-label from copy.layout.closeDialogLabel and forwards all props (isDisabled etc.).",
+    "copy.layout.closeDialogLabel is 'Close' in en and 'Schließen' in de.",
+    "EmojiReactionPicker trigger exposes aria-haspopup=\"dialog\" and aria-expanded={isOpen}.",
+    "No hardcoded string-literal aria-label with letters remains under app/src or app/pages (allowlist empty).",
+    "Every bare <CloseButton carries an aria-label.",
+    "ImageLightbox close, OfflineBanner dismiss, CreatePollModal remove-option, CallScreen picture-in-picture and Layout main navigation take translated labels (en values unchanged: Close, Main navigation, Remove option, Picture in Picture).",
+    "LocalizedModalCloseButton's prop type omits aria-label and ref, and the translated label is applied after props."
+  ],
+  "guard_test": "app/tests/unit/modalCloseButton.sourceScan.test.ts",
+  "scope": "translated accessible names for icon-only controls"
+}

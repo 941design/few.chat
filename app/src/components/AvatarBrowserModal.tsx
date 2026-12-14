@@ -5,7 +5,6 @@ import {
   Image,
   Modal,
   ModalBody,
-  ModalCloseButton,
   ModalContent,
   ModalHeader,
   ModalOverlay,
@@ -19,6 +18,7 @@ import avatarManifest from '@/src/data/avatarManifest.json';
 import { AVATAR_BROWSER_CONFIG } from '@/src/config/profile';
 import type { ProfileAvatar } from '@/src/types';
 import { useCopy, useLanguage } from '@/src/context/LanguageContext';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 type AvatarBrowserModalProps = {
   isOpen: boolean;
@@ -93,7 +93,7 @@ export default function AvatarBrowserModal({
       <ModalOverlay />
       <ModalContent data-testid="avatar-browser-modal">
         <ModalHeader>{copy.settings.avatarModalTitle}</ModalHeader>
-        <ModalCloseButton />
+        <LocalizedModalCloseButton />
         <ModalBody>
           <VStack spacing={6} align="stretch">
             {/* Single-select fruit filter (radio behaviour): exactly one fruit is

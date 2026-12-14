@@ -6,7 +6,6 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
-  ModalCloseButton,
   Button,
   Box,
   Flex,
@@ -23,6 +22,7 @@ import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { listContacts, selectableContactsForGroup } from '@/src/lib/contacts';
 import { pubkeyToNpub, truncateNpub } from '@/src/lib/nostrKeys';
 import ProfileSummary from '@/src/components/ProfileSummary';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 type InviteMemberModalProps = {
   isOpen: boolean;
@@ -242,7 +242,7 @@ export default function InviteMemberModal({ isOpen, onClose, groupId, sendAnnoun
       <ModalOverlay />
       <ModalContent data-testid="invite-member-modal-content">
         <ModalHeader>{copy.groups.inviteTitle}</ModalHeader>
-        <ModalCloseButton />
+        <LocalizedModalCloseButton />
         <ModalBody>
           <VStack spacing={4} align="stretch">
             {error && (

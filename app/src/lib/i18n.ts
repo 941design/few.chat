@@ -28,6 +28,8 @@ export type Copy = {
     unreadMessages: (count: number) => string;
     backupNeededLabel: string;
     imprintLink: string;
+    closeDialogLabel: string;
+    mainNavigationLabel: string;
   };
   // Legal facts live in src/config/imprint.ts; the human-readable labels and
   // section text live in src/content/imprint.*.md. Only the page chrome below
@@ -564,6 +566,7 @@ export type Copy = {
     optionsLabel: string;
     optionPlaceholder: (letter: string) => string;
     addOption: string;
+    removeOption: string;
     pollTypeLabel: string;
     createError: string;
   };
@@ -665,6 +668,7 @@ export type Copy = {
     };
   };
   calls: {
+    pictureInPicture: string;
     incomingCallTitle: string;
     incomingVoiceCall: string;
     incomingVideoCall: string;
@@ -744,6 +748,8 @@ const copy: Record<LanguageCode, Copy> = {
       unreadMessages: (count: number) => count === 1 ? '1 new message' : `${count} new messages`,
       backupNeededLabel: 'Backup needed',
       imprintLink: 'Imprint',
+      closeDialogLabel: 'Close',
+      mainNavigationLabel: 'Main navigation',
     },
     imprint: {
       pageTitle: 'Imprint',
@@ -1239,6 +1245,7 @@ const copy: Record<LanguageCode, Copy> = {
       optionsLabel: 'Options',
       optionPlaceholder: (letter: string) => `Option ${letter}`,
       addOption: '+ Add option',
+      removeOption: 'Remove option',
       pollTypeLabel: 'Poll type',
       createError: 'Failed to create poll. Please try again.',
     },
@@ -1340,6 +1347,7 @@ const copy: Record<LanguageCode, Copy> = {
       },
     },
     calls: {
+      pictureInPicture: 'Picture in Picture',
       incomingCallTitle: 'Incoming Call',
       incomingVoiceCall: 'Voice Call',
       incomingVideoCall: 'Video Call',
@@ -1405,6 +1413,8 @@ const copy: Record<LanguageCode, Copy> = {
       unreadMessages: (count: number) => count === 1 ? '1 neue Nachricht' : `${count} neue Nachrichten`,
       backupNeededLabel: 'Sicherung erforderlich',
       imprintLink: 'Impressum',
+      closeDialogLabel: 'Schließen',
+      mainNavigationLabel: 'Hauptnavigation',
     },
     imprint: {
       pageTitle: 'Impressum',
@@ -1899,6 +1909,7 @@ const copy: Record<LanguageCode, Copy> = {
       optionsLabel: 'Optionen',
       optionPlaceholder: (letter: string) => `Option ${letter}`,
       addOption: '+ Option hinzufügen',
+      removeOption: 'Option entfernen',
       pollTypeLabel: 'Umfragetyp',
       createError: 'Umfrage konnte nicht erstellt werden. Bitte erneut versuchen.',
     },
@@ -2000,6 +2011,7 @@ const copy: Record<LanguageCode, Copy> = {
       },
     },
     calls: {
+      pictureInPicture: 'Bild-in-Bild',
       incomingCallTitle: 'Eingehender Anruf',
       incomingVoiceCall: 'Sprachanruf',
       incomingVideoCall: 'Videoanruf',

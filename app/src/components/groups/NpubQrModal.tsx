@@ -1,7 +1,8 @@
 import React from 'react';
-import { Modal, ModalBody, ModalCloseButton, ModalContent, ModalHeader, ModalOverlay, Text, VStack } from '@chakra-ui/react';
+import { Modal, ModalBody, ModalContent, ModalHeader, ModalOverlay, Text, VStack } from '@chakra-ui/react';
 import NpubQrScanner from '@/src/components/groups/NpubQrScanner';
 import QrCodeDisplay from '@/src/components/QrCodeDisplay';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 /**
  * S5 (epic: contact-pairing-code, AC-UI-1) — the validity-hint render gate.
@@ -94,7 +95,7 @@ export default function NpubQrModal({
       <ModalOverlay />
       <ModalContent data-testid={`npub-qr-modal-${mode}`}>
         <ModalHeader>{title}</ModalHeader>
-        <ModalCloseButton />
+        <LocalizedModalCloseButton />
         <ModalBody pb={6}>
           {mode === 'display' ? (
             <VStack spacing={4} align="stretch">

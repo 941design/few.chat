@@ -18,7 +18,6 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
-  ModalCloseButton,
   Checkbox,
   Textarea,
   Input,
@@ -60,6 +59,7 @@ import {
   setIpPrivacyMode,
   getIpPrivacyMode,
 } from '@/src/lib/calls/turnConfig';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 /** Sanitize a relay URL into a safe testid fragment */
 function relayTestId(url: string): string {
@@ -1622,7 +1622,7 @@ export default function SettingsPage() {
         <ModalOverlay />
         <ModalContent>
           <ModalHeader>{copy.identity.backupRestoreTitle}</ModalHeader>
-          <ModalCloseButton />
+          <LocalizedModalCloseButton />
           <ModalBody>
             <Text>{copy.identity.backupRestoreBody}</Text>
           </ModalBody>

@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Button, Modal, ModalBody, ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalOverlay, Text, useToast } from '@chakra-ui/react';
+import { Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, ModalOverlay, Text, useToast } from '@chakra-ui/react';
 import { useRouter } from 'next/router';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useMarmot } from '@/src/context/MarmotContext';
 import { recreateStepAfter, runRecreate, type DeprecatedGroupViewModel, type RecreateOffer, type RecreateStep } from './deprecatedGroupView';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 /**
  * "Recreate group" / "Recreate anyway" for an eligible recreator of a deprecated group (AC-REC-1). Only rendered for
@@ -55,7 +56,7 @@ export default function RecreateGroupButton({ groupId, offer, body }: { groupId:
       <ModalOverlay />
       <ModalContent data-testid="recreate-anyway-modal">
         <ModalHeader>{copy.groups.recreateAnyway}</ModalHeader>
-        <ModalCloseButton />
+        <LocalizedModalCloseButton />
         <ModalBody><Text>{body === 'earlier-stays' ? copy.groups.recreateAnywayBody : copy.groups.recreateAnywayBodyNeutral}</Text></ModalBody>
         <ModalFooter>
           <Button variant="ghost" mr={3} onClick={() => advance('cancel')}>{copy.groups.cancel}</Button>

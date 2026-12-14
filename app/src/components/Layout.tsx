@@ -191,7 +191,7 @@ export default function Layout({ children }: LayoutProps) {
         position="sticky"
         top={0}
         zIndex={10}
-        aria-label="Main navigation"
+        aria-label={copy.layout.mainNavigationLabel}
         {...navStyle}
       >
         {/* Header-row wrapper — the positioned ancestor the banner decor fills.

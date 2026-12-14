@@ -90,7 +90,7 @@ export default function ImageLightbox({
             />
             <IconButton
               data-testid="lightbox-close"
-              aria-label="Close"
+              aria-label={copy.layout.closeDialogLabel}
               icon={<CloseIcon />}
               size="sm"
               variant="ghost"

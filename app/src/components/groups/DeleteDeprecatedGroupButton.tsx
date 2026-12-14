@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import {
-  Button, Modal, ModalBody, ModalCloseButton, ModalContent, ModalFooter, ModalHeader, ModalOverlay, Text, useToast,
+  Button, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, ModalOverlay, Text, useToast,
 } from '@chakra-ui/react';
 import { useRouter } from 'next/router';
 import { deleteStepAfter, type DeleteStep } from './deprecatedGroupView';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useMarmot } from '@/src/context/MarmotContext';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 /**
  * Local-only delete of a deprecated group (AC-VIEW-4): a danger-outline trigger and a confirmation. Only rendered
@@ -48,7 +49,7 @@ export default function DeleteDeprecatedGroupButton({ groupId }: { groupId: stri
         <ModalOverlay />
         <ModalContent data-testid="delete-deprecated-group-modal">
           <ModalHeader>{copy.groups.deprecatedDelete}</ModalHeader>
-          <ModalCloseButton />
+          <LocalizedModalCloseButton />
           <ModalBody>
             <Text>{copy.groups.deprecatedDeleteBody}</Text>
           </ModalBody>

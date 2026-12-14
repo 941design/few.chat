@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
-  Box, Button, Grid, IconButton, Modal, ModalBody, ModalCloseButton, ModalContent,
+  Box, Button, Grid, IconButton, Modal, ModalBody, ModalContent,
   ModalHeader, ModalOverlay, Text, useDisclosure,
 } from '@chakra-ui/react';
 import { useCopy } from '@/src/context/LanguageContext';
@@ -8,6 +8,7 @@ import { CURATED_EMOJI } from '@/src/lib/reactions/types';
 import type { ReactionAggregate } from '@/src/lib/reactions/api';
 import type { ChatMessage } from '@/src/lib/marmot/chatPersistence';
 import { computeReactOp } from '@/src/lib/reactions/reactionUiHelpers';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 const GRID_COLS = 6;
 const EMOJI_ROWS = Array.from({ length: Math.ceil(CURATED_EMOJI.length / GRID_COLS) }, (_, row) =>
@@ -65,6 +66,7 @@ export default function EmojiReactionPicker({ messageId, message, messagePreview
         data-testid={`reaction-trigger-${messageId}`}
         aria-label={copy.emoji.reactWith}
         aria-haspopup="dialog"
+        aria-expanded={isOpen}
         icon={<PlusSmileIcon />}
         size="xs"
         variant="ghost"
@@ -95,7 +97,7 @@ export default function EmojiReactionPicker({ messageId, message, messagePreview
           maxH="calc(100dvh - 2rem)"
         >
           <ModalHeader>{copy.emoji.reactWith}</ModalHeader>
-          <ModalCloseButton />
+          <LocalizedModalCloseButton />
           <ModalBody px={{ base: 2, sm: 6 }} pb={6}>
             {messagePreview && (
               <Text noOfLines={2} overflowWrap="anywhere" fontSize="sm" color="textMuted" mx={1} mb={3}>

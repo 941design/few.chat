@@ -438,9 +438,9 @@ export function CallScreen() {
 
         {/* Picture-in-Picture (optional, browser-gated) */}
         {pipSupported && active.localStream && (
-          <Tooltip label="Picture in Picture">
+          <Tooltip label={copy.calls.pictureInPicture}>
             <IconButton
-              aria-label="Picture in Picture"
+              aria-label={copy.calls.pictureInPicture}
               icon={<Text fontSize="xl">⧉</Text>}
               onClick={() => void handlePiP()}
               colorScheme="neutral"

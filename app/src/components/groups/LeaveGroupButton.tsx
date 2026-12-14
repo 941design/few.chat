@@ -7,7 +7,6 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
-  ModalCloseButton,
   Text,
   useDisclosure,
 } from '@chakra-ui/react';
@@ -15,6 +14,7 @@ import { useRouter } from 'next/router';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useMarmot } from '@/src/context/MarmotContext';
 import { selectLeaveModalState } from '@/src/lib/marmot/membership';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 type LeaveGroupButtonProps = {
   groupId: string;
@@ -86,7 +86,7 @@ export default function LeaveGroupButton({ groupId, adminPubkeys, ownPubkeyHex }
           <ModalOverlay />
           <ModalContent>
             <ModalHeader>{copy.groups.abandonGroupTitle}</ModalHeader>
-            <ModalCloseButton />
+            <LocalizedModalCloseButton />
             <ModalBody>
               <Text data-testid="abandon-group-notice">
                 {copy.groups.abandonGroupBody}
@@ -118,7 +118,7 @@ export default function LeaveGroupButton({ groupId, adminPubkeys, ownPubkeyHex }
           <ModalOverlay />
           <ModalContent>
             <ModalHeader>{copy.groups.leaveGroupTitle}</ModalHeader>
-            <ModalCloseButton />
+            <LocalizedModalCloseButton />
             <ModalBody>
               <Text data-testid="last-admin-blocked-notice">
                 {copy.groups.lastAdminLeaveBlocked}
@@ -135,7 +135,7 @@ export default function LeaveGroupButton({ groupId, adminPubkeys, ownPubkeyHex }
           <ModalOverlay />
           <ModalContent data-testid="leave-group-modal">
             <ModalHeader>{copy.groups.leaveGroupTitle}</ModalHeader>
-            <ModalCloseButton />
+            <LocalizedModalCloseButton />
             <ModalBody>
               <Text>{copy.groups.leaveGroupBody}</Text>
             </ModalBody>

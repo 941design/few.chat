@@ -6,7 +6,6 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
-  ModalCloseButton,
   Button,
   FormControl,
   FormLabel,
@@ -24,6 +23,7 @@ import { updateInviteLinkLabel } from '@/src/lib/marmot/inviteLinkStorage';
 import { LinkKeyPublishError } from '@/src/lib/marmot/linkAdmission/linkKey';
 import { decideLinkCreation, isLinkCreationStillAllowed } from '@/src/lib/marmot/linkAdmission/creationDecision';
 import QrCodeDisplay from '@/src/components/QrCodeDisplay';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 type GenerateInviteLinkModalProps = {
   isOpen: boolean;
@@ -130,7 +130,7 @@ export default function GenerateInviteLinkModal({
       <ModalOverlay />
       <ModalContent data-testid="generate-invite-link-modal">
         <ModalHeader>{copy.groups.inviteLinkTitle}</ModalHeader>
-        <ModalCloseButton />
+        <LocalizedModalCloseButton />
         <ModalBody>
           <VStack spacing={4} align="stretch">
             {!npub && (

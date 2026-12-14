@@ -8,7 +8,6 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
-  ModalCloseButton,
   Text,
   useDisclosure,
 } from '@chakra-ui/react';
@@ -17,6 +16,7 @@ import { useMarmot } from '@/src/context/MarmotContext';
 import { archiveContact, unarchiveContact } from '@/src/lib/contacts';
 import { wipeSinglePeerHistory } from '@/src/lib/marmot/chatPersistence';
 import { performBlockContact, performUnblockContact } from '@/src/lib/blockContactAction';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 type BlockContactButtonProps = {
   /** Hex pubkey of the contact this trigger acts on. */
@@ -153,7 +153,7 @@ export default function BlockContactButton({
         <ModalOverlay />
         <ModalContent data-testid="block-confirm-modal">
           <ModalHeader>{copy.contacts.blockConfirmTitle}</ModalHeader>
-          <ModalCloseButton isDisabled={isLoading} />
+          <LocalizedModalCloseButton isDisabled={isLoading} />
           <ModalBody>
             <Text>{copy.contacts.blockConfirmBody}</Text>
           </ModalBody>

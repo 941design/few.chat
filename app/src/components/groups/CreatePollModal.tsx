@@ -6,7 +6,6 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
-  ModalCloseButton,
   Button,
   FormControl,
   FormLabel,
@@ -25,6 +24,7 @@ import {
 import { usePollStore } from '@/src/context/PollStoreContext';
 import { useCopy } from '@/src/context/LanguageContext';
 import { POLL_LIMITS } from '@/src/lib/marmot/pollSync';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 type CreatePollModalProps = {
   isOpen: boolean;
@@ -101,7 +101,7 @@ export default function CreatePollModal({ isOpen, onClose }: CreatePollModalProp
       <ModalOverlay />
       <ModalContent data-testid="create-poll-modal">
         <ModalHeader>{copy.polls.createPoll}</ModalHeader>
-        <ModalCloseButton />
+        <LocalizedModalCloseButton />
         <ModalBody>
           <VStack spacing={4} align="stretch">
             {error && (
@@ -151,7 +151,7 @@ export default function CreatePollModal({ isOpen, onClose }: CreatePollModalProp
                     />
                     {options.length > MIN_OPTIONS && (
                       <IconButton
-                        aria-label="Remove option"
+                        aria-label={copy.polls.removeOption}
                         icon={<RemoveIcon />}
                         size="sm"
                         variant="ghost"

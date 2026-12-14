@@ -1,0 +1,64 @@
+{
+  "story_id": "S1",
+  "slug": "modal-close-button-untranslated-label",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "Every modal used Chakra's raw ModalCloseButton, whose built-in accessible name is the English string 'Close'; no translated aria-label was supplied. The EmojiReactionPicker trigger also lacked aria-expanded.",
+  "fix_description": "Added shared LocalizedModalCloseButton (aria-label from copy.layout.closeDialogLabel, props forwarded after it so overrides/isDisabled work). Added layout.closeDialogLabel to Copy type (en 'Close', de 'Schließen'). Replaced all 19 usages in 14 components + pages/settings.tsx. Added aria-expanded={isOpen} to the emoji picker trigger (aria-haspopup=\"dialog\" was already present). Round 1: ImageLightbox close, OfflineBanner dismiss (bare CloseButton), CreatePollModal remove-option (polls.removeOption), CallScreen picture-in-picture label+tooltip (calls.pictureInPicture), Layout nav (layout.mainNavigationLabel) now use translated copy (en values unchanged, de: Option entfernen, Bild-in-Bild, Hauptnavigation). LocalizedModalCloseButton prop type omits aria-label and ref; label applied after props.",
+  "files_changed": [
+    "app/src/components/LocalizedModalCloseButton.tsx (new)",
+    "app/src/lib/i18n.ts",
+    "app/pages/settings.tsx",
+    "app/src/components/AvatarBrowserModal.tsx",
+    "app/src/components/QrScanFab.tsx",
+    "app/src/components/chat/EmojiReactionPicker.tsx",
+    "app/src/components/contacts/BlockContactButton.tsx",
+    "app/src/components/groups/CreateGroupModal.tsx",
+    "app/src/components/groups/CreatePollModal.tsx",
+    "app/src/components/groups/DeleteDeprecatedGroupButton.tsx",
+    "app/src/components/groups/GenerateInviteLinkModal.tsx",
+    "app/src/components/groups/InviteMemberModal.tsx",
+    "app/src/components/groups/LeaveGroupButton.tsx",
+    "app/src/components/groups/ManageInviteLinksModal.tsx",
+    "app/src/components/groups/MemberList.tsx",
+    "app/src/components/groups/NpubQrModal.tsx",
+    "app/src/components/groups/RecreateGroupButton.tsx",
+    "app/src/components/groups/ImageLightbox.tsx",
+    "app/src/components/groups/OfflineBanner.tsx",
+    "app/src/components/calls/CallScreen.tsx",
+    "app/src/components/Layout.tsx",
+    "app/src/components/LocalizedModalCloseButton.tsx"
+  ],
+  "tests_added": [
+    "app/tests/unit/modalCloseButton.sourceScan.test.ts (4 tests: no raw ModalCloseButton outside shared component, shared component uses copy, en/de label differs, picker trigger aria-expanded/haspopup)",
+    "Round 1: same file now 6 tests: no hardcoded literal aria-label (empty allowlist), every bare CloseButton has aria-label, wrapper pinned to copy.layout.closeDialogLabel; redundant de!=en assertion dropped"
+  ],
+  "baseline_tests": {
+    "files": 484,
+    "passed": 9770,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 485,
+    "passed": 9776,
+    "skipped": 1,
+    "summary_lines": "Test Files  485 passed (485) / Tests  9776 passed | 1 skipped (9777)",
+    "log": "/tmp/claude-501/s/111720898599/scratchpad/unit-bug12-fixer-r1.log"
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "npx tsc --noEmit clean before and after",
+  "repro_red_evidence": "New source-scan test failed 4/4 before the fix (raw ModalCloseButton in 15 files, shared component missing, i18n key missing, no aria-expanded); 4/4 green after.",
+  "e2e_specs_affected": [
+    "none broken (en values unchanged): Main navigation lookups in banner-decor.spec.ts:111, story-01-scaffold.spec.ts:19, update-detection.spec.ts:84,126; Close lookups in groups-invite-qr-join-request.spec.ts:92, lan-relay-join.spec.ts:29, groups-reactions.spec.ts:428. No e2e refs to Remove option / Picture in Picture."
+  ],
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine",
+    "scope": "project_specific",
+    "harder_than_needed": "",
+    "surprised_by": "",
+    "outcome": null,
+    "absorbed_from": [],
+    "lead_clarifications": []
+  }
+}

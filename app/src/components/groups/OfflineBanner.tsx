@@ -51,6 +51,7 @@ export default function OfflineBanner() {
       <CloseButton
         alignSelf="flex-start"
         onClick={() => setDismissed(true)}
+        aria-label={copy.layout.closeDialogLabel}
         data-testid="offline-banner-dismiss"
       />
     </Alert>

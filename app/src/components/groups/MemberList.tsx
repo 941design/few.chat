@@ -18,7 +18,6 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
-  ModalCloseButton,
   Alert,
   AlertDescription,
   useDisclosure,
@@ -34,6 +33,7 @@ import type { MemberProfile, UserProfile } from '@/src/types';
 // this presentational component (AC-BOUND-2 stays intact). All join-request
 // data and handlers arrive via props from groups.tsx.
 import type { PendingJoinRequest } from '@/src/lib/marmot/joinRequestStorage';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 type MemberListProps = {
   memberPubkeys: string[];
@@ -639,7 +639,7 @@ function MemberListItem({
         <ModalOverlay />
         <ModalContent>
           <ModalHeader>{cancelInviteTitle}</ModalHeader>
-          <ModalCloseButton />
+          <LocalizedModalCloseButton />
           <ModalBody>
             <Text fontWeight="medium" mb={2}>{displayName}</Text>
             <Text fontSize="sm" color="textMuted">{cancelInviteBody}</Text>
@@ -664,7 +664,7 @@ function MemberListItem({
         <ModalOverlay />
         <ModalContent>
           <ModalHeader>{removeMemberTitle}</ModalHeader>
-          <ModalCloseButton />
+          <LocalizedModalCloseButton />
           <ModalBody>
             <Text fontWeight="medium" mb={2}>{displayName}</Text>
             <Text fontSize="sm" color="textMuted">{removeMemberBody}</Text>
@@ -689,7 +689,7 @@ function MemberListItem({
         <ModalOverlay />
         <ModalContent>
           <ModalHeader>{makeAdminTitle}</ModalHeader>
-          <ModalCloseButton />
+          <LocalizedModalCloseButton />
           <ModalBody>
             <Text fontWeight="medium" mb={2}>{displayName}</Text>
             <Text fontSize="sm" color="textMuted">{makeAdminBody}</Text>

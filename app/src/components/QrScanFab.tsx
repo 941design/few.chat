@@ -6,7 +6,6 @@ import {
   Box,
   Modal,
   ModalBody,
-  ModalCloseButton,
   ModalContent,
   ModalOverlay,
   Text,
@@ -16,6 +15,7 @@ import { useCopy } from '@/src/context/LanguageContext';
 import ThemeIcon from '@/src/components/ThemeIcon';
 import NpubQrScanner from '@/src/components/groups/NpubQrScanner';
 import { resolveScanDestination } from '@/src/lib/qr';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 /**
  * Mobile bottom-bar scanner tab that opens the camera scanner
@@ -154,7 +154,7 @@ export default function QrScanFab() {
             texts to a minimum). `aria-label` keeps the dialog an accessible
             name for screen readers without rendering a heading. */}
         <ModalContent data-testid="qr-scan-fab-modal" aria-label={copy.scanner.title}>
-          <ModalCloseButton />
+          <LocalizedModalCloseButton />
           <ModalBody pt={10} pb={6}>
             {rejected && (
               <Alert status="warning" borderRadius="md" mb={4} data-testid="qr-scan-unrecognised">

@@ -5,7 +5,6 @@ import {
   ModalContent,
   ModalHeader,
   ModalBody,
-  ModalCloseButton,
   HStack,
   VStack,
   Text,
@@ -24,6 +23,7 @@ import {
 } from '@/src/lib/marmot/inviteLinkStorage';
 import { initInviteExpiries } from '@/src/lib/unreadStore';
 import { useMarmot } from '@/src/context/MarmotContext';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 type ManageInviteLinksModalProps = {
   isOpen: boolean;
@@ -192,7 +192,7 @@ export default function ManageInviteLinksModal({
       <ModalOverlay />
       <ModalContent data-testid="manage-invite-links-modal">
         <ModalHeader>{copy.groups.manageLinksTitle}</ModalHeader>
-        <ModalCloseButton />
+        <LocalizedModalCloseButton />
         <ModalBody pb={6}>
           {isEmptyLinksList(links) ? (
             <Text fontSize="sm" color="textMuted" data-testid="manage-invite-links-empty">

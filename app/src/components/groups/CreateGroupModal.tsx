@@ -6,7 +6,6 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
-  ModalCloseButton,
   Button,
   FormControl,
   FormLabel,
@@ -18,6 +17,7 @@ import {
 } from '@chakra-ui/react';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useMarmot } from '@/src/context/MarmotContext';
+import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
 type CreateGroupModalProps = {
   isOpen: boolean;
@@ -65,7 +65,7 @@ export default function CreateGroupModal({ isOpen, onClose }: CreateGroupModalPr
       <ModalOverlay />
       <ModalContent data-testid="create-group-modal-content">
         <ModalHeader>{copy.groups.createGroupTitle}</ModalHeader>
-        <ModalCloseButton />
+        <LocalizedModalCloseButton />
         <ModalBody>
           <VStack spacing={4} align="stretch">
             {error && (
