@@ -65,6 +65,12 @@ export interface InviteLink {
    * private key. A stub is never re-inserted or re-dated by later messages.
    */
   expiredStub?: true;
+  /**
+   * Set on an expired stub left by an account's removal of a link whose nonce still has a shared ownerless row. The stub
+   * rejects the link for that account, stops the claim from re-copying the row, and is hidden from the account's link
+   * list; it is pruned with the normal stub retention.
+   */
+  removed?: true;
 }
 
 /** Name of the seam type consumed by link-key, admin-channel and handover code. */
@@ -129,23 +135,39 @@ async function linkEntries(account?: string, includeShadowed = false): Promise<A
   return [...scoped, ...stored.filter(([key, record]) => typeof key === 'string' && belongsTo(record, owner) && (includeShadowed || !scopedNonces.has(record.nonce)))];
 }
 
-/** Only this account's receipt of an unscoped request may use a legacy record's attribution. */
-export async function legacyInviteLinkOwners(groupId: string): Promise<Map<string, string | undefined>> {
-  return new Map((await loadInviteLinks(groupId)).map(({ nonce, ownerPubkey }) => [nonce, ownerPubkey?.toLowerCase()]));
+/**
+ * Attribution of a group's legacy links. With `account`, a nonce this account holds its own scoped copy of is attributed to
+ * it (the shared ownerless row stays ownerless so every other local admin can still copy it).
+ */
+export async function legacyInviteLinkOwners(groupId: string, account?: string): Promise<Map<string, string | undefined>> {
+  const owners = new Map((await loadInviteLinks(groupId)).map(({ nonce, ownerPubkey }) => [nonce, ownerPubkey?.toLowerCase()]));
+  if (account) {
+    const scoped = (await linkEntries(account)).filter(([key]) => Array.isArray(key));
+    for (const [, { nonce, groupId: group, removed }] of scoped) if (removed !== true && group === groupId && owners.has(nonce) && !owners.get(nonce)) owners.set(nonce, account.toLowerCase());
+  }
+  return owners;
 }
 
-/** Bind ownerless links once after verifying the account actively administers their group. */
-export async function claimOwnerlessInviteLinks(groupId: string, account: string, allowed: () => boolean): Promise<void> {
+/**
+ * Give an account that was verified to actively administer the group its own account-scoped copy of each ownerless legacy
+ * link. The shared nonce-keyed row is NOT stamped: it stays ownerless so every other verified local admin gets a copy too,
+ * until `clearOwnerlessInviteLinks` removes it. An existing scoped row (live or stub) is never overwritten, and a row whose
+ * stub retention has already passed is not copied (the sweep would only prune it again). `skipNonce` excludes nonces the
+ * caller knows were deleted (live `deleted` tombstone). The shared row is stubbed (key dropped) when the link expires.
+ */
+export async function claimOwnerlessInviteLinks(groupId: string, account: string, allowed: () => boolean, skipNonce: (nonce: string) => boolean = () => false): Promise<void> {
   const ownerPubkey = account.toLowerCase();
   await inviteLinkStore('readwrite', async (store) => {
     const raw = await promisifyRequest<InviteLink[]>(store.getAll(IDBKeyRange.bound('', [], false, true)));
     for (const link of raw) {
       if (link.groupId !== groupId || link.ownerPubkey) continue;
-      const current = await promisifyRequest<InviteLink | undefined>(store.get(linkKey(link.nonce, account)));
-      if ((!current || current.groupId === groupId) && allowed()) {
-        const owned = { ...link, ownerPubkey };
-        store.put(current?.expiredStub ? expiredCopy(owned, current.expiresAt) : owned, link.nonce);
-      }
+      if (Date.now() >= (link.expiresAt ?? link.createdAt + DAY_MS) + EXPIRED_STUB_RETENTION_MS) continue;
+      if (skipNonce(link.nonce)) continue;
+      const key = linkKey(link.nonce, account);
+      const current = await promisifyRequest<InviteLink | undefined>(store.get(key));
+      if (!current && allowed()) store.put({ ...link, ownerPubkey }, key);
+      // The account already holds this link as an expired stub: the shared row is the same expired link, so it loses its key too.
+      else if (current?.expiredStub && !current.removed && current.groupId === groupId && isExpired(link, Date.now()) && allowed()) store.put(expiredCopy(link, link.expiresAt ?? link.createdAt + DAY_MS), link.nonce);
     }
     await promisifyRequest(store.transaction);
   });
@@ -526,7 +548,7 @@ export async function loadInviteLinks(groupId: string, account?: string): Promis
   const all = await linkEntries(account);
   return all
     .map(([, link]) => link)
-    .filter((link) => link.groupId === groupId);
+    .filter((link) => link.groupId === groupId && link.removed !== true);
 }
 
 /**
@@ -619,8 +641,10 @@ export function expireLinkToStub(
         if (allowed(current)) {
           const expiresAt = current.expiresAt ?? current.createdAt + DAY_MS;
           store.put(expiredCopy(current, expiresAt), key);
-          if (account && legacy?.groupId === current.groupId && belongsTo(legacy, account)) {
-            store.put(expiredCopy(legacy, expiresAt), nonce);
+          if (account && legacy?.groupId === current.groupId) {
+            // The shared ownerless row is stubbed only once it has itself expired, with its own expiry.
+            if (belongsTo(legacy, account)) store.put(expiredCopy(legacy, expiresAt), nonce);
+            else if (!legacy.ownerPubkey && isExpired(legacy, now)) store.put(expiredCopy(legacy, legacy.expiresAt ?? legacy.createdAt + DAY_MS), nonce);
           }
           result = { groupId: current.groupId, nonce, expiresAt };
         }
@@ -680,7 +704,12 @@ export async function deleteInviteLink(nonce: string, account?: string): Promise
         promisifyRequest<InviteLink | undefined>(store.get(key)), promisifyRequest<InviteLink | undefined>(store.get(nonce)),
       ]);
       if (belongsTo(legacy, account) && (!current || current.groupId === legacy?.groupId)) store.delete(nonce);
-      store.delete(key);
+      const shared = legacy && !legacy.ownerPubkey && (!current || current.groupId === legacy.groupId) ? legacy : undefined;
+      const basis = current ?? (shared && { ...shared, ownerPubkey: account.toLowerCase() });
+      // Removal is a revocation: while the shared ownerless row survives, leave a stub so the claim cannot re-copy it. Its
+      // expiry is the shared row's, so the stub's prune time equals the claim's retention cutoff.
+      if (shared && basis) store.put({ ...expiredCopy(basis, shared.expiresAt ?? shared.createdAt + DAY_MS), expiryNotified: true, expiryAcknowledged: true, removed: true }, key);
+      else store.delete(key);
       await promisifyRequest(store.transaction);
     });
   }, account);

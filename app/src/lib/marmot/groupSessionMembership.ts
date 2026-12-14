@@ -442,10 +442,11 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
         try { return group.isActiveAdmin(pubkey); } catch { return false; }
       };
       try {
-        await guarded(claimOwnerlessInviteLinks)(id, pubkey, canClaim);
+        const deletedNonces = new Set((await tombstoneStore.listForHandover(id)).filter((t) => t.kind === 'deleted').map((t) => t.nonce));
+        await guarded(claimOwnerlessInviteLinks)(id, pubkey, canClaim, (nonce) => deletedNonces.has(nonce));
         await joinRequestAcceptance.runExclusive(id, async () => {
           const [owners, pending, tombstones] = await Promise.all([
-            legacyInviteLinkOwners(id), loadPendingJoinRequests(pubkey, id), tombstoneStore.listForHandover(id),
+            legacyInviteLinkOwners(id, pubkey), loadPendingJoinRequests(pubkey, id), tombstoneStore.listForHandover(id),
           ]);
           const approved = (row: PendingJoinRequest) => tombstones.some((t) =>
             t.kind === 'approved' && t.nonce === row.nonce && t.requester === row.pubkeyHex.toLowerCase(),

@@ -1,0 +1,51 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 3,
+  "root_cause": "claimOwnerlessInviteLinks stamped ownerPubkey onto the single shared nonce-keyed legacy row, so the first verified admin account to sync claimed it and belongsTo() failed for every other local admin account (getInviteLink, loadInviteLinks, join-request attribution).",
+  "fix_description": "claimOwnerlessInviteLinks now writes an account-scoped copy [account, nonce] (ownerPubkey = account) per verified admin account and leaves the shared row ownerless (removed only by clearOwnerlessInviteLinks). Existing scoped rows are never overwritten; rows past stub retention (expiresAt + 2d) are not copied. legacyInviteLinkOwners(groupId, account?) attributes an ownerless nonce to the account that holds a copy, so legacy pending join-request claiming still works; groupSessionMembership passes the account. Per-account write paths already target the scoped key, so they are unchanged. Removal/wipe by one account deletes only its copy. Round 1: deleteInviteLink leaves a removed:true expired stub (expiresAt = shared row's) on the account's scoped key while a shared ownerless row of the group exists, so removal is a lasting revocation; loadInviteLinks hides removed stubs; stub prune time equals the claim's retention cutoff. Round 2: removed stub carries expiryNotified/expiryAcknowledged true (B1); shared ownerless row is stubbed (key dropped) at expiry and when an account already holds an expired stub (N1); legacyInviteLinkOwners skips removed stubs (N2); claim skips nonces with a live deleted tombstone via skipNonce (N4). Round 3 (B2): both shared-row stubbing sites now require the shared row to have itself expired and stub with its own expiry.",
+  "files_changed": [
+    "app/src/lib/marmot/inviteLinkStorage.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/tests/unit/marmot/inviteLinkAccountScope.test.ts"
+  ],
+  "tests_added": [
+    "inviteLinkAccountScope: gives every verified local admin account its own copy of an ownerless legacy link",
+    "inviteLinkAccountScope: does not re-copy an ownerless legacy link whose stub retention has already passed",
+    "three existing assertions in inviteLinkAccountScope.test.ts updated from first-claimant-wins to per-account copies; Date.now pinned in that file",
+    "inviteLinkAccountScope: keeps a removed ownerless legacy link removed for that account across later claims, until the shared row is past retention (red first: expected [ {...} ] to deeply equal [] at loadInviteLinks(group, A) after A removed and re-claimed)",
+    "inviteLinkAccountScope: raises no expiry notification for a removed link and never copies a nonce the caller knows was deleted (red first with flags removed); restored unscoped-row privateKey-loss assertions in the two stub tests",
+    "inviteLinkAccountScope: keeps a still-live shared ownerless row keyed when one account holds an earlier-expiring stub, so another account gets a live copy (covers both sites; red with the isExpired guards removed); the 'keeps an account stub...' test now sets the clock past the shared row's expiry"
+  ],
+  "baseline_tests": {
+    "files": 483,
+    "passed": 9748,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 483,
+    "passed": 9753,
+    "skipped": 1,
+    "log": "/tmp/claude-501/s/111720898599/scratchpad/unit-bug9-fixer-r3.log",
+    "summary_lines": [
+      "Test Files  483 passed (483)",
+      "Tests  9753 passed | 1 skipped (9754)"
+    ]
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "npx tsc --noEmit and npx tsc -p tsconfig.tests-marmot.json --noEmit both clean after the change",
+  "repro_red_evidence": "New test 'gives every verified local admin account its own copy...' failed before the fix: AssertionError expected undefined to deeply equal record(B) at getInviteLink(nonce, B) after A then B claimed (inviteLinkAccountScope.test.ts:113).",
+  "retrospective": {
+    "skipped": false,
+    "reason": "",
+    "scope": "project_specific",
+    "harder_than_needed": "Fixtures dated near the epoch fall outside the new retention guard against the real clock, so the test file needed Date.now pinned. Also the legacy-owner attribution used by pending join-request claiming had to be extended, which the report did not mention.",
+    "surprised_by": "My first design let a removal be undone by the next claim; removal is a revocation, fixed in round 1 with a removed stub.",
+    "outcome": "merged",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "accepted_residuals": [
+    "N3: cap eviction (tombstone/stub cap) can drop a removed stub, after which the claim may re-copy the link until expiry + 2 d"
+  ]
+}

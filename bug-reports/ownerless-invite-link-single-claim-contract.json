@@ -1,0 +1,22 @@
+{
+  "story_id": "S1",
+  "slug": "ownerless-invite-link-single-claim",
+  "contract": [
+    "claimOwnerlessInviteLinks(group, account, allowed) writes an account-scoped copy [account, nonce] (ownerPubkey = account) of every ownerless legacy row of the group, for each verified admin account; the shared nonce-keyed row is never stamped and stays ownerless",
+    "An existing scoped row (live or stub, any group) is never overwritten; a row whose stub retention (expiresAt + 2 d) has passed is not copied",
+    "allowed() false writes nothing",
+    "Per-account writes (label, usage, expiry, stub, removal, group/account wipe) act on that account's copy only; the shared ownerless row is touched only by clearOwnerlessInviteLinks (last-owner cleanup)",
+    "legacyInviteLinkOwners(group, account) attributes an ownerless nonce to account when account holds a scoped copy, so join-request claim attribution matches the pre-scoping behaviour for every claiming admin; without account it is unchanged",
+    "Named-owner legacy rows and unscoped reads are unchanged",
+    "deleteInviteLink(nonce, account): when the nonce still has a shared ownerless row of the same group, the account's scoped key is not emptied but replaced by an expired stub flagged removed:true whose expiresAt equals the shared row's expiry. It rejects the link at every gate (stub is expired, keyless), blocks the claim from re-copying (existing scoped row), and is hidden from loadInviteLinks(group, account) (Manage list). Other accounts' copies and the shared row are untouched.",
+    "Window alignment: the stub is pruned (now >= expiresAt + 2 d) at exactly the instant the claim stops copying the shared row (same expression), so a pruned removal stub cannot be followed by a re-copy.",
+    "The removed stub is written with expiryNotified:true and expiryAcknowledged:true, so the expiry sweep and unread badge derivation never raise or retain a notification for it",
+    "When an account's copy expires (expireLinkToStub) the shared ownerless row of the same group is converted to a keyless expired stub too, whichever account's sweep sees it; the claim also strips the shared row's key when the account already holds a (non-removed) expired stub for the nonce",
+    "legacyInviteLinkOwners ignores removed stubs in its attribution overlay",
+    "claimOwnerlessInviteLinks takes skipNonce; the session passes the nonces with a live 'deleted' tombstone so a link already deleted by a co-admin is never copied",
+    "Shared-row stubbing (claim with an existing account stub, and expireLinkToStub) happens only when the shared ownerless row has itself expired (isExpired(shared, now)), and the shared stub carries the shared row's OWN expiry, so a still-live shared row stays keyed and other admins get a live copy; the retention boundary stays aligned with deleteInviteLink"
+  ],
+  "decisions": [
+    "Removal is a revocation and sticks per account (lead decision, round 1). Supersedes the earlier 'may be re-copied' note. removeExpiredStub (stub lifecycle, link already expired) is unchanged."
+  ]
+}
