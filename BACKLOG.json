@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updated_at": "2026-12-12T21:59:42Z",
+  "updated_at": "2026-12-14T09:04:51Z",
   "epics": [
     {
       "path": "specs/epic-cancel-pending-invitations/",
@@ -560,6 +560,99 @@
       "behavior": "In the December 1, 2026 production three-phone demo, Aspen created Mushroom Lovers, invited Brooke, and promoted her to admin; Brooke verified her Admin badge. Coral requested to join via Aspen’s invite link. Aspen saw Coral’s pending request, but Brooke did not within 20 seconds or after reloading and waiting another 10 seconds. The cause and reproducibility remain unverified.",
       "approach": "Reproduce with a creator, a subsequently promoted admin, and a fresh link requester; investigate request delivery and persistence for all admins.",
       "success_signal": "Both creator and promoted admin see the pending request, including after reload, and either can approve it."
+    },
+    {
+      "slug": "remaining-indexeddb-writers-bypass-device-wipe",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/lib/deviceWipeLock.ts"
+      },
+      "text": "Remaining IndexedDB writers bypass the device-wipe fence",
+      "created_at": "2026-12-14",
+      "motivation": "A device wipe must leave no account data behind; writes landing during the wipe survive it.",
+      "behavior": "Since a466fad the chat-message IDB set, the DM handlers and raw localStorage writers drop writes while isDeviceWipeFenced(). Reactions (reactions/api), message edits (messageEdits/api), the DM-profile scheduler and the pairing nonceStore still write via raw idb-keyval set and are not fenced. Reachability from a wiping tab after their clear ran was not traced.",
+      "approach": "Trace which of these can fire in the initiating tab between their store clear and the reload; route the reachable ones through the fence (same pattern as chatPersistence set()).",
+      "success_signal": "A unit test per writer shows nothing persists while fenced, and the fence source scan covers IDB set call sites."
+    },
+    {
+      "slug": "three-image-alt-texts-hardcoded-english",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/components/chat/ChatBox.tsx",
+        "line": 1138
+      },
+      "text": "Three image alt texts are hardcoded in English",
+      "created_at": "2026-12-14",
+      "motivation": "All user-facing text must be translated (CLAUDE.md Translations); alt text is announced to screen-reader users.",
+      "behavior": "alt=\"preview\" (ChatBox.tsx:1138), alt=\"full resolution\" (ImageLightbox.tsx:111) and alt=\"nostrconnect QR code\" (pages/settings.tsx:1230) bypass i18n. The aria-label guard from 01b9001 does not scan alt.",
+      "approach": "Add en/de keys, use them, and extend modalCloseButton.sourceScan.test.ts to reject string-literal alt attributes.",
+      "success_signal": "No string-literal alt with letters remains under app/src and app/pages; the guard test enforces it."
+    },
+    {
+      "slug": "device-wipe-storage-key-guard-still",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/tests/unit/deviceWipeLocalKeys.sourceScan.test.ts",
+        "line": 55
+      },
+      "text": "Device-wipe storage-key guard still has two known escape hatches",
+      "created_at": "2026-12-14",
+      "motivation": "The guard exists so a new localStorage key cannot silently survive a device wipe.",
+      "behavior": "The /^key\\b/ allowlist entries are file-wide: a new local named key holding an unwiped literal in storage.ts, backup/localState.ts or marmot/client/inboxRelayOwnership.ts passes. registeredName also accepts an exact key plus a suffix (e.g. TURN_CONFIG_KEY + id), which the wipe would not remove because exact keys are deleted by equality. No such site exists today.",
+      "approach": "Pin each allowlist entry to an expected per-file site count; require exact-key names to be the whole argument and allow suffixes only for prefix constants.",
+      "success_signal": "Probes for both patterns turn the guard red."
+    },
+    {
+      "slug": "removed-legacy-invite-link-can-return",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/lib/marmot/inviteLinkStorage.ts"
+      },
+      "text": "A removed legacy invite link can return if its removal stub is evicted early",
+      "created_at": "2026-12-14",
+      "motivation": "Removing an invite link is a revocation; it must stick.",
+      "behavior": "Since 6ede2c2 removing a copied ownerless legacy link leaves a removed:true expired stub so the next claim does not re-copy it. Removed stubs count toward the tombstone cap; if enforceCap evicts one early, the next session's claim re-copies the still-live shared row until expiry plus 2 days. Accepted residual of bug ownerless-invite-link-single-claim.",
+      "approach": "Exempt removed stubs from cap eviction, or have the claim also consult the account's deleted tombstones before copying.",
+      "success_signal": "A test that overflows the cap still finds the link revoked for that account after the next claim."
+    },
+    {
+      "slug": "relay-backup-acs-list-dirty-marking",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "specs/epic-relay-backup/"
+      },
+      "text": "Relay-backup ACs list dirty-marking writers that no longer exist",
+      "created_at": "2026-12-14",
+      "motivation": "Spec and code have drifted; settings and relay-list changes are backed up only because the page is hidden.",
+      "behavior": "specs/epic-relay-backup ACs say Marmot group events, settings and quiz progress mark the backup dirty. Only ProfileContext calls markDirty; da5fcfb made page-hide flush via a payload fingerprint, which is now the sole trigger for settings and relay-list backups.",
+      "approach": "Owner decision: restore explicit markDirty writers for settings and relay-list changes, or amend the ACs to describe page-hide as the trigger.",
+      "success_signal": "The ACs and the set of markDirty callers agree."
+    },
+    {
+      "slug": "decide-whether-skip-should-mark-backup",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/context/BackupContext.tsx"
+      },
+      "text": "Decide whether Skip should mark the backup dirty for Few-native accounts",
+      "created_at": "2026-12-14",
+      "motivation": "After recovery with no recovered profile, choosing Skip leaves the relay copy as is; marking dirty would overwrite it.",
+      "behavior": "0afe501 carries an unsaved dirty mark over to a recovered identity. For a Few-native account with no recovered kind-0, Skip itself does not mark the backup dirty. Marking would overwrite the relay backup, so this needs an owner call.",
+      "approach": "Owner decides; then either leave as is (document in docs/behavior/backup-and-recovery.md) or mark dirty on Skip for that case.",
+      "success_signal": "The behaviour doc states what Skip does to the relay backup, and the code matches."
+    },
+    {
+      "slug": "pre-upgrade-join-requests-can-rejected",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/lib/marmot/joinRequestStorage.ts"
+      },
+      "text": "Pre-upgrade join requests can be rejected as already seen on multi-account devices",
+      "created_at": "2026-12-14",
+      "motivation": "A still-undecided join request should reach every admin account that has not handled it.",
+      "behavior": "Accepted residuals of 873c4d5 (legacy bare seen-key fallback): (F2) a per-account wipe keeps bare seen marks, so if that account signs in again, still-undecided pre-upgrade requests are rejected as seen; (F3) when two local admin accounts share a group, a pre-upgrade rumor already claimed by A is rejected as seen for B, and a legacy row dropped at claim by the cap or duplicate branch is unrecoverable.",
+      "approach": "Copy bare seen marks to each verified admin account on first read (as 6ede2c2 did for invite links) and clear only the wiping account's copy.",
+      "success_signal": "Tests for both scenarios show B (and a re-signed-in account) still see the undecided request."
     }
   ],
   "archive": [
