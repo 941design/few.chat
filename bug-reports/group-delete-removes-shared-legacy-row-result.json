@@ -1,0 +1,45 @@
+{
+  "story_id": "S1",
+  "status": "closed-by-design",
+  "remediation_rounds": 0,
+  "root_cause": "deleteGroup and deleteDeprecatedOverlay deleted the ownerless bare legacy row whenever it named the removing account, although the same row is the only copy other local member accounts read; no registry of local accounts exists (memberPubkeys mixes local and remote members).",
+  "fix_description": "New bareRowSharedWithOthers: an ownerless bare row naming members other than the owner is no longer deleted on leave/delete; instead the owner's existing deleted-deprecated marker is written (honoured by loadGroup, loadAllGroups(excludeDeletedFor) and mutateOverlay/claim), so only that account stops seeing it. Rows naming only the owner are still deleted. hasOtherGroupOwner gains opt-in sharedBareCounts (used by the session leave/purge path) so id-keyed history is kept for the others; claim flow keeps old semantics. Explicit account wipe passes {wipe:true} to keep AC-DEP-9 behaviour.",
+  "files_changed": [
+    "app/src/lib/marmot/groupStorage.ts",
+    "app/src/lib/marmot/groupSessionMembership.ts",
+    "app/src/lib/marmot/groupSessionStores.ts",
+    "app/tests/unit/marmot/deprecation/bareRowOwnership.test.ts"
+  ],
+  "tests_added": [
+    "bareRowOwnership.test.ts: deleteGroup(A) keeps row for B, A hidden incl. after claim pass, history protected",
+    "deleteDeprecatedOverlay(A) same",
+    "A rejoin save does not remove B's row",
+    "sole-member bare row still deleted outright"
+  ],
+  "baseline_tests": {
+    "files": 487,
+    "passed": 9809,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 487,
+    "passed": 9813,
+    "skipped": 1,
+    "summary": "Test Files  487 passed (487); Tests  9813 passed | 1 skipped (9814)"
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "tsc --noEmit and tsc -p tsconfig.tests-marmot.json --noEmit clean",
+  "repro_red_evidence": "Not executed pre-fix (no git stash allowed); by construction the old deleteGroup/deleteDeprecatedOverlay deleted the bare row, so loadGroup(g1,B) returned undefined, which the new tests assert against.",
+  "e2e_specs_covering": [],
+  "retrospective": {
+    "skipped": false,
+    "reason": "",
+    "scope": "project_specific",
+    "harder_than_needed": "No local-account registry, so 'other local account' is approximated by 'other member'; two existing tests (stale-duplicate drop in claim, wipe removing rows naming remote peers) pin opposing semantics and forced the wipe opt-out and keeping claim's drop.",
+    "surprised_by": "Residual: if A later rejoins and a claim pass runs, claimBareGroup still drops the shared bare row (existing AC-DEP-1 stale-duplicate rule); explicit wipe by A still removes shared bare rows. Orphaned bare rows (marker only, remote-only others) linger until wipe.",
+    "outcome": "closed-by-design",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "resolution": "Closed as by-design: AC-DEP-1 / docs/behavior/groups.md §9.1 (owner decision 2026-11-24) give a legacy row exactly one owner — the first local account to start claims it and a second account gets no copy. The delete-before-claim window the fix targeted is only reachable via the stale-duplicate race, and the fix regressed retention (any-other-member counted remote peers, so leave/delete kept history on disk, contradicting groups.md §7/§9.3 and AC-STATE-5). Production diff reverted; patch kept at scratchpad bug15-reverted-fix.patch."
+}
