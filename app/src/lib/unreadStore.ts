@@ -11,6 +11,7 @@ import { isPendingConfirmation, readStoredContacts } from '@/src/lib/contacts';
 import { isAllowedDmSender } from '@/src/lib/walledGarden';
 import type { WhitelistArgs } from '@/src/lib/walledGarden';
 import { UNREAD_LAST_READ_KEY, UNREAD_LAST_READ_DM_KEY } from '@/src/lib/deviceLocalKeys';
+import { fencedSetItem } from '@/src/lib/deviceWipeLock';
 
 
 type UnreadState = {
@@ -340,7 +341,7 @@ function loadLastReadTimestamps(): Record<string, number> {
 
 function saveLastReadTimestamps(timestamps: Record<string, number>) {
   try {
-    localStorage.setItem(UNREAD_LAST_READ_KEY, JSON.stringify(timestamps));
+    fencedSetItem(UNREAD_LAST_READ_KEY, JSON.stringify(timestamps));
   } catch {
     // Non-fatal
   }
@@ -357,7 +358,7 @@ function loadDirectMessageLastRead(): Record<string, number> {
 
 function saveDirectMessageLastRead(timestamps: Record<string, number>) {
   try {
-    localStorage.setItem(UNREAD_LAST_READ_DM_KEY, JSON.stringify(timestamps));
+    fencedSetItem(UNREAD_LAST_READ_DM_KEY, JSON.stringify(timestamps));
   } catch {
     // Non-fatal
   }

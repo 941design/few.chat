@@ -11,6 +11,7 @@ import { STORAGE_KEYS } from '@/src/types';
 import { isStorageAvailable } from '@/src/lib/storage';
 import { indexContactProfiles, rememberContact } from '@/src/lib/contacts';
 import { postStoreChanged } from '@/src/lib/crossTab';
+import { fencedSetItem } from '@/src/lib/deviceWipeLock';
 import { sanitizeStoredAvatar } from '@/src/lib/dmProfile/kinds';
 
 export type CachedContact = {
@@ -58,7 +59,7 @@ export function writeContactEntry(pubkeyHex: string, contact: CachedContact): vo
     const existing = cache[pubkeyHex];
     if (existing && existing.updatedAt >= contact.updatedAt) return;
     cache[pubkeyHex] = contact;
-    localStorage.setItem(STORAGE_KEYS.contactCache, JSON.stringify(cache));
+    if (!fencedSetItem(STORAGE_KEYS.contactCache, JSON.stringify(cache))) return;
     postStoreChanged('contacts');
     rememberContact(pubkeyHex, contact.updatedAt);
   } catch {
@@ -156,7 +157,9 @@ export function writeContactEntryNeutralized(pubkeyHex: string, contact: CachedC
     const lwwWon = !existing || existing.updatedAt < contact.updatedAt;
     if (lwwWon) {
       cache[key] = contact;
-      localStorage.setItem(STORAGE_KEYS.contactCache, JSON.stringify(cache));
+      if (!fencedSetItem(STORAGE_KEYS.contactCache, JSON.stringify(cache))) {
+        return { landed: false, lwwWon: false, avatarNonNull: false };
+      }
       postStoreChanged('contacts');
       // Deliberately NO rememberContact call here — the neutralized primitive.
     }

@@ -17,6 +17,7 @@
  */
 
 import { postStoreChanged } from '@/src/lib/crossTab';
+import { fencedSetItem } from '@/src/lib/deviceWipeLock';
 
 const KNOWN_PEERS_KEY = 'lp_knownPeers_v1';
 const KNOWN_PEERS_MIGRATED_KEY = 'lp_knownPeersMigrated_v2';
@@ -47,7 +48,7 @@ function readRaw(): string[] {
 function writeRaw(peers: string[]): void {
   if (!isLocalStorageAvailable()) return;
   try {
-    localStorage.setItem(KNOWN_PEERS_KEY, JSON.stringify(peers));
+    fencedSetItem(KNOWN_PEERS_KEY, JSON.stringify(peers));
   } catch {
     // Non-fatal — storage may be full or unavailable
     return;
@@ -155,7 +156,7 @@ export function knownPeersMigrationComplete(): boolean {
 export function markKnownPeersMigrationComplete(): void {
   if (!isLocalStorageAvailable()) return;
   try {
-    localStorage.setItem(KNOWN_PEERS_MIGRATED_KEY, '1');
+    fencedSetItem(KNOWN_PEERS_MIGRATED_KEY, '1');
   } catch {
     // Non-fatal
   }

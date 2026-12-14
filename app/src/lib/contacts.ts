@@ -1,6 +1,7 @@
 import type { Group, MemberProfile, ProfileAvatar, UserProfile } from '@/src/types';
 import { STORAGE_KEYS } from '@/src/types';
 import { isStorageAvailable } from '@/src/lib/storage';
+import { fencedSetItem } from '@/src/lib/deviceWipeLock';
 import { isAllowedDmSender } from '@/src/lib/walledGarden';
 import { isDeprecated } from '@/src/lib/marmot/deprecatedRow';
 import type { WhitelistArgs } from '@/src/lib/walledGarden';
@@ -105,7 +106,7 @@ export function readStoredContacts(): StoredContactMap {
 function writeStoredContacts(next: StoredContactMap): boolean {
   if (!isStorageAvailable()) return false;
   try {
-    localStorage.setItem(STORAGE_KEYS.contacts, JSON.stringify(next));
+    if (!fencedSetItem(STORAGE_KEYS.contacts, JSON.stringify(next))) return false;
   } catch {
     // silent — storage may be full
     return false;
@@ -698,8 +699,7 @@ export function purgeStrangerContacts(
         }
       }
       if (changed) {
-        localStorage.setItem(STORAGE_KEYS.contacts, JSON.stringify(parsed));
-        postStoreChanged('contacts');
+        if (fencedSetItem(STORAGE_KEYS.contacts, JSON.stringify(parsed))) postStoreChanged('contacts');
       }
     }
   } catch {
@@ -720,8 +720,7 @@ export function purgeStrangerContacts(
         }
       }
       if (changed) {
-        localStorage.setItem(STORAGE_KEYS.contactCache, JSON.stringify(parsed));
-        postStoreChanged('contacts');
+        if (fencedSetItem(STORAGE_KEYS.contactCache, JSON.stringify(parsed))) postStoreChanged('contacts');
       }
     }
   } catch {

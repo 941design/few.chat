@@ -7,9 +7,9 @@ import type {
 } from '@/src/types';
 import { INTERRUPTED_TEXT_PREFIX } from './marmot/send/interruptedText';
 import { DM_SEND_PREFIX } from './dmInterruptedSend';
-import { DEVICE_WIPE_KEY, RESET_GENERATION_KEY, withDeviceWipeLock } from './deviceWipeLock';
+import { DEVICE_WIPE_KEY, RESET_GENERATION_KEY, isDeviceWipeFenced, withDeviceWipeLock } from './deviceWipeLock';
 import { BACKUP_STATUS_PREFIX } from './backup/status';
-import { isBackupsSuspended, suspendBackups } from '@/src/lib/backup/suspension';
+import { suspendBackups } from '@/src/lib/backup/suspension';
 import { STORAGE_KEYS } from '@/src/types';
 import { DEVICE_LOCAL_KEYS } from '@/src/lib/deviceLocalKeys';
 import { DEFAULT_THEME_NAME, normalizeThemeName } from '@/src/lib/theme';
@@ -57,7 +57,7 @@ function readItem<T>(key: string, defaultValue: T): T {
 function writeItem<T>(key: string, value: T): void {
   if (!isStorageAvailable()) return;
   try {
-    if (isBackupsSuspended() || localStorage.getItem(DEVICE_WIPE_KEY) !== null) return;
+    if (isDeviceWipeFenced()) return;
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Silent fail — storage may be full or restricted

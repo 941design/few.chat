@@ -6,6 +6,7 @@
  */
 
 import { DM_HEALED_MARKER_KEY } from '@/src/lib/deviceLocalKeys';
+import { fencedSetItem, isDeviceWipeFenced } from '@/src/lib/deviceWipeLock';
 import { parseStructured } from './parseStructured';
 import { settleCleanup } from '@/src/lib/settleCleanup';
 import { get, set as idbSet, del as idbDel, keys, delMany as idbDelMany } from 'idb-keyval';
@@ -138,9 +139,14 @@ export function messageRevision(groupId: string): number {
   return messageRevisions.get(groupId) ?? 0;
 }
 
-async function set(key: string, value: unknown): Promise<void> {
+/** Resolves true iff the value was written (false: dropped by the device-wipe fence). */
+async function set(key: string, value: unknown): Promise<boolean> {
+  // A write that starts after a device wipe began would land after its store was
+  // cleared. Only `set` is fenced: the wipe's own clears go through del/delMany.
+  if (isDeviceWipeFenced()) return false;
   await idbSet(key, value);
   bumpRevisionOfKey(key);
+  return true;
 }
 
 async function del(key: string): Promise<void> {
@@ -177,7 +183,7 @@ function markHealed(threadId: string): void {
   try {
     const existing = getHealedThreads();
     if (!existing.includes(threadId)) {
-      localStorage.setItem(DM_HEALED_MARKER_KEY, JSON.stringify([...existing, threadId]));
+      fencedSetItem(DM_HEALED_MARKER_KEY, JSON.stringify([...existing, threadId]));
     }
   } catch {
     // localStorage unavailable (SSR, private browsing, quota) — skip silently.
@@ -494,14 +500,14 @@ async function insertIfAbsentLocked(groupId: string, message: ChatMessage, decli
     }
     const replaced = existing.slice();
     replaced[existingIndex] = message;
-    await set(key, replaced);
+    if (!(await set(key, replaced))) return 'duplicate';
     postStoreChanged('chat', groupId);
     if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
       (window as any).__fewTest?.onChatIdbWrite?.({ groupId, messageId: message.id });
     }
     return 'inserted';
   }
-  await set(key, [...existing, message]);
+  if (!(await set(key, [...existing, message]))) return 'duplicate';
   postStoreChanged('chat', groupId);
   // Dev-only hook: notify E2E tests when a message is written to IDB.
   if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {

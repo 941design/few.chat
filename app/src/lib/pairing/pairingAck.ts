@@ -122,6 +122,7 @@ import { loadBlockedPeers, isBlockedPeer } from '@/src/lib/blockedPeers';
 import { sendProfileAnnounce } from '@/src/lib/dmProfile/send';
 import { isAllowedAvatarImageUrl } from '@/src/lib/dmProfile/kinds';
 import { readUserProfile } from '@/src/lib/storage';
+import { isDeviceWipeFenced } from '@/src/lib/deviceWipeLock';
 import type { ProfileAvatar } from '@/src/types';
 
 const logger = createLogger('pairing-ack');
@@ -486,7 +487,7 @@ export async function handleAuthenticatedPairingAck(
     // doc) — never affects the 'admitted' result below either way. Also
     // gated on `!senderIsBlocked` (gate-remediation finding 1) — never sent
     // to a blocked peer.
-    if (opts?.ndk && !senderIsBlocked) {
+    if (opts?.ndk && !senderIsBlocked && !isDeviceWipeFenced()) {
       try {
         const ownPubkeyHex = await derivePublicKeyHex(ownPrivateKeyHex);
         await sendProfileAnnounce({

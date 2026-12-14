@@ -1,5 +1,38 @@
+import { isBackupsSuspended } from './backup/suspension';
+
 export const DEVICE_WIPE_KEY = 'lp_deviceWipe_v1';
 export const RESET_GENERATION_KEY = 'lp_deviceResetGeneration_v1';
+
+/**
+ * True while a device wipe is pending or running in this page lifetime: the
+ * checkpoint marker is present, OR backups are suspended (set when this tab
+ * starts the wipe or learns of one from a sibling tab, and never cleared until
+ * reload). The second condition keeps the fence closed in the window after
+ * finishWipe removed the marker but before the page reloads. Every app write
+ * that is not part of the wipe itself must be a no-op while this holds,
+ * otherwise data that arrives mid-wipe (an inbound DM, a late profile) is
+ * persisted after its store was already cleared. No storage means nothing to
+ * fence by marker.
+ */
+export function isDeviceWipeFenced(): boolean {
+  if (isBackupsSuspended()) return true;
+  try {
+    return globalThis.localStorage?.getItem(DEVICE_WIPE_KEY) != null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `localStorage.setItem` that is dropped while a device wipe is pending.
+ * Returns true iff the value was written. Throws like setItem on quota errors
+ * (callers keep their existing try/catch).
+ */
+export function fencedSetItem(key: string, value: string): boolean {
+  if (isDeviceWipeFenced()) return false;
+  localStorage.setItem(key, value);
+  return true;
+}
 
 /**
  * Serialize device-wide cleanup across tabs. IndexedDB serializes read-write

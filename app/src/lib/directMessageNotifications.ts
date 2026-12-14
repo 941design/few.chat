@@ -39,6 +39,8 @@ import { isPendingConfirmation, rememberContact } from '@/src/lib/contacts';
 import { isActiveView } from '@/src/lib/activeViewStore';
 import { handleAuthenticatedPairingAck, PAIRING_ACK_KIND } from '@/src/lib/pairing/pairingAck';
 import { notifyStoreChangedLocally } from '@/src/lib/crossTab';
+import { isDeviceWipeFenced } from '@/src/lib/deviceWipeLock';
+import { DEVICE_WIPE_STARTED_EVENT } from '@/src/lib/storage';
 
 const logger = createLogger('dm');
 
@@ -129,6 +131,8 @@ export function subscribeDirectMessageNotifications(params: {
   });
 
   const kind4Handler = async (event: IncomingDmEvent) => {
+    // A device wipe is pending: whatever arrives now must not outlive it.
+    if (isDeviceWipeFenced()) return;
     const peer = (event.pubkey ?? '').toLowerCase();
     if (!peer || peer === ownLower) return;
     // AC-SEC-3/4: gate before dedup-set population and all side-effects.
@@ -193,6 +197,8 @@ export function subscribeDirectMessageNotifications(params: {
         privateKeyHex,
       );
       if (!rumor) return;
+      // Unwrapping is async; a wipe may have started meanwhile. Drop with no side effects.
+      if (isDeviceWipeFenced()) return;
 
       // Pairing acknowledgements admit new contacts, so they must be handled
       // before the DM sender whitelist and without treating them as messages.
@@ -265,7 +271,7 @@ export function subscribeDirectMessageNotifications(params: {
   kind1059Sub.on?.('event', kind1059Handler);
 
   // ── cleanup ──────────────────────────────────────────────────────────────────
-  return () => {
+  const stopSubscriptions = () => {
     try {
       kind4Sub.stop?.();
     } catch {
@@ -276,5 +282,15 @@ export function subscribeDirectMessageNotifications(params: {
     } catch {
       // non-fatal
     }
+  };
+
+  // Stop listening as soon as a device wipe starts in this tab (the fence in the
+  // handlers is the guarantee; this just releases the relay subscriptions).
+  const onWipeStarted = () => stopSubscriptions();
+  if (typeof window !== 'undefined') window.addEventListener?.(DEVICE_WIPE_STARTED_EVENT, onWipeStarted);
+
+  return () => {
+    if (typeof window !== 'undefined') window.removeEventListener?.(DEVICE_WIPE_STARTED_EVENT, onWipeStarted);
+    stopSubscriptions();
   };
 }

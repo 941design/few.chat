@@ -9,6 +9,7 @@
  * composer. Sibling of the group marker (marmot/send/interruptedText). Device-local only.
  */
 import type { UnsignedRumor } from '@/src/lib/directMessages';
+import { fencedSetItem } from '@/src/lib/deviceWipeLock';
 
 export const DM_SEND_PREFIX = 'few:dm-send:';
 const prefix = (account: string, peer: string) => `${DM_SEND_PREFIX}${account.toLowerCase()}:${peer.toLowerCase()}:`;
@@ -18,8 +19,7 @@ export type DmSendRecord = { account: string; peerPubkeyHex: string; threadId: s
 /** One key per message: overlapping sends never overwrite each other's record. */
 export function rememberDmSend(account: string, peerPubkeyHex: string, threadId: string, rumor: UnsignedRumor): boolean {
   try {
-    localStorage.setItem(prefix(account, peerPubkeyHex) + rumor.id, JSON.stringify({ threadId, rumor, createdAt: rumor.created_at }));
-    return true;
+    return fencedSetItem(prefix(account, peerPubkeyHex) + rumor.id, JSON.stringify({ threadId, rumor, createdAt: rumor.created_at }));
   } catch {
     // Storage full or denied: the send itself still proceeds, it just is not recoverable.
     return false;

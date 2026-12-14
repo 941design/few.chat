@@ -1,0 +1,58 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "The wipe fence existed only in storage.ts writeItem. Raw localStorage.setItem writers (contacts, contactCache, knownPeers, relay, unreadStore, DM healed marker, TURN config, interrupted-send records) and the chatPersistence IDB set() bypassed it, and the inbound DM handlers kept running during the wipe, so a DM arriving after clearAllMessages() re-created contact, message and read marks.",
+  "fix_description": "Added isDeviceWipeFenced() and fencedSetItem() in deviceWipeLock.ts. The fence is the DEVICE_WIPE_KEY marker present OR isBackupsSuspended() (page-lifetime flag set when the wipe starts or a sibling's wipe is seen), so it stays closed in the window after finishWipe removes the marker and before reload; it is a superset of the original writeItem check (writeItem now uses the single predicate). Raw localStorage writers (contacts, contactCache, knownPeers, relay, unreadStore, DM healed marker, TURN config, dmInterruptedSend, interruptedText) go through fencedSetItem; chatPersistence set() returns a boolean and is a no-op while fenced (del/delMany untouched), and insertIfAbsentLocked reports 'duplicate' with no postStoreChanged/test hook when the write was dropped. DM kind-4/kind-1059 handlers drop events with no side effects while fenced (re-checked after async unwrap), pairingAck skips the profile announce while fenced, and the subscription stops on DEVICE_WIPE_STARTED_EVENT. Not routed (allowlisted with reasons): marmot/client inboxRelayOwnership/keyPackageCoverage (import boundary; the ownership record is keyed per peer pubkey and is safe only because the group lifecycle is stopped before resetAllData), identity/credential writers incl. nip46Perms, relay-backup restore. Behaviour doc: 'Messages arriving during a wipe are discarded' (until reload; message stays on relays).",
+  "files_changed": [
+    "app/src/lib/deviceWipeLock.ts",
+    "app/src/lib/storage.ts",
+    "app/src/lib/contacts.ts",
+    "app/src/lib/contactCache.ts",
+    "app/src/lib/knownPeers.ts",
+    "app/src/lib/relay.ts",
+    "app/src/lib/unreadStore.ts",
+    "app/src/lib/calls/turnConfig.ts",
+    "app/src/lib/dmInterruptedSend.ts",
+    "app/src/lib/marmot/send/interruptedText.ts",
+    "app/src/lib/marmot/chatPersistence.ts",
+    "app/src/lib/directMessageNotifications.ts",
+    "app/tests/unit/deviceWipeFence.test.ts",
+    "app/tests/unit/deviceWipeLocalKeys.sourceScan.test.ts",
+    "docs/behavior/backup-and-recovery.md"
+  ],
+  "tests_added": [
+    "app/tests/unit/deviceWipeFence.test.ts (13 tests: incl. suspended-without-marker window for writers and kind-4, kind-1059 unwrap resolving after wipe start, fenced append reports not inserted)",
+    "deviceWipeLocalKeys.sourceScan.test.ts: fencedSetItem sites key-scanned; exact raw setItem allowlist using local/session/storage alternation (+ probe)"
+  ],
+  "baseline_tests": {
+    "files": 486,
+    "passed": 9794,
+    "skipped": 1
+  },
+  "final_tests": "make test-unit (log /tmp/claude-501/s/111720898599/scratchpad/unit-bug14-fixer-r1.log): Test Files 487 passed (487); Tests 9809 passed | 1 skipped (9810). tsc --noEmit and tsc -p tsconfig.tests-marmot.json clean.",
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "npx tsc --noEmit clean before and after; tsconfig.tests-marmot.json clean",
+  "repro_red_evidence": "With isDeviceWipeFenced() forced to return false, deviceWipeFence.test.ts: 5 failed | 4 passed (fence predicate, fencedSetItem, 'persist nothing once a wipe is pending', 'inbound DM dropped', 'retains nothing for a pending peer'); with the fix 9/9 pass.",
+  "e2e_specs_covering": [
+    "app/tests/e2e/groups-device-wipe.spec.ts",
+    "app/tests/e2e/groups-lazy-updates.spec.ts",
+    "app/tests/e2e/groups-direct-chat-no-duplicates.spec.ts",
+    "app/tests/e2e/groups-dispatch-isolation.spec.ts",
+    "app/tests/e2e/groups-profile-reactive.spec.ts",
+    "app/tests/e2e/dm-block-contact.spec.ts (all mention wipe; groups-device-wipe is the direct one)"
+  ],
+  "retrospective": {
+    "skipped": false,
+    "reason": "",
+    "scope": "project_specific",
+    "harder_than_needed": "Switching call sites from localStorage.setItem to fencedSetItem silently removed them from the key-registration source scan (regex needed .setItem), and the marmot/client import boundary rejects the shared helper; both surfaced only in the full suite.",
+    "surprised_by": "importBoundary test forbids client/ importing deviceWipeLock; unreadStore incrementDirectMessage is in-memory only so the 'unread marker' in the report is the lastRead write.",
+    "outcome": "merged",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "follow_ups": [
+    "Other raw IDB writers not fenced: reactions, message edits, dmProfile scheduler, pairing nonceStore"
+  ]
+}

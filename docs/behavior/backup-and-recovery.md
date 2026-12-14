@@ -99,6 +99,12 @@ has changed or saving was stopped, and the new identity is backed up normally. O
 actually been handed to the relays it cannot be recalled. Other tabs and devices are not
 coordinated.
 
+**Messages arriving during a wipe are discarded.** From the moment device cleanup begins until
+the page reloads, this tab ignores incoming direct messages, the contact they would add and
+their read marks, and stops listening for new direct messages. Settings, contact,
+relay and call-setup changes made in that window are not saved either, so nothing reappears after
+the wipe. A message delivered in that window is not stored; it remains on the relays.
+
 **If a device wipe is interrupted.** Once device cleanup begins, Few remembers
 which storage still needs clearing. If a clear fails, open Few again on the same
 browser and choose **Finish device wipe** on the recovery screen. Opening a conversation or

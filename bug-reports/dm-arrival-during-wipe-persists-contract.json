@@ -1,0 +1,18 @@
+{
+  "story_id": "S1",
+  "bug": "dm-arrival-during-wipe-persists",
+  "acceptance": [
+    "No app write that starts after a device wipe began persists past it (inbound DM path, contacts, contactCache, knownPeers, relay, unreadStore, DM healed marker, TURN config, interrupted-send records, chat message IDB set)",
+    "Behaviour identical when no wipe is pending",
+    "The wipe's own clears (del/delMany, clearLocalData) still work"
+  ],
+  "scope": "app/src/lib, app/tests/unit, docs/behavior/backup-and-recovery.md",
+  "remediation_round_1": [
+    "fence also covers isBackupsSuspended()",
+    "kind-1059 re-check test",
+    "set() boolean / no false 'inserted'",
+    "aliased-handle raw setItem scan",
+    "pairing announce fenced",
+    "docs narrowed"
+  ]
+}

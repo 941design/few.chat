@@ -2,7 +2,7 @@
 /**
  * Sync guard for the device wipe, a SOURCE SCAN driven from write CALL SITES.
  *
- * Enforced: every `localStorage|sessionStorage|storage .setItem(`, `writeItem(` and `writeBackupLocalState(`
+ * Enforced: every `localStorage|sessionStorage|storage .setItem(`, `fencedSetItem(`, `writeItem(` and `writeBackupLocalState(`
  * call under app/src must pass a first argument that starts with a name registered with the wipe
  * (STORAGE_KEYS.<key>, a deviceLocalKeys export, a DEVICE_WIPE_LOCAL_PREFIXES constant) or a deliberate
  * survivor (DEVICE_WIPE_KEY, RESET_GENERATION_KEY), or matches the reviewed per-file ALLOWLIST below.
@@ -56,6 +56,7 @@ type Allowed = { file: string; arg: RegExp; reason: string; via?: RegExp; generi
 const ALLOWLIST: Allowed[] = [
   { file: 'lib/storage.ts', arg: /^testKey\b/, generic: true, reason: 'availability probe key __lp_test__, removed on the next line' },
   { file: 'lib/storage.ts', arg: /^key\b/, generic: true, reason: 'writeItem helper; its callers (writeItem( sites) are scanned' },
+  { file: 'lib/deviceWipeLock.ts', arg: /^key\b/, generic: true, reason: 'fencedSetItem helper; its callers (fencedSetItem( sites) are scanned' },
   { file: 'lib/backup/localState.ts', arg: /^key\b/, generic: true, reason: 'writeBackupLocalState helper; its callers are scanned' },
   { file: 'lib/knownPeers.ts', arg: /^KNOWN_PEERS_KEY\b/, via: /const KNOWN_PEERS_KEY = 'lp_knownPeers_v1'/, reason: 'local alias of STORAGE_KEYS.knownPeers (value asserted below)' },
   { file: 'lib/knownPeers.ts', arg: /^KNOWN_PEERS_MIGRATED_KEY\b/, via: /const KNOWN_PEERS_MIGRATED_KEY = 'lp_knownPeersMigrated_v2'/, reason: 'local alias of STORAGE_KEYS.knownPeersMigrated (value asserted below)' },
@@ -90,7 +91,7 @@ function firstArgument(text: string, from: number): string {
   return text.slice(from, end).replace(/\s+/g, ' ').trim();
 }
 
-const WRITE_CALL = /(?:\b(?:local|session)Storage\??|\bstorage\??)\.setItem\(|(?<!function )\bwriteItem(?:<[^>(]*>)?\(|(?<!function )\bwriteBackupLocalState\(/g;
+const WRITE_CALL = /(?:\b(?:local|session)Storage\??|\bstorage\??)\.setItem\(|(?<!function )\bwriteItem(?:<[^>(]*>)?\(|(?<!function )\bwriteBackupLocalState\(|(?<!function )\bfencedSetItem\(/g;
 
 function scan(root: string): Site[] {
   const sites: Site[] = [];
@@ -208,5 +209,53 @@ describe('device wipe covers every localStorage key the app writes', () => {
     it('flags an unknown STORAGE_KEYS member', () => {
       expect(probe('localStorage.setItem(STORAGE_KEYS.notAKey, "1");')).toHaveLength(1);
     });
+  });
+});
+
+/**
+ * Wipe-write fence guard. A raw `localStorage.setItem(` bypasses the pending-wipe fence, so data written
+ * after the wipe cleared its store survives it (bug: dm-arrival-during-wipe-persists). App writes go through
+ * `fencedSetItem` (deviceWipeLock.ts) or `writeItem` (storage.ts). The files below are the reviewed exceptions.
+ */
+const RAW_SETITEM = /(?:\b(?:local|session)Storage\??|\bstorage\??)\.setItem\(/g;
+const RAW_ALLOWLIST: Record<string, { count: number; reason: string }> = {
+  'lib/storage.ts': { count: 7, reason: 'the wipe machinery itself (checkpoint, generation), the fence-aware writeItem and the availability probe' },
+  'lib/deviceWipeLock.ts': { count: 1, reason: 'fencedSetItem, the fence helper' },
+  'context/NostrIdentityContext.tsx': { count: 2, reason: 'credential/signer writes; the wipe detects a credential change itself (assertWipeCredentials)' },
+  'lib/nip46Perms.ts': { count: 3, reason: 'NIP-46 session credentials via a storage handle; covered by the wipe credential binding (assertWipeCredentials)' },
+  'lib/nostrKeys.ts': { count: 1, reason: 'identity key write; covered by the wipe credential binding' },
+  'lib/backup/relayBackup.ts': { count: 4, reason: 'relay-backup restore; BackupContext refuses to start one while a wipe is pending' },
+  'lib/marmot/client/inboxRelayOwnership.ts': { count: 2, reason: 'client/ may import nothing outside itself (importBoundary test), so it cannot use fencedSetItem; the key is per peer pubkey (relay-list ownership record), safe only because the group lifecycle is stopped before resetAllData' },
+  'lib/marmot/client/keyPackageCoverage.ts': { count: 1, reason: 'client/ import boundary, as above; key-package coverage cache, rebuilt from the network' },
+  'lib/backup/localState.ts': { count: 1, reason: 'writeBackupLocalState helper for backup bookkeeping; backups are suspended during a wipe' },
+};
+
+describe('raw localStorage.setItem stays behind the device-wipe fence', () => {
+  const rawSites = (root: string): Record<string, number> => {
+    const counts: Record<string, number> = {};
+    for (const file of sourceFiles(root)) {
+      const text = fs.readFileSync(file, 'utf8');
+      for (const match of text.matchAll(RAW_SETITEM)) {
+        const before = text.slice(text.lastIndexOf('\n', match.index) + 1, match.index);
+        if (/^\s*(\*|\/\/)/.test(before)) continue;
+        const rel = path.relative(root, file);
+        counts[rel] = (counts[rel] ?? 0) + 1;
+      }
+    }
+    return counts;
+  };
+
+  it('has no raw setItem outside the reviewed allowlist, and the allowlist is exact', () => {
+    const found = rawSites(SRC);
+    const expected = Object.fromEntries(Object.entries(RAW_ALLOWLIST).map(([file, { count }]) => [file, count]));
+    expect(found).toEqual(expected);
+  });
+
+  it('goes red on a new unfenced writer', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wipe-fence-probe-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'probe.ts'), "localStorage.setItem(STORAGE_KEYS.contacts, '{}');");
+      expect(rawSites(dir)).toEqual({ 'probe.ts': 1 });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

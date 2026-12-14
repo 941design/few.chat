@@ -1,4 +1,5 @@
 import { DEFAULT_RELAYS, STORAGE_KEYS } from '../types'
+import { fencedSetItem } from './deviceWipeLock'
 
 export function getEffectiveRelays(): string[] {
   if (typeof localStorage === 'undefined') return DEFAULT_RELAYS as string[]
@@ -13,7 +14,7 @@ export function getEffectiveRelays(): string[] {
 }
 
 export function saveRelays(urls: string[]): void {
-  localStorage.setItem(STORAGE_KEYS.relays, JSON.stringify(urls))
+  fencedSetItem(STORAGE_KEYS.relays, JSON.stringify(urls))
 }
 
 /**

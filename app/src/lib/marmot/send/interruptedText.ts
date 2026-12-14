@@ -1,3 +1,4 @@
+import { fencedSetItem } from '@/src/lib/deviceWipeLock';
 // One key per message: overlapping sends must never overwrite each other's recovery record.
 // The write is synchronous because the tab can close immediately after the click handler.
 export const INTERRUPTED_TEXT_PREFIX = 'few:group-send:';
@@ -5,8 +6,7 @@ const prefix = (account: string, groupId: string) => `${INTERRUPTED_TEXT_PREFIX}
 
 export function rememberText(account: string, groupId: string, id: string, content: string, createdAt: number, operationRef?: string, retry?: true) {
   try {
-    localStorage.setItem(prefix(account, groupId) + id, JSON.stringify({ content, createdAt, operationRef, retry }));
-    return true;
+    return fencedSetItem(prefix(account, groupId) + id, JSON.stringify({ content, createdAt, operationRef, retry }));
   } catch {
     // The SDK can still send and persist its intent when browser storage is full or denied.
     return false;

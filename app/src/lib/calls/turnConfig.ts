@@ -20,6 +20,7 @@
  */
 
 import { TURN_CONFIG_KEY, CALL_ICE_OVERRIDE_KEY } from '@/src/lib/deviceLocalKeys';
+import { fencedSetItem } from '@/src/lib/deviceWipeLock';
 
 // ── Storage key ───────────────────────────────────────────────────────────────
 
@@ -99,7 +100,7 @@ function readStored(): StoredConfig {
 
 function writeStored(config: StoredConfig): void {
   if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(TURN_CONFIG_KEY, JSON.stringify(config));
+  fencedSetItem(TURN_CONFIG_KEY, JSON.stringify(config));
 }
 
 /**
