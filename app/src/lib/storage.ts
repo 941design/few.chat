@@ -11,10 +11,11 @@ import { DEVICE_WIPE_KEY, RESET_GENERATION_KEY, withDeviceWipeLock } from './dev
 import { BACKUP_STATUS_PREFIX } from './backup/status';
 import { isBackupsSuspended, suspendBackups } from '@/src/lib/backup/suspension';
 import { STORAGE_KEYS } from '@/src/types';
+import { DEVICE_LOCAL_KEYS } from '@/src/lib/deviceLocalKeys';
 import { DEFAULT_THEME_NAME, normalizeThemeName } from '@/src/lib/theme';
 import { AVATAR_BROWSER_CONFIG, capNickname } from '@/src/config/profile';
 import { postAccountChanged } from '@/src/lib/crossTab';
-import { FOREIGN_INBOX_RELAY_LIST_PREFIX } from '@/src/lib/marmot/client/inboxRelayOwnership';
+import { FOREIGN_INBOX_RELAY_LIST_PREFIX, LEGACY_DISCOVERY_PREFIX } from '@/src/lib/marmot/client/inboxRelayOwnership';
 import { KEY_PACKAGE_COVERAGE_PREFIX } from '@/src/lib/marmot/client/keyPackageCoverage';
 
 // ============================
@@ -137,13 +138,26 @@ export const INVALID_DEVICE_WIPE = 'invalid-checkpoint';
 export const DEVICE_WIPE_STARTED_EVENT = 'few:device-wipe-started';
 export { DEVICE_WIPE_KEY };
 
+export const DEVICE_WIPE_LOCAL_PREFIXES: readonly string[] = [BACKUP_STATUS_PREFIX, INTERRUPTED_TEXT_PREFIX,
+  DM_SEND_PREFIX, LEGACY_DISCOVERY_PREFIX, FOREIGN_INBOX_RELAY_LIST_PREFIX, KEY_PACKAGE_COVERAGE_PREFIX];
+
+// Wipe scope: this device (every account in this browser profile), not one
+// account's sign-out. What is enforced: every localStorage write call under
+// app/src must name a key registered here (STORAGE_KEYS, DEVICE_LOCAL_KEYS, a
+// DEVICE_WIPE_LOCAL_PREFIXES prefix) or be on the guard test's reviewed
+// allowlist (tests/unit/deviceWipeLocalKeys.sourceScan.test.ts). Deliberate
+// survivors:
+//  - DEVICE_WIPE_KEY: the checkpoint, removed by finishWipe last.
+//  - RESET_GENERATION_KEY: fences stale tabs after the wipe; no user data.
+//  - chakra-ui-color-mode: written by Chakra, always 'light'; no user data.
+// Theme/language live in STORAGE_KEYS.settings and are wiped; the language is
+// carried across via the checkpoint.
 function clearLocalData(): void {
-  const prefixes = [BACKUP_STATUS_PREFIX, INTERRUPTED_TEXT_PREFIX, DM_SEND_PREFIX, 'lp_marmotInboxDiscovery:',
-    FOREIGN_INBOX_RELAY_LIST_PREFIX, KEY_PACKAGE_COVERAGE_PREFIX];
+  const prefixes = DEVICE_WIPE_LOCAL_PREFIXES;
   const scopedKeys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
     .filter((key): key is string => key !== null && prefixes.some((prefix) => key.startsWith(prefix)));
   const errors: unknown[] = [];
-  for (const key of [...Object.values(STORAGE_KEYS), ...scopedKeys]) {
+  for (const key of [...Object.values(STORAGE_KEYS), ...DEVICE_LOCAL_KEYS, ...scopedKeys]) {
     try {
       localStorage.removeItem(key);
     } catch (error) {

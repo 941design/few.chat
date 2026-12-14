@@ -1,0 +1,88 @@
+{
+  "slug": "device-wipe-leaves-local-keys",
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 1,
+  "root_cause": "clearLocalData removed STORAGE_KEYS values plus a fixed prefix list; five localStorage keys defined privately in feature modules were in neither.",
+  "fix_description": "New dependency-free leaf module deviceLocalKeys.ts owns the five keys (owners import from it); clearLocalData also removes DEVICE_LOCAL_KEYS; prefix list exported as DEVICE_WIPE_LOCAL_PREFIXES; survivors documented in a comment. STORAGE_KEYS untouched. clearLocalData is only used by the device-wide resetAllData/resumeDeviceWipe (finishWipe), not a per-account sign-out, so no widening of any account path.",
+  "files_changed": [
+    "app/src/lib/deviceLocalKeys.ts",
+    "app/src/lib/storage.ts",
+    "app/src/lib/unreadStore.ts",
+    "app/src/lib/marmot/chatPersistence.ts",
+    "app/src/lib/calls/turnConfig.ts",
+    "app/tests/unit/storage.test.ts",
+    "app/tests/unit/deviceWipeLocalKeys.sourceScan.test.ts",
+    "app/src/lib/marmot/client/inboxRelayOwnership.ts"
+  ],
+  "tests_added": [
+    "storage.test.ts: erases read markers, DM heal bookkeeping and call (TURN/ICE) config for the whole device",
+    "deviceWipeLocalKeys.sourceScan.test.ts: no written key neither wiped nor kept",
+    "deviceWipeLocalKeys.sourceScan.test.ts: no stale keep-list entry"
+  ],
+  "baseline_tests": {
+    "files": 485,
+    "passed": 9776,
+    "skipped": 1
+  },
+  "final_tests": {
+    "files": 486,
+    "passed": 9794,
+    "skipped": 1,
+    "summary": "Test Files 486 passed (486); Tests 9794 passed | 1 skipped (9795)",
+    "log": "/tmp/claude-501/s/111720898599/scratchpad/unit-bug13-fixer-r1.log"
+  },
+  "lint_baseline": "NO_LINT",
+  "typecheck_baseline": "npx tsc --noEmit clean before and after",
+  "repro_red_evidence": "With DEVICE_LOCAL_KEYS removed from the wipe list, the new storage.test.ts case failed (the five keys remained in store); the scan was proven red by adding a temporary src file with an unwired lp_bogus_v1 key (reported, then file removed) and by dropping TURN key from the list.",
+  "audit_gaps": [
+    "lp_unreadLastRead_v1",
+    "lp_unreadLastReadDM_v1",
+    "lp_dmHealed_v1",
+    "lp_turnConfig_v1",
+    "lp_callIceOverride_v1 (test-only override, read-only in app; cleared for completeness)"
+  ],
+  "intentional_survivors": [
+    {
+      "key": "lp_deviceWipe_v1",
+      "reason": "wipe checkpoint; removed by finishWipe last"
+    },
+    {
+      "key": "lp_deviceResetGeneration_v1",
+      "reason": "fences stale tabs after wipe; no user data"
+    },
+    {
+      "key": "settings theme/language",
+      "reason": "live in lp_settings_v1 which is wiped; language is carried via checkpoint for the recovery screen"
+    },
+    {
+      "key": "chakra-ui-color-mode",
+      "reason": "written by Chakra, always 'light', no user data"
+    }
+  ],
+  "docs": "docs/behavior not changed: it already promises the wipe erases the device's stored data.",
+  "retrospective": {
+    "skipped": false,
+    "reason": "",
+    "scope": "project_specific",
+    "harder_than_needed": "Key constants are private per module, so no single registry existed; a source scan had to distinguish localStorage keys from IndexedDB row prefixes and event names that share the few:/few- naming, so it only counts exported constants or ones referenced on a localStorage line.",
+    "surprised_by": "Constants moved to a leaf module are no longer visible to the scan in their owners, so the scan guards new keys but cannot detect removal of an existing one from DEVICE_LOCAL_KEYS (the behavioural test covers that).",
+    "outcome": "merged",
+    "absorbed_from": [],
+    "lead_clarifications": []
+  },
+  "remediation_round_1": {
+    "reviewer_finding": "B1: guard scan missed 8 of 9 write patterns; KEEP never seen; >5 floor weak",
+    "changes": [
+      "Scan is now call-site driven: every localStorage/sessionStorage/storage .setItem(, writeItem(, writeBackupLocalState( first argument must start with a registered name (STORAGE_KEYS.<existing key>, deviceLocalKeys export, wiped prefix constant, DEVICE_WIPE_KEY/RESET_GENERATION_KEY) or match a reviewed per-file allowlist whose reason and builder body are verified against the file text",
+      "New test: every string export of deviceLocalKeys.ts is in DEVICE_LOCAL_KEYS",
+      "KEEP is live: scan must see writes of DEVICE_WIPE_KEY and RESET_GENERATION_KEY and they must be unwiped",
+      "Vacuity floor replaced by assertions that specific known sites are found; allowlist entries must each be used",
+      "Probe tests (9 write shapes plus unknown STORAGE_KEYS member) prove the scan red; real-tree probes (inline lp_x setItem, unlisted PROBE_KEY export) failed the scan and were removed",
+      "Prefix constants test: DEVICE_WIPE_LOCAL_PREFIXES equals the named constants; LEGACY_DISCOVERY_PREFIX exported and named in storage.ts",
+      "Removed private key aliases in unreadStore, chatPersistence, turnConfig so call sites use registered names directly",
+      "Comments in deviceLocalKeys.ts and storage.ts now state what is enforced; chakra-ui-color-mode documented as deliberate survivor"
+    ],
+    "not_done": "raw-setItem post-sweep race is pre-existing; left for backlog"
+  }
+}

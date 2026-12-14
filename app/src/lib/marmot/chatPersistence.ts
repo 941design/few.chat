@@ -5,6 +5,7 @@
  * in the default idb-keyval store.
  */
 
+import { DM_HEALED_MARKER_KEY } from '@/src/lib/deviceLocalKeys';
 import { parseStructured } from './parseStructured';
 import { settleCleanup } from '@/src/lib/settleCleanup';
 import { get, set as idbSet, del as idbDel, keys, delMany as idbDelMany } from 'idb-keyval';
@@ -154,8 +155,6 @@ async function delMany(deleted: string[]): Promise<void> {
 
 // ─── Self-heal pass (story-04, §3.4) ────────────────────────────────────────
 
-/** localStorage key for the per-thread healed marker */
-const HEALED_MARKER_KEY = 'lp_dmHealed_v1';
 
 /**
  * Returns the set of thread ids that have already been self-healed.
@@ -163,7 +162,7 @@ const HEALED_MARKER_KEY = 'lp_dmHealed_v1';
  */
 function getHealedThreads(): string[] {
   try {
-    const raw = localStorage.getItem(HEALED_MARKER_KEY);
+    const raw = localStorage.getItem(DM_HEALED_MARKER_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw as string);
     if (!Array.isArray(parsed)) return [];
@@ -178,7 +177,7 @@ function markHealed(threadId: string): void {
   try {
     const existing = getHealedThreads();
     if (!existing.includes(threadId)) {
-      localStorage.setItem(HEALED_MARKER_KEY, JSON.stringify([...existing, threadId]));
+      localStorage.setItem(DM_HEALED_MARKER_KEY, JSON.stringify([...existing, threadId]));
     }
   } catch {
     // localStorage unavailable (SSR, private browsing, quota) — skip silently.

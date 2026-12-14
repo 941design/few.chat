@@ -10,9 +10,8 @@ import { useSyncExternalStore } from 'react';
 import { isPendingConfirmation, readStoredContacts } from '@/src/lib/contacts';
 import { isAllowedDmSender } from '@/src/lib/walledGarden';
 import type { WhitelistArgs } from '@/src/lib/walledGarden';
+import { UNREAD_LAST_READ_KEY, UNREAD_LAST_READ_DM_KEY } from '@/src/lib/deviceLocalKeys';
 
-const STORAGE_KEY = 'lp_unreadLastRead_v1';
-const DM_STORAGE_KEY = 'lp_unreadLastReadDM_v1';
 
 type UnreadState = {
   /** Unread message count per groupId */
@@ -332,7 +331,7 @@ async function reconcileInitExclusive(
 
 function loadLastReadTimestamps(): Record<string, number> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(UNREAD_LAST_READ_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -341,7 +340,7 @@ function loadLastReadTimestamps(): Record<string, number> {
 
 function saveLastReadTimestamps(timestamps: Record<string, number>) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(timestamps));
+    localStorage.setItem(UNREAD_LAST_READ_KEY, JSON.stringify(timestamps));
   } catch {
     // Non-fatal
   }
@@ -349,7 +348,7 @@ function saveLastReadTimestamps(timestamps: Record<string, number>) {
 
 function loadDirectMessageLastRead(): Record<string, number> {
   try {
-    const raw = localStorage.getItem(DM_STORAGE_KEY);
+    const raw = localStorage.getItem(UNREAD_LAST_READ_DM_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -358,7 +357,7 @@ function loadDirectMessageLastRead(): Record<string, number> {
 
 function saveDirectMessageLastRead(timestamps: Record<string, number>) {
   try {
-    localStorage.setItem(DM_STORAGE_KEY, JSON.stringify(timestamps));
+    localStorage.setItem(UNREAD_LAST_READ_DM_KEY, JSON.stringify(timestamps));
   } catch {
     // Non-fatal
   }

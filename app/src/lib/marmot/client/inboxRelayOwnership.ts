@@ -5,7 +5,7 @@ import type { TransportContract } from '@941design/nostr-events/transport/contra
 export const INBOX_RELAY_LIST_KIND = 10050;
 export const INBOX_RELAY_LIST_CLIENT = 'few';
 export const FOREIGN_INBOX_RELAY_LIST_PREFIX = 'lp_marmotForeignInboxRelayList:';
-const LEGACY_DISCOVERY_PREFIX = 'lp_marmotInboxDiscovery:';
+export const LEGACY_DISCOVERY_PREFIX = 'lp_marmotInboxDiscovery:';
 const LEGACY_LOOKUP_TIMEOUT_MS = 5_000;
 const MAX_LEGACY_SOURCES = 16;
 

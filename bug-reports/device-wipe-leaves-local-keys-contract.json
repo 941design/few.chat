@@ -1,0 +1,15 @@
+{
+  "slug": "device-wipe-leaves-local-keys",
+  "story_id": "S1",
+  "scope": "clearLocalData must erase every app-owned localStorage key except documented survivors",
+  "constraints": [
+    "do not edit app/src/types/index.ts, BACKLOG.json, DEMO.md, .clauded.yaml"
+  ],
+  "acceptance": [
+    "After resetAllData, lp_unreadLastRead_v1, lp_unreadLastReadDM_v1, lp_dmHealed_v1, lp_turnConfig_v1, lp_callIceOverride_v1 are gone",
+    "Source scan fails when a localStorage key constant is neither wiped nor on the keep-list",
+    "Per-account sign-out paths unchanged",
+    "Scan is call-site driven and fails on literals, unknown identifiers and unlisted deviceLocalKeys exports"
+  ],
+  "remediation_rounds": 1
+}

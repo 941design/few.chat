@@ -353,6 +353,20 @@ describe('resetAllData', () => {
     await expect(resetAllData()).resolves.toBeUndefined();
   });
 
+  it('erases read markers, DM heal bookkeeping and call (TURN/ICE) config for the whole device', async () => {
+    store['lp_unreadLastRead_v1'] = '{"group-1":1}';
+    store['lp_unreadLastReadDM_v1'] = '{"peer-pubkey":1}';
+    store['lp_dmHealed_v1'] = '["thread"]';
+    store['lp_turnConfig_v1'] = '{"urls":["turn:x"],"credential":"secret"}';
+    store['lp_callIceOverride_v1'] = '{"iceServers":[]}';
+    store['unrelated-origin-setting'] = 'keep';
+
+    await resetAllData();
+
+    // lp_deviceResetGeneration_v1 deliberately survives: it fences stale tabs after the wipe.
+    expect(Object.keys(store).filter((key) => key !== 'lp_deviceResetGeneration_v1')).toEqual(['unrelated-origin-setting']);
+  });
+
   it('removes legacy discovery keys and cached inbox relay lists for every account', async () => {
     store['lp_marmotInboxDiscovery:alice'] = '["wss://old.example"]';
     store['lp_marmotInboxDiscovery:bob'] = 'malformed';

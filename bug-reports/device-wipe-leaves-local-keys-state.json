@@ -1,0 +1,82 @@
+{
+  "bug_name": "device-wipe-leaves-local-keys",
+  "bug_report_file": "bug-reports/device-wipe-leaves-local-keys-report.md",
+  "created_at": "2026-12-14T04:46:47Z",
+  "updated_at": "2026-12-14T05:22:52Z",
+  "phase": "ACCEPTED",
+  "pre_existing_dirty_files": [
+    ".agents/skills/mutation-matrix-refactor/SKILL.md",
+    ".agents/skills/mutation-matrix-refactor/references/evaluation.md",
+    ".agents/skills/mutation-matrix-refactor/references/matrix-harness.md",
+    ".agents/skills/mutation-matrix-refactor/references/rationale.md",
+    ".agents/skills/mutation-matrix-refactor/references/tiers-and-rubric.md",
+    ".agents/skills/mutation-matrix-refactor/scripts/analyze.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/baseline.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/import_report.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/replay.py",
+    ".agents/skills/mutation-matrix-refactor/scripts/state.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/__init__.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/shop/pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests.json",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_cart_misplaced.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_god.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_internal.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_pricing_copy.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_regression.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_story.py",
+    ".agents/skills/mutation-matrix-refactor/tests/fixture/tests/t_touch.py",
+    ".agents/skills/mutation-matrix-refactor/tests/test_scripts.py",
+    ".agents/verification-results.jsonl",
+    ".clauded.yaml",
+    "BACKLOG.json",
+    "DEMO.md",
+    "REVIEW-2b42346.md",
+    "app/src/types/index.ts",
+    "bug-reports/live-demo-follow-up-checks.md",
+    "package.json.copy",
+    "relay-root.crt",
+    "relay-service-url.txt"
+  ],
+  "plugin_sha": "208ce4e6d8a7e068311f29f10d629b3a6807426d",
+  "consumer_sha": "01b900162fa6ae63bc3c0b7ecb2585bc57a81a8f",
+  "models": {
+    "lead": "opus",
+    "implementer": "sonnet"
+  },
+  "baseline": null,
+  "fix": {
+    "accepted_at": "2026-12-14T05:22:52Z"
+  },
+  "review_rounds": [
+    {
+      "round": 0,
+      "reviewer": "fable",
+      "verdict": "REJECTED",
+      "blocking": "sync guard scan sees 1 of 9 write patterns"
+    }
+  ],
+  "remediation_round": 1,
+  "e2e_gate_deferred": {
+    "reason": "user decision 2026-12-13: single full e2e gate after all 15 fixes"
+  },
+  "phase_history": [
+    {
+      "phase": "INITIALIZED",
+      "timestamp": "2026-12-14T04:46:47Z",
+      "trigger": "workflow_start"
+    },
+    {
+      "phase": "REMEDIATING",
+      "timestamp": "2026-12-14T05:05:57Z",
+      "trigger": "review_rejected"
+    },
+    {
+      "phase": "ACCEPTED",
+      "timestamp": "2026-12-14T05:22:52Z",
+      "trigger": "review_accepted"
+    }
+  ]
+}

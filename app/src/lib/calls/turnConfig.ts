@@ -19,9 +19,11 @@
  * point at their own relay without an app update.
  */
 
+import { TURN_CONFIG_KEY, CALL_ICE_OVERRIDE_KEY } from '@/src/lib/deviceLocalKeys';
+
 // ── Storage key ───────────────────────────────────────────────────────────────
 
-const STORAGE_KEY = 'lp_turnConfig_v1';
+
 
 /**
  * Test-only ICE override. When `lp_callIceOverride_v1` holds a JSON IceConfig,
@@ -34,7 +36,7 @@ const STORAGE_KEY = 'lp_turnConfig_v1';
  * AC-FLOW-1's "loopback ICE, no external TURN required" mandate. The key is
  * never set in production.
  */
-const ICE_OVERRIDE_KEY = 'lp_callIceOverride_v1';
+
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
@@ -87,7 +89,7 @@ function readStored(): StoredConfig {
     return { turn: null, ipPrivacy: false };
   }
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(TURN_CONFIG_KEY);
     if (!raw) return { turn: null, ipPrivacy: false };
     return JSON.parse(raw) as StoredConfig;
   } catch {
@@ -97,18 +99,18 @@ function readStored(): StoredConfig {
 
 function writeStored(config: StoredConfig): void {
   if (typeof localStorage === 'undefined') return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+  localStorage.setItem(TURN_CONFIG_KEY, JSON.stringify(config));
 }
 
 /**
- * Read the test-only ICE override (see ICE_OVERRIDE_KEY). Returns null when the
+ * Read the test-only ICE override (see CALL_ICE_OVERRIDE_KEY). Returns null when the
  * key is absent or malformed, so production always falls through to the normal
  * STUN/TURN config.
  */
 function readIceOverride(): IceConfig | null {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(ICE_OVERRIDE_KEY);
+    const raw = localStorage.getItem(CALL_ICE_OVERRIDE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<IceConfig>;
     if (!parsed || !Array.isArray(parsed.iceServers)) return null;
@@ -133,7 +135,7 @@ function readIceOverride(): IceConfig | null {
  */
 export function getIceConfig(): IceConfig {
   // Test override short-circuits the STUN/TURN defaults for deterministic
-  // loopback connections in e2e/CI (see ICE_OVERRIDE_KEY).
+  // loopback connections in e2e/CI (see CALL_ICE_OVERRIDE_KEY).
   const override = readIceOverride();
   if (override) return override;
 
