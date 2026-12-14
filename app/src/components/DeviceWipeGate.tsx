@@ -1,5 +1,6 @@
 import { Button, ChakraProvider, Heading, Stack, Text } from '@chakra-ui/react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { isDeviceWipeLockHeld, waitForDeviceWipeLockRelease, wipeRecoveryView, type WipeRecoveryView } from '@/src/lib/deviceWipeLock';
 import { suspendBackups } from '@/src/lib/backup/suspension';
 import { installAccountChangedReload } from '@/src/lib/crossTabReceiver';
 import { detectBrowserLanguage, getCopy } from '@/src/lib/i18n';
@@ -70,6 +71,25 @@ function WipeRecovery({ generation }: { generation: string }) {
   const copy = getCopy(language).advanced.dangerZone;
   const [status, setStatus] = useState<'pending' | 'retrying' | 'failed' | 'conflict'>('pending');
   const invalid = generation === INVALID_DEVICE_WIPE;
+  // While a wipe holds the device-wipe lock it is running, not failed.
+  const [view, setView] = useState<WipeRecoveryView>('none');
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (await isDeviceWipeLockHeld()) {
+        if (cancelled) return;
+        setView(wipeRecoveryView({ probed: true, lockHeld: true, markerPresent: true }));
+        await waitForDeviceWipeLockRelease();
+      }
+      if (cancelled) return;
+      // A finished wipe frees the lock before this tab's reload lands; re-read
+      // the marker so success never flashes the recovery screen.
+      const next = wipeRecoveryView({ probed: true, lockHeld: false, markerPresent: getPendingDeviceWipe() !== null });
+      if (next === 'reload') { window.location.reload(); return; }
+      setView(next);
+    })();
+    return () => { cancelled = true; };
+  }, []);
   const retry = async () => {
     setStatus('retrying');
     try {
@@ -87,6 +107,14 @@ function WipeRecovery({ generation }: { generation: string }) {
     failed: copy.wipeRecoveryError,
     conflict: copy.wipeRecoveryConflict,
   };
+  if (view === 'none' || view === 'reload') return null;
+  if (view === 'progress') return (
+    <ChakraProvider>
+      <Stack as="main" lang={language} maxW="lg" mx="auto" p={6} spacing={4} data-testid="wipe-in-progress-sibling">
+        <Text role="status">{copy.wipeRecoveryProgress}</Text>
+      </Stack>
+    </ChakraProvider>
+  );
   return (
     <ChakraProvider>
       <Stack as="main" lang={language} maxW="lg" mx="auto" p={6} spacing={4} data-testid="wipe-recovery">

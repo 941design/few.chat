@@ -63,6 +63,11 @@ for (const stage of ['group', 'messages'] as const) {
       await expect(page.locator('dialog:modal[data-testid="wipe-in-progress"]')).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(page.locator('dialog:modal[data-testid="wipe-in-progress"]')).toBeVisible();
+      if (peer) {
+        // Tab A still holds the wipe lock: the sibling shows neutral progress, not failure.
+        await expect(peer.getByTestId('wipe-in-progress-sibling')).toBeVisible();
+        await expect(peer.getByTestId('wipe-recovery-retry')).toHaveCount(0);
+      }
       await page.evaluate(() => sessionStorage.removeItem('pause-wipe'));
     }
     await expect(page.getByTestId('wipe-recovery')).toBeVisible();

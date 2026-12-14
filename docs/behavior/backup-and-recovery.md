@@ -102,7 +102,11 @@ coordinated.
 **If a device wipe is interrupted.** Once device cleanup begins, Few remembers
 which storage still needs clearing. If a clear fails, open Few again on the same
 browser and choose **Finish device wipe** on the recovery screen. Opening a conversation or
-Settings in another tab also shows recovery while cleanup is pending. You can
+Settings in another tab also shows recovery while cleanup is pending — but while
+another tab of the same browser is still actively wiping, that tab shows only a neutral
+"Clearing local data…" message (no failure text, no button) and switches to the recovery
+screen only if the wipe then ends without finishing. Browsers without Web Locks cannot tell
+the two apart and show recovery straight away. You can
 start using the app again after the remaining data has been cleared.
 
 **When saving fails:** if no relay accepts the backup (or the app is not yet connected), it is

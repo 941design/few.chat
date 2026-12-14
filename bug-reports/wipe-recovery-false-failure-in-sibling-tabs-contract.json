@@ -1,0 +1,16 @@
+{
+ "slug": "wipe-recovery-false-failure-in-sibling-tabs",
+ "root_cause": "WipeRecovery rendered the incomplete/failure screen whenever the wipe marker existed, without checking whether another tab still held the 'few-device-wipe' Web Lock (an active wipe).",
+ "expected": "While another context holds the lock show neutral progress text with no retry button; show recovery only if the lock frees and the marker remains.",
+ "scope": [
+  "app/src/lib/deviceWipeLock.ts",
+  "app/src/components/DeviceWipeGate.tsx",
+  "app/tests/unit/deviceWipeLock.test.ts",
+  "docs/behavior/backup-and-recovery.md",
+  "app/tests/e2e/groups-device-wipe.spec.ts"
+ ],
+ "non_goals": [
+  "IndexedDB-fallback probe"
+ ],
+ "remediation": "Round 1: re-check marker after lock release; reload if gone."
+}

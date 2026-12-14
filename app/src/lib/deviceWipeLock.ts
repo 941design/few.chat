@@ -39,11 +39,52 @@ async function withIndexedDbLock(run: () => Promise<void>): Promise<void> {
   } finally { db.close(); }
 }
 
+const LOCK_NAME = 'few-device-wipe';
+
+/**
+ * True when any context (a sibling tab, this context, or a concurrently probing
+ * sibling) currently holds the device-wipe lock, i.e. a wipe is actively
+ * running. Only Web Locks can be probed without queueing; the
+ * IndexedDB-transaction fallback and the in-process fallback have no cheap
+ * probe, so they report false (callers then treat a pending marker as an
+ * interrupted wipe).
+ */
+export async function isDeviceWipeLockHeld(): Promise<boolean> {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return false;
+  try {
+    return await locks.request(LOCK_NAME, { ifAvailable: true }, async lock => lock === null);
+  } catch {
+    return false;
+  }
+}
+
+/** Resolves once no context holds the device-wipe lock (immediately without Web Locks). */
+export async function waitForDeviceWipeLockRelease(): Promise<void> {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return;
+  try { await locks.request(LOCK_NAME, async () => undefined); } catch { /* treat as released */ }
+}
+
+export type WipeRecoveryView = 'none' | 'progress' | 'recovery' | 'reload';
+
+/**
+ * What a tab that finds a device-wipe marker should show. A held lock means a
+ * wipe is running (neutral progress); a free lock with the marker still present
+ * means it was interrupted (recovery); a free lock with the marker gone means
+ * the wipe finished and the page should reload. Before the probe: nothing.
+ */
+export function wipeRecoveryView(s: { probed: boolean; lockHeld: boolean; markerPresent: boolean }): WipeRecoveryView {
+  if (!s.probed) return 'none';
+  if (s.lockHeld) return 'progress';
+  return s.markerPresent ? 'recovery' : 'reload';
+}
+
 let inProcess: Promise<void> | undefined;
 
 export async function withDeviceWipeLock(run: () => Promise<void>): Promise<void> {
   const locks = globalThis.navigator?.locks;
-  if (locks) return await locks.request('few-device-wipe', run);
+  if (locks) return await locks.request(LOCK_NAME, run);
   if (typeof window !== 'undefined') return withIndexedDbLock(run);
 
   // In a non-browser process all callers share this module.
