@@ -1,5 +1,5 @@
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.d.ts b/node_modules/@941design/marmot/dist/client/create-client.d.ts
-index 1690b73..a776e34 100644
+index 1690b73..692619e 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.d.ts
 +++ b/node_modules/@941design/marmot/dist/client/create-client.d.ts
 @@ -30,6 +30,7 @@ import type { AvailabilityObservation } from './group-availability.js';
@@ -31,7 +31,16 @@ index 1690b73..a776e34 100644
      readonly name: string;
      /** The group's description (`marmot.group.profile.v1`); `''` for a group created without one. Changes with a committed `rename`. */
      readonly description: string;
-@@ -1515,6 +1523,8 @@ export interface MarmotClient {
+@@ -1100,6 +1108,8 @@ export interface MarmotGroup {
+      * intent id) and `issuance`, on every delivery the operation issues — fork re-drive replacements and parked stale
+      * Welcomes included — visible on `invitations.deliveries()`, `welcomeRecorded` and `WelcomeOutcome`.
+      */
++    readonly recoveryParent: string;
++    replaceDevice(event: NostrEvent, oldLeaf: string, epoch: bigint, parent: string): Promise<readonly WelcomeOutcome[]>;
+     invite(keyPackages: readonly NostrEvent[], options?: {
+         readonly operationRef?: string;
+     }): Promise<readonly WelcomeOutcome[]>;
+@@ -1515,6 +1525,8 @@ export interface MarmotClient {
          sendInboxRumor(input: {
              readonly to: string;
              readonly rumor: Rumor;
@@ -53,6 +62,19 @@ index 4247402..0c9ba76 100644
  }
  function resolveClientOptions(raw) {
      if (raw === undefined) {
+diff --git a/node_modules/@941design/marmot/dist/client/group-history.js b/node_modules/@941design/marmot/dist/client/group-history.js
+index 4f5c6a2..be19444 100644
+--- a/node_modules/@941design/marmot/dist/client/group-history.js
++++ b/node_modules/@941design/marmot/dist/client/group-history.js
+@@ -1175,7 +1175,7 @@ async function signalsStrandedInvitee(rt, commitEventId, roots) {
+     try {
+         const marker = await readOwnCommitMarker(rt.groupStore.extension(OWN_COMMIT_EXTENSION), commitEventId);
+         if (marker === undefined)
+-            return false;
++            return (await rt.groupStore.artifact('retainedHistory').get('replacement-commit:' + commitEventId)) === true;
+         if (roots.restoredRoots.has(marker.root))
+             return true;
+         if (roots.redriveRoots.has(marker.root))
 diff --git a/node_modules/@941design/marmot/dist/client/group-records.js b/node_modules/@941design/marmot/dist/client/group-records.js
 index dab6293..a97e758 100644
 --- a/node_modules/@941design/marmot/dist/client/group-records.js
@@ -74,7 +96,7 @@ index dab6293..a97e758 100644
                      ...(cursor.resume.above === undefined || cursor.resume.above.length === 0 ? {} : { above: [...cursor.resume.above] }),
                  },
 diff --git a/node_modules/@941design/marmot/dist/client/group-runtime.js b/node_modules/@941design/marmot/dist/client/group-runtime.js
-index b637a96..360bd1f 100644
+index b637a96..47d4a98 100644
 --- a/node_modules/@941design/marmot/dist/client/group-runtime.js
 +++ b/node_modules/@941design/marmot/dist/client/group-runtime.js
 @@ -19,12 +19,12 @@ import { DISBAND_EXTENSION, disbandedError, endLostOwnDisband, groupDisbandedOf,
@@ -92,7 +114,34 @@ index b637a96..360bd1f 100644
  /** An error thrown by an `onConfirm` hook itself (as opposed to the store or the guard around it). */
  /** Thrown inside a readmission's replacing transaction to roll it back: a teardown was requested while it ran. */
  class ReadmitAborted extends Error {
-@@ -1210,6 +1210,78 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+@@ -909,5 +909,5 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+     /** Epic marmot-decline-cleanup-durability S3: the public `invite()`'s raw `options` (never passed by `addDevice`). */
+-    options) {
++    options, replacement) {
+         if (rt.abandoned && !ctx.isDisposed())
+             throw new MarmotError('not-a-member', `MarmotGroup: group ${rt.groupId} was left or abandoned`, { details: { groupId: rt.groupId } });
+         if (rt.disposed || ctx.isDisposed())
+@@ -920,7 +920,7 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+         try {
+             const commit = await rt.run('invite', (rtc) => inviteIntent(rtc, keyPackages, reopenedLeafKey, approvalEpoch, origin, inviteOperationRef, (id) => {
+                 release = invitations.trackOutcomeRead(rt.groupId, id);
+-            }));
++            }, replacement));
+             const outcomes = await invitations.deliver(rt.groupId, commit.inviteId);
+             // No record yet (the handoff is blocked with the confirmation and retried with it): not attempted. Its identity
+             // is predicted, never claimed: this intent's own confirmation records it under the bare intent id (pipeline.ts
+@@ -1185,6 +1185,10 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+                     throw new MarmotError('invalid-options', 'MarmotGroup.leaves: account must be a pubkey string');
+                 return Object.freeze(leafInfosOf(rt.exposedState, account));
+             },
++            get recoveryParent() { assertLive(); return tagOf(rt.exposedState); },
++            replaceDevice(event, oldLeaf, epoch, parent) {
++                return inviteAndDeliver(rt, [event], undefined, undefined, undefined, undefined, { oldLeaf, epoch, parent });
++            },
+             invite(keyPackages, options) {
+                 return inviteAndDeliver(rt, keyPackages, undefined, undefined, undefined, options);
+             },
+@@ -1210,6 +1214,78 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
                  assertLive();
                  await rt.run('setAdmins', (rtc) => setAdminsIntent(rtc, accounts));
              },
@@ -566,7 +615,7 @@ index 5812432..8c991e1 100644
 +    });
 +}
 diff --git a/node_modules/@941design/marmot/dist/client/pipeline.js b/node_modules/@941design/marmot/dist/client/pipeline.js
-index da296cb..675c44e 100644
+index da296cb..5b7dd33 100644
 --- a/node_modules/@941design/marmot/dist/client/pipeline.js
 +++ b/node_modules/@941design/marmot/dist/client/pipeline.js
 @@ -1,3 +1,4 @@
@@ -666,16 +715,51 @@ index da296cb..675c44e 100644
  /** Commit-kind intents produce an own commit (or a proposal that changes the next commit) at the parent epoch. */
  function isCommitKind(kind) {
      return kind === 'commit' || kind === 'proposal' || kind === 'self-update';
-@@ -834,6 +911,8 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+@@ -455,6 +532,16 @@ export function disbandProposals(state, selfPubkey) {
+  * One Remove per leaf of `state` whose signature key (hex) is `leafKeys` or in it: a single key, or a key set (a device
+  * chain, epic marmot-device-key-rotation AC-RM-3/4). The leaf index is resolved here, from the tree at hand.
+  */
++function assertReplacement(rt, self, event, oldLeaf) {
++    assertLocalAdmin(rt, 'replaceDevice', self);
++    const state = rt.engine.state;
++    const leaves = leafKeysOfAccount(state, event.pubkey);
++    const age = Math.floor(rt.ctx.clock.now() / 1000) - event.created_at;
++    if (!rt.caughtUp || !rt.sendGateOpen || self === event.pubkey || leaves.length !== 1 ||
++        leaves[0] !== oldLeaf || age < -60 || age > 900 || Object.keys(state.unappliedProposals).length ||
++        holdsLeafKey(state, toHex(getKeyPackage(event).leafNode.signaturePublicKey)))
++        throw new MarmotError('invalid-options', 'Device replacement requires a fresh package and a single current device');
++}
+ function removeProposalsFor(state, leafKeys) {
+     const wanted = new Set(typeof leafKeys === 'string' ? [leafKeys] : leafKeys);
+     const out = [];
+@@ -660,7 +747,15 @@ async function confirmDisbandRecord(rt, record, attempt, live, hasCaller) {
+     if (rebuilt.failed && !hasCaller)
+         throw rebuilt.error;
+ }
++function staleReplacement(rt, record) {
++    return record.intent.type === 'commit' && record.intent.invite && record.intent.removeLeafKeys &&
++        (record.parentEpoch !== rt.engine.state.groupContext.epoch || record.inviteOperationRef !== 'replace:' + tagOf(rt.engine.state));
++}
+ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
++    if (staleReplacement(rt, record)) {
++        await settlePublishedRecord(rt, record, { hasCaller, probeFirst: true, live });
++        return;
++    }
+     if (record.intent.type === 'commit' && record.intent.origin === 'disband') {
+         await confirmDisbandRecord(rt, record, attempt, live, hasCaller);
+         return;
+@@ -834,6 +929,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
                  await writeGroupState(tx.artifact('clientState'), newState);
              if (window !== undefined)
                  await writeWindow(tx.artifact('rewindTree'), window);
++            if (record.intent.type === 'commit' && record.intent.invite && record.intent.removeLeafKeys)
++                await tx.artifact('retainedHistory').put('replacement-commit:' + envelope.id, true);
 +            if (message && rt.ctx.relays.recoveryRelays)
 +                await saveChatCopies(rt, tx.artifact('retainedHistory'), [[message, envelope]]);
              const proposalCandidates = new Map();
              if (record.kind === 'proposal' && newState !== undefined) {
                  for (const ref of Object.keys(newState.unappliedProposals))
-@@ -843,7 +922,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+@@ -843,7 +942,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
              if (proposalCandidates.size > 0)
                  await writeOriginalProposalEvents(tx.artifact('retainedHistory'), proposalCandidates);
              if (window !== undefined && record.pending?.commitMessage !== undefined) {
@@ -687,7 +771,16 @@ index da296cb..675c44e 100644
              }
              await deletePendingIntentRecord(tx.artifact('pendingIntents'), record.intentId);
              // Epic marmot-application-publication-guard (S3, Design Decision 8): a guarded intent's outcome, in the deleting
-@@ -1221,7 +1303,7 @@ function stalePlaneFor(rt, record) {
+@@ -915,7 +1017,7 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+                 notifications,
+                 createdAt: rt.joinedAtMs,
+                 // AC-MX-6: the commit `devices.forget` recorded (removeLeafIntent) is the only one carrying removeLeafKeys.
+-                ...(record.intent.type === 'commit' && record.intent.removeLeafKeys !== undefined ? { forgetting: { leafKeys: record.intent.removeLeafKeys } } : {}),
++                ...(record.intent.type === 'commit' && !record.intent.invite && record.intent.removeLeafKeys !== undefined ? { forgetting: { leafKeys: record.intent.removeLeafKeys } } : {}),
+             });
+         }));
+     }
+@@ -1221,7 +1323,7 @@ function stalePlaneFor(rt, record) {
   * no budget — so it is armed/spent exactly like a timeout and the ceiling still ends it; a disposal propagates.
   */
  async function probeStored(rt, record, envelope) {
@@ -696,7 +789,34 @@ index da296cb..675c44e 100644
      let result;
      try {
          result = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.requestWithDeadline(relays, { ids: [envelope.id] }, { timeoutMs: rt.ctx.historyTimeoutMs }));
-@@ -2081,7 +2163,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -1378,7 +1480,7 @@ async function runBeforePublishHooks(rt, record, opts) {
+             window: () => windowAfterOwnCommit(rt, { parentState, commit: commitMessage, newState, stamp }),
+             createdAt: rt.joinedAtMs,
+             // AC-MX-6 counterpart: the commit `devices.forget` recorded (removeLeafIntent) is the only one carrying removeLeafKeys.
+-            ...(record.intent.type === 'commit' && record.intent.removeLeafKeys !== undefined ? { forgetting: { leafKeys: record.intent.removeLeafKeys } } : {}),
++            ...(record.intent.type === 'commit' && !record.intent.invite && record.intent.removeLeafKeys !== undefined ? { forgetting: { leafKeys: record.intent.removeLeafKeys } } : {}),
+             resumed: opts.live === undefined,
+         });
+     }
+@@ -1992,7 +2094,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+         await remintStaleRedrive(rt, record, opts.fromRetryTimer === true);
+         return;
+     }
+-    if (isCommitKind(record.kind) && record.parentEpoch !== rt.engine.state.groupContext.epoch) {
++    if (isCommitKind(record.kind) && (record.parentEpoch !== rt.engine.state.groupContext.epoch || staleReplacement(rt, record))) {
+         let remint;
+         if (record.reenqueuedFrom !== undefined && record.intent.type === 'self-update') {
+             remint = await remintStaleReenqueue(rt, record, opts.fromRetryTimer === true);
+@@ -2004,7 +2106,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+         // (nothing can ever follow). A probe timeout keeps the record and retries; only timer-driven timeouts spend the
+         // publish budget, so the intent fails after maxPublishAttempts timer-driven retries (see staleProbe).
+         let retained = remint === 'fenced' ? undefined : staleOwnCommitWindow(rt, record);
+-        if (retained !== undefined) {
++        if (retained !== undefined && record.state !== 'pending-confirm') {
+             const found = await staleProbe(rt, record, envelope, opts.fromRetryTimer === true);
+             if (found === 'retry')
+                 return;
+@@ -2081,7 +2183,8 @@ async function settlePublishedRecord(rt, staged, opts) {
          return;
      }
      const envelope = record.envelope;
@@ -706,7 +826,7 @@ index da296cb..675c44e 100644
      let alreadyThere = false;
      // Epic marmot-application-publication-guard: a guarded record whose PERSISTED counter is 0 was never handed to any
      // transport (the counter is written before every handoff), so no relay can hold its envelope — nothing to probe.
-@@ -2100,7 +2183,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2100,7 +2203,7 @@ async function settlePublishedRecord(rt, staged, opts) {
                  throw error;
          }
          assertNotDisposed(rt);
@@ -715,7 +835,7 @@ index da296cb..675c44e 100644
              // A HELD guarded record goes back to its hold backoff (Design Decision 5), never to a publish retry: that would
              // arm a second timer beside the reconsider timer (at `backoffMs(attempts)`, 0 ms for attempts 0) and ask the
              // guard outside the schedule. An already armed reconsider timer is left as it is.
-@@ -2111,7 +2194,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2111,7 +2214,8 @@ async function settlePublishedRecord(rt, staged, opts) {
              schedulePublishRetry(rt, record.intentId, record.attempts);
              return;
          }
@@ -725,7 +845,7 @@ index da296cb..675c44e 100644
      }
      if (!alreadyThere) {
          // AC-HOOK-2: after the staging transaction (and the probe), before the first publish of this envelope.
-@@ -2159,9 +2243,12 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2159,9 +2263,12 @@ async function settlePublishedRecord(rt, staged, opts) {
              return;
          }
          let responses;
@@ -740,7 +860,7 @@ index da296cb..675c44e 100644
          }
          catch (error) {
              // 'stored': the retry ceiling was reached but a relay holds the envelope — confirm it below.
-@@ -2170,7 +2257,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2170,7 +2277,7 @@ async function settlePublishedRecord(rt, staged, opts) {
          }
          assertNotDisposed(rt);
          if (responses !== undefined) {
@@ -749,7 +869,7 @@ index da296cb..675c44e 100644
              if (outcome === 'terminal') {
                  await onPublishTerminal(rt, record, opts, new Error('every relay refused the publish'), { reason: 'publish-refused', responses, attempts: record.attempts + 1 });
                  return;
-@@ -2179,6 +2266,13 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2179,6 +2286,13 @@ async function settlePublishedRecord(rt, staged, opts) {
                  return;
          }
      }
@@ -763,7 +883,7 @@ index da296cb..675c44e 100644
      // A guarded record found already on a relay (the resume probe) settles without a guard call: it is no longer held — its
      // persisted hold goes with the confirming write and its book entry (and timer) with it. `relay-accepted` is emitted here.
      const guardedSettle = isGuardedIntent(record, rt.ctx);
-@@ -2325,6 +2419,18 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
+@@ -2325,6 +2439,18 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
      };
      // What the commit is built from: the stored intent, or (a commit re-drive) the payload rebuilt in memory after the DD11 checks.
      const build = redrive?.intent ?? record.intent;
@@ -782,6 +902,63 @@ index da296cb..675c44e 100644
      // A resumed commit-kind intent whose epoch has moved on must be dropped before staging, or the engine
      // enters PendingPublish for a commit this path then discards.
      if (isCommitKind(record.kind) && record.parentEpoch !== rt.engine.state.groupContext.epoch) {
+@@ -2371,6 +2497,17 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
+     // A rekey makes no signer call at all (AC-REKEY-11): its patch comes from the account store, its proof is the stored one,
+     // and the account pubkey is only ever used by the commit kinds that build Welcomes.
+     const selfPubkey = isRekeyRecord(record) ? '' : await callSignerForGroup(rt, () => rt.ctx.signer.getPublicKey());
++    if (build.type === 'commit' && build.invite && build.removeLeafKeys) {
++        try {
++            if (record.inviteOperationRef !== 'replace:' + tagOf(rt.engine.state) ||
++                build.invite.invitees.length !== 1 || build.removeLeafKeys.length !== 1)
++                throw new Error('Replacement parent changed');
++            assertReplacement(rt, selfPubkey, build.invite.invitees[0].event, build.removeLeafKeys[0]);
++        } catch (error) {
++            await failBuild(error, undefined, 'concurrent-change');
++            return;
++        }
++    }
+     // S5/AC-INVITE-4: every Add an own commit carries admits a member, so staged Adds (a non-admin's
+     // accepted proposal, an admin's) get Welcomes exactly like an invite's listed invitees. Looked up
+     // before the engine stages anything (a staged commit must not wait on relays).
+@@ -3724,5 +3861,5 @@ function leafHeldOnCanonicalPath(rt, account, leafKey, approvalEpoch) {
+ /** Epic marmot-decline-cleanup-durability S3: the caller's reference, already validated (`group-runtime.ts` `inviteOptionsOf`). */
+-inviteOperationRef, onRecorded) {
++inviteOperationRef, onRecorded, replacement) {
+     const remaining = await preflight(rt, 'invite');
+     assertMember(rt, 'invite');
+     assertSendGateOpen(rt, 'invite');
+@@ -3742,7 +3879,14 @@ inviteOperationRef, onRecorded) {
+     }
+     // S5 seam (architecture.md "S4 <-> S5"): this check stays AFTER applyProposalPolicy and as plain synchronous
+     // code over the window — S5's elected-SelfRemove wait lands in or before applyProposalPolicy, never after it.
+-    await applyProposalPolicy(rt, 'invite');
++    if (replacement) {
++        const self = await callSignerForGroup(rt, () => rt.ctx.signer.getPublicKey());
++        if (replacement.parent !== tagOf(rt.engine.state) || replacement.epoch !== rt.engine.state.groupContext.epoch || invitees.length !== 1)
++            throw new MarmotError('invalid-options', 'Membership changed during approval');
++        assertReplacement(rt, self, invitees[0].event, replacement.oldLeaf);
++        inviteOperationRef = 'replace:' + tagOf(rt.engine.state);
++    }
++    else await applyProposalPolicy(rt, 'invite');
+     if (reopenedLeafKey !== undefined) {
+         const self = await callSignerForGroup(rt, () => rt.ctx.signer.getPublicKey());
+         if (leafHeldOnCanonicalPath(rt, self, reopenedLeafKey, approvalEpoch)) {
+@@ -3754,8 +3898,14 @@ inviteOperationRef, onRecorded) {
+     const record = await recordIntent(rt, 'commit', {
+         type: 'commit',
+         invite: { invitees: invitees.map((i) => ({ event: i.event, inviteeRef: i.inviteeRef })) },
++        ...(replacement ? { removeLeafKeys: [replacement.oldLeaf] } : {}),
+         ...(origin === undefined ? {} : { origin }),
+-    }, undefined, undefined, undefined, undefined, undefined, inviteOperationRef);
++    }, undefined, undefined, replacement ? async tx => {
++        const used = tx.artifact('retainedHistory');
++        const key = 'approved-device:' + invitees[0].event.id;
++        if (await used.get(key)) throw new MarmotError('invalid-options', 'Device offer already approved');
++        await used.put(key, true);
++    } : undefined, undefined, undefined, inviteOperationRef);
+     onRecorded?.(record.intentId);
+     await driveIntent(rt, record, true);
+     return {
 diff --git a/node_modules/@941design/marmot/dist/client/transport-policy.js b/node_modules/@941design/marmot/dist/client/transport-policy.js
 index 768a209..e56be6d 100644
 --- a/node_modules/@941design/marmot/dist/client/transport-policy.js

@@ -1,3 +1,4 @@
+import { beginRecovery, requestRecovery, approveRecovery, type RecoveryChallenge } from '@/src/lib/marmot/deviceRecovery';
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode,
@@ -149,6 +150,9 @@ interface MarmotContextValue {
   requestProfilesIfStale(groupId: string): Promise<void>;
   acceptPendingInvitation(id: string): Promise<void>;
   declinePendingInvitation(id: string): Promise<void>;
+  beginRecovery(groupId: string, member: string): Promise<RecoveryChallenge>;
+  requestRecovery(code: string): Promise<string>;
+  approveRecovery(challenge: RecoveryChallenge, response: string): ReturnType<typeof approveRecovery>;
   grantAdmin(groupId: string, pubkey: string): Promise<GroupActionResult>;
   renameGroup(groupId: string, name: string): Promise<GroupActionResult>;
   rebuildForRelays(relays: string[]): Promise<void>;
@@ -590,6 +594,11 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
           clientEvents: {
             groupRemoved: (event) => membership().onGroupRemoved(event),
             inboxDisposition: (event) => membership().onInboxDisposition(event),
+            welcomeFailed: ({ reason }) => {
+              if (reason === 'delivered-on-abandoned-branch' || reason === 'commit-withdrawn') {
+                ui.current.toast({ title: ui.current.copy.groups.inviteRewound, status: 'warning', duration: null, isClosable: true });
+              }
+            },
             welcomeRecorded: (event) => membership().onWelcomeRecorded(event),
             declineCandidate: (event) => membership().onDeclineCandidate(event),
             cleanupDisposition: (event) => membership().onCleanupDisposition(event),
@@ -1041,6 +1050,9 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     profileVersion, chatVersion, groupDataVersion, pollVersion, reactionsVersion,
     pendingRequests, loadPendingRequestsForGroup, requestProfilesIfStale,
     ...membershipActions,
+    beginRecovery: (id, member) => beginRecovery(requireSession().handle, id, member),
+    requestRecovery: code => requestRecovery(requireSession().handle, code),
+    approveRecovery: (challenge, response) => approveRecovery(requireSession().handle, challenge, response),
     rebuildForRelays, wipeLocalGroups,
     knownPeersRevision, notifyKnownPeersChanged, contactsRevision, notifyContactsChanged,
     blockedPeersRevision, notifyBlockedPeersChanged,
@@ -1058,6 +1070,7 @@ const DEFAULT_MARMOT: MarmotContextValue = {
   getMemberProfiles: async () => [], loadPendingRequestsForGroup: ignoreAsync, requestProfilesIfStale: ignoreAsync,
   getPendingDirectInvites: async () => new Map(),
   approveJoinRequest: failed, denyJoinRequest: unavailable, sendJoinRequest: unavailable,
+  beginRecovery: unavailable, requestRecovery: unavailable, approveRecovery: unavailable,
   createInviteLink: unavailable, removeInviteLink: unavailable,
   acceptPendingInvitation: unavailable, declinePendingInvitation: unavailable,
   cancelPendingInvitation: failed, removeMember: failed, grantAdmin: failed, renameGroup: failed,

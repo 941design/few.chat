@@ -292,6 +292,7 @@ export type Copy = {
     inviteLifecycleInvited: (invitee: string) => string;
     inviteLifecycleAccepted: (invitee: string) => string;
     inviteLifecycleDeclined: (invitee: string) => string;
+    inviteRewound: string;
     secondAdminHint: string;
     makeAdminButton: string;
     makeAdminTitle: string;
@@ -1073,6 +1074,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLifecycleInvited: (invitee: string) => `${invitee} was invited`,
       inviteLifecycleAccepted: (invitee: string) => `${invitee} joined the group`,
       inviteLifecycleDeclined: (invitee: string) => `${invitee} declined the invitation`,
+      inviteRewound: 'A conflicting group update reversed an invitation. Verify recent device replacements and membership before sending sensitive messages.',
       secondAdminHint: 'You’re the only admin. If you lose access, nobody else can manage this group. Choose Make Admin for a trusted member to share full admin rights.',
       makeAdminButton: 'Make Admin',
       makeAdminTitle: 'Make Admin?',
@@ -1739,6 +1741,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLifecycleInvited: (invitee: string) => `${invitee} wurde eingeladen`,
       inviteLifecycleAccepted: (invitee: string) => `${invitee} ist der Gruppe beigetreten`,
       inviteLifecycleDeclined: (invitee: string) => `${invitee} hat die Einladung abgelehnt`,
+      inviteRewound: 'Ein Gruppenkonflikt hat eine Einladung rückgängig gemacht. Prüfe Gerätewechsel und Mitglieder vor dem Versand vertraulicher Nachrichten.',
       secondAdminHint: 'Du bist der einzige Admin. Verlierst du den Zugriff, kann niemand mehr die Gruppe verwalten. Wähle bei einer vertrauten Person „Als Admin festlegen“, um volle Admin-Rechte zu teilen.',
       makeAdminButton: 'Als Admin festlegen',
       makeAdminTitle: 'Als Admin festlegen?',

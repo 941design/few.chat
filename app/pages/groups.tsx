@@ -28,6 +28,7 @@ import { useProfile } from '@/src/context/ProfileContext';
 import { readContactCache } from '@/src/lib/contactCache';
 import { buildMemberProfileMap } from '@/src/lib/marmot/memberProfileMap';
 import GroupCard from '@/src/components/groups/GroupCard';
+import DeviceRecovery from '@/src/components/groups/DeviceRecovery';
 import CreateGroupModal from '@/src/components/groups/CreateGroupModal';
 import BackupReminderBanner from '@/src/components/groups/BackupReminderBanner';
 import OfflineBanner from '@/src/components/groups/OfflineBanner';
@@ -325,6 +326,7 @@ function GroupDetailView({ id }: { id: string }) {
   const [liveGroup, setLiveGroup] = useState<{
     group: MarmotGroupType;
     adminPubkeys: string[];
+    recoverable: string[];
   } | null>(null);
   // Join-request row UI state (formerly owned by the standalone
   // PendingRequestsSection): which request is mid-approve, and per-request
@@ -508,7 +510,8 @@ function GroupDetailView({ id }: { id: string }) {
     void getMarmotGroup(id).then((handle) => {
       if (cancelled) return;
       // The client can abandon a handle between lookup and the admin read.
-      setLiveGroup(handle ? { group: handle, adminPubkeys: [...handle.activeAdmins()] } : null);
+      setLiveGroup(handle ? { group: handle, adminPubkeys: [...handle.activeAdmins()],
+        recoverable: handle.members().filter(key => handle.leaves(key).length === 1) } : null);
     }).catch(() => {
       if (!cancelled) setLiveGroup(null);
     });
@@ -834,6 +837,11 @@ function GroupDetailView({ id }: { id: string }) {
                 approvingRequestId={approvingRequestId}
                 requestErrors={requestErrors}
               />
+              {isAdmin && liveGroup?.recoverable.some(key => key !== pubkeyHex) && <DeviceRecovery key={pubkeyHex + group.id} admin={{
+                groupId: group.id,
+                members: liveGroup.recoverable.filter(key => key !== pubkeyHex)
+                  .map(key => ({ key, name: profileMap[key]?.nickname })),
+              }} />}
               <WaitingMembersList group={group} isAdmin={isAdmin} profiles={waitingListProfiles(waitingNames, profileMap)} onInvite={handleInviteWaiting} />
             </Box>
           </Box>
@@ -1177,6 +1185,7 @@ export default function GroupsPage() {
             {copy.groups.heading}
           </Heading>
 
+          {ready && <DeviceRecovery key={accountPubkey} />}
           {!unsupported && (
             <Button onClick={createDisclosure.onOpen} isDisabled={!ready} data-testid="create-group-btn">
               {copy.groups.createGroup}

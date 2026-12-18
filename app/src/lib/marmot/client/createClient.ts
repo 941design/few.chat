@@ -96,7 +96,7 @@ type ClientEventName = (typeof CLIENT_EVENT_NAMES)[number];
 type ClientEventHandlers = {
   [E in ClientEventName]: (payload: MarmotClientEvents[E]) => void;
 } & Partial<{
-  [E in 'welcomeDeclined' | 'welcomeRecorded' | 'declineCandidate' | 'cleanupDisposition' | 'groupJoined' | 'publication']: (payload: MarmotClientEvents[E]) => void;
+  [E in 'welcomeFailed' | 'welcomeDeclined' | 'welcomeRecorded' | 'declineCandidate' | 'cleanupDisposition' | 'groupJoined' | 'publication']: (payload: MarmotClientEvents[E]) => void;
 }>;
 
 /** Seam `InboxRelayListEnsure`: publishes the account's kind-10050 when policy allows (policy is not owned here). */
@@ -582,12 +582,12 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     );
 
     // 4. listeners (attached before groups load: groupRemoved for offline-settled removals fires on first load)
-    for (const name of [...CLIENT_EVENT_NAMES, 'welcomeDeclined', 'welcomeRecorded', 'declineCandidate', 'cleanupDisposition', 'publication'] as const) {
+    for (const name of [...CLIENT_EVENT_NAMES, 'welcomeFailed', 'welcomeDeclined', 'welcomeRecorded', 'declineCandidate', 'cleanupDisposition', 'publication'] as const) {
       const handler = input.clientEvents[name] as ((payload: unknown) => void) | undefined;
       if (!handler) continue;
       unsubscribers.push(
         liveClient.on(name, (payload: unknown) => {
-          if (name === 'publication' && !isActive()) return;
+          if ((name === 'publication' || name === 'welcomeFailed') && !isActive()) return;
           try {
             handler(payload);
           } catch (error) {

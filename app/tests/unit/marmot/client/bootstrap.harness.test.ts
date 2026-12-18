@@ -384,6 +384,54 @@ describe('structural attach against the real library (groupCreated / groupJoined
     await expect(group.repairTransitionCopies(control.signal)).rejects.toThrow();
   }, 20_000);
 
+  it('replaces only the approved member device in one epoch with an exact private offer', async () => {
+    const a = await boot(baseInput(SECRET_A));
+    const b = await boot(baseInput(SECRET_B));
+    const witness = await boot(baseInput('33'.repeat(32)));
+    const account = b.handle.pubkey;
+    const group = await a.handle.client.groups.create('Replace', { relays: [relayUrl] });
+    await group.synced();
+    await group.invite([await keyPackageOf(a, account), await keyPackageOf(a, witness.handle.pubkey)]);
+    await expect.poll(async () => (await witness.handle.client.invitations.pending()).length).toBe(1);
+    const observer = await witness.handle.client.invitations.accept((await witness.handle.client.invitations.pending())[0].id);
+    await observer.synced();
+    await expect.poll(async () => (await b.handle.client.invitations.pending()).length).toBe(1);
+    const prior = await b.handle.client.invitations.accept((await b.handle.client.invitations.pending())[0].id);
+    await prior.synced();
+    const old = group.leaves(account)[0].leafKey;
+    await group.setAdmins([a.handle.pubkey, account]);
+    expect(group.isActiveAdmin(account)).toBe(true);
+    await expect.poll(() => prior.isActiveAdmin(account)).toBe(true);
+    const fresh = await boot(baseInput(SECRET_B));
+    const { beginRecovery, requestRecovery, approveRecovery } = await import('@/src/lib/marmot/deviceRecovery');
+    const challenge = await beginRecovery(a.handle, group.id, account);
+    await expect(requestRecovery(a.handle, challenge.code)).rejects.toThrow();
+    const response = await requestRecovery(fresh.handle, challenge.code);
+    await expect.poll(async () => (await a.handle.client.invitations.offers(group.id)).length).toBe(1);
+    const [offer] = await a.handle.client.invitations.offers(group.id);
+    await expect(approveRecovery(a.handle, { ...challenge, code: challenge.code + 'x' }, response)).rejects.toThrow();
+    const epoch = group.epoch;
+    await expect(approveRecovery(a.handle, challenge, '00'.repeat(32))).rejects.toThrow();
+    await expect(approveRecovery(a.handle, { ...challenge, parent: '00'.repeat(32) }, response)).rejects.toThrow();
+    await expect(group.replaceDevice(offer.keyPackageEvent, '00'.repeat(32), epoch, challenge.parent)).rejects.toThrow();
+    expect(group.leaves(account)[0].leafKey).toBe(old);
+    expect(await approveRecovery(a.handle, challenge, response)).toBe('delivered');
+    await expect.poll(() => observer.epoch).toBe(epoch + BigInt(1));
+    expect(observer.leaves(account)).toEqual(group.leaves(account));
+    expect(group.epoch).toBe(epoch + BigInt(1));
+    expect(group.leaves(account)).toHaveLength(1);
+    expect(group.isActiveAdmin(account)).toBe(false);
+    expect(group.leaves(account)[0].leafKey).not.toBe(old);
+    await expect(group.replaceDevice(offer.keyPackageEvent, old, epoch, challenge.parent)).rejects.toThrow();
+    await expect.poll(async () => (await fresh.handle.client.invitations.pending()).length).toBe(1);
+    const joined = await fresh.handle.client.invitations.accept((await fresh.handle.client.invitations.pending())[0].id);
+    await joined.synced();
+    expect(joined.id).toBe(group.id);
+    expect(joined.isActiveAdmin(account)).toBe(false);
+    await sendKind9(fresh, joined, 'Back');
+    await expect(sendKind9(b, prior, 'Retired')).rejects.toThrow();
+  }, 20_000);
+
   it('repairs incoming chat after restart and suppresses a deleted original', async () => {
     const persistence = createMemoryPersistence();
     const input = baseInput(SECRET_A, persistence);
