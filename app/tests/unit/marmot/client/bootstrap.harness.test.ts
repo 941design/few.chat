@@ -386,7 +386,9 @@ describe('structural attach against the real library (groupCreated / groupJoined
     await expect(group.repairTransitionCopies(control.signal)).rejects.toThrow();
   }, 20_000);
 
-  for (const loseAck of [false, true]) it(`rotates one persistently failing route and recovers a lost mirror (lost ACK: ${loseAck})`, async ({ onTestFinished }) => {
+  for (const scenario of ['lost ACK', 'lost mirror', 'retired parent']) it(`rotates one persistently failing route (${scenario})`, async ({ onTestFinished }) => {
+    const retire = scenario === 'retired parent';
+    const loseAck = scenario !== 'lost mirror';
     const degraded = new FakeRelay();
     const standby = new FakeRelay();
     const old = await degraded.start();
@@ -403,6 +405,7 @@ describe('structural attach against the real library (groupCreated / groupJoined
     let standbyProbe: (() => void) | undefined;
     const memberStore = createMemoryPersistence();
     const liveRoutes: string[][] = [];
+    const publications: { targets: string[]; id: string }[] = [];
     const persistence = createMemoryPersistence();
     function configured(secret = SECRET_A) {
       const input = baseInput(secret, secret === SECRET_A ? persistence : memberStore);
@@ -429,9 +432,10 @@ describe('structural attach against the real library (groupCreated / groupJoined
         };
         return { ...base, pool, transport: { ...network,
           async publish(targets, event, opts) {
+            publications.push({ targets, id: event.id });
             if (targets.includes(old) && standby.storedEvents.some(e => e.id === event.id)) return {};
             const responses = await network.publish(targets, event, opts);
-            if (loseAck && hideCommit && targets.includes(next) && new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size > 1) return {};
+            if (loseAck && hideCommit && targets.includes(next) && new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size > (retire ? 2 : 1)) return {};
             return responses;
           },
           subscription(targets, filter) {
@@ -439,7 +443,7 @@ describe('structural attach against the real library (groupCreated / groupJoined
             return network.subscription(targets, filter);
           },
           async requestWithDeadline(targets, filters, opts) {
-            if (targets.includes(next) && hideCommit && new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size > 1)
+            if (targets.includes(next) && hideCommit && new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size > (retire ? 2 : 1))
               return { events: [], timedOut: false, eosedRelays: targets, silentRelays: [] };
             if (offline && loseAck && targets.includes(old) && [filters].flat().some(f => f.ids))
               return { events: [], timedOut: loseAck, eosedRelays: [], silentRelays: [old] };
@@ -466,12 +470,16 @@ describe('structural attach against the real library (groupCreated / groupJoined
     await expect.poll(async () => (await b.handle.client.invitations.pending()).length).toBe(1);
     const joined = await b.handle.client.invitations.accept((await b.handle.client.invitations.pending())[0].id);
     await joined.synced();
+    if (retire) {
+      await group.setAdmins([a.handle.pubkey, b.handle.pubkey]);
+      await expect.poll(() => joined.isActiveAdmin(b.handle.pubkey)).toBe(true);
+    }
     const id = group.id;
     const epoch = group.epoch;
     const signal = new AbortController().signal;
     await sendKind9(a, group, 'Pre-rotation chat');
     const before = relay.storedEvents.filter(e => e.kind === 445);
-    expect(before).toHaveLength(2);
+    expect(before).toHaveLength(retire ? 3 : 2);
     const hour = 3600_000;
     // A responsive relay with an incomplete archive must never be rotated.
     for (let i = 0; i <= 12; i++) {
@@ -509,12 +517,41 @@ describe('structural attach against the real library (groupCreated / groupJoined
     await expect(restored.repairTransitionCopies(signal, true, true)).rejects.toMatchObject({ code: 'publish-failed' });
     expect(restored.epoch).toBe(epoch);
     expect(joined.epoch).toBe(epoch);
-    await admin.teardown();
-    hideCommit = false;
-    admin = await boot(configured());
-    restored = (await admin.handle.client.groups.get(id))!;
-    await restored.synced();
+    expect(await restored.rotationPending()).toBe(true);
+    const writes = standby.storedEvents.length;
+    await restored.recheckRotation();
+    expect(standby.storedEvents).toHaveLength(writes);
+    expect(await restored.rotationPending()).toBe(true);
+    await expect(restored.rename('Blocked')).rejects.toMatchObject({ code: 'commit-pending' });
+    if (retire) {
+      await joined.rename('Competing update');
+      await expect.poll(() => restored.epoch).toBe(epoch + BigInt(1));
+      await restored.recheckRotation();
+      expect(await restored.rotationPending()).toBe(true);
+      for (let n = 0; n < 7; n++) await joined.rename('Move forward ' + n);
+      await expect.poll(() => restored.epoch).toBe(joined.epoch);
+      await restored.recheckRotation();
+      expect(await restored.rotationPending()).toBe(false);
+      await restored.rename('Unblocked');
+      expect(restored.relays).toContain(old);
+      return;
+    }
+    if (loseAck) {
+      await admin.teardown();
+      hideCommit = false;
+      admin = await boot(configured());
+      restored = (await admin.handle.client.groups.get(id))!;
+      await restored.synced();
+    } else {
+      hideCommit = false;
+      const commit = standby.storedEvents.find(e => !before.some(oldEvent => oldEvent.id === e.id))!;
+      publications.length = 0;
+      await restored.recheckRotation();
+      expect(publications.filter(p => p.id === commit.id)).toEqual([{ targets: expect.arrayContaining([old, relayUrl]), id: commit.id }]);
+      expect(publications.some(p => p.targets.includes(next))).toBe(false);
+    }
     await expect.poll(() => restored.epoch, { timeout: 8000 }).toBe(epoch + BigInt(1));
+    expect(await restored.rotationPending()).toBe(false);
     expect(restored.relays).toEqual([relayUrl, next].sort());
     // The mirror was lost on both old relays, but they still answer requests.
     expect(joined.relays).toContain(old);

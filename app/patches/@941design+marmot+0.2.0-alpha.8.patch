@@ -1,5 +1,5 @@
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.d.ts b/node_modules/@941design/marmot/dist/client/create-client.d.ts
-index 1690b73..415d0ba 100644
+index 1690b73..192c9fa 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.d.ts
 +++ b/node_modules/@941design/marmot/dist/client/create-client.d.ts
 @@ -30,6 +30,7 @@ import type { AvailabilityObservation } from './group-availability.js';
@@ -41,16 +41,19 @@ index 1690b73..415d0ba 100644
      readonly name: string;
      /** The group's description (`marmot.group.profile.v1`); `''` for a group created without one. Changes with a committed `rename`. */
      readonly description: string;
-@@ -1100,6 +1111,8 @@ export interface MarmotGroup {
+@@ -1100,6 +1111,11 @@ export interface MarmotGroup {
       * intent id) and `issuance`, on every delivery the operation issues — fork re-drive replacements and parked stale
       * Welcomes included — visible on `invitations.deliveries()`, `welcomeRecorded` and `WelcomeOutcome`.
       */
 +    readonly recoveryParent: string;
++    /** Rechecking never mints a commit or resends to the standby. Confirmation mirrors the existing event to the previous group route. */
++    rotationPending(): Promise<boolean>;
++    recheckRotation(): Promise<void>;
 +    replaceDevice(event: NostrEvent, oldLeaf: string, epoch: bigint, parent: string): Promise<readonly WelcomeOutcome[]>;
      invite(keyPackages: readonly NostrEvent[], options?: {
          readonly operationRef?: string;
      }): Promise<readonly WelcomeOutcome[]>;
-@@ -1515,6 +1528,8 @@ export interface MarmotClient {
+@@ -1515,6 +1531,8 @@ export interface MarmotClient {
          sendInboxRumor(input: {
              readonly to: string;
              readonly rumor: Rumor;
@@ -153,7 +156,7 @@ index dab6293..db46e34 100644
                      ...(cursor.resume.above === undefined || cursor.resume.above.length === 0 ? {} : { above: [...cursor.resume.above] }),
                  },
 diff --git a/node_modules/@941design/marmot/dist/client/group-runtime.js b/node_modules/@941design/marmot/dist/client/group-runtime.js
-index b637a96..3255164 100644
+index b637a96..344fbbe 100644
 --- a/node_modules/@941design/marmot/dist/client/group-runtime.js
 +++ b/node_modules/@941design/marmot/dist/client/group-runtime.js
 @@ -1,3 +1,4 @@
@@ -166,7 +169,7 @@ index b637a96..3255164 100644
  import { clearPendingCommit, clearPendingLeaf, PENDING_COMMIT_EXTENSION, PENDING_LEAF_EXTENSION, pendingWatch, readPendingRestore, resolvePendingCommit, writePendingCommit, } from './pending-leaf.js';
  import { ACCOUNT_SCOPE, transactionHoldingFrame } from './reentrancy-guard.js';
 -import { advanceQueue, backoffMs, inviteIntent, proposeSelfRemoveIntent, removeLeafIntent, electionAtRest, removeMemberIntent, disbandIntent, enableAccountDevicesIntent, renameIntent, rekeyIntent, resumePendingInBackground, scheduleAwaitingFenceCleanup, scheduleDeferredReenqueueRetry, scheduleProposalDeadlineCheck, scheduleRekeyFollowUp, scheduleSelfRemoveCommit, notifySettled, ownMessage, scheduleWithdrawnRedrives, sendIntent, detachQueuedCaller, bindOperationRefIntent, endPublication, reconsiderPublicationIntents, revokeIntentOp, setAdminsIntent, writeGuardedOutcome, snapshotIntent, endUnboundOldAdmissionRecords, reportEndedOldAdmissionRecords, scheduleMembershipReconsideration, } from './pipeline.js';
-+import { expandRelaysIntent, advanceQueue, backoffMs, inviteIntent, proposeSelfRemoveIntent, removeLeafIntent, electionAtRest, removeMemberIntent, disbandIntent, enableAccountDevicesIntent, renameIntent, rekeyIntent, resumePendingInBackground, scheduleAwaitingFenceCleanup, scheduleDeferredReenqueueRetry, scheduleProposalDeadlineCheck, scheduleRekeyFollowUp, scheduleSelfRemoveCommit, notifySettled, ownMessage, scheduleWithdrawnRedrives, sendIntent, detachQueuedCaller, bindOperationRefIntent, endPublication, reconsiderPublicationIntents, revokeIntentOp, setAdminsIntent, writeGuardedOutcome, snapshotIntent, endUnboundOldAdmissionRecords, reportEndedOldAdmissionRecords, scheduleMembershipReconsideration, } from './pipeline.js';
++import { recheckRotation, expandRelaysIntent, advanceQueue, backoffMs, inviteIntent, proposeSelfRemoveIntent, removeLeafIntent, electionAtRest, removeMemberIntent, disbandIntent, enableAccountDevicesIntent, renameIntent, rekeyIntent, resumePendingInBackground, scheduleAwaitingFenceCleanup, scheduleDeferredReenqueueRetry, scheduleProposalDeadlineCheck, scheduleRekeyFollowUp, scheduleSelfRemoveCommit, notifySettled, ownMessage, scheduleWithdrawnRedrives, sendIntent, detachQueuedCaller, bindOperationRefIntent, endPublication, reconsiderPublicationIntents, revokeIntentOp, setAdminsIntent, writeGuardedOutcome, snapshotIntent, endUnboundOldAdmissionRecords, reportEndedOldAdmissionRecords, scheduleMembershipReconsideration, } from './pipeline.js';
  import { EvidenceReadTimeout, boundedEvidenceRead, acknowledgePublicationOutcomes, outcomeIdsOf, handoffsOf, isGuardedIntent, listPublicationOutcomes, rumorIdOf } from './publication-guard.js';
  import { assertOwnMessageEventId, assertOwnMessageStatusAllowed, readOwnMessageStatus } from './own-messages.js';
  import { createHistorySilenceTracker, CURSOR_FUTURE_SKEW_S, CURSOR_REDELIVERY_MARGIN_S } from './transport-policy.js';
@@ -192,10 +195,19 @@ index b637a96..3255164 100644
              const outcomes = await invitations.deliver(rt.groupId, commit.inviteId);
              // No record yet (the handoff is blocked with the confirmation and retried with it): not attempted. Its identity
              // is predicted, never claimed: this intent's own confirmation records it under the bare intent id (pipeline.ts
-@@ -1185,6 +1186,10 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+@@ -1185,6 +1186,19 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
                      throw new MarmotError('invalid-options', 'MarmotGroup.leaves: account must be a pubkey string');
                  return Object.freeze(leafInfosOf(rt.exposedState, account));
              },
++            async rotationPending() {
++                assertLive();
++                const records = await guard.call(rt.groupId, 'store', () => listPendingIntentRecords(rt.groupStore.artifact('pendingIntents')));
++                return records.some(r => r.intent.rotation?.handedOff);
++            },
++            async recheckRotation() {
++                assertLive();
++                await rt.run('recheckRotation', rtc => recheckRotation(rtc));
++            },
 +            get recoveryParent() { assertLive(); return tagOf(rt.exposedState); },
 +            replaceDevice(event, oldLeaf, epoch, parent) {
 +                return inviteAndDeliver(rt, [event], undefined, undefined, undefined, undefined, { oldLeaf, epoch, parent });
@@ -203,7 +215,7 @@ index b637a96..3255164 100644
              invite(keyPackages, options) {
                  return inviteAndDeliver(rt, keyPackages, undefined, undefined, undefined, options);
              },
-@@ -1210,6 +1215,108 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+@@ -1210,6 +1224,108 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
                  assertLive();
                  await rt.run('setAdmins', (rtc) => setAdminsIntent(rtc, accounts));
              },
@@ -809,7 +821,7 @@ index 5812432..8c991e1 100644
 +    });
 +}
 diff --git a/node_modules/@941design/marmot/dist/client/pipeline.js b/node_modules/@941design/marmot/dist/client/pipeline.js
-index da296cb..43e5c49 100644
+index da296cb..f6ababa 100644
 --- a/node_modules/@941design/marmot/dist/client/pipeline.js
 +++ b/node_modules/@941design/marmot/dist/client/pipeline.js
 @@ -1,3 +1,5 @@
@@ -827,7 +839,7 @@ index da296cb..43e5c49 100644
  import { clearRestorePending, deletePendingIntentRecord, deliveryLineageOf, rootIntentIdOf, listPendingIntentRecords, listQueuedRumorRecords, markRatchetSkipDelivered, nextSeq, OWN_COMMIT_EXTENSION, RATCHET_SKIP_EXTENSION, randomIntentId, RESTORE_PENDING_EXTENSION, readPendingIntentRecord, readQueuedRumorRecord, writeGroupState, raiseRootSpend, writeOwnCommitMarker, writePendingIntentRecord, writeQueuedRumorRecord, writeRatchetSkipMarker, writeTerminalLedgerEntry, isCommitRedrive, } from './group-records.js';
  import { enqueueTerminals, OWN_CHANGE_OUTBOX_EXTENSION, terminalKey } from './own-change-outbox.js';
  import { writeOwnMessage } from './own-messages.js';
-@@ -39,6 +41,92 @@ function relayPlaneFor(rt) {
+@@ -39,6 +41,107 @@ function relayPlaneFor(rt) {
      const view = getMarmotGroupView(rt.engine.state);
      return groupRelayPlane(view?.relays ?? [], rt.ctx.relays.defaults);
  }
@@ -890,6 +902,21 @@ index da296cb..43e5c49 100644
 +    }));
 +    return additions.filter((_, i) => checks[i].status === 'fulfilled' && checks[i].value);
 +}
++// Re-evaluate only this device's ambiguous update. An unknown result keeps
++// the original retry timer. Stale settlement retires it at the rewind horizon.
++export async function recheckRotation(rt) {
++    assertMember(rt, 'recheckRotation');
++    assertSendGateOpen(rt, 'recheckRotation');
++    if (!rt.caughtUp || rt.fence || rt.disbanded || publicationRuntimeEnded(rt)) return;
++    const records = await rt.guard.call(rt.groupId, 'store', () =>
++        listPendingIntentRecords(rt.groupStore.artifact('pendingIntents')));
++    const record = records.find(r => r.intent.rotation?.handedOff && r.envelope);
++    if (record?.state === 'pending-confirm')
++        await confirmRecord(rt, record, 0, undefined);
++    else if (record?.state === 'pending-publish')
++        await settlePublishedRecord(rt, record, { hasCaller: false, probeOnly: true });
++}
++
 +export async function expandRelaysIntent(rt, rotation, signal) {
 +    const operation = 'expandRelays';
 +    const remaining = await preflight(rt, operation);
@@ -920,7 +947,7 @@ index da296cb..43e5c49 100644
  /** Commit-kind intents produce an own commit (or a proposal that changes the next commit) at the parent epoch. */
  function isCommitKind(kind) {
      return kind === 'commit' || kind === 'proposal' || kind === 'self-update';
-@@ -63,7 +151,7 @@ function declaresOwnChange(record) {
+@@ -63,7 +166,7 @@ function declaresOwnChange(record) {
      // belt-and-braces guard that no input can make observable: it is deliberately redundant with the intent test.
      if (record.kind !== 'commit' || intent.type !== 'commit')
          return false;
@@ -929,7 +956,7 @@ index da296cb..43e5c49 100644
          return false;
      return (intent.removeAccounts !== undefined ||
          intent.invite !== undefined ||
-@@ -455,6 +543,16 @@ export function disbandProposals(state, selfPubkey) {
+@@ -455,6 +558,16 @@ export function disbandProposals(state, selfPubkey) {
   * One Remove per leaf of `state` whose signature key (hex) is `leafKeys` or in it: a single key, or a key set (a device
   * chain, epic marmot-device-key-rotation AC-RM-3/4). The leaf index is resolved here, from the tree at hand.
   */
@@ -946,7 +973,7 @@ index da296cb..43e5c49 100644
  function removeProposalsFor(state, leafKeys) {
      const wanted = new Set(typeof leafKeys === 'string' ? [leafKeys] : leafKeys);
      const out = [];
-@@ -660,7 +758,16 @@ async function confirmDisbandRecord(rt, record, attempt, live, hasCaller) {
+@@ -660,7 +773,16 @@ async function confirmDisbandRecord(rt, record, attempt, live, hasCaller) {
      if (rebuilt.failed && !hasCaller)
          throw rebuilt.error;
  }
@@ -963,7 +990,7 @@ index da296cb..43e5c49 100644
      if (record.intent.type === 'commit' && record.intent.origin === 'disband') {
          await confirmDisbandRecord(rt, record, attempt, live, hasCaller);
          return;
-@@ -834,6 +941,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+@@ -834,6 +956,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
                  await writeGroupState(tx.artifact('clientState'), newState);
              if (window !== undefined)
                  await writeWindow(tx.artifact('rewindTree'), window);
@@ -974,7 +1001,7 @@ index da296cb..43e5c49 100644
              const proposalCandidates = new Map();
              if (record.kind === 'proposal' && newState !== undefined) {
                  for (const ref of Object.keys(newState.unappliedProposals))
-@@ -843,7 +954,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+@@ -843,7 +969,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
              if (proposalCandidates.size > 0)
                  await writeOriginalProposalEvents(tx.artifact('retainedHistory'), proposalCandidates);
              if (window !== undefined && record.pending?.commitMessage !== undefined) {
@@ -986,7 +1013,7 @@ index da296cb..43e5c49 100644
              }
              await deletePendingIntentRecord(tx.artifact('pendingIntents'), record.intentId);
              // Epic marmot-application-publication-guard (S3, Design Decision 8): a guarded intent's outcome, in the deleting
-@@ -915,7 +1029,7 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+@@ -915,7 +1044,7 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
                  notifications,
                  createdAt: rt.joinedAtMs,
                  // AC-MX-6: the commit `devices.forget` recorded (removeLeafIntent) is the only one carrying removeLeafKeys.
@@ -995,7 +1022,7 @@ index da296cb..43e5c49 100644
              });
          }));
      }
-@@ -1114,7 +1228,7 @@ async function onPublishTerminal(rt, record, opts, cause, details) {
+@@ -1114,7 +1243,7 @@ async function onPublishTerminal(rt, record, opts, cause, details) {
   */
  async function onPublishFailed(rt, record, opts, error) {
      const attempts = record.attempts + 1;
@@ -1004,7 +1031,7 @@ index da296cb..43e5c49 100644
          if (isCommitKind(record.kind) && record.envelope !== undefined && (await probeStored(rt, record, record.envelope)) === 'stored')
              return 'stored';
          // The retry ceiling (options.maxPublishAttempts) turns a retryable intent terminal.
-@@ -1124,8 +1238,11 @@ async function onPublishFailed(rt, record, opts, error) {
+@@ -1124,8 +1253,11 @@ async function onPublishFailed(rt, record, opts, error) {
      if (opts.live !== undefined && record.kind !== 'application')
          rt.engine.publishFailed(opts.live);
      const bumped = { ...record, attempts };
@@ -1018,16 +1045,24 @@ index da296cb..43e5c49 100644
      if (opts.hasCaller) {
          throw new MarmotError('publish-failed', `send: publish of intent ${record.intentId} was not accepted by any relay`, {
              cause: error,
-@@ -1221,7 +1338,7 @@ function stalePlaneFor(rt, record) {
+@@ -1220,8 +1352,14 @@ function stalePlaneFor(rt, record) {
+  * that throws counts as unanswered too — otherwise a throwing probe would re-arm untokened retries forever, spending
   * no budget — so it is armed/spent exactly like a timeout and the ceiling still ends it; a disposal propagates.
   */
- async function probeStored(rt, record, envelope) {
+-async function probeStored(rt, record, envelope) {
 -    const relays = stalePlaneFor(rt, record);
-+    const relays = expansionTargets(rt, record) ?? stalePlaneFor(rt, record);
++async function probeStored(rt, record, envelope, staleRotation = false) {
++    let relays = expansionTargets(rt, record) ?? stalePlaneFor(rt, record);
++    if (staleRotation) {
++        // A peer may still hold a mirrored copy. Only ask the original group
++        // routes and approved standby. A live rotation still requires standby readback.
++        const original = getMarmotGroupView(deserializeClientState(record.pending.parentState)).relays;
++        relays = [...new Set([...relays, ...original])];
++    }
      let result;
      try {
          result = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.requestWithDeadline(relays, { ids: [envelope.id] }, { timeoutMs: rt.ctx.historyTimeoutMs }));
-@@ -1378,7 +1495,7 @@ async function runBeforePublishHooks(rt, record, opts) {
+@@ -1378,7 +1516,7 @@ async function runBeforePublishHooks(rt, record, opts) {
              window: () => windowAfterOwnCommit(rt, { parentState, commit: commitMessage, newState, stamp }),
              createdAt: rt.joinedAtMs,
              // AC-MX-6 counterpart: the commit `devices.forget` recorded (removeLeafIntent) is the only one carrying removeLeafKeys.
@@ -1036,7 +1071,7 @@ index da296cb..43e5c49 100644
              resumed: opts.live === undefined,
          });
      }
-@@ -1992,7 +2109,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -1992,7 +2130,7 @@ async function settlePublishedRecord(rt, staged, opts) {
          await remintStaleRedrive(rt, record, opts.fromRetryTimer === true);
          return;
      }
@@ -1045,7 +1080,7 @@ index da296cb..43e5c49 100644
          let remint;
          if (record.reenqueuedFrom !== undefined && record.intent.type === 'self-update') {
              remint = await remintStaleReenqueue(rt, record, opts.fromRetryTimer === true);
-@@ -2004,8 +2121,16 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2004,8 +2142,16 @@ async function settlePublishedRecord(rt, staged, opts) {
          // (nothing can ever follow). A probe timeout keeps the record and retries; only timer-driven timeouts spend the
          // publish budget, so the intent fails after maxPublishAttempts timer-driven retries (see staleProbe).
          let retained = remint === 'fenced' ? undefined : staleOwnCommitWindow(rt, record);
@@ -1055,7 +1090,7 @@ index da296cb..43e5c49 100644
 +            // A pre-send marker is not evidence that any peer saw this fork.
 +            // Keep the unresolved record outside fork choice until readback.
 +            const found = record.intent.rotation?.handedOff
-+                ? await probeStored(rt, record, envelope)
++                ? await probeStored(rt, record, envelope, true)
 +                : await staleProbe(rt, record, envelope, opts.fromRetryTimer === true);
 +            if (record.intent.rotation?.handedOff && found !== 'stored') {
 +                armStaleProbeRetry(rt, record.intentId, Math.max(5, record.attempts));
@@ -1064,7 +1099,7 @@ index da296cb..43e5c49 100644
              if (found === 'retry')
                  return;
              if (found !== 'stored')
-@@ -2081,13 +2206,24 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2081,13 +2227,25 @@ async function settlePublishedRecord(rt, staged, opts) {
          return;
      }
      const envelope = record.envelope;
@@ -1081,6 +1116,7 @@ index da296cb..43e5c49 100644
 +        // Never discard a possibly accepted commit or mint another one on the
 +        // same parent while the standby has not yet made this one readable.
 +        const verdict = await probeStored(rt, record, envelope);
++        if (opts.probeOnly && verdict !== 'stored') return;
 +        if (verdict === 'timeout') {
 +            await onPublishFailed(rt, record, opts, new Error('Waiting for rotation readback'));
 +            return;
@@ -1091,7 +1127,7 @@ index da296cb..43e5c49 100644
          // A probe that throws is treated like one that timed out (`own-commit-probe-retry-unbounded`): the record goes to
          // its publish retry, which spends `maxPublishAttempts` and drops it as before once exhausted. Letting it reject
          // the resume run instead re-ran the whole resume on the backoff forever, never spending an attempt.
-@@ -2100,7 +2236,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2100,7 +2258,7 @@ async function settlePublishedRecord(rt, staged, opts) {
                  throw error;
          }
          assertNotDisposed(rt);
@@ -1100,7 +1136,7 @@ index da296cb..43e5c49 100644
              // A HELD guarded record goes back to its hold backoff (Design Decision 5), never to a publish retry: that would
              // arm a second timer beside the reconsider timer (at `backoffMs(attempts)`, 0 ms for attempts 0) and ask the
              // guard outside the schedule. An already armed reconsider timer is left as it is.
-@@ -2111,7 +2247,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2111,7 +2269,8 @@ async function settlePublishedRecord(rt, staged, opts) {
              schedulePublishRetry(rt, record.intentId, record.attempts);
              return;
          }
@@ -1110,7 +1146,7 @@ index da296cb..43e5c49 100644
      }
      if (!alreadyThere) {
          // AC-HOOK-2: after the staging transaction (and the probe), before the first publish of this envelope.
-@@ -2159,9 +2296,40 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2159,9 +2318,40 @@ async function settlePublishedRecord(rt, staged, opts) {
              return;
          }
          let responses;
@@ -1153,7 +1189,7 @@ index da296cb..43e5c49 100644
          }
          catch (error) {
              // 'stored': the retry ceiling was reached but a relay holds the envelope — confirm it below.
-@@ -2170,15 +2338,31 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2170,15 +2360,31 @@ async function settlePublishedRecord(rt, staged, opts) {
          }
          assertNotDisposed(rt);
          if (responses !== undefined) {
@@ -1187,7 +1223,7 @@ index da296cb..43e5c49 100644
      // A guarded record found already on a relay (the resume probe) settles without a guard call: it is no longer held — its
      // persisted hold goes with the confirming write and its book entry (and timer) with it. `relay-accepted` is emitted here.
      const guardedSettle = isGuardedIntent(record, rt.ctx);
-@@ -2325,6 +2509,19 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
+@@ -2325,6 +2531,19 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
      };
      // What the commit is built from: the stored intent, or (a commit re-drive) the payload rebuilt in memory after the DD11 checks.
      const build = redrive?.intent ?? record.intent;
@@ -1207,7 +1243,7 @@ index da296cb..43e5c49 100644
      // A resumed commit-kind intent whose epoch has moved on must be dropped before staging, or the engine
      // enters PendingPublish for a commit this path then discards.
      if (isCommitKind(record.kind) && record.parentEpoch !== rt.engine.state.groupContext.epoch) {
-@@ -2371,6 +2568,17 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
+@@ -2371,6 +2590,17 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
      // A rekey makes no signer call at all (AC-REKEY-11): its patch comes from the account store, its proof is the stored one,
      // and the account pubkey is only ever used by the commit kinds that build Welcomes.
      const selfPubkey = isRekeyRecord(record) ? '' : await callSignerForGroup(rt, () => rt.ctx.signer.getPublicKey());
@@ -1225,14 +1261,14 @@ index da296cb..43e5c49 100644
      // S5/AC-INVITE-4: every Add an own commit carries admits a member, so staged Adds (a non-admin's
      // accepted proposal, an admin's) get Welcomes exactly like an invite's listed invitees. Looked up
      // before the engine stages anything (a staged commit must not wait on relays).
-@@ -3724,5 +3932,5 @@ function leafHeldOnCanonicalPath(rt, account, leafKey, approvalEpoch) {
+@@ -3724,5 +3954,5 @@ function leafHeldOnCanonicalPath(rt, account, leafKey, approvalEpoch) {
  /** Epic marmot-decline-cleanup-durability S3: the caller's reference, already validated (`group-runtime.ts` `inviteOptionsOf`). */
 -inviteOperationRef, onRecorded) {
 +inviteOperationRef, onRecorded, replacement) {
      const remaining = await preflight(rt, 'invite');
      assertMember(rt, 'invite');
      assertSendGateOpen(rt, 'invite');
-@@ -3742,7 +3950,14 @@ inviteOperationRef, onRecorded) {
+@@ -3742,7 +3972,14 @@ inviteOperationRef, onRecorded) {
      }
      // S5 seam (architecture.md "S4 <-> S5"): this check stays AFTER applyProposalPolicy and as plain synchronous
      // code over the window — S5's elected-SelfRemove wait lands in or before applyProposalPolicy, never after it.
@@ -1248,7 +1284,7 @@ index da296cb..43e5c49 100644
      if (reopenedLeafKey !== undefined) {
          const self = await callSignerForGroup(rt, () => rt.ctx.signer.getPublicKey());
          if (leafHeldOnCanonicalPath(rt, self, reopenedLeafKey, approvalEpoch)) {
-@@ -3754,8 +3969,14 @@ inviteOperationRef, onRecorded) {
+@@ -3754,8 +3991,14 @@ inviteOperationRef, onRecorded) {
      const record = await recordIntent(rt, 'commit', {
          type: 'commit',
          invite: { invitees: invitees.map((i) => ({ event: i.event, inviteeRef: i.inviteeRef })) },

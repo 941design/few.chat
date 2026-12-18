@@ -69,6 +69,49 @@ import { hasUnresolvedOutboundJoinClaim, type OutboundJoinRequestRecord } from '
 
 /* ---------- Detail view (shown when ?id=xxx is present) ---------- */
 
+function PendingRotation({ group }: { group: MarmotGroupType }) {
+  const copy = useCopy().groups;
+  const [pending, setPending] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const value = await group.rotationPending();
+        if (active) {
+          setPending(value);
+          if (!value) setChecked(false);
+        }
+      } catch { /* The group may be changing sessions. Preserve any visible warning. */ }
+      if (active) timer = setTimeout(refresh, 15_000);
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [group, busy]);
+  if (!pending) return null;
+  async function check() {
+    setBusy(true);
+    try { await group.recheckRotation(); }
+    catch { /* Leave the hold visible until the durable record clears. */ }
+    try {
+      const remaining = await group.rotationPending();
+      setPending(remaining);
+      setChecked(remaining);
+    } catch { setChecked(true); }
+    finally { setBusy(false); }
+  }
+  return <Alert status="warning" borderRadius="md">
+    <AlertIcon />
+    <VStack align="start">
+      <AlertDescription>{copy.rotationPending}</AlertDescription>
+      <Button size="sm" isLoading={busy} onClick={check}>{copy.rotationCheck}</Button>
+      {checked && !busy && <Text>{copy.rotationUnconfirmed}</Text>}
+    </VStack>
+  </Alert>;
+}
+
 type MarmotGroupType = import('@941design/marmot').MarmotGroup;
 
 function GroupsUnavailableAlert({
@@ -796,6 +839,7 @@ function GroupDetailView({ id }: { id: string }) {
         <Divider mb={6} />
 
         <VStack spacing={6} align="stretch">
+          {mlsGroup && <PendingRotation key={pubkeyHex + group.id} group={mlsGroup} />}
           {/* Members Section — a SINGLE list. Open join requests (admin-only)
               render as inline approve/deny rows at the top; in-tree members
               follow. The former standalone admission section is merged here. */}

@@ -24,7 +24,13 @@ An admin can replace one route automatically after at least a day of repeated
 connection failures and verified readback on the standby. Missing history alone
 does not qualify. Recent encrypted chats can be repaired on shared original
 routes. A new operator receives the available encrypted transition chain and
-no earlier chats through this process. See [Group relay recovery](../group-relay-recovery.md).
+no earlier chats through this process.
+
+If delivery is uncertain, a warning on this device offers **Check relay update**.
+Chat can continue, but membership and settings changes may remain blocked on
+this device until the relay serves the signed update or later group changes put
+its parent beyond the rewind window. Other admins can manage the group.
+Keep local data and try a different network. See [Group relay recovery](../group-relay-recovery.md).
 
 ## One active tab per account
 

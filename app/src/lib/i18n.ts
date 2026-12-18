@@ -316,6 +316,9 @@ export type Copy = {
       close: string;
       clock: string;
     };
+    rotationPending: string;
+    rotationCheck: string;
+    rotationUnconfirmed: string;
     secondAdminHint: string;
     makeAdminButton: string;
     makeAdminTitle: string;
@@ -1114,6 +1117,9 @@ const copy: Record<LanguageCode, Copy> = {
         close: 'Close',
         clock: 'Check the date and time on both devices, then start recovery again.',
       },
+      rotationPending: 'A relay update is awaiting confirmation. You can chat, but this device cannot change group settings or membership yet. Keep your local data. Try another network or ask another admin to manage the group.',
+      rotationCheck: 'Check relay update',
+      rotationUnconfirmed: 'Still waiting for confirmation. Few will keep checking automatically.',
       secondAdminHint: 'You’re the only admin. If you lose access, nobody else can manage this group. Choose Make Admin for a trusted member to share full admin rights.',
       makeAdminButton: 'Make Admin',
       makeAdminTitle: 'Make Admin?',
@@ -1797,6 +1803,9 @@ const copy: Record<LanguageCode, Copy> = {
         close: 'Schließen',
         clock: 'Prüfe Datum und Uhrzeit auf beiden Geräten und starte die Wiederherstellung erneut.',
       },
+      rotationPending: 'Eine Relay-Änderung wartet auf Bestätigung. Du kannst chatten, aber auf diesem Gerät noch keine Gruppen- oder Mitgliederänderungen vornehmen. Behalte deine lokalen Daten. Versuche ein anderes Netzwerk oder bitte einen anderen Admin, die Gruppe zu verwalten.',
+      rotationCheck: 'Relay-Änderung prüfen',
+      rotationUnconfirmed: 'Die Bestätigung steht noch aus. Few prüft automatisch weiter.',
       secondAdminHint: 'Du bist der einzige Admin. Verlierst du den Zugriff, kann niemand mehr die Gruppe verwalten. Wähle bei einer vertrauten Person „Als Admin festlegen“, um volle Admin-Rechte zu teilen.',
       makeAdminButton: 'Als Admin festlegen',
       makeAdminTitle: 'Als Admin festlegen?',
