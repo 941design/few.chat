@@ -391,7 +391,8 @@ describe('structural attach against the real library (groupCreated / groupJoined
     const standby = new FakeRelay();
     const old = await degraded.start();
     const next = await standby.start();
-    onTestFinished(() => degraded.stop());
+    let stopped = false;
+    onTestFinished(async () => { if (!stopped) await degraded.stop(); });
     onTestFinished(() => standby.stop());
     let now = Date.now();
     let fail = true;
@@ -423,7 +424,7 @@ describe('structural attach against the real library (groupCreated / groupJoined
         // Keep live traffic independent of this failed maintenance connection.
         const pool = Object.create(base.pool);
         pool.ensureRelay = (url: string) => {
-          if (url === old && offline) return Promise.reject(loseAck ? 'connection timed out' : 'connection failed');
+          if (url === old && offline && loseAck) return Promise.reject('connection timed out');
           return connect(url);
         };
         return { ...base, pool, transport: { ...network,
@@ -440,9 +441,9 @@ describe('structural attach against the real library (groupCreated / groupJoined
           async requestWithDeadline(targets, filters, opts) {
             if (targets.includes(next) && hideCommit && new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size > 1)
               return { events: [], timedOut: false, eosedRelays: targets, silentRelays: [] };
-            if (offline && targets.includes(old) && [filters].flat().some(f => f.ids))
+            if (offline && loseAck && targets.includes(old) && [filters].flat().some(f => f.ids))
               return { events: [], timedOut: loseAck, eosedRelays: [], silentRelays: [old] };
-            if ([filters].flat().some(f => f.ids) && ((targets.includes(old) && fail) || (targets.includes(next) && !readable)))
+            if ([filters].flat().some(f => f.ids) && ((targets.includes(old) && fail && (!offline || loseAck)) || (targets.includes(next) && !readable)))
               return { events: [], timedOut: false, eosedRelays: targets, silentRelays: [] };
             const result = await network.requestWithDeadline(targets, filters, opts);
             const filter = [filters].flat()[0];
@@ -483,6 +484,10 @@ describe('structural attach against the real library (groupCreated / groupJoined
     now += hour;
     offline = fail = false;
     await group.repairTransitionCopies(signal, true, true);
+    if (!loseAck) {
+      await degraded.stop(); // Real refused connection through SimplePool, including synthetic EOSE.
+      stopped = true;
+    }
     offline = fail = true;
     await group.repairTransitionCopies(signal, true, true);
     now += 3 * hour; // A long offline gap breaks even an established failure streak.
