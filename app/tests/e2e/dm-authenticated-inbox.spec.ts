@@ -122,14 +122,13 @@ test('inbox shows the relay diagnostic until a retry confirms empty history', as
   await retry.click();
   await expect(warning).toContainText('does not support', { timeout: 30_000 });
   await expect(empty).toHaveCount(0);
+  // An unconfirmed history query is logged to the console only, never shown in the chat.
   mode = 'timeout';
+  const logged = page.waitForEvent('console', { predicate: m => m.text().includes('[dm-history] relay did not confirm'), timeout: 30_000 });
   await retry.click();
-  await expect(warning).toContainText('did not confirm', { timeout: 30_000 });
-  await expect(empty).toHaveCount(0);
-  mode = 'allow';
-  await retry.click();
-  await expect(empty).toBeVisible({ timeout: 30_000 });
+  await logged;
   await expect(warning).toHaveCount(0);
+  await expect(empty).toBeVisible({ timeout: 30_000 });
 });
 
 test('a contact card and draft recover after a relay stops refusing pairing and messages', async ({ browser, context, page }) => {
@@ -164,7 +163,9 @@ test('a contact card and draft recover after a relay stops refusing pairing and 
     await expect(page).toHaveURL(url => url.searchParams.get('pairing') === 'pending');
     const warning = page.getByTestId('chat-history-error');
     const draft = 'Delivery after relay recovery';
-    await expect(warning).toContainText('did not confirm');
+    // The unanswered history query is console-only: no notice in the conversation.
+    await expect(page.getByTestId('chat-empty-state')).toBeVisible({ timeout: 30_000 });
+    await expect(warning).toHaveCount(0);
     const composer = page.getByTestId('chat-input');
     await composer.fill(draft);
     await page.getByTestId('chat-send-btn').click();
@@ -175,9 +176,6 @@ test('a contact card and draft recover after a relay stops refusing pairing and 
     await expect(owner.page.getByTestId('contacts-empty-state')).toBeVisible();
 
     failing = false;
-    await warning.getByRole('button').click();
-    await expect(page.getByTestId('chat-empty-state')).toBeVisible();
-    await expect(warning).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     const ownerContact = owner.page.getByTestId(`contact-card-${USER_C.pubkeyHex}`);
     await ownerContact.getByTestId(`contact-pending-confirm-${USER_C.pubkeyHex}`).click();
@@ -219,10 +217,10 @@ test('cached messages stay visible when the relay TLS certificate is untrusted',
       await page.waitForFunction(() => sessionStorage.getItem('test:committed-dm'));
       const endpoint = 'wss://127.0.0.1:' + (server.address() as AddressInfo).port;
       await page.evaluate(url => localStorage.setItem('lp_relays_v1', JSON.stringify([url])), endpoint);
+      const logged = page.waitForEvent('console', { predicate: m => m.text().includes('[dm-history] relay did not confirm'), timeout: 30_000 });
       await page.reload();
-      const warning = page.getByTestId('chat-history-error');
-      await expect(warning).toContainText(new URL(endpoint).host, { timeout: 30_000 });
-      await expect(warning).toContainText('certificate');
+      await logged;
+      await expect(page.getByTestId('chat-history-error')).toHaveCount(0);
       await expect(page.getByText(text, { exact: true })).toBeVisible();
       await expect(page.getByTestId('chat-empty-state')).toHaveCount(0);
     } finally {

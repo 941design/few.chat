@@ -695,7 +695,13 @@ export default function ContactChat({
 
         if (cancelled) return;
         const failures = [incoming.failure, giftWrapHistorical.failure, outgoing.failure];
-        setHistoryFailure(failures.find(f => f?.issue === 'serviceUrl') ?? failures.find(Boolean));
+        // An unconfirmed history query (timeout, dropped connection, TLS failure) is a
+        // transient relay condition, not something the reader can act on: log it for
+        // diagnosis and keep it out of the conversation.
+        for (const f of failures) {
+          if (f?.issue === 'unavailable') console.warn('[dm-history] relay did not confirm the history query', f.relay ?? '');
+        }
+        setHistoryFailure(failures.find(f => f?.issue === 'serviceUrl') ?? failures.find(f => f && f.issue !== 'unavailable'));
 
         // Historical admission needs the same roster snapshot as live traffic.
         await Promise.race([

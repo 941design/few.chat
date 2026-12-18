@@ -180,6 +180,11 @@ come from someone else.
 On mobile, an open contact thread fills the visible space down to the bottom navigation.
 The scrollable history fades over its top few pixels. When the keyboard reduces the
 visible area, the history contracts to leave the composer accessible.
+When a relay does not answer the history request (timeout, dropped connection, untrusted
+certificate), the conversation shows no notice; the condition is only logged to the browser
+console. Relay answers the reader can act on — a refusal, missing authentication, an
+unsupported operation, or a missing service address — still appear above the history with a
+retry.
 In both contact and group chats, adding a reaction keeps a chat pinned to the bottom
 if it was already there and preserves the visible messages when someone is reading back.
 
