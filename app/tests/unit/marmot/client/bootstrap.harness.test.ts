@@ -370,14 +370,58 @@ describe('structural attach against the real library (groupCreated / groupJoined
     const originals = other.storedEvents.filter(e => e.kind === 445).map(e => e.id);
     expect(originals.length).toBe(8);
     await sendKind9(a, group, 'Do not copy this chat');
+    const all = other.storedEvents.filter(e => e.kind === 445);
+    expect(all.length).toBe(9);
     const before = group.epoch;
     other.storedEvents.splice(0);
     const control = new AbortController();
     expect(await group.repairTransitionCopies(control.signal)).toContain(second);
     expect(other.storedEvents.filter(e => e.kind === 445).map(e => e.id).sort()).toEqual(originals.sort());
+    expect(await group.repairTransitionCopies(control.signal, true)).toContain(second);
+    expect(other.storedEvents.filter(e => e.kind === 445).map(e => e.id).sort()).toEqual(all.map(e => e.id).sort());
     expect(group.epoch).toBe(before);
     control.abort();
     await expect(group.repairTransitionCopies(control.signal)).rejects.toThrow();
+  }, 20_000);
+
+  it('repairs incoming chat after restart and suppresses a deleted original', async () => {
+    const persistence = createMemoryPersistence();
+    const input = baseInput(SECRET_A, persistence);
+    input.groupRecovery = { peerRelays: [relayUrl], recoveryRelays: () => [] };
+    const seen: string[] = [];
+    input.onGroupNotification = (_g, n) => { if (n.type === 'message') seen.push(n.eventId); };
+    const a = await boot(input);
+    const b = await boot(baseInput(SECRET_B));
+    const group = await a.handle.client.groups.create('Copies', { relays: [relayUrl] });
+    await group.synced();
+    a.attachGroup(group);
+    await group.invite([await keyPackageOf(a, b.handle.pubkey)]);
+    await expect.poll(async () => (await b.handle.client.invitations.pending()).length).toBe(1);
+    const joined = await b.handle.client.invitations.accept((await b.handle.client.invitations.pending())[0].id);
+    await joined.synced();
+    const { getEventHash } = await import('nostr-tools/pure');
+    async function send(kind: number, content: string, tags: string[][] = []) {
+      const rumor = { pubkey: b.handle.pubkey, created_at: Math.floor(Date.now() / 1000), kind, tags, content };
+      const id = getEventHash(rumor);
+      await joined.send({ type: 'application', rumor: { ...rumor, id } });
+      return id;
+    }
+    await send(9, 'keep');
+    const id = await send(9, 'remove');
+    await send(5, '', [['e', id]]);
+    await expect.poll(() => seen.length).toBe(3);
+    const groupId = group.id;
+    await b.teardown();
+    await a.teardown();
+    relay.storedEvents.splice(0);
+    const admin = await boot({ ...baseInput(SECRET_A, persistence), groupRecovery: input.groupRecovery });
+    const restored = (await admin.handle.client.groups.get(groupId))!;
+    await restored.synced();
+    await restored.repairTransitionCopies(new AbortController().signal, true);
+    const ids = relay.storedEvents.map(e => e.id);
+    expect(ids).toContain(seen[0]);
+    expect(ids).not.toContain(seen[1]);
+    expect(ids).toContain(seen[2]);
   }, 20_000);
 
   it('withholds the expansion when a replacement acknowledges but cannot serve the parent', async ({ onTestFinished }) => {

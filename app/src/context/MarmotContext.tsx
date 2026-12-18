@@ -40,6 +40,7 @@ import { getPendingDirectInviteMarker } from '@/src/lib/marmot/pendingDirectInvi
 import type { PendingInviteSelection } from '@/src/lib/marmot/membership/cancelInvitation';
 import type { GroupRumorSender } from '@/src/lib/marmot/send';
 import { getActiveGroupId } from '@/src/lib/activeViewStore';
+import { isInformativeAnnouncementContent } from '@/src/lib/marmot/announcementFamily';
 import { getEffectiveRelays, groupRecoverySettings } from '@/src/lib/relay';
 import { getDeviceResetGeneration, resetAllData } from '@/src/lib/storage';
 import { npubToPubkeyHex } from '@/src/lib/nostrKeys';
@@ -447,6 +448,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
           signerKind: signerMode,
           relays: defaults,
           groupRecovery: groupRecoverySettings(defaults),
+          excludeChat: isInformativeAnnouncementContent,
           signal,
           guardApplicationPublications: true,
           onAccountResolved(pubkey) {

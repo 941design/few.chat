@@ -1,5 +1,5 @@
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.d.ts b/node_modules/@941design/marmot/dist/client/create-client.d.ts
-index 1690b73..fbbba82 100644
+index 1690b73..a776e34 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.d.ts
 +++ b/node_modules/@941design/marmot/dist/client/create-client.d.ts
 @@ -30,6 +30,7 @@ import type { AvailabilityObservation } from './group-availability.js';
@@ -10,27 +10,28 @@ index 1690b73..fbbba82 100644
  import { type LifecycleEventPayloads, type LifecycleEvents } from './lifecycle-events.js';
  import { type EngineSeamsOverride } from './client-config.js';
  import { type CleanupAttempt, type CleanupDisposition, type CleanupDispositionReport } from './admission-cleanup.js';
-@@ -47,6 +48,8 @@ export interface ClientStores {
+@@ -47,6 +48,9 @@ export interface ClientStores {
  }
  /** Relay policy: `discover` resolves inbox relays via 10050/10002; `fixed` is single-relay mode. */
  export interface RelayOptions {
 +    /** Additional approved history routes for an authenticated group route upgrade. */
 +    readonly recoveryRelays?: (current: readonly string[]) => readonly string[];
++    readonly excludeChat?: (content: string) => boolean;
      readonly defaults: readonly string[];
      readonly mode: 'discover' | 'fixed';
  }
-@@ -892,6 +895,10 @@ export type { AvailabilityEndReason, AvailabilityObservation, FenceCause, GroupA
+@@ -892,6 +896,10 @@ export type { AvailabilityEndReason, AvailabilityObservation, FenceCause, GroupA
  export interface MarmotGroup {
      readonly id: string;
      readonly nostrGroupId: string;
 +    /** Admin only. Add the configured recovery relays without replacing existing routes. */
 +    expandRelays(): Promise<void>;
 +    /** Return routes serving all eligible signed transitions after bounded repair. */
-+    repairTransitionCopies(signal: AbortSignal): Promise<readonly string[]>;
++    repairTransitionCopies(signal: AbortSignal, includeChat?: boolean): Promise<readonly string[]>;
      readonly name: string;
      /** The group's description (`marmot.group.profile.v1`); `''` for a group created without one. Changes with a committed `rename`. */
      readonly description: string;
-@@ -1515,6 +1522,8 @@ export interface MarmotClient {
+@@ -1515,6 +1523,8 @@ export interface MarmotClient {
          sendInboxRumor(input: {
              readonly to: string;
              readonly rumor: Rumor;
@@ -40,7 +41,7 @@ index 1690b73..fbbba82 100644
      };
      /**
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.js b/node_modules/@941design/marmot/dist/client/create-client.js
-index 4247402..4039ffa 100644
+index 4247402..0c9ba76 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.js
 +++ b/node_modules/@941design/marmot/dist/client/create-client.js
 @@ -242,7 +242,7 @@ function validateRelays(relays) {
@@ -48,7 +49,7 @@ index 4247402..4039ffa 100644
          throw invalid("relays.mode 'fixed' needs at least one relay in relays.defaults");
      }
 -    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode });
-+    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode, ...(relays.mode === "discover" && relays.recoveryRelays ? { recoveryRelays: relays.recoveryRelays } : {}) });
++    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode, ...(relays.mode === "discover" && relays.recoveryRelays ? { recoveryRelays: relays.recoveryRelays, excludeChat: relays.excludeChat } : {}) });
  }
  function resolveClientOptions(raw) {
      if (raw === undefined) {
@@ -73,7 +74,7 @@ index dab6293..a97e758 100644
                      ...(cursor.resume.above === undefined || cursor.resume.above.length === 0 ? {} : { above: [...cursor.resume.above] }),
                  },
 diff --git a/node_modules/@941design/marmot/dist/client/group-runtime.js b/node_modules/@941design/marmot/dist/client/group-runtime.js
-index b637a96..b7baf17 100644
+index b637a96..360bd1f 100644
 --- a/node_modules/@941design/marmot/dist/client/group-runtime.js
 +++ b/node_modules/@941design/marmot/dist/client/group-runtime.js
 @@ -19,12 +19,12 @@ import { DISBAND_EXTENSION, disbandedError, endLostOwnDisband, groupDisbandedOf,
@@ -87,15 +88,15 @@ index b637a96..b7baf17 100644
  import { createHistorySilenceTracker, CURSOR_FUTURE_SKEW_S, CURSOR_REDELIVERY_MARGIN_S } from './transport-policy.js';
  import { runConfirmHooks } from './confirm-hooks.js';
 -import { readOriginalCommitEvents } from './original-commit-cache.js';
-+import { readTransitionHistory, readOriginalCommitEvents } from './original-commit-cache.js';
++import { readChatCopies, readTransitionHistory, readOriginalCommitEvents } from './original-commit-cache.js';
  /** An error thrown by an `onConfirm` hook itself (as opposed to the store or the guard around it). */
  /** Thrown inside a readmission's replacing transaction to roll it back: a teardown was requested while it ran. */
  class ReadmitAborted extends Error {
-@@ -1210,6 +1210,73 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+@@ -1210,6 +1210,78 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
                  assertLive();
                  await rt.run('setAdmins', (rtc) => setAdminsIntent(rtc, accounts));
              },
-+            async repairTransitionCopies(signal) {
++            async repairTransitionCopies(signal, includeChat = false) {
 +                assertLive();
 +                signal.throwIfAborted();
 +                const self = await guard.call(ACCOUNT_SCOPE, 'signer', () => ctx.signer.getPublicKey());
@@ -105,13 +106,14 @@ index b637a96..b7baf17 100644
 +                        throw new MarmotError('invalid-options', 'Only an active admin can repair copies', { details: { reason: 'not-admin' } });
 +                    if (tip !== rt.exposedState || !rt.caughtUp || !rt.sendGateOpen) return;
 +                    const rows = await guard.call(rt.groupId, 'store', () => readTransitionHistory(rt.groupStore, window));
-+                    return { rows, tag: window.tipTag, h: getNostrGroupIdHex(tip), relays: [...view().relays] };
++                    const chat = includeChat ? await guard.call(rt.groupId, 'store', () => readChatCopies(rt.groupStore, window, tip)) : [];
++                    return { rows, chat, revision: rt.chatRevision, tag: window.tipTag, h: getNostrGroupIdHex(tip), relays: [...view().relays] };
 +                });
-+                if (!plan || !plan.rows.length) return [];
++                if (!plan || (!plan.rows.length && !plan.chat.length)) return [];
 +                function check() {
 +                    signal.throwIfAborted();
 +                    assertLive();
-+                    if (rt.window.tipTag !== plan.tag || !rt.caughtUp || !rt.sendGateOpen || rt.fence ||
++                    if ((includeChat && rt.chatRevision !== plan.revision) || rt.window.tipTag !== plan.tag || !rt.caughtUp || !rt.sendGateOpen || rt.fence ||
 +                        availabilityClient.sessionFences.get(rt.groupId) || rt.removal || rt.disbanded || rt.leaseLost ||
 +                        purgesInFlight.has(rt.groupId) || restoring.has(rt.groupId) || runtimes.get(rt.groupId) !== rt)
 +                        throw new MarmotError('commit-pending', 'Group state changed during relay repair');
@@ -125,6 +127,10 @@ index b637a96..b7baf17 100644
 +                        for (const e of [...row.events].reverse()) events.set(e.id, e);
 +                    }
 +                    const ordered = [...events.values()].reverse();
++                    for (const { relays, event } of plan.chat) {
++                        if (relays.includes(url) && event.tags.some(t => t[0] === 'h' && t[1] === plan.h))
++                            ordered.push(event);
++                    }
 +                    for (let i = 0; i < ordered.length; i += 32) {
 +                        const batch = ordered.slice(i, i + 32);
 +                        async function missing(items) {
@@ -227,7 +233,7 @@ index ae6a74f..deba6a2 100644
 +    return outcome === 'terminal' ? delivery('failed', 'publish-refused', relays, failures) : delivery('retryable', 'publish-failed', relays, failures);
  }
 diff --git a/node_modules/@941design/marmot/dist/client/ingest.js b/node_modules/@941design/marmot/dist/client/ingest.js
-index 34f67f5..4f755d8 100644
+index 34f67f5..7ef6b80 100644
 --- a/node_modules/@941design/marmot/dist/client/ingest.js
 +++ b/node_modules/@941design/marmot/dist/client/ingest.js
 @@ -2,7 +2,7 @@ import { commitDigest, deserializeApplicationData, deserializeClientState, getMa
@@ -235,20 +241,48 @@ index 34f67f5..4f755d8 100644
  import { enforceStagedProposals, enforceStateTransition } from '../account/index.js';
  import { canonicalPath, captureWindow, equivocationNotification, fenceCauseOf, fencingErrorIn, orderingKeyOf, restrictWindow, REWIND_HORIZON, sameWindow, tagOf, writeEquivocation, writeFence, writeWindow, EQUIVOCATION_EXTENSION, FENCE_EXTENSION, } from '../history/index.js';
 -import { reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
-+import { saveTransitionHistory, reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
++import { saveChatCopies, saveTransitionHistory, reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
  import { announceNotifications, deliverTransition, fenceGroup, noteEquivocations, rejectSyncWaitersFenced, planTransition, recordEquivocations, recordTransition, retainedLedgerNodes, WITHDRAWN_DISPOSITION } from './group-history.js';
  import { endLostOwnDisband, recordSelectedDisband } from './group-disband.js';
  import { listPendingIntentRecords, markRatchetSkipDelivered, OWN_COMMIT_EXTENSION, pruneOwnCommitMarkers, pruneTerminalLedger, RATCHET_SKIP_EXTENSION, readIngestCursor, readTerminalLedgerEntry, writeGroupState, writeIngestCursor, writeTerminalLedgerEntry, } from './group-records.js';
-@@ -944,6 +944,8 @@ export async function ingestEvents(rt, events, opts) {
+@@ -82,7 +82,7 @@ async function outcomeFor(rt, result) {
+                     senderLeafIndex: result.result.senderLeafIndex ?? -1,
+                     states: [rt.engine.state, ...rt.engine.retainedStates()],
+                 });
+-                return { ...terminalOk(result.envelope, { kind: 'application', eventId, rumor, orderingKey }), message: { type: 'message', eventId, rumor, orderingKey } };
++                return { ...terminalOk(result.envelope, { kind: 'application', eventId, rumor, orderingKey }), chatEnvelope: result.envelope, message: { type: 'message', eventId, rumor, orderingKey } };
+             }
+             return terminalOk(result.envelope, { kind: 'applied', eventId });
+         }
+@@ -685,6 +685,7 @@ export async function ingestEvents(rt, events, opts) {
+     const treeSizeBefore = rt.engine.history.size;
+     /** S10: accepted application messages of this batch, by event id (a later outcome for the id replaces or drops it). */
+     const messages = new Map();
++    const chatEnvelopes = new Map();
+     /** Original relay envelopes for commit digests this batch authenticated. */
+     const originalCommits = new Map();
+     const originalProposals = new Map();
+@@ -728,6 +729,7 @@ export async function ingestEvents(rt, events, opts) {
+         // must not drop its notification or overwrite its ledger entry. A retraction is not such a copy.
+         if (outcome.retracted !== true && ledgerWrites.has(outcome.eventId) && outcome.disposition.kind === 'duplicate')
+             return;
++        if (outcome.chatEnvelope) chatEnvelopes.set(outcome.eventId, outcome.chatEnvelope);
+         if (outcome.message !== undefined)
+             messages.set(outcome.eventId, outcome.message);
+         else
+@@ -944,6 +946,11 @@ export async function ingestEvents(rt, events, opts) {
                      await writeGroupState(tx.artifact('clientState'), finalState);
                  if (window !== undefined)
                      await writeWindow(tx.artifact('rewindTree'), window);
++                if (messages.size && rt.ctx.relays.recoveryRelays)
++                    await saveChatCopies(rt, tx.artifact('retainedHistory'), [...messages].filter(([id]) => !retracted.has(id))
++                        .map(([id, message]) => [message, chatEnvelopes.get(id)]));
 +                if (window && window.tipTag !== windowBefore.tipTag && rt.ctx.relays.recoveryRelays)
 +                    await saveTransitionHistory(tx.artifact('retainedHistory'), diffWindow ?? window, originalCommits, originalProposals);
                  if (originalCommits.size > 0) {
                      await reconcileOriginalCommitEvents(tx.artifact('retainedHistory'), window ?? windowBefore, originalCommits, Object.keys(finalState.unappliedProposals));
                  }
-@@ -1237,9 +1239,12 @@ async function pruneLedger(rt) {
+@@ -1237,9 +1244,12 @@ async function pruneLedger(rt) {
  }
  function syncRoutingOf(rt) {
      const view = getMarmotGroupView(rt.exposedState);
@@ -263,7 +297,7 @@ index 34f67f5..4f755d8 100644
  }
  /**
   * The live subscription listens on the routing it was opened with; a commit
-@@ -1404,6 +1409,15 @@ async function historyPass(rt, attempt) {
+@@ -1404,6 +1414,15 @@ async function historyPass(rt, attempt) {
          // the routing, and then this pass fetched from the wrong relays or `h`.
          const cursorGeneration = rt.historyCursorGeneration;
          const stale = (rtc) => rtc.historyCursorGeneration !== cursorGeneration || syncRoutingOf(rtc).key !== routing.key;
@@ -279,7 +313,7 @@ index 34f67f5..4f755d8 100644
          const requestRelays = rt.historyTracker.historyRelays(plane);
          const cursor = await rt.guard.call(rt.groupId, 'store', () => readIngestCursor(rt.groupStore.artifact('ingestCursor')));
          if (!stillSyncing(rt))
-@@ -1413,8 +1427,15 @@ async function historyPass(rt, attempt) {
+@@ -1413,8 +1432,15 @@ async function historyPass(rt, attempt) {
          // one request over a larger backlog would silently return its newest part.
          // A backlog too deep for one pass is walked down first and then ingested
          // oldest-first, window by window (IngestCursor.resume).
@@ -296,7 +330,7 @@ index 34f67f5..4f755d8 100644
              // No walk in progress: this pass begins one.
              rt.walkPasses = 0;
              rt.walkStartedAt = nowSeconds;
-@@ -1426,13 +1447,24 @@ async function historyPass(rt, attempt) {
+@@ -1426,13 +1452,24 @@ async function historyPass(rt, attempt) {
          // (A resumed walk pass reads neither floor; the rerun waits for the walk's end.)
          if (resuming === undefined)
              historyFlightOf(rt).rerun = undefined;
@@ -323,7 +357,7 @@ index 34f67f5..4f755d8 100644
              active: () => stillSyncing(rt),
              nowSeconds: nowSeconds + CURSOR_FUTURE_SKEW_S,
              // A resumed window was measured by an earlier walk: allow the re-walk's two extra requests.
-@@ -1468,7 +1500,7 @@ async function historyPass(rt, attempt) {
+@@ -1468,7 +1505,7 @@ async function historyPass(rt, attempt) {
                  return undefined;
              }
              const above = window.until === undefined ? (window.above ?? []) : [window.until, ...(window.above ?? [])];
@@ -332,7 +366,7 @@ index 34f67f5..4f755d8 100644
              const moved = await rt.run('ingest', async (rtc) => {
                  if (stale(rtc))
                      return true;
-@@ -1492,17 +1524,19 @@ async function historyPass(rt, attempt) {
+@@ -1492,17 +1529,19 @@ async function historyPass(rt, attempt) {
          // and none stamped on a second a relay may have truncated.
          const absent = absentPins(cursor, {
              complete: true,
@@ -354,7 +388,7 @@ index 34f67f5..4f755d8 100644
                      from: window.until + 1,
                      ...(window.above?.[0] === undefined ? {} : { until: window.above[0] }),
                      ...((window.above?.length ?? 0) > 1 ? { above: window.above.slice(1) } : {}),
-@@ -1526,6 +1560,7 @@ async function historyPass(rt, attempt) {
+@@ -1526,6 +1565,7 @@ async function historyPass(rt, attempt) {
              // A complete pass with no walk left to continue: the group caught up (GroupRuntime.caughtUp) — unless
              // connectivity was lost since this pass began (round 3): its fetch may predate the gap.
              if ((next === undefined || next === null) && rtc.connectivityGeneration === generation) {
@@ -363,7 +397,7 @@ index 34f67f5..4f755d8 100644
                  // AC-PIPE-15: the first complete sync since the load opens the send gate (it latches; a fence set by this
                  // very batch stopped the sync and bumped the generation, so a fencing pass never gets here).
 diff --git a/node_modules/@941design/marmot/dist/client/original-commit-cache.js b/node_modules/@941design/marmot/dist/client/original-commit-cache.js
-index 5812432..ab5d7a5 100644
+index 5812432..8c991e1 100644
 --- a/node_modules/@941design/marmot/dist/client/original-commit-cache.js
 +++ b/node_modules/@941design/marmot/dist/client/original-commit-cache.js
 @@ -6,7 +6,7 @@
@@ -375,7 +409,7 @@ index 5812432..ab5d7a5 100644
  import { bytesToBase64, contentTypes, proposalOrRefTypes, wireformats } from '@941design/marmot-engine/mls';
  import { isHex64 } from '../shared/index.js';
  const proposalKey = (ref) => `proposal:${ref}`;
-@@ -156,3 +156,67 @@ export async function writeOriginalProposalEvents(view, candidates) {
+@@ -156,3 +156,155 @@ export async function writeOriginalProposalEvents(view, candidates) {
          bytes += size;
      }
  }
@@ -443,8 +477,96 @@ index 5812432..ab5d7a5 100644
 +export function readTransitionHistory(store, window) {
 +    return transitionSuffix(store.artifact('retainedHistory'), window, new Map(), new Map(), true);
 +}
++
++import { sha256 } from '@noble/hashes/sha2.js';
++import { bytesToHex } from '@noble/hashes/utils.js';
++
++const chatKey = 'chat-copies-v1';
++const reference = (author, id) => bytesToHex(sha256(new TextEncoder().encode(author + ':' + id)));
++
++// Record only accepted chat traffic. Hashed author-scoped references let a delete
++// suppress its original even when the relay returns them out of order.
++export async function saveChatCopies(rt, view, pairs) {
++    const added = [];
++    const deletes = new Map();
++    for (const [message, envelope] of pairs) {
++        const rumor = message?.rumor;
++        const branch = message?.orderingKey?.acceptedDigest;
++        if (!branch || ![9, 5].includes(rumor?.kind) || !isHex64(rumor.id.toLowerCase()) ||
++            message.orderingKey.account !== rumor.pubkey.toLowerCase()) continue;
++        const author = message.orderingKey.account;
++        const refs = rumor.tags.filter(t => Array.isArray(t) && t[0] === 'e' && typeof t[1] === 'string' && t[1]);
++        const edit = refs.find(t => t[3] === 'edit');
++        const deletion = rumor.kind === 5;
++        if (deletion && (edit || !refs.length)) continue;
++        const revision = deletion ? rumor.created_at : edit ? Number(rumor.tags.find(t => t?.[0] === 'rev')?.[1]) : 0;
++        if ((edit || deletion) && (!Number.isInteger(revision) || revision < 1)) continue;
++        const rev = Math.min(revision, Math.floor(rt.ctx.clock.now() / 1000) + 21600);
++        const epoch = Number(message.orderingKey.epoch);
++        if (deletion) {
++            for (const tag of refs) {
++                if (!isHex64(tag[1].toLowerCase())) continue;
++                const key = branch + reference(author, tag[1].toLowerCase());
++                deletes.set(key, { rev: Math.max(rev, deletes.get(key)?.rev ?? 0), epoch });
++            }
++        }
++        else if (rt.ctx.relays.excludeChat?.(rumor.content) || (edit && !rumor.content)) continue;
++        if (!isNostrEvent(envelope)) continue;
++        const { id, sig, pubkey, kind, created_at, tags, content } = envelope;
++        const event = { id, sig, pubkey, kind, created_at, tags, content };
++        if (!cacheable(event) || [...tags, ...rumor.tags].some(t => t?.[0] === 'expiration')) continue;
++        added.push({ event, branch, ref: reference(author, (edit?.[1] ?? rumor.id).toLowerCase()), rev, epoch, deletion });
++    }
++    if (!added.length && !deletes.size) return;
++    if (deletes.size) rt.chatRevision = (rt.chatRevision ?? 0) + 1;
++    const saved = await view.get('chat-suppression-v1');
++    const suppressed = new Map(saved?.entries ?? []);
++    let floor = saved?.floor ?? -1;
++    for (const [key, value] of deletes) {
++        const prior = suppressed.get(key);
++        suppressed.delete(key);
++        suppressed.set(key, { rev: Math.max(value.rev, prior?.rev ?? 0), epoch: Math.max(value.epoch, prior?.epoch ?? 0) });
++    }
++    // Fail closed on excessive deletes. Never revive a late original from an
++    // epoch whose exact suppression records were evicted.
++    while (suppressed.size > 4096) {
++        const [key, value] = suppressed.entries().next().value;
++        floor = Math.max(floor, value.epoch);
++        suppressed.delete(key);
++    }
++    if (deletes.size) await view.put('chat-suppression-v1', { entries: [...suppressed], floor });
++    const old = await view.get(chatKey);
++    const rows = new Map();
++    let bytes = 0;
++    for (const row of [...added.reverse(), ...(Array.isArray(old) ? old : [])]) {
++        if (!row?.event?.id || rows.has(row.event.id)) continue;
++        bytes += eventBytes(row);
++        if (rows.size >= 128 || bytes > 2 * 1024 * 1024) break;
++        rows.set(row.event.id, row);
++    }
++    await view.put(chatKey, [...rows.values()]);
++}
++
++export async function readChatCopies(store, window, tip) {
++    const rows = await store.artifact('retainedHistory').get(chatKey);
++    if (!Array.isArray(rows) || rows.length > 128) return [];
++    const path = new Map(canonicalPath(window).map(node => [node.tag, node]));
++    const suppression = await store.artifact('retainedHistory').get('chat-suppression-v1');
++    const suppressed = new Map(suppression?.entries ?? []);
++    const eligible = row => row.deletion || (row.epoch > (suppression?.floor ?? -1) &&
++        [...path.keys()].every(tag => row.rev > (suppressed.get(tag + row.ref)?.rev ?? -1)));
++    const valid = rows.filter(row => (row?.branch === window.tipTag || path.get(row?.branch)?.snapshot) &&
++        isNostrEvent(row.event) && eligible(row) && cacheable(row.event));
++    const routes = new Map();
++    return valid.map(row => {
++        if (!routes.has(row.branch)) routes.set(row.branch,
++            getMarmotGroupView(row.branch === window.tipTag ? tip : deserializeClientState(path.get(row.branch).snapshot))?.relays ?? []);
++        const { id, sig, pubkey, kind, created_at, tags, content } = row.event;
++        return { relays: routes.get(row.branch), event: { id, sig, pubkey, kind, created_at, tags, content } };
++    });
++}
 diff --git a/node_modules/@941design/marmot/dist/client/pipeline.js b/node_modules/@941design/marmot/dist/client/pipeline.js
-index da296cb..e3f9be8 100644
+index da296cb..675c44e 100644
 --- a/node_modules/@941design/marmot/dist/client/pipeline.js
 +++ b/node_modules/@941design/marmot/dist/client/pipeline.js
 @@ -1,3 +1,4 @@
@@ -457,7 +579,7 @@ index da296cb..e3f9be8 100644
  import { beginLostLeaseAvailability } from './group-availability.js';
  import { announceTerminals, assertNotFenced, deliverTransition, dispatch, fenceGroup, lostMessagePlan, rejectSyncWaiters, rejectSyncWaitersFenced, parkWithdrawnWelcomes, planTransition, recordEquivocations, recordTransition, sentOnCanonicalBranch, syncedLeaseLostError, WITHDRAWN_DISPOSITION } from './group-history.js';
 -import { reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
-+import { saveTransitionHistory, readTransitionHistory, reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
++import { saveChatCopies, saveTransitionHistory, readTransitionHistory, reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
  import { clearRestorePending, deletePendingIntentRecord, deliveryLineageOf, rootIntentIdOf, listPendingIntentRecords, listQueuedRumorRecords, markRatchetSkipDelivered, nextSeq, OWN_COMMIT_EXTENSION, RATCHET_SKIP_EXTENSION, randomIntentId, RESTORE_PENDING_EXTENSION, readPendingIntentRecord, readQueuedRumorRecord, writeGroupState, raiseRootSpend, writeOwnCommitMarker, writePendingIntentRecord, writeQueuedRumorRecord, writeRatchetSkipMarker, writeTerminalLedgerEntry, isCommitRedrive, } from './group-records.js';
  import { enqueueTerminals, OWN_CHANGE_OUTBOX_EXTENSION, terminalKey } from './own-change-outbox.js';
  import { writeOwnMessage } from './own-messages.js';
@@ -544,7 +666,16 @@ index da296cb..e3f9be8 100644
  /** Commit-kind intents produce an own commit (or a proposal that changes the next commit) at the parent epoch. */
  function isCommitKind(kind) {
      return kind === 'commit' || kind === 'proposal' || kind === 'self-update';
-@@ -843,7 +920,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+@@ -834,6 +911,8 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+                 await writeGroupState(tx.artifact('clientState'), newState);
+             if (window !== undefined)
+                 await writeWindow(tx.artifact('rewindTree'), window);
++            if (message && rt.ctx.relays.recoveryRelays)
++                await saveChatCopies(rt, tx.artifact('retainedHistory'), [[message, envelope]]);
+             const proposalCandidates = new Map();
+             if (record.kind === 'proposal' && newState !== undefined) {
+                 for (const ref of Object.keys(newState.unappliedProposals))
+@@ -843,7 +922,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
              if (proposalCandidates.size > 0)
                  await writeOriginalProposalEvents(tx.artifact('retainedHistory'), proposalCandidates);
              if (window !== undefined && record.pending?.commitMessage !== undefined) {
@@ -556,7 +687,7 @@ index da296cb..e3f9be8 100644
              }
              await deletePendingIntentRecord(tx.artifact('pendingIntents'), record.intentId);
              // Epic marmot-application-publication-guard (S3, Design Decision 8): a guarded intent's outcome, in the deleting
-@@ -1221,7 +1301,7 @@ function stalePlaneFor(rt, record) {
+@@ -1221,7 +1303,7 @@ function stalePlaneFor(rt, record) {
   * no budget — so it is armed/spent exactly like a timeout and the ceiling still ends it; a disposal propagates.
   */
  async function probeStored(rt, record, envelope) {
@@ -565,7 +696,7 @@ index da296cb..e3f9be8 100644
      let result;
      try {
          result = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.requestWithDeadline(relays, { ids: [envelope.id] }, { timeoutMs: rt.ctx.historyTimeoutMs }));
-@@ -2081,7 +2161,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2081,7 +2163,8 @@ async function settlePublishedRecord(rt, staged, opts) {
          return;
      }
      const envelope = record.envelope;
@@ -575,7 +706,7 @@ index da296cb..e3f9be8 100644
      let alreadyThere = false;
      // Epic marmot-application-publication-guard: a guarded record whose PERSISTED counter is 0 was never handed to any
      // transport (the counter is written before every handoff), so no relay can hold its envelope — nothing to probe.
-@@ -2100,7 +2181,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2100,7 +2183,7 @@ async function settlePublishedRecord(rt, staged, opts) {
                  throw error;
          }
          assertNotDisposed(rt);
@@ -584,7 +715,7 @@ index da296cb..e3f9be8 100644
              // A HELD guarded record goes back to its hold backoff (Design Decision 5), never to a publish retry: that would
              // arm a second timer beside the reconsider timer (at `backoffMs(attempts)`, 0 ms for attempts 0) and ask the
              // guard outside the schedule. An already armed reconsider timer is left as it is.
-@@ -2111,7 +2192,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2111,7 +2194,8 @@ async function settlePublishedRecord(rt, staged, opts) {
              schedulePublishRetry(rt, record.intentId, record.attempts);
              return;
          }
@@ -594,7 +725,7 @@ index da296cb..e3f9be8 100644
      }
      if (!alreadyThere) {
          // AC-HOOK-2: after the staging transaction (and the probe), before the first publish of this envelope.
-@@ -2159,9 +2241,12 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2159,9 +2243,12 @@ async function settlePublishedRecord(rt, staged, opts) {
              return;
          }
          let responses;
@@ -609,7 +740,7 @@ index da296cb..e3f9be8 100644
          }
          catch (error) {
              // 'stored': the retry ceiling was reached but a relay holds the envelope — confirm it below.
-@@ -2170,7 +2255,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2170,7 +2257,7 @@ async function settlePublishedRecord(rt, staged, opts) {
          }
          assertNotDisposed(rt);
          if (responses !== undefined) {
@@ -618,7 +749,7 @@ index da296cb..e3f9be8 100644
              if (outcome === 'terminal') {
                  await onPublishTerminal(rt, record, opts, new Error('every relay refused the publish'), { reason: 'publish-refused', responses, attempts: record.attempts + 1 });
                  return;
-@@ -2179,6 +2264,13 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2179,6 +2266,13 @@ async function settlePublishedRecord(rt, staged, opts) {
                  return;
          }
      }
@@ -632,7 +763,7 @@ index da296cb..e3f9be8 100644
      // A guarded record found already on a relay (the resume probe) settles without a guard call: it is no longer held — its
      // persisted hold goes with the confirming write and its book entry (and timer) with it. `relay-accepted` is emitted here.
      const guardedSettle = isGuardedIntent(record, rt.ctx);
-@@ -2325,6 +2417,18 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
+@@ -2325,6 +2419,18 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
      };
      // What the commit is built from: the stored intent, or (a commit re-drive) the payload rebuilt in memory after the DD11 checks.
      const build = redrive?.intent ?? record.intent;

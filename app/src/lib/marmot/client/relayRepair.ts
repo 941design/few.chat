@@ -80,7 +80,7 @@ export function maintainTransitionCopies(
     lastEpoch = group.epoch;
     let retry = true;
     try {
-      const covered = await group.repairTransitionCopies(current.signal);
+      const covered = await group.repairTransitionCopies(current.signal, true);
       if (!current.signal.aborted && active()) retry = covered.length < group.relays.length;
     } catch (error) {
       if (!current.signal.aborted && active()) report(error);
