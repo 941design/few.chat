@@ -413,6 +413,8 @@ describe('structural attach against the real library (groupCreated / groupJoined
     await joined.synced();
     await expect(joined.expandRelays()).rejects.toMatchObject({ details: { reason: 'not-admin' } });
     await b.teardown();
+    // Cross the five-epoch SDK rewind horizon before losing the only relay.
+    for (let index = 0; index < 8; index++) await group.rename('Missed ' + index);
     await group.rename('While away');
     await a.teardown();
     await original.stop();

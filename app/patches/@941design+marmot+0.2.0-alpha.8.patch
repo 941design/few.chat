@@ -156,10 +156,28 @@ index ae6a74f..deba6a2 100644
 +    return outcome === 'terminal' ? delivery('failed', 'publish-refused', relays, failures) : delivery('retryable', 'publish-failed', relays, failures);
  }
 diff --git a/node_modules/@941design/marmot/dist/client/ingest.js b/node_modules/@941design/marmot/dist/client/ingest.js
-index 34f67f5..9476e9a 100644
+index 34f67f5..4f755d8 100644
 --- a/node_modules/@941design/marmot/dist/client/ingest.js
 +++ b/node_modules/@941design/marmot/dist/client/ingest.js
-@@ -1237,9 +1237,12 @@ async function pruneLedger(rt) {
+@@ -2,7 +2,7 @@ import { commitDigest, deserializeApplicationData, deserializeClientState, getMa
+ import { contentTypes, encode, mlsMessageEncoder, wireformats } from '@941design/marmot-engine/mls';
+ import { enforceStagedProposals, enforceStateTransition } from '../account/index.js';
+ import { canonicalPath, captureWindow, equivocationNotification, fenceCauseOf, fencingErrorIn, orderingKeyOf, restrictWindow, REWIND_HORIZON, sameWindow, tagOf, writeEquivocation, writeFence, writeWindow, EQUIVOCATION_EXTENSION, FENCE_EXTENSION, } from '../history/index.js';
+-import { reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
++import { saveTransitionHistory, reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
+ import { announceNotifications, deliverTransition, fenceGroup, noteEquivocations, rejectSyncWaitersFenced, planTransition, recordEquivocations, recordTransition, retainedLedgerNodes, WITHDRAWN_DISPOSITION } from './group-history.js';
+ import { endLostOwnDisband, recordSelectedDisband } from './group-disband.js';
+ import { listPendingIntentRecords, markRatchetSkipDelivered, OWN_COMMIT_EXTENSION, pruneOwnCommitMarkers, pruneTerminalLedger, RATCHET_SKIP_EXTENSION, readIngestCursor, readTerminalLedgerEntry, writeGroupState, writeIngestCursor, writeTerminalLedgerEntry, } from './group-records.js';
+@@ -944,6 +944,8 @@ export async function ingestEvents(rt, events, opts) {
+                     await writeGroupState(tx.artifact('clientState'), finalState);
+                 if (window !== undefined)
+                     await writeWindow(tx.artifact('rewindTree'), window);
++                if (window && window.tipTag !== windowBefore.tipTag && rt.ctx.relays.recoveryRelays)
++                    await saveTransitionHistory(tx.artifact('retainedHistory'), diffWindow ?? window, originalCommits, originalProposals);
+                 if (originalCommits.size > 0) {
+                     await reconcileOriginalCommitEvents(tx.artifact('retainedHistory'), window ?? windowBefore, originalCommits, Object.keys(finalState.unappliedProposals));
+                 }
+@@ -1237,9 +1239,12 @@ async function pruneLedger(rt) {
  }
  function syncRoutingOf(rt) {
      const view = getMarmotGroupView(rt.exposedState);
@@ -174,7 +192,7 @@ index 34f67f5..9476e9a 100644
  }
  /**
   * The live subscription listens on the routing it was opened with; a commit
-@@ -1404,6 +1407,15 @@ async function historyPass(rt, attempt) {
+@@ -1404,6 +1409,15 @@ async function historyPass(rt, attempt) {
          // the routing, and then this pass fetched from the wrong relays or `h`.
          const cursorGeneration = rt.historyCursorGeneration;
          const stale = (rtc) => rtc.historyCursorGeneration !== cursorGeneration || syncRoutingOf(rtc).key !== routing.key;
@@ -190,7 +208,7 @@ index 34f67f5..9476e9a 100644
          const requestRelays = rt.historyTracker.historyRelays(plane);
          const cursor = await rt.guard.call(rt.groupId, 'store', () => readIngestCursor(rt.groupStore.artifact('ingestCursor')));
          if (!stillSyncing(rt))
-@@ -1413,8 +1425,15 @@ async function historyPass(rt, attempt) {
+@@ -1413,8 +1427,15 @@ async function historyPass(rt, attempt) {
          // one request over a larger backlog would silently return its newest part.
          // A backlog too deep for one pass is walked down first and then ingested
          // oldest-first, window by window (IngestCursor.resume).
@@ -207,7 +225,7 @@ index 34f67f5..9476e9a 100644
              // No walk in progress: this pass begins one.
              rt.walkPasses = 0;
              rt.walkStartedAt = nowSeconds;
-@@ -1426,13 +1445,24 @@ async function historyPass(rt, attempt) {
+@@ -1426,13 +1447,24 @@ async function historyPass(rt, attempt) {
          // (A resumed walk pass reads neither floor; the rerun waits for the walk's end.)
          if (resuming === undefined)
              historyFlightOf(rt).rerun = undefined;
@@ -234,7 +252,7 @@ index 34f67f5..9476e9a 100644
              active: () => stillSyncing(rt),
              nowSeconds: nowSeconds + CURSOR_FUTURE_SKEW_S,
              // A resumed window was measured by an earlier walk: allow the re-walk's two extra requests.
-@@ -1468,7 +1498,7 @@ async function historyPass(rt, attempt) {
+@@ -1468,7 +1500,7 @@ async function historyPass(rt, attempt) {
                  return undefined;
              }
              const above = window.until === undefined ? (window.above ?? []) : [window.until, ...(window.above ?? [])];
@@ -243,7 +261,7 @@ index 34f67f5..9476e9a 100644
              const moved = await rt.run('ingest', async (rtc) => {
                  if (stale(rtc))
                      return true;
-@@ -1492,17 +1522,19 @@ async function historyPass(rt, attempt) {
+@@ -1492,17 +1524,19 @@ async function historyPass(rt, attempt) {
          // and none stamped on a second a relay may have truncated.
          const absent = absentPins(cursor, {
              complete: true,
@@ -265,7 +283,7 @@ index 34f67f5..9476e9a 100644
                      from: window.until + 1,
                      ...(window.above?.[0] === undefined ? {} : { until: window.above[0] }),
                      ...((window.above?.length ?? 0) > 1 ? { above: window.above.slice(1) } : {}),
-@@ -1526,6 +1558,7 @@ async function historyPass(rt, attempt) {
+@@ -1526,6 +1560,7 @@ async function historyPass(rt, attempt) {
              // A complete pass with no walk left to continue: the group caught up (GroupRuntime.caughtUp) — unless
              // connectivity was lost since this pass began (round 3): its fetch may predate the gap.
              if ((next === undefined || next === null) && rtc.connectivityGeneration === generation) {
@@ -273,8 +291,89 @@ index 34f67f5..9476e9a 100644
                  rtc.caughtUp = true;
                  // AC-PIPE-15: the first complete sync since the load opens the send gate (it latches; a fence set by this
                  // very batch stopped the sync and bumped the generation, so a fencing pass never gets here).
+diff --git a/node_modules/@941design/marmot/dist/client/original-commit-cache.js b/node_modules/@941design/marmot/dist/client/original-commit-cache.js
+index 5812432..ab5d7a5 100644
+--- a/node_modules/@941design/marmot/dist/client/original-commit-cache.js
++++ b/node_modules/@941design/marmot/dist/client/original-commit-cache.js
+@@ -6,7 +6,7 @@
+  */
+ import { isNostrEvent, safeVerifyEvent } from '@941design/nostr-events/event';
+ import { canonicalPath, commitOf } from '../history/index.js';
+-import { deserializeClientState } from '@941design/marmot-engine/core';
++import { deserializeClientState, getMarmotGroupView } from '@941design/marmot-engine/core';
+ import { bytesToBase64, contentTypes, proposalOrRefTypes, wireformats } from '@941design/marmot-engine/mls';
+ import { isHex64 } from '../shared/index.js';
+ const proposalKey = (ref) => `proposal:${ref}`;
+@@ -156,3 +156,67 @@ export async function writeOriginalProposalEvents(view, candidates) {
+         bytes += size;
+     }
+ }
++
++// Keep encrypted transport originals beyond the MLS rewind boundary. This artifact
++// never holds MLS snapshots, plaintext rumors, exporter material or signing keys.
++// Its index is the chain of confirmation tags selected by the engine, tip first.
++const archiveKey = 'routing-history:v1';
++const maxEdges = 64;
++const maxBytes = 2 * 1024 * 1024;
++
++async function transitionSuffix(view, window, commits, proposals, publishing) {
++    const saved = await view.get(archiveKey);
++    const previous = new Map();
++    if (Array.isArray(saved) && saved.length <= maxEdges) {
++        for (const edge of saved) {
++            if (typeof edge?.tag === 'string' && typeof edge.parent === 'string' && isHex64(edge.digest) &&
++                Array.isArray(edge.relays) && edge.relays.every(url => typeof url === 'string') &&
++                Array.isArray(edge.events) && edge.events.length && edge.events.length <= 65)
++                previous.set(edge.tag, edge);
++        }
++    }
++    const result = [];
++    let bytes = 0;
++    let tag = window.tipTag;
++    const visited = new Set();
++    while (result.length < maxEdges && !visited.has(tag)) {
++        visited.add(tag);
++        const node = window.nodes.get(tag);
++        let edge = previous.get(tag);
++        // An edge already captured before ordinary cache eviction can be reused
++        // only on exactly the same selected parent and MLS commit digest.
++        const reuse = edge && (node?.parentTag === undefined ||
++            (node.parentTag === edge.parent && node.digest === edge.digest));
++        if (node?.parentTag !== undefined && !reuse) {
++            const snapshot = window.nodes.get(node.parentTag)?.snapshot;
++            const refs = refsOf(node);
++            if (!snapshot || !refs || refs.length > 64 || !isHex64(node.digest)) break;
++            const events = [];
++            for (const ref of refs)
++                events.push(proposals.get(ref) ?? await view.get(proposalKey(ref)));
++            events.push(commits.get(node.digest) ?? await view.get(node.digest));
++            const relays = getMarmotGroupView(deserializeClientState(snapshot))?.relays ?? [];
++            edge = { tag, parent: node.parentTag, digest: node.digest, relays, events };
++        }
++        if (!edge || !edge.events.every(isNostrEvent)) break;
++        // Transport annotations are unsigned. Neither persist nor forward them.
++        edge = { tag, parent: edge.parent, digest: edge.digest, relays: edge.relays,
++            events: edge.events.map(({ id, sig, pubkey, kind, created_at, tags, content }) =>
++                ({ id, sig, pubkey, kind, created_at, tags, content })) };
++        if (!edge.events.every(event => reuse && !publishing ? event.kind === 445 : cacheable(event))) break;
++        bytes += eventBytes(edge);
++        if (bytes > maxBytes) break;
++        result.push(edge);
++        tag = edge.parent;
++    }
++    return result;
++}
++
++export async function saveTransitionHistory(view, window, commits, proposals) {
++    const edges = await transitionSuffix(view, window, commits, proposals, false);
++    await view.put(archiveKey, edges);
++}
++
++export function readTransitionHistory(store, window) {
++    return transitionSuffix(store.artifact('retainedHistory'), window, new Map(), new Map(), true);
++}
 diff --git a/node_modules/@941design/marmot/dist/client/pipeline.js b/node_modules/@941design/marmot/dist/client/pipeline.js
-index da296cb..ea8f7ba 100644
+index da296cb..e3f9be8 100644
 --- a/node_modules/@941design/marmot/dist/client/pipeline.js
 +++ b/node_modules/@941design/marmot/dist/client/pipeline.js
 @@ -1,3 +1,4 @@
@@ -287,11 +386,11 @@ index da296cb..ea8f7ba 100644
  import { beginLostLeaseAvailability } from './group-availability.js';
  import { announceTerminals, assertNotFenced, deliverTransition, dispatch, fenceGroup, lostMessagePlan, rejectSyncWaiters, rejectSyncWaitersFenced, parkWithdrawnWelcomes, planTransition, recordEquivocations, recordTransition, sentOnCanonicalBranch, syncedLeaseLostError, WITHDRAWN_DISPOSITION } from './group-history.js';
 -import { reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
-+import { readOriginalCommitEvents, reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
++import { saveTransitionHistory, readTransitionHistory, reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
  import { clearRestorePending, deletePendingIntentRecord, deliveryLineageOf, rootIntentIdOf, listPendingIntentRecords, listQueuedRumorRecords, markRatchetSkipDelivered, nextSeq, OWN_COMMIT_EXTENSION, RATCHET_SKIP_EXTENSION, randomIntentId, RESTORE_PENDING_EXTENSION, readPendingIntentRecord, readQueuedRumorRecord, writeGroupState, raiseRootSpend, writeOwnCommitMarker, writePendingIntentRecord, writeQueuedRumorRecord, writeRatchetSkipMarker, writeTerminalLedgerEntry, isCommitRedrive, } from './group-records.js';
  import { enqueueTerminals, OWN_CHANGE_OUTBOX_EXTENSION, terminalKey } from './own-change-outbox.js';
  import { writeOwnMessage } from './own-messages.js';
-@@ -39,6 +40,79 @@ function relayPlaneFor(rt) {
+@@ -39,6 +40,82 @@ function relayPlaneFor(rt) {
      const view = getMarmotGroupView(rt.engine.state);
      return groupRelayPlane(view?.relays ?? [], rt.ctx.relays.defaults);
  }
@@ -311,37 +410,40 @@ index da296cb..ea8f7ba 100644
 +}
 +// Replay only original signed transitions on the selected branch, never application history.
 +async function bridgeHistory(rt, additions) {
-+    const edges = await rt.guard.call(rt.groupId, 'store', () => readOriginalCommitEvents(rt.groupStore, rt.window));
-+    const selected = new Map(edges.map(edge => [edge.digest, edge]));
++    const edges = await rt.guard.call(rt.groupId, 'store', () => readTransitionHistory(rt.groupStore, rt.window));
 +    const events = new Map();
 +    const h = getNostrGroupIdHex(rt.exposedState);
 +    // A legacy store may have snapshots without originals. Only the contiguous available
 +    // suffix is recoverable. A missing edge must not prevent current members from moving.
-+    for (const node of canonicalPath(rt.window).reverse()) {
-+        const edge = selected.get(node.digest);
-+        const snapshot = rt.window.nodes.get(node.parentTag)?.snapshot;
-+        if (!edge || !snapshot) break;
-+        const parent = getMarmotGroupView(deserializeClientState(snapshot));
-+        const approved = rt.ctx.relays.recoveryRelays?.(parent?.relays ?? []) ?? [];
++    for (const edge of edges) {
++        const approved = rt.ctx.relays.recoveryRelays?.(edge.relays) ?? [];
 +        const shared = additions.filter(url => approved.includes(url));
 +        if (!shared.length) break;
-+        const originals = [...edge.proposals, edge.event];
++        const originals = edge.events;
 +        if (!originals.every(event => event.tags.some(t => t[0] === 'h' && t[1] === h))) break;
 +        additions = shared;
-+        for (const event of originals) events.set(event.id, event);
++        for (const event of [...originals].reverse()) events.set(event.id, event);
 +    }
 +    assertNotDisposed(rt);
 +    if (!events.size) return additions;
 +    // A positive ACK alone does not establish that a returning member can fetch the chain.
-+    await Promise.allSettled([...events.values()].map(event =>
-+        rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(additions, event))));
-+    assertNotDisposed(rt);
-+    const ids = [...events.keys()];
++    const ordered = [...events.values()].reverse();
++    for (let i = 0; i < ordered.length; i += 8) {
++        assertNotDisposed(rt);
++        await Promise.allSettled(ordered.slice(i, i + 8).map(event =>
++            rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(additions, event))));
++    }
++    const allIds = [...events.keys()];
 +    const checks = await Promise.allSettled(additions.map(async relay => {
-+        const result = await rt.guard.callSync(rt.groupId, 'transport', () =>
-+            rt.ctx.transport.requestWithDeadline([relay], { ids }, { timeoutMs: rt.ctx.historyTimeoutMs }));
-+        const stored = new Set(result.events.map(event => event.id));
-+        return ids.every(id => stored.has(id));
++        for (let i = 0; i < allIds.length; i += 32) {
++            assertNotDisposed(rt);
++            const ids = allIds.slice(i, i + 32);
++            const result = await rt.guard.callSync(rt.groupId, 'transport', () =>
++                rt.ctx.transport.requestWithDeadline([relay], { ids }, { timeoutMs: rt.ctx.historyTimeoutMs }));
++            const stored = new Set(result.events.map(event => event.id));
++            if (!ids.every(id => stored.has(id))) return false;
++        }
++        return true;
 +    }));
 +    return additions.filter((_, i) => checks[i].status === 'fulfilled' && checks[i].value);
 +}
@@ -371,7 +473,19 @@ index da296cb..ea8f7ba 100644
  /** Commit-kind intents produce an own commit (or a proposal that changes the next commit) at the parent epoch. */
  function isCommitKind(kind) {
      return kind === 'commit' || kind === 'proposal' || kind === 'self-update';
-@@ -1221,7 +1295,7 @@ function stalePlaneFor(rt, record) {
+@@ -843,7 +920,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+             if (proposalCandidates.size > 0)
+                 await writeOriginalProposalEvents(tx.artifact('retainedHistory'), proposalCandidates);
+             if (window !== undefined && record.pending?.commitMessage !== undefined) {
+-                await reconcileOriginalCommitEvents(tx.artifact('retainedHistory'), window, new Map([[toHex(commitDigest(record.pending.commitMessage)), envelope]]), Object.keys(newState?.unappliedProposals ?? {}));
++                const originals = new Map([[toHex(commitDigest(record.pending.commitMessage)), envelope]]);
++                if (rt.ctx.relays.recoveryRelays)
++                    await saveTransitionHistory(tx.artifact('retainedHistory'), window, originals, proposalCandidates);
++                await reconcileOriginalCommitEvents(tx.artifact('retainedHistory'), window, originals, Object.keys(newState?.unappliedProposals ?? {}));
+             }
+             await deletePendingIntentRecord(tx.artifact('pendingIntents'), record.intentId);
+             // Epic marmot-application-publication-guard (S3, Design Decision 8): a guarded intent's outcome, in the deleting
+@@ -1221,7 +1301,7 @@ function stalePlaneFor(rt, record) {
   * no budget — so it is armed/spent exactly like a timeout and the ceiling still ends it; a disposal propagates.
   */
  async function probeStored(rt, record, envelope) {
@@ -380,7 +494,7 @@ index da296cb..ea8f7ba 100644
      let result;
      try {
          result = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.requestWithDeadline(relays, { ids: [envelope.id] }, { timeoutMs: rt.ctx.historyTimeoutMs }));
-@@ -2081,7 +2155,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2081,7 +2161,8 @@ async function settlePublishedRecord(rt, staged, opts) {
          return;
      }
      const envelope = record.envelope;
@@ -390,7 +504,7 @@ index da296cb..ea8f7ba 100644
      let alreadyThere = false;
      // Epic marmot-application-publication-guard: a guarded record whose PERSISTED counter is 0 was never handed to any
      // transport (the counter is written before every handoff), so no relay can hold its envelope — nothing to probe.
-@@ -2100,7 +2175,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2100,7 +2181,7 @@ async function settlePublishedRecord(rt, staged, opts) {
                  throw error;
          }
          assertNotDisposed(rt);
@@ -399,7 +513,7 @@ index da296cb..ea8f7ba 100644
              // A HELD guarded record goes back to its hold backoff (Design Decision 5), never to a publish retry: that would
              // arm a second timer beside the reconsider timer (at `backoffMs(attempts)`, 0 ms for attempts 0) and ask the
              // guard outside the schedule. An already armed reconsider timer is left as it is.
-@@ -2111,7 +2186,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2111,7 +2192,8 @@ async function settlePublishedRecord(rt, staged, opts) {
              schedulePublishRetry(rt, record.intentId, record.attempts);
              return;
          }
@@ -409,7 +523,7 @@ index da296cb..ea8f7ba 100644
      }
      if (!alreadyThere) {
          // AC-HOOK-2: after the staging transaction (and the probe), before the first publish of this envelope.
-@@ -2159,9 +2235,12 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2159,9 +2241,12 @@ async function settlePublishedRecord(rt, staged, opts) {
              return;
          }
          let responses;
@@ -424,7 +538,7 @@ index da296cb..ea8f7ba 100644
          }
          catch (error) {
              // 'stored': the retry ceiling was reached but a relay holds the envelope — confirm it below.
-@@ -2170,7 +2249,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2170,7 +2255,7 @@ async function settlePublishedRecord(rt, staged, opts) {
          }
          assertNotDisposed(rt);
          if (responses !== undefined) {
@@ -433,7 +547,7 @@ index da296cb..ea8f7ba 100644
              if (outcome === 'terminal') {
                  await onPublishTerminal(rt, record, opts, new Error('every relay refused the publish'), { reason: 'publish-refused', responses, attempts: record.attempts + 1 });
                  return;
-@@ -2179,6 +2258,13 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2179,6 +2264,13 @@ async function settlePublishedRecord(rt, staged, opts) {
                  return;
          }
      }
@@ -447,7 +561,7 @@ index da296cb..ea8f7ba 100644
      // A guarded record found already on a relay (the resume probe) settles without a guard call: it is no longer held — its
      // persisted hold goes with the confirming write and its book entry (and timer) with it. `relay-accepted` is emitted here.
      const guardedSettle = isGuardedIntent(record, rt.ctx);
-@@ -2325,6 +2411,18 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
+@@ -2325,6 +2417,18 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
      };
      // What the commit is built from: the stored intent, or (a commit re-drive) the payload rebuilt in memory after the DD11 checks.
      const build = redrive?.intent ?? record.intent;

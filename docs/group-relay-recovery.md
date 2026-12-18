@@ -28,3 +28,9 @@ npm run test:unit -- tests/unit/marmot/client
 ```
 
 The bootstrap harness covers loss of the original relay, a missed rename, an offline admin after migration, a refusing candidate, a failed readback, and a subsequent group message. Keep the patch synchronized with the pinned Marmot version and rerun these tests before SDK upgrades.
+
+## Recovery across longer absences
+
+The account's group store keeps a separate chain of up to 64 selected encrypted transitions within a 2 MiB event budget per group. It records only original signed wire events, their referenced proposals and routing and chain metadata. It adds no epoch keys, plaintext messages or signing secrets. The existing five-commit rewind limit remains in effect. An offline device with its original state can process a longer chain in order. A device that has lost that state needs a separate admission path.
+
+The chain follows the selected branch. A missing original, unmatched route or size limit ends the recoverable suffix. Events lost before this version was installed cannot be reconstructed. In the integration test the member misses nine changes, the admin restarts with the only original relay offline, and the member catches up after the admin disconnects.
