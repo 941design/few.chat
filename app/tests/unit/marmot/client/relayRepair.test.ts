@@ -113,3 +113,17 @@ it('checks new epochs promptly, coalesces notifications and aborts a pending cop
   await vi.advanceTimersByTimeAsync(0);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('rotates only exact distinct public group routes, never personal or private lists', () => {
+  const policy = groupRecoverySettings(['wss://private.example'])!.rotationRelays;
+  const spare = 'wss://relay.nostr.net';
+  expect(policy([...PUBLIC_RELAYS].reverse().map(url => url + '/'))).toEqual([spare]);
+  for (const removed of PUBLIC_RELAYS) {
+    const current = [...PUBLIC_RELAYS.filter(url => url !== removed), spare];
+    expect(policy(current)).toEqual([removed]);
+  }
+  for (const route of [old, [], [...PUBLIC_RELAYS, spare], [...old, ...old],
+    [...old, added[0], added[1] + '/private'], [...old, added[0], 'wss://example.test']]) {
+    expect(policy(route)).toEqual([]);
+  }
+});

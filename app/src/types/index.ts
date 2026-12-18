@@ -79,6 +79,8 @@ const lanRelay = process.env.NEXT_PUBLIC_LAN_RELAY_PROXY === '1' && typeof docum
 export const ORIGINAL_PUBLIC_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol'] as const;
 export const PUBLIC_RECOVERY_RELAYS = ['wss://relay.primal.net', 'wss://relay.ditto.pub'] as const;
 export const PUBLIC_RELAYS = [...PUBLIC_RECOVERY_RELAYS, ...ORIGINAL_PUBLIC_RELAYS] as const;
+// Group maintenance only. Never add the standby to personal defaults or KeyPackage publication.
+export const PUBLIC_GROUP_OPERATORS_V1 = [...PUBLIC_RELAYS, 'wss://relay.nostr.net'] as const;
 export const DEFAULT_RELAYS: readonly string[] = lanRelay ? [lanRelay] : ENV_RELAYS ?? PUBLIC_RELAYS;
 
 export type NostrIdentity = {

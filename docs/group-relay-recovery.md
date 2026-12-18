@@ -1,8 +1,8 @@
 # Public group relay recovery
 
-The production web client recognizes groups whose authenticated relay list consists of exactly Damus and nos.lol. It adds Primal and Ditto to those groups and keeps both original URLs. This is a one-time expansion of a known public configuration. A device outage alone cannot remove or replace a route.
+The production web client recognizes groups whose authenticated relay list consists of exactly Damus and nos.lol. It adds Primal and Ditto to those groups and keeps both original URLs. This is a one-time expansion of a known public configuration. After expansion, sustained failures can trigger the separate rotation policy below.
 
-The decision follows the group across personal relay changes. Even an account with custom settings can contact the two recovery relays for such a group. Personal settings remain unchanged. Other groups, including mixed or private groups, do not qualify. Deployments with a nonempty NEXT_PUBLIC_RELAYS override or the LAN proxy keep their deployment policy.
+The decision follows the group across personal relay changes. Even an account with custom settings can contact the recovery and standby relays for such a group. Personal settings and KeyPackage destinations remain unchanged. Other groups, including mixed or private groups, do not qualify. Deployments with a nonempty NEXT_PUBLIC_RELAYS override or the LAN proxy keep their deployment policy.
 
 ## How members reconnect
 
@@ -39,13 +39,23 @@ The chain follows the selected branch. A missing original, unmatched route or si
 
 On a public deployment, a synced, active group admin checks the authenticated group relays independently. Starting twenty seconds after sync, staggered by admin rank, it queries batches of up to 32 encrypted transition IDs. After an answered query it sends only missing, eligible originals, up to four at a time per relay, and checks them by ID again. A timeout does not establish that an event is missing. Incomplete coverage schedules a five-minute retry. Full coverage schedules an hourly check. A new epoch brings the next check forward. Closing the session or losing availability aborts the work.
 
-The publisher checks the current group, selected branch, and prior route authorization. Public migration allows a legacy transition to reach the two approved replacements. Other transitions stay on their original authorized destinations that remain current. A private group with explicit routes no longer sends peer recovery requests, subscriptions or replies to unrelated personal relays. A group without explicit routing retains the SDK's account fallback.
+The publisher checks the current group, selected branch, and prior route authorization. Public migration allows a legacy transition to reach the two approved replacements. Rotation can also bridge signed transitions to an approved standby. Ordinary repair stays within authorized routes. A private group with explicit routes no longer sends peer recovery requests, subscriptions or replies to unrelated personal relays. A group without explicit routing retains the SDK's account fallback.
 
-## Protocol constraints and unresolved choices
+## Automatic public relay rotation
+
+The first approved list consists of Damus, nos.lol, Primal, Ditto and `wss://relay.nostr.net`. Only groups with exactly four distinct URLs from that list qualify. The unused URL is the standby. Upgraded clients can query it with the group's public filter identifier even before a switch. This discloses the identifier and connection metadata to that operator. The standby receives no live subscription or earlier chat from this procedure.
+
+A synced admin tracks transition readback separately for each relay. Three failures at least five minutes apart spanning ten minutes qualify one route for replacement. A successful transition check clears that route's evidence. Chat failures alone do not count. A persistent local network problem can still trigger a change. The admin checks the selected group state and pending work, copies the available encrypted transition chain to the standby and requires readback before publishing a signed routing update. After verifying the update on the standby, the client tries to mirror it on the previous routes.
+
+The admin records a possible handoff before sending. If delivery becomes uncertain, it retries the same signed update. This can block further commits indefinitely if the standby never serves it, even after a crash between recording the handoff and sending. Discarding that record could produce two conflicting commits by the same device. Keep local state intact.
+
+To find a missed mirror, clients check standby history at subscription and every fifteen minutes after a completed scan. They walk older pages before processing newer windows, with five seconds between batches. Full scans can take longer on busy routes. A response cap that hides events sharing one timestamp can leave a gap even after repeated scans. The SDK reports confirmed gaps through `historyGap`.
+
+## Protocol constraints
 
 - [Marmot retained history](https://github.com/marmot-protocol/marmot/blob/master/protocol-core/retained-history.md) and [MLS forward secrecy](https://www.rfc-editor.org/rfc/rfc9420.html#section-16.6) limit what a device can decrypt. Copying ciphertext cannot recreate deleted message keys. Application history transfer would need separate authorization, expiry, withdrawal and deletion handling.
-- [Marmot routing](https://github.com/marmot-protocol/marmot/blob/master/app-components/nostr-routing-v1.md) requires publishing the routing change at the previous address. Few attempts that publication and also copies the transition to approved additions. If every previous relay is gone, clients that only know those previous URLs need the upgraded recovery policy. Additional operators require a shared approval and discovery policy before the last common path disappears. A successful connection alone is insufficient to establish durable storage.
-- [Marmot admin policy](https://github.com/marmot-protocol/marmot/blob/master/app-components/admin-policy-v1.md) requires an active admin to authorize role changes. Inactivity cannot safely transfer authority. Existing admins can grant another member admin rights before leaving.
+- [Marmot routing](https://github.com/marmot-protocol/marmot/blob/master/app-components/nostr-routing-v1.md) requires publishing the routing change at the previous address. Few attempts that publication and also copies the transition to approved additions. If every previous relay is gone, clients that only know those previous URLs need the upgraded recovery policy. Clients must share the approved list to discover a standby without a common route. A successful connection alone is insufficient to establish durable storage.
+- [Marmot admin policy](https://github.com/marmot-protocol/marmot/blob/master/app-components/admin-policy-v1.md) requires an active admin to authorize role changes. Inactivity cannot safely transfer authority. The app prompts a sole admin to grant a trusted member full admin rights through Make Admin. The admin must explicitly confirm.
 - [MLS external commits](https://www.rfc-editor.org/rfc/rfc9420.html#section-12.4.3.2) have distinct resynchronization risks. A fresh device needs a current authorization decision. Old membership records alone must never re-admit a removed member.
 
 ## Encrypted chat copies

@@ -1,5 +1,5 @@
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.d.ts b/node_modules/@941design/marmot/dist/client/create-client.d.ts
-index 1690b73..692619e 100644
+index 1690b73..779b086 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.d.ts
 +++ b/node_modules/@941design/marmot/dist/client/create-client.d.ts
 @@ -30,6 +30,7 @@ import type { AvailabilityObservation } from './group-availability.js';
@@ -10,28 +10,29 @@ index 1690b73..692619e 100644
  import { type LifecycleEventPayloads, type LifecycleEvents } from './lifecycle-events.js';
  import { type EngineSeamsOverride } from './client-config.js';
  import { type CleanupAttempt, type CleanupDisposition, type CleanupDispositionReport } from './admission-cleanup.js';
-@@ -47,6 +48,9 @@ export interface ClientStores {
+@@ -47,6 +48,10 @@ export interface ClientStores {
  }
  /** Relay policy: `discover` resolves inbox relays via 10050/10002; `fixed` is single-relay mode. */
  export interface RelayOptions {
 +    /** Additional approved history routes for an authenticated group route upgrade. */
 +    readonly recoveryRelays?: (current: readonly string[]) => readonly string[];
++    readonly rotationRelays?: (current: readonly string[]) => readonly string[];
 +    readonly excludeChat?: (content: string) => boolean;
      readonly defaults: readonly string[];
      readonly mode: 'discover' | 'fixed';
  }
-@@ -892,6 +896,10 @@ export type { AvailabilityEndReason, AvailabilityObservation, FenceCause, GroupA
+@@ -892,6 +897,10 @@ export type { AvailabilityEndReason, AvailabilityObservation, FenceCause, GroupA
  export interface MarmotGroup {
      readonly id: string;
      readonly nostrGroupId: string;
 +    /** Admin only. Add the configured recovery relays without replacing existing routes. */
 +    expandRelays(): Promise<void>;
 +    /** Return routes serving all eligible signed transitions after bounded repair. */
-+    repairTransitionCopies(signal: AbortSignal, includeChat?: boolean): Promise<readonly string[]>;
++    repairTransitionCopies(signal: AbortSignal, includeChat?: boolean, evaluateRotation?: boolean): Promise<readonly string[]>;
      readonly name: string;
      /** The group's description (`marmot.group.profile.v1`); `''` for a group created without one. Changes with a committed `rename`. */
      readonly description: string;
-@@ -1100,6 +1108,8 @@ export interface MarmotGroup {
+@@ -1100,6 +1109,8 @@ export interface MarmotGroup {
       * intent id) and `issuance`, on every delivery the operation issues — fork re-drive replacements and parked stale
       * Welcomes included — visible on `invitations.deliveries()`, `welcomeRecorded` and `WelcomeOutcome`.
       */
@@ -40,7 +41,7 @@ index 1690b73..692619e 100644
      invite(keyPackages: readonly NostrEvent[], options?: {
          readonly operationRef?: string;
      }): Promise<readonly WelcomeOutcome[]>;
-@@ -1515,6 +1525,8 @@ export interface MarmotClient {
+@@ -1515,6 +1526,8 @@ export interface MarmotClient {
          sendInboxRumor(input: {
              readonly to: string;
              readonly rumor: Rumor;
@@ -50,7 +51,7 @@ index 1690b73..692619e 100644
      };
      /**
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.js b/node_modules/@941design/marmot/dist/client/create-client.js
-index 4247402..0c9ba76 100644
+index 4247402..85f2615 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.js
 +++ b/node_modules/@941design/marmot/dist/client/create-client.js
 @@ -242,7 +242,7 @@ function validateRelays(relays) {
@@ -58,7 +59,7 @@ index 4247402..0c9ba76 100644
          throw invalid("relays.mode 'fixed' needs at least one relay in relays.defaults");
      }
 -    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode });
-+    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode, ...(relays.mode === "discover" && relays.recoveryRelays ? { recoveryRelays: relays.recoveryRelays, excludeChat: relays.excludeChat } : {}) });
++    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode, ...(relays.mode === "discover" && relays.recoveryRelays ? { recoveryRelays: relays.recoveryRelays, rotationRelays: relays.rotationRelays, excludeChat: relays.excludeChat } : {}) });
  }
  function resolveClientOptions(raw) {
      if (raw === undefined) {
@@ -76,10 +77,26 @@ index 4f5c6a2..be19444 100644
              return true;
          if (roots.redriveRoots.has(marker.root))
 diff --git a/node_modules/@941design/marmot/dist/client/group-records.js b/node_modules/@941design/marmot/dist/client/group-records.js
-index dab6293..a97e758 100644
+index dab6293..db46e34 100644
 --- a/node_modules/@941design/marmot/dist/client/group-records.js
 +++ b/node_modules/@941design/marmot/dist/client/group-records.js
-@@ -1226,6 +1226,7 @@ function decodeResume(raw) {
+@@ -327,6 +327,7 @@ function decodeStorableIntent(intentId, raw) {
+                 ...(profile === undefined ? {} : { profile }),
+                 ...(removeAccounts === undefined ? {} : { removeAccounts: removeAccounts, removeAccountLeafKeys: removeAccountLeafKeys }),
+                 ...(origin === undefined ? {} : { origin }),
++                ...(raw.rotation === undefined ? {} : { rotation: raw.rotation }),
+                 ...(components === undefined ? {} : { components }),
+                 ...(removeAdmission === undefined ? {} : { removeAdmission }),
+             };
+@@ -415,6 +416,7 @@ function encodeStorableIntent(intentId, intent) {
+                 ...(intent.profile === undefined ? {} : { profile: { name: intent.profile.name, description: intent.profile.description } }),
+                 ...(intent.removeAccounts === undefined ? {} : { removeAccounts: [...intent.removeAccounts], removeAccountLeafKeys: [...(intent.removeAccountLeafKeys ?? [])] }),
+                 ...(intent.origin === undefined ? {} : { origin: intent.origin }),
++                ...(intent.rotation === undefined ? {} : { rotation: intent.rotation }),
+                 ...(intent.components === undefined ? {} : { components: checkComponents(intent.components, (detail) => malformed(intentId, detail)) }),
+                 ...(intent.removeAdmission === undefined ? {} : { removeAdmission: encodeAdmissionTarget(intent.removeAdmission, (detail) => malformed(intentId, detail)) }),
+             };
+@@ -1226,6 +1228,7 @@ function decodeResume(raw) {
          throw malformedCursor();
      return {
          from,
@@ -87,7 +104,7 @@ index dab6293..a97e758 100644
          ...(until === undefined ? {} : { until }),
          ...(above === undefined || above.length === 0 ? {} : { above: [...above] }),
      };
-@@ -1243,6 +1244,7 @@ export async function writeIngestCursor(view, cursor) {
+@@ -1243,6 +1246,7 @@ export async function writeIngestCursor(view, cursor) {
              : {
                  resume: {
                      from: cursor.resume.from,
@@ -96,10 +113,15 @@ index dab6293..a97e758 100644
                      ...(cursor.resume.above === undefined || cursor.resume.above.length === 0 ? {} : { above: [...cursor.resume.above] }),
                  },
 diff --git a/node_modules/@941design/marmot/dist/client/group-runtime.js b/node_modules/@941design/marmot/dist/client/group-runtime.js
-index b637a96..47d4a98 100644
+index b637a96..b1582c2 100644
 --- a/node_modules/@941design/marmot/dist/client/group-runtime.js
 +++ b/node_modules/@941design/marmot/dist/client/group-runtime.js
-@@ -19,12 +19,12 @@ import { DISBAND_EXTENSION, disbandedError, endLostOwnDisband, groupDisbandedOf,
+@@ -1,3 +1,4 @@
++import { historyAlternates, recordHealth } from './relay-rotation.js';
+ import { ACCOUNT_DEVICES_COMPONENT_ID, adminPolicyEntry, createGroup, createSimpleGroup, getCredentialPubkey, groupProfileEntry, nostrRoutingEntry, requires0x800d, decryptGroupMessages, createGroupEvent, getGroupIdHex, getNostrGroupIdHex, getMarmotGroupView, getGroupMemberPubkeys, createCredential, generateKeyPackage, getPubkeyLeafNodes, getPubkeyLeafNodeIndexes, deserializeClientState, serializeClientState, groupLifecycleStates, profileOf, } from '@941design/marmot-engine/core';
+ import { isAdminAccountLeaver, MarmotGroupEngine, OpaqueRecordInvalid, nextOwnApplicationGeneration } from '@941design/marmot-engine/engine';
+ import { ciphersuites, defaultCryptoProvider, getCiphersuiteImpl, nodeTypes, selfRemoveProposalType, } from '@941design/marmot-engine/mls';
+@@ -19,12 +20,12 @@ import { DISBAND_EXTENSION, disbandedError, endLostOwnDisband, groupDisbandedOf,
  import { drainConvergence, ingestEvents, requestHistoryResync, scheduleRemovalSettle, restartSyncOnRoutingChange, startGroupSync, stopGroupSync, treeFedPass } from './ingest.js';
  import { clearPendingCommit, clearPendingLeaf, PENDING_COMMIT_EXTENSION, PENDING_LEAF_EXTENSION, pendingWatch, readPendingRestore, resolvePendingCommit, writePendingCommit, } from './pending-leaf.js';
  import { ACCOUNT_SCOPE, transactionHoldingFrame } from './reentrancy-guard.js';
@@ -114,14 +136,14 @@ index b637a96..47d4a98 100644
  /** An error thrown by an `onConfirm` hook itself (as opposed to the store or the guard around it). */
  /** Thrown inside a readmission's replacing transaction to roll it back: a teardown was requested while it ran. */
  class ReadmitAborted extends Error {
-@@ -909,5 +909,5 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+@@ -909,5 +910,5 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
      /** Epic marmot-decline-cleanup-durability S3: the public `invite()`'s raw `options` (never passed by `addDevice`). */
 -    options) {
 +    options, replacement) {
          if (rt.abandoned && !ctx.isDisposed())
              throw new MarmotError('not-a-member', `MarmotGroup: group ${rt.groupId} was left or abandoned`, { details: { groupId: rt.groupId } });
          if (rt.disposed || ctx.isDisposed())
-@@ -920,7 +920,7 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+@@ -920,7 +921,7 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
          try {
              const commit = await rt.run('invite', (rtc) => inviteIntent(rtc, keyPackages, reopenedLeafKey, approvalEpoch, origin, inviteOperationRef, (id) => {
                  release = invitations.trackOutcomeRead(rt.groupId, id);
@@ -130,7 +152,7 @@ index b637a96..47d4a98 100644
              const outcomes = await invitations.deliver(rt.groupId, commit.inviteId);
              // No record yet (the handoff is blocked with the confirmation and retried with it): not attempted. Its identity
              // is predicted, never claimed: this intent's own confirmation records it under the bare intent id (pipeline.ts
-@@ -1185,6 +1185,10 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+@@ -1185,6 +1186,10 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
                      throw new MarmotError('invalid-options', 'MarmotGroup.leaves: account must be a pubkey string');
                  return Object.freeze(leafInfosOf(rt.exposedState, account));
              },
@@ -141,11 +163,11 @@ index b637a96..47d4a98 100644
              invite(keyPackages, options) {
                  return inviteAndDeliver(rt, keyPackages, undefined, undefined, undefined, options);
              },
-@@ -1210,6 +1214,78 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+@@ -1210,6 +1215,99 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
                  assertLive();
                  await rt.run('setAdmins', (rtc) => setAdminsIntent(rtc, accounts));
              },
-+            async repairTransitionCopies(signal, includeChat = false) {
++            async repairTransitionCopies(signal, includeChat = false, evaluateRotation = false) {
 +                assertLive();
 +                signal.throwIfAborted();
 +                const self = await guard.call(ACCOUNT_SCOPE, 'signer', () => ctx.signer.getPublicKey());
@@ -168,36 +190,43 @@ index b637a96..47d4a98 100644
 +                        throw new MarmotError('commit-pending', 'Group state changed during relay repair');
 +                }
 +                // Probe independently. A silent relay cannot mask a healthy relay's missing events.
-+                async function repair(url) {
++                const healthy = new Set();
++                async function repair(url, standby = false) {
 +                    const events = new Map();
 +                    for (const row of plan.rows) {
-+                        if (!row.relays.includes(url) && !ctx.relays.recoveryRelays?.(row.relays).includes(url)) break;
++                        if (!row.relays.includes(url) && !historyAlternates(ctx.relays, row.relays).includes(url)) break;
 +                        if (!row.events.every(e => e.tags.some(t => t[0] === 'h' && t[1] === plan.h))) break;
 +                        for (const e of [...row.events].reverse()) events.set(e.id, e);
 +                    }
 +                    const ordered = [...events.values()].reverse();
-+                    for (const { relays, event } of plan.chat) {
++                    const transitions = ordered.length;
++                    for (const { relays, event } of standby ? [] : plan.chat) {
 +                        if (relays.includes(url) && event.tags.some(t => t[0] === 'h' && t[1] === plan.h))
 +                            ordered.push(event);
 +                    }
-+                    for (let i = 0; i < ordered.length; i += 32) {
-+                        const batch = ordered.slice(i, i + 32);
++                    for (let i = 0; i < ordered.length;) {
++                        const batch = ordered.slice(i, Math.min(i + 32, i < transitions ? transitions : ordered.length));
++                        i += batch.length;
 +                        async function missing(items) {
 +                            check();
 +                            const result = await ctx.transport.requestWithDeadline([url], { ids: items.map(e => e.id) },
 +                                { signal, timeoutMs: ctx.historyTimeoutMs });
-+                            if (result.timedOut) return;
 +                            const present = new Set(result.events.map(e => e.id));
-+                            return items.filter(e => !present.has(e.id));
++                            const missing = items.filter(e => !present.has(e.id));
++                            return result.timedOut && missing.length ? undefined : missing;
 +                        }
 +                        const absent = await missing(batch);
 +                        if (!absent) return false;
-+                        if (!absent.length) continue;
++                        if (!absent.length) {
++                            if (i === transitions) healthy.add(url);
++                            continue;
++                        }
 +                        for (let j = 0; j < absent.length; j += 4) {
 +                            check();
 +                            await Promise.allSettled(absent.slice(j, j + 4).map(e => ctx.transport.publish([url], e, { signal })));
 +                        }
 +                        if ((await missing(absent))?.length !== 0) return false;
++                        if (i === transitions) healthy.add(url);
 +                    }
 +                    return ordered.length > 0;
 +                }
@@ -205,11 +234,25 @@ index b637a96..47d4a98 100644
 +                for (let i = 0; i < plan.relays.length; i += 4) {
 +                    check();
 +                    const batch = plan.relays.slice(i, i + 4);
-+                    const results = await Promise.allSettled(batch.map(repair));
++                    const results = await Promise.allSettled(batch.map(url => repair(url)));
 +                    check();
 +                    results.forEach((result, j) => {
 +                        if (result.status === 'fulfilled' && result.value) ready.push(batch[j]);
 +                    });
++                }
++                const standby = evaluateRotation && ctx.relays.rotationRelays?.(plan.relays)?.[0];
++                if (standby && plan.rows.length && plan.rows[0].tag === plan.tag) {
++                    check();
++                    const remove = await guard.call(rt.groupId, 'store', () => rt.groupStore.transaction(tx => {
++                        check();
++                        return recordHealth(tx.artifact('retainedHistory'), plan.relays, healthy, ctx.clock.now());
++                    }));
++                    check();
++                    if (remove && await repair(standby, true)) {
++                        check();
++                        const rotation = { parent: plan.tag, remove, add: standby };
++                        await rt.run('expandRelays', rtc => expandRelaysIntent(rtc, rotation, signal));
++                    }
 +                }
 +                return ready;
 +            },
@@ -282,10 +325,12 @@ index ae6a74f..deba6a2 100644
 +    return outcome === 'terminal' ? delivery('failed', 'publish-refused', relays, failures) : delivery('retryable', 'publish-failed', relays, failures);
  }
 diff --git a/node_modules/@941design/marmot/dist/client/ingest.js b/node_modules/@941design/marmot/dist/client/ingest.js
-index 34f67f5..7ef6b80 100644
+index 34f67f5..753a35b 100644
 --- a/node_modules/@941design/marmot/dist/client/ingest.js
 +++ b/node_modules/@941design/marmot/dist/client/ingest.js
-@@ -2,7 +2,7 @@ import { commitDigest, deserializeApplicationData, deserializeClientState, getMa
+@@ -1,8 +1,9 @@
++import { historyAlternates } from './relay-rotation.js';
+ import { commitDigest, deserializeApplicationData, deserializeClientState, getMarmotGroupView, getNostrGroupIdHex, serializeClientState, } from '@941design/marmot-engine/core';
  import { contentTypes, encode, mlsMessageEncoder, wireformats } from '@941design/marmot-engine/mls';
  import { enforceStagedProposals, enforceStateTransition } from '../account/index.js';
  import { canonicalPath, captureWindow, equivocationNotification, fenceCauseOf, fencingErrorIn, orderingKeyOf, restrictWindow, REWIND_HORIZON, sameWindow, tagOf, writeEquivocation, writeFence, writeWindow, EQUIVOCATION_EXTENSION, FENCE_EXTENSION, } from '../history/index.js';
@@ -294,7 +339,7 @@ index 34f67f5..7ef6b80 100644
  import { announceNotifications, deliverTransition, fenceGroup, noteEquivocations, rejectSyncWaitersFenced, planTransition, recordEquivocations, recordTransition, retainedLedgerNodes, WITHDRAWN_DISPOSITION } from './group-history.js';
  import { endLostOwnDisband, recordSelectedDisband } from './group-disband.js';
  import { listPendingIntentRecords, markRatchetSkipDelivered, OWN_COMMIT_EXTENSION, pruneOwnCommitMarkers, pruneTerminalLedger, RATCHET_SKIP_EXTENSION, readIngestCursor, readTerminalLedgerEntry, writeGroupState, writeIngestCursor, writeTerminalLedgerEntry, } from './group-records.js';
-@@ -82,7 +82,7 @@ async function outcomeFor(rt, result) {
+@@ -82,7 +83,7 @@ async function outcomeFor(rt, result) {
                      senderLeafIndex: result.result.senderLeafIndex ?? -1,
                      states: [rt.engine.state, ...rt.engine.retainedStates()],
                  });
@@ -303,7 +348,7 @@ index 34f67f5..7ef6b80 100644
              }
              return terminalOk(result.envelope, { kind: 'applied', eventId });
          }
-@@ -685,6 +685,7 @@ export async function ingestEvents(rt, events, opts) {
+@@ -685,6 +686,7 @@ export async function ingestEvents(rt, events, opts) {
      const treeSizeBefore = rt.engine.history.size;
      /** S10: accepted application messages of this batch, by event id (a later outcome for the id replaces or drops it). */
      const messages = new Map();
@@ -311,7 +356,7 @@ index 34f67f5..7ef6b80 100644
      /** Original relay envelopes for commit digests this batch authenticated. */
      const originalCommits = new Map();
      const originalProposals = new Map();
-@@ -728,6 +729,7 @@ export async function ingestEvents(rt, events, opts) {
+@@ -728,6 +730,7 @@ export async function ingestEvents(rt, events, opts) {
          // must not drop its notification or overwrite its ledger entry. A retraction is not such a copy.
          if (outcome.retracted !== true && ledgerWrites.has(outcome.eventId) && outcome.disposition.kind === 'duplicate')
              return;
@@ -319,7 +364,7 @@ index 34f67f5..7ef6b80 100644
          if (outcome.message !== undefined)
              messages.set(outcome.eventId, outcome.message);
          else
-@@ -944,6 +946,11 @@ export async function ingestEvents(rt, events, opts) {
+@@ -944,6 +947,11 @@ export async function ingestEvents(rt, events, opts) {
                      await writeGroupState(tx.artifact('clientState'), finalState);
                  if (window !== undefined)
                      await writeWindow(tx.artifact('rewindTree'), window);
@@ -331,7 +376,7 @@ index 34f67f5..7ef6b80 100644
                  if (originalCommits.size > 0) {
                      await reconcileOriginalCommitEvents(tx.artifact('retainedHistory'), window ?? windowBefore, originalCommits, Object.keys(finalState.unappliedProposals));
                  }
-@@ -1237,9 +1244,12 @@ async function pruneLedger(rt) {
+@@ -1237,9 +1245,12 @@ async function pruneLedger(rt) {
  }
  function syncRoutingOf(rt) {
      const view = getMarmotGroupView(rt.exposedState);
@@ -346,10 +391,22 @@ index 34f67f5..7ef6b80 100644
  }
  /**
   * The live subscription listens on the routing it was opened with; a commit
-@@ -1404,6 +1414,15 @@ async function historyPass(rt, attempt) {
+@@ -1303,6 +1314,10 @@ function stopGroupSyncQuietly(rt) {
+ }
+ /** A connectivity gap: not caught up, and every history pass already under way is too old to say otherwise (GroupRuntime.caughtUp). */
+ function markConnectivityGap(rt) {
++    if (rt.rotationTimer !== undefined) {
++        rt.ctx.timers.clear(rt.rotationTimer);
++        rt.rotationTimer = undefined;
++    }
+     rt.caughtUp = false;
+     rt.connectivityGeneration += 1;
+ }
+@@ -1404,7 +1419,23 @@ async function historyPass(rt, attempt) {
          // the routing, and then this pass fetched from the wrong relays or `h`.
          const cursorGeneration = rt.historyCursorGeneration;
          const stale = (rtc) => rtc.historyCursorGeneration !== cursorGeneration || syncRoutingOf(rtc).key !== routing.key;
+-        const requestRelays = rt.historyTracker.historyRelays(plane);
 +        // A recovered socket ends the app's group subscription. Reconsider the current
 +        // plane once per connectivity generation, including after a cold reopen.
 +        if (rt.ctx.relays.recoveryRelays && rt.recoveryProbeGeneration !== generation) {
@@ -359,10 +416,18 @@ index 34f67f5..7ef6b80 100644
 +                rt.historyStalls.delete(relay);
 +            }
 +        }
-         const requestRelays = rt.historyTracker.historyRelays(plane);
++        // Standby is a last-resort history source only. Never subscribe to
++        // it or let a dead standby stall a responsive authenticated route.
++        const excluded = rt.historyTracker.excluded();
++        const stalled = plane.length && plane.every(url => excluded.includes(url));
++        const standby = stalled ? historyAlternates(rt.ctx.relays, getMarmotGroupView(rt.exposedState)?.relays ?? [])
++            .filter(url => !plane.includes(url)) : [];
++        const requestRelays = rt.historyTracker.historyRelays([...plane, ...standby]);
++        if (standby.length) routing.extra = [...routing.extra, ...standby];
          const cursor = await rt.guard.call(rt.groupId, 'store', () => readIngestCursor(rt.groupStore.artifact('ingestCursor')));
          if (!stillSyncing(rt))
-@@ -1413,8 +1432,15 @@ async function historyPass(rt, attempt) {
+             return undefined;
+@@ -1413,8 +1444,15 @@ async function historyPass(rt, attempt) {
          // one request over a larger backlog would silently return its newest part.
          // A backlog too deep for one pass is walked down first and then ingested
          // oldest-first, window by window (IngestCursor.resume).
@@ -379,7 +444,7 @@ index 34f67f5..7ef6b80 100644
              // No walk in progress: this pass begins one.
              rt.walkPasses = 0;
              rt.walkStartedAt = nowSeconds;
-@@ -1426,13 +1452,24 @@ async function historyPass(rt, attempt) {
+@@ -1426,13 +1464,24 @@ async function historyPass(rt, attempt) {
          // (A resumed walk pass reads neither floor; the rerun waits for the walk's end.)
          if (resuming === undefined)
              historyFlightOf(rt).rerun = undefined;
@@ -406,7 +471,22 @@ index 34f67f5..7ef6b80 100644
              active: () => stillSyncing(rt),
              nowSeconds: nowSeconds + CURSOR_FUTURE_SKEW_S,
              // A resumed window was measured by an earlier walk: allow the re-walk's two extra requests.
-@@ -1468,7 +1505,7 @@ async function historyPass(rt, attempt) {
+@@ -1443,13 +1492,7 @@ async function historyPass(rt, attempt) {
+         const { newlySilent } = rt.historyTracker.record(requestRelays, result);
+         for (const relayUrl of newlySilent)
+             rt.ctx.emit('relaySilent', { groupId: rt.groupId, relayUrl, reason: 'timeout' });
+-        for (const gap of result.gaps) {
+-            const key = `${gap.relay}\u241f${gap.createdAt}`;
+-            if (!gap.confirmed || rt.historyGapsReported.has(key))
+-                continue;
+-            rt.historyGapsReported.add(key);
+-            rt.ctx.emit('historyGap', { groupId: rt.groupId, relayUrl: gap.relay, createdAt: gap.createdAt });
+-        }
++        reportHistoryGaps(rt, result);
+         if (result.timedOut) {
+             // AC-PIPE-7: the whole batch — every page of the pass — is discarded, cursor untouched.
+             scheduleHistoryRetry(rt, attempt);
+@@ -1468,7 +1511,7 @@ async function historyPass(rt, attempt) {
                  return undefined;
              }
              const above = window.until === undefined ? (window.above ?? []) : [window.until, ...(window.above ?? [])];
@@ -415,7 +495,7 @@ index 34f67f5..7ef6b80 100644
              const moved = await rt.run('ingest', async (rtc) => {
                  if (stale(rtc))
                      return true;
-@@ -1492,17 +1529,19 @@ async function historyPass(rt, attempt) {
+@@ -1492,17 +1535,19 @@ async function historyPass(rt, attempt) {
          // and none stamped on a second a relay may have truncated.
          const absent = absentPins(cursor, {
              complete: true,
@@ -437,7 +517,7 @@ index 34f67f5..7ef6b80 100644
                      from: window.until + 1,
                      ...(window.above?.[0] === undefined ? {} : { until: window.above[0] }),
                      ...((window.above?.length ?? 0) > 1 ? { above: window.above.slice(1) } : {}),
-@@ -1526,6 +1565,7 @@ async function historyPass(rt, attempt) {
+@@ -1526,6 +1571,7 @@ async function historyPass(rt, attempt) {
              // A complete pass with no walk left to continue: the group caught up (GroupRuntime.caughtUp) — unless
              // connectivity was lost since this pass began (round 3): its fetch may predate the gap.
              if ((next === undefined || next === null) && rtc.connectivityGeneration === generation) {
@@ -445,6 +525,71 @@ index 34f67f5..7ef6b80 100644
                  rtc.caughtUp = true;
                  // AC-PIPE-15: the first complete sync since the load opens the send gate (it latches; a fence set by this
                  // very batch stopped the sync and bumped the generation, so a fencing pass never gets here).
+@@ -1622,6 +1668,46 @@ function scheduleHistoryRetry(rt, attempt) {
+         void runHistoryPass(rt, attempt + 1);
+     }, backoffMs(attempt));
+ }
++function reportHistoryGaps(rt, result) {
++    for (const gap of result.gaps) {
++        const key = `${gap.relay}\u241f${gap.createdAt}`;
++        if (!gap.confirmed || rt.historyGapsReported.has(key))
++            continue;
++        rt.historyGapsReported.add(key);
++        rt.ctx.emit('historyGap', { groupId: rt.groupId, relayUrl: gap.relay, createdAt: gap.createdAt });
++    }
++}
++// A relay can answer with empty history after missing a mirrored rotation.
++// Make a bounded read on reconnect, isolated from the normal cursor walk,
++// silence counters and live subscription. Only MLS-authenticated events apply.
++async function discoverRotation(rt, subscription, filter, walk) {
++    const current = getMarmotGroupView(rt.exposedState)?.relays ?? [];
++    const standby = rt.ctx.relays.rotationRelays?.(current) ?? [];
++    if (!standby.length) return;
++    const active = () => stillSyncing(rt) && rt.syncSubscription === subscription;
++    const result = await fetchHistoryPages((relays, query) => rt.guard.callSync(rt.groupId, 'transport', () =>
++        rt.ctx.transport.requestWithDeadline(relays, query, { timeoutMs: rt.ctx.historyTimeoutMs })),
++        standby, { ...filter, since: walk.from, ...(walk.until === undefined ? {} : { until: walk.until }) },
++        { active, maxPages: 4, pageLimit: 256 });
++    if (!active()) return;
++    reportHistoryGaps(rt, result);
++    if (result.timedOut) return;
++    if (!result.complete) {
++        const edge = result.resumeUntil;
++        if (edge === undefined || edge < walk.from || (walk.until !== undefined && edge >= walk.until)) return;
++        // Descend to the oldest missing edge before ingesting. Revisit the
++        // upper windows in ascending order, independently of the live cursor.
++        walk.above.push(walk.until);
++        walk.until = edge;
++        return;
++    }
++    if (result.events.length) {
++        const sorted = result.events.sort((a, b) => a.created_at - b.created_at);
++        await rt.run('ingest', rtc => active() ? ingestEvents(rtc, sorted, { fromSync: true }) : undefined);
++    }
++    walk.from = walk.until === undefined ? 0 : walk.until + 1;
++    walk.until = walk.above.pop();
++}
+ function startLiveSubscription(rt) {
+     if (!stillSyncing(rt) || rt.syncSubscription !== undefined)
+         return;
+@@ -1679,6 +1765,17 @@ function startLiveSubscription(rt) {
+         }
+         rt.syncSubscription = subscription;
+         rt.syncRouting = routing.key;
++        if (rt.ctx.relays.rotationRelays?.(getMarmotGroupView(rt.exposedState)?.relays ?? []).length) {
++            const walk = { from: 0, above: [] };
++            const probe = () => {
++                if (!stillSyncing(rt) || rt.syncSubscription !== subscription) return;
++                void discoverRotation(rt, subscription, filter, walk).catch(() => undefined).finally(() => {
++                    if (stillSyncing(rt) && rt.syncSubscription === subscription)
++                        rt.rotationTimer = rt.ctx.timers.set(probe, walk.until === undefined && !walk.from ? 15 * 60_000 : 5000);
++                });
++            };
++            probe();
++        }
+         // Catch-up: one history pass reaching back to the start of the last
+         // walk (minus the margin) fetches whatever reached a relay after that
+         // walk read it but below this subscription's `since` (never raising a
 diff --git a/node_modules/@941design/marmot/dist/client/original-commit-cache.js b/node_modules/@941design/marmot/dist/client/original-commit-cache.js
 index 5812432..8c991e1 100644
 --- a/node_modules/@941design/marmot/dist/client/original-commit-cache.js
@@ -615,15 +760,16 @@ index 5812432..8c991e1 100644
 +    });
 +}
 diff --git a/node_modules/@941design/marmot/dist/client/pipeline.js b/node_modules/@941design/marmot/dist/client/pipeline.js
-index da296cb..5b7dd33 100644
+index da296cb..135f7e8 100644
 --- a/node_modules/@941design/marmot/dist/client/pipeline.js
 +++ b/node_modules/@941design/marmot/dist/client/pipeline.js
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++import { historyAlternates, rotationRoute } from './relay-rotation.js';
 +import { encodeNostrRoutingV1, getNostrGroupIdHex, NOSTR_ROUTING_COMPONENT_ID } from '@941design/marmot-engine/core';
  import { APP_COMPONENTS_COMPONENT_ID, commitDigest, deserializeClientState, encodeGroupLifecycleV1, getMarmotGroupView, getKeyPackage, GROUP_LIFECYCLE_COMPONENT_ID, GROUP_PROFILE_COMPONENT_ID, getPubkeyLeafNodes, serializeApplicationRumor, serializeClientState, } from '@941design/marmot-engine/core';
  import { decideAutoCommit, decodeOwnCommitRecord, deriveStateNotifications, encodeOwnCommitRecord, nextOwnApplicationGeneration } from '@941design/marmot-engine/engine';
  import { appDataUpdateProposalType, decode, defaultProposalTypes, encode, getCredentialFromLeafIndex, mlsMessageDecoder, mlsMessageEncoder, nodeTypes, selfRemoveProposalType, } from '@941design/marmot-engine/mls';
-@@ -14,7 +15,7 @@ import { assertNoOwnDisbandPending, assertNotDisbanded, DISBAND_EXTENSION, disba
+@@ -14,7 +16,7 @@ import { assertNoOwnDisbandPending, assertNotDisbanded, DISBAND_EXTENSION, disba
  import { changesNeedingKeyPackageCheck, cleanupTargetRefusal, decideChanges } from './commit-redrive.js';
  import { beginLostLeaseAvailability } from './group-availability.js';
  import { announceTerminals, assertNotFenced, deliverTransition, dispatch, fenceGroup, lostMessagePlan, rejectSyncWaiters, rejectSyncWaitersFenced, parkWithdrawnWelcomes, planTransition, recordEquivocations, recordTransition, sentOnCanonicalBranch, syncedLeaseLostError, WITHDRAWN_DISPOSITION } from './group-history.js';
@@ -632,7 +778,7 @@ index da296cb..5b7dd33 100644
  import { clearRestorePending, deletePendingIntentRecord, deliveryLineageOf, rootIntentIdOf, listPendingIntentRecords, listQueuedRumorRecords, markRatchetSkipDelivered, nextSeq, OWN_COMMIT_EXTENSION, RATCHET_SKIP_EXTENSION, randomIntentId, RESTORE_PENDING_EXTENSION, readPendingIntentRecord, readQueuedRumorRecord, writeGroupState, raiseRootSpend, writeOwnCommitMarker, writePendingIntentRecord, writeQueuedRumorRecord, writeRatchetSkipMarker, writeTerminalLedgerEntry, isCommitRedrive, } from './group-records.js';
  import { enqueueTerminals, OWN_CHANGE_OUTBOX_EXTENSION, terminalKey } from './own-change-outbox.js';
  import { writeOwnMessage } from './own-messages.js';
-@@ -39,6 +40,82 @@ function relayPlaneFor(rt) {
+@@ -39,6 +41,92 @@ function relayPlaneFor(rt) {
      const view = getMarmotGroupView(rt.engine.state);
      return groupRelayPlane(view?.relays ?? [], rt.ctx.relays.defaults);
  }
@@ -643,6 +789,12 @@ index da296cb..5b7dd33 100644
 +    const before = getMarmotGroupView(deserializeClientState(record.pending.parentState))?.relays ?? [];
 +    const after = getMarmotGroupView(deserializeClientState(record.pending.newState))?.relays ?? [];
 +    const added = after.filter(url => !before.includes(url));
++    if (record.intent.rotation) {
++        const route = rotationRoute(rt.ctx.relays, before, record.intent.rotation);
++        if (!route || route.length !== after.length || !route.every(url => after.includes(url)) || added.length !== 1)
++            throw new MarmotError('commit-pending', 'Rotation no longer approved');
++        return added;
++    }
 +    if (!added.length || !before.every(url => after.includes(url))) return undefined;
 +    const approved = rt.ctx.relays.recoveryRelays?.(before) ?? [];
 +    // An ambiguous prior handoff cannot safely be discarded or sent elsewhere.
@@ -658,7 +810,7 @@ index da296cb..5b7dd33 100644
 +    // A legacy store may have snapshots without originals. Only the contiguous available
 +    // suffix is recoverable. A missing edge must not prevent current members from moving.
 +    for (const edge of edges) {
-+        const approved = rt.ctx.relays.recoveryRelays?.(edge.relays) ?? [];
++        const approved = [...edge.relays, ...historyAlternates(rt.ctx.relays, edge.relays)];
 +        const shared = additions.filter(url => approved.includes(url));
 +        if (!shared.length) break;
 +        const originals = edge.events;
@@ -689,7 +841,7 @@ index da296cb..5b7dd33 100644
 +    }));
 +    return additions.filter((_, i) => checks[i].status === 'fulfilled' && checks[i].value);
 +}
-+export async function expandRelaysIntent(rt) {
++export async function expandRelaysIntent(rt, rotation, signal) {
 +    const operation = 'expandRelays';
 +    const remaining = await preflight(rt, operation);
 +    assertMember(rt, operation);
@@ -701,21 +853,34 @@ index da296cb..5b7dd33 100644
 +    const snapshot = rt.engine.state;
 +    const view = getMarmotGroupView(snapshot);
 +    const extra = rt.ctx.relays.recoveryRelays?.(view?.relays ?? []) ?? [];
-+    if (!extra.length || !view?.nostrGroupId) return;
++    signal?.throwIfAborted();
++    if ((!rotation && !extra.length) || !view?.nostrGroupId) return;
++    if (rotation && (rotation.parent !== tagOf(snapshot) || !rt.caughtUp)) return;
 +    // Background repair must never commit a staged membership or policy change.
 +    if (Object.keys(snapshot.unappliedProposals).length)
 +        throw new MarmotError('commit-pending', 'expandRelays: staged proposals');
-+    const relays = [...new Set([...view.relays, ...extra])];
-+    if (relays.length === view.relays.length) return;
++    const relays = rotation ? rotationRoute(rt.ctx.relays, view.relays, rotation) : [...new Set([...view.relays, ...extra])];
++    if (!relays || (!rotation && relays.length === view.relays.length)) return;
 +    const data = encodeNostrRoutingV1({ nostrGroupId: view.nostrGroupId, relays });
 +    const components = [{ id: NOSTR_ROUTING_COMPONENT_ID, data }];
-+    const record = await recordIntent(rt, 'commit', { type: 'commit', components }, 'pending-publish', snapshot.groupContext.epoch);
-+    await driveIntent(rt, record, true);
++    const record = await recordIntent(rt, 'commit', { type: 'commit', components, ...(rotation && { rotation }) }, 'pending-publish', snapshot.groupContext.epoch);
++    if (rotation) rt.rotationAttempt = { id: record.intentId, signal };
++    try { await driveIntent(rt, record, true); }
++    finally { if (rotation) rt.rotationAttempt = undefined; }
 +}
  /** Commit-kind intents produce an own commit (or a proposal that changes the next commit) at the parent epoch. */
  function isCommitKind(kind) {
      return kind === 'commit' || kind === 'proposal' || kind === 'self-update';
-@@ -455,6 +532,16 @@ export function disbandProposals(state, selfPubkey) {
+@@ -63,7 +151,7 @@ function declaresOwnChange(record) {
+     // belt-and-braces guard that no input can make observable: it is deliberately redundant with the intent test.
+     if (record.kind !== 'commit' || intent.type !== 'commit')
+         return false;
+-    if (intent.removeLeafKeys !== undefined || intent.origin !== undefined)
++    if (intent.rotation || intent.removeLeafKeys !== undefined || intent.origin !== undefined)
+         return false;
+     return (intent.removeAccounts !== undefined ||
+         intent.invite !== undefined ||
+@@ -455,6 +543,16 @@ export function disbandProposals(state, selfPubkey) {
   * One Remove per leaf of `state` whose signature key (hex) is `leafKeys` or in it: a single key, or a key set (a device
   * chain, epic marmot-device-key-rotation AC-RM-3/4). The leaf index is resolved here, from the tree at hand.
   */
@@ -732,11 +897,12 @@ index da296cb..5b7dd33 100644
  function removeProposalsFor(state, leafKeys) {
      const wanted = new Set(typeof leafKeys === 'string' ? [leafKeys] : leafKeys);
      const out = [];
-@@ -660,7 +747,15 @@ async function confirmDisbandRecord(rt, record, attempt, live, hasCaller) {
+@@ -660,7 +758,16 @@ async function confirmDisbandRecord(rt, record, attempt, live, hasCaller) {
      if (rebuilt.failed && !hasCaller)
          throw rebuilt.error;
  }
 +function staleReplacement(rt, record) {
++    if (record.intent.rotation) return record.intent.rotation.parent !== tagOf(rt.engine.state);
 +    return record.intent.type === 'commit' && record.intent.invite && record.intent.removeLeafKeys &&
 +        (record.parentEpoch !== rt.engine.state.groupContext.epoch || record.inviteOperationRef !== 'replace:' + tagOf(rt.engine.state));
 +}
@@ -748,7 +914,7 @@ index da296cb..5b7dd33 100644
      if (record.intent.type === 'commit' && record.intent.origin === 'disband') {
          await confirmDisbandRecord(rt, record, attempt, live, hasCaller);
          return;
-@@ -834,6 +929,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+@@ -834,6 +941,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
                  await writeGroupState(tx.artifact('clientState'), newState);
              if (window !== undefined)
                  await writeWindow(tx.artifact('rewindTree'), window);
@@ -759,7 +925,7 @@ index da296cb..5b7dd33 100644
              const proposalCandidates = new Map();
              if (record.kind === 'proposal' && newState !== undefined) {
                  for (const ref of Object.keys(newState.unappliedProposals))
-@@ -843,7 +942,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+@@ -843,7 +954,10 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
              if (proposalCandidates.size > 0)
                  await writeOriginalProposalEvents(tx.artifact('retainedHistory'), proposalCandidates);
              if (window !== undefined && record.pending?.commitMessage !== undefined) {
@@ -771,7 +937,7 @@ index da296cb..5b7dd33 100644
              }
              await deletePendingIntentRecord(tx.artifact('pendingIntents'), record.intentId);
              // Epic marmot-application-publication-guard (S3, Design Decision 8): a guarded intent's outcome, in the deleting
-@@ -915,7 +1017,7 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
+@@ -915,7 +1029,7 @@ async function confirmRecord(rt, record, attempt, live, hasCaller = false) {
                  notifications,
                  createdAt: rt.joinedAtMs,
                  // AC-MX-6: the commit `devices.forget` recorded (removeLeafIntent) is the only one carrying removeLeafKeys.
@@ -780,7 +946,30 @@ index da296cb..5b7dd33 100644
              });
          }));
      }
-@@ -1221,7 +1323,7 @@ function stalePlaneFor(rt, record) {
+@@ -1114,7 +1228,7 @@ async function onPublishTerminal(rt, record, opts, cause, details) {
+  */
+ async function onPublishFailed(rt, record, opts, error) {
+     const attempts = record.attempts + 1;
+-    if (attempts >= rt.ctx.maxPublishAttempts) {
++    if (!record.intent.rotation?.handedOff && attempts >= rt.ctx.maxPublishAttempts) {
+         if (isCommitKind(record.kind) && record.envelope !== undefined && (await probeStored(rt, record, record.envelope)) === 'stored')
+             return 'stored';
+         // The retry ceiling (options.maxPublishAttempts) turns a retryable intent terminal.
+@@ -1124,8 +1238,11 @@ async function onPublishFailed(rt, record, opts, error) {
+     if (opts.live !== undefined && record.kind !== 'application')
+         rt.engine.publishFailed(opts.live);
+     const bumped = { ...record, attempts };
+-    await rt.guard.call(rt.groupId, 'store', () => rt.groupStore.transaction((tx) => writePendingIntentRecord(tx.artifact('pendingIntents'), bumped)));
+-    schedulePublishRetry(rt, bumped.intentId, bumped.attempts);
++    try {
++        await rt.guard.call(rt.groupId, 'store', () => rt.groupStore.transaction((tx) => writePendingIntentRecord(tx.artifact('pendingIntents'), bumped)));
++    } finally {
++        if (!publicationRuntimeEnded(rt)) schedulePublishRetry(rt, bumped.intentId, bumped.attempts);
++    }
+     if (opts.hasCaller) {
+         throw new MarmotError('publish-failed', `send: publish of intent ${record.intentId} was not accepted by any relay`, {
+             cause: error,
+@@ -1221,7 +1338,7 @@ function stalePlaneFor(rt, record) {
   * no budget — so it is armed/spent exactly like a timeout and the ceiling still ends it; a disposal propagates.
   */
  async function probeStored(rt, record, envelope) {
@@ -789,7 +978,7 @@ index da296cb..5b7dd33 100644
      let result;
      try {
          result = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.requestWithDeadline(relays, { ids: [envelope.id] }, { timeoutMs: rt.ctx.historyTimeoutMs }));
-@@ -1378,7 +1480,7 @@ async function runBeforePublishHooks(rt, record, opts) {
+@@ -1378,7 +1495,7 @@ async function runBeforePublishHooks(rt, record, opts) {
              window: () => windowAfterOwnCommit(rt, { parentState, commit: commitMessage, newState, stamp }),
              createdAt: rt.joinedAtMs,
              // AC-MX-6 counterpart: the commit `devices.forget` recorded (removeLeafIntent) is the only one carrying removeLeafKeys.
@@ -798,7 +987,7 @@ index da296cb..5b7dd33 100644
              resumed: opts.live === undefined,
          });
      }
-@@ -1992,7 +2094,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -1992,7 +2109,7 @@ async function settlePublishedRecord(rt, staged, opts) {
          await remintStaleRedrive(rt, record, opts.fromRetryTimer === true);
          return;
      }
@@ -807,16 +996,26 @@ index da296cb..5b7dd33 100644
          let remint;
          if (record.reenqueuedFrom !== undefined && record.intent.type === 'self-update') {
              remint = await remintStaleReenqueue(rt, record, opts.fromRetryTimer === true);
-@@ -2004,7 +2106,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2004,8 +2121,16 @@ async function settlePublishedRecord(rt, staged, opts) {
          // (nothing can ever follow). A probe timeout keeps the record and retries; only timer-driven timeouts spend the
          // publish budget, so the intent fails after maxPublishAttempts timer-driven retries (see staleProbe).
          let retained = remint === 'fenced' ? undefined : staleOwnCommitWindow(rt, record);
 -        if (retained !== undefined) {
+-            const found = await staleProbe(rt, record, envelope, opts.fromRetryTimer === true);
 +        if (retained !== undefined && record.state !== 'pending-confirm') {
-             const found = await staleProbe(rt, record, envelope, opts.fromRetryTimer === true);
++            // A pre-send marker is not evidence that any peer saw this fork.
++            // Keep the unresolved record outside fork choice until readback.
++            const found = record.intent.rotation?.handedOff
++                ? await probeStored(rt, record, envelope)
++                : await staleProbe(rt, record, envelope, opts.fromRetryTimer === true);
++            if (record.intent.rotation?.handedOff && found !== 'stored') {
++                armStaleProbeRetry(rt, record.intentId, Math.max(5, record.attempts));
++                return;
++            }
              if (found === 'retry')
                  return;
-@@ -2081,7 +2183,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+             if (found !== 'stored')
+@@ -2081,13 +2206,24 @@ async function settlePublishedRecord(rt, staged, opts) {
          return;
      }
      const envelope = record.envelope;
@@ -826,7 +1025,24 @@ index da296cb..5b7dd33 100644
      let alreadyThere = false;
      // Epic marmot-application-publication-guard: a guarded record whose PERSISTED counter is 0 was never handed to any
      // transport (the counter is written before every handoff), so no relay can hold its envelope — nothing to probe.
-@@ -2100,7 +2203,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+     // The raw field, not `handoffsOf`: a record persisted without the counter may have been handed over.
+     const neverHandedOver = isGuardedIntent(record, rt.ctx) && record.handoffs === 0;
+-    if (opts.probeFirst && !neverHandedOver) {
++    if (record.intent.rotation?.handedOff) {
++        // Never discard a possibly accepted commit or mint another one on the
++        // same parent while the standby has not yet made this one readable.
++        const verdict = await probeStored(rt, record, envelope);
++        if (verdict === 'timeout') {
++            await onPublishFailed(rt, record, opts, new Error('Waiting for rotation readback'));
++            return;
++        }
++        alreadyThere = verdict === 'stored';
++    }
++    else if (opts.probeFirst && !neverHandedOver) {
+         // A probe that throws is treated like one that timed out (`own-commit-probe-retry-unbounded`): the record goes to
+         // its publish retry, which spends `maxPublishAttempts` and drops it as before once exhausted. Letting it reject
+         // the resume run instead re-ran the whole resume on the backoff forever, never spending an attempt.
+@@ -2100,7 +2236,7 @@ async function settlePublishedRecord(rt, staged, opts) {
                  throw error;
          }
          assertNotDisposed(rt);
@@ -835,7 +1051,7 @@ index da296cb..5b7dd33 100644
              // A HELD guarded record goes back to its hold backoff (Design Decision 5), never to a publish retry: that would
              // arm a second timer beside the reconsider timer (at `backoffMs(attempts)`, 0 ms for attempts 0) and ask the
              // guard outside the schedule. An already armed reconsider timer is left as it is.
-@@ -2111,7 +2214,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2111,7 +2247,8 @@ async function settlePublishedRecord(rt, staged, opts) {
              schedulePublishRetry(rt, record.intentId, record.attempts);
              return;
          }
@@ -845,45 +1061,84 @@ index da296cb..5b7dd33 100644
      }
      if (!alreadyThere) {
          // AC-HOOK-2: after the staging transaction (and the probe), before the first publish of this envelope.
-@@ -2159,9 +2263,12 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2159,9 +2296,40 @@ async function settlePublishedRecord(rt, staged, opts) {
              return;
          }
          let responses;
 +        let targets = relays;
++        if (record.intent.rotation && !opts.live && (publicationRuntimeEnded(rt) || !rt.caughtUp || !rt.sendGateOpen)) {
++            if (!publicationRuntimeEnded(rt)) schedulePublishRetry(rt, record.intentId, 3);
++            return;
++        }
          try {
 -            // Inside the try: a transport whose publish() throws synchronously takes the same recovery path.
 -            responses = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(relays, envelope));
 +            if (additions) targets = await bridgeHistory(rt, additions);
 +            assertNotDisposed(rt);
 +            if (!targets.length) throw new Error('No recovery relay retained the transition history');
++            if (record.intent.rotation && (publicationRuntimeEnded(rt) || !rt.caughtUp || !rt.sendGateOpen ||
++                (rt.rotationAttempt?.id === record.intentId && rt.rotationAttempt.signal.aborted))) {
++                if (rt.rotationAttempt?.id !== record.intentId) {
++                    if (opts.live) rt.engine.publishFailed(opts.live);
++                    if (!publicationRuntimeEnded(rt)) schedulePublishRetry(rt, record.intentId, 3);
++                    return;
++                }
++                return onPublishTerminal(rt, record, opts, new Error('Rotation cancelled before handoff'),
++                    { reason: 'publish-refused', attempts: record.attempts });
++            }
++            // Persist possible delivery *before* handing the envelope to the transport.
++            // A crash or lost OK must never allow a second commit on this parent.
++            if (record.intent.rotation && !record.intent.rotation.handedOff) {
++                const marked = { ...record, intent: { ...record.intent, rotation: { ...record.intent.rotation, handedOff: true } } };
++                await rt.guard.call(rt.groupId, 'store', () => rt.groupStore.transaction(tx =>
++                    writePendingIntentRecord(tx.artifact('pendingIntents'), marked)));
++                record = marked;
++                assertNotDisposed(rt);
++                if (publicationRuntimeEnded(rt) || !rt.caughtUp || !rt.sendGateOpen ||
++                    (rt.rotationAttempt?.id === record.intentId && rt.rotationAttempt.signal.aborted)) {
++                    return onPublishTerminal(rt, record, opts, new Error('Rotation cancelled before handoff'),
++                        { reason: 'publish-refused', attempts: record.attempts });
++                }
++            }
 +            responses = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(targets, envelope));
          }
          catch (error) {
              // 'stored': the retry ceiling was reached but a relay holds the envelope — confirm it below.
-@@ -2170,7 +2277,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+@@ -2170,15 +2338,31 @@ async function settlePublishedRecord(rt, staged, opts) {
          }
          assertNotDisposed(rt);
          if (responses !== undefined) {
 -            const { outcome } = classifyPublish(relays, responses);
 +            const { outcome } = classifyPublish(targets, responses);
++            if (outcome === 'terminal' && staged.intent.rotation?.handedOff) {
++                await onPublishFailed(rt, record, opts, new Error('Previously attempted rotation remains unavailable'));
++                return;
++            }
              if (outcome === 'terminal') {
                  await onPublishTerminal(rt, record, opts, new Error('every relay refused the publish'), { reason: 'publish-refused', responses, attempts: record.attempts + 1 });
                  return;
-@@ -2179,6 +2286,13 @@ async function settlePublishedRecord(rt, staged, opts) {
+             }
+-            if (outcome === 'retryable' && (await onPublishFailed(rt, record, opts, new Error('no relay accepted the publish'))) === 'handled')
++            let unreadable = false;
++            if (record.intent.rotation && outcome === 'accepted') {
++                unreadable = (await probeStored(rt, record, envelope)) !== 'stored';
++            }
++            if ((unreadable || outcome === 'retryable') && (await onPublishFailed(rt, record, opts, new Error('no verified relay handoff'))) === 'handled')
                  return;
          }
      }
 +    // Only after an added relay accepted the commit, mirror it for clients on the original route.
 +    if (additions) {
 +        try {
-+            void rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(relayPlaneFor(rt), envelope)).catch(() => undefined);
++            const original = getMarmotGroupView(deserializeClientState(record.pending.parentState)).relays;
++            void rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(original, envelope)).catch(() => undefined);
 +        } catch { /* the original route may be entirely offline */ }
 +        assertNotDisposed(rt);
 +    }
      // A guarded record found already on a relay (the resume probe) settles without a guard call: it is no longer held — its
      // persisted hold goes with the confirming write and its book entry (and timer) with it. `relay-accepted` is emitted here.
      const guardedSettle = isGuardedIntent(record, rt.ctx);
-@@ -2325,6 +2439,18 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
+@@ -2325,6 +2509,19 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
      };
      // What the commit is built from: the stored intent, or (a commit re-drive) the payload rebuilt in memory after the DD11 checks.
      const build = redrive?.intent ?? record.intent;
@@ -891,9 +1146,10 @@ index da296cb..5b7dd33 100644
 +    if (routing) {
 +        const view = getMarmotGroupView(rt.engine.state);
 +        const extra = rt.ctx.relays.recoveryRelays?.(view?.relays ?? []) ?? [];
-+        const expected = extra.length && view?.nostrGroupId && encodeNostrRoutingV1({
-+            nostrGroupId: view.nostrGroupId, relays: [...new Set([...view.relays, ...extra])],
-+        });
++        const routes = build.rotation
++            ? build.rotation.parent === tagOf(rt.engine.state) && rotationRoute(rt.ctx.relays, view?.relays ?? [], build.rotation)
++            : extra.length && [...new Set([...view.relays, ...extra])];
++        const expected = routes && view?.nostrGroupId && encodeNostrRoutingV1({ nostrGroupId: view.nostrGroupId, relays: routes });
 +        if (!expected || !routing.data || toHex(expected) !== toHex(routing.data) || Object.keys(rt.engine.state.unappliedProposals).length) {
 +            await failBuild(new Error('Relay expansion no longer applicable'), undefined, 'concurrent-change');
 +            return;
@@ -902,7 +1158,7 @@ index da296cb..5b7dd33 100644
      // A resumed commit-kind intent whose epoch has moved on must be dropped before staging, or the engine
      // enters PendingPublish for a commit this path then discards.
      if (isCommitKind(record.kind) && record.parentEpoch !== rt.engine.state.groupContext.epoch) {
-@@ -2371,6 +2497,17 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
+@@ -2371,6 +2568,17 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
      // A rekey makes no signer call at all (AC-REKEY-11): its patch comes from the account store, its proof is the stored one,
      // and the account pubkey is only ever used by the commit kinds that build Welcomes.
      const selfPubkey = isRekeyRecord(record) ? '' : await callSignerForGroup(rt, () => rt.ctx.signer.getPublicKey());
@@ -920,14 +1176,14 @@ index da296cb..5b7dd33 100644
      // S5/AC-INVITE-4: every Add an own commit carries admits a member, so staged Adds (a non-admin's
      // accepted proposal, an admin's) get Welcomes exactly like an invite's listed invitees. Looked up
      // before the engine stages anything (a staged commit must not wait on relays).
-@@ -3724,5 +3861,5 @@ function leafHeldOnCanonicalPath(rt, account, leafKey, approvalEpoch) {
+@@ -3724,5 +3932,5 @@ function leafHeldOnCanonicalPath(rt, account, leafKey, approvalEpoch) {
  /** Epic marmot-decline-cleanup-durability S3: the caller's reference, already validated (`group-runtime.ts` `inviteOptionsOf`). */
 -inviteOperationRef, onRecorded) {
 +inviteOperationRef, onRecorded, replacement) {
      const remaining = await preflight(rt, 'invite');
      assertMember(rt, 'invite');
      assertSendGateOpen(rt, 'invite');
-@@ -3742,7 +3879,14 @@ inviteOperationRef, onRecorded) {
+@@ -3742,7 +3950,14 @@ inviteOperationRef, onRecorded) {
      }
      // S5 seam (architecture.md "S4 <-> S5"): this check stays AFTER applyProposalPolicy and as plain synchronous
      // code over the window — S5's elected-SelfRemove wait lands in or before applyProposalPolicy, never after it.
@@ -943,7 +1199,7 @@ index da296cb..5b7dd33 100644
      if (reopenedLeafKey !== undefined) {
          const self = await callSignerForGroup(rt, () => rt.ctx.signer.getPublicKey());
          if (leafHeldOnCanonicalPath(rt, self, reopenedLeafKey, approvalEpoch)) {
-@@ -3754,8 +3898,14 @@ inviteOperationRef, onRecorded) {
+@@ -3754,8 +3969,14 @@ inviteOperationRef, onRecorded) {
      const record = await recordIntent(rt, 'commit', {
          type: 'commit',
          invite: { invitees: invitees.map((i) => ({ event: i.event, inviteeRef: i.inviteeRef })) },
@@ -959,6 +1215,46 @@ index da296cb..5b7dd33 100644
      onRecorded?.(record.intentId);
      await driveIntent(rt, record, true);
      return {
+diff --git a/node_modules/@941design/marmot/dist/client/relay-rotation.js b/node_modules/@941design/marmot/dist/client/relay-rotation.js
+new file mode 100644
+index 0000000..c6291dd
+--- /dev/null
++++ b/node_modules/@941design/marmot/dist/client/relay-rotation.js
+@@ -0,0 +1,34 @@
++// Alternate history reads are independent of current writer selection. Only a
++// recognized public set may disclose a group tag to a bundled standby.
++export function historyAlternates(policy, route) {
++    const expansion = policy.recoveryRelays?.(route) ?? [];
++    const standby = policy.rotationRelays?.([...route, ...expansion]) ?? [];
++    return [...new Set([...expansion, ...standby])];
++}
++
++export function rotationRoute(policy, before, rotation) {
++    if (!rotation || !before.includes(rotation.remove) ||
++        !policy.rotationRelays?.(before).includes(rotation.add) || before.includes(rotation.add)) return;
++    return before.map(url => url === rotation.remove ? rotation.add : url);
++}
++
++// Only complete transition probes count. Restarting, reconnecting or rapidly
++// changing epochs cannot turn one transient failure into three observations.
++export async function recordHealth(view, routes, healthy, now) {
++    const key = 'route-health-v1';
++    const signature = JSON.stringify([...routes].sort());
++    const previous = await view.get(key);
++    const fresh = previous?.signature === signature && now >= previous.at && now - previous.at <= 2 * 3600000;
++    const counters = [];
++    let remove;
++    for (const url of [...routes].sort()) {
++        if (healthy.has(url)) continue;
++        const old = fresh && previous.counters.find(c => c.url === url);
++        const row = !old ? { url, since: now, last: now, count: 1 }
++            : now - old.last < 300000 ? old : { ...old, last: now, count: old.count + 1 };
++        counters.push(row);
++        if (!remove && row.count >= 3 && now - row.since >= 600000) remove = url;
++    }
++    await view.put(key, { signature, counters, at: now });
++    return remove;
++}
 diff --git a/node_modules/@941design/marmot/dist/client/transport-policy.js b/node_modules/@941design/marmot/dist/client/transport-policy.js
 index 768a209..e56be6d 100644
 --- a/node_modules/@941design/marmot/dist/client/transport-policy.js

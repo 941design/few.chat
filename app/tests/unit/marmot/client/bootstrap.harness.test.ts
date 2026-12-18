@@ -371,6 +371,7 @@ describe('structural attach against the real library (groupCreated / groupJoined
     expect(originals.length).toBe(8);
     await sendKind9(a, group, 'Do not copy this chat');
     const all = other.storedEvents.filter(e => e.kind === 445);
+    relay.storedEvents.splice(0);
     expect(all.length).toBe(9);
     const before = group.epoch;
     other.storedEvents.splice(0);
@@ -379,9 +380,135 @@ describe('structural attach against the real library (groupCreated / groupJoined
     expect(other.storedEvents.filter(e => e.kind === 445).map(e => e.id).sort()).toEqual(originals.sort());
     expect(await group.repairTransitionCopies(control.signal, true)).toContain(second);
     expect(other.storedEvents.filter(e => e.kind === 445).map(e => e.id).sort()).toEqual(all.map(e => e.id).sort());
+    expect(relay.storedEvents.filter(e => e.kind === 445).map(e => e.id).sort()).toEqual(all.map(e => e.id).sort());
     expect(group.epoch).toBe(before);
     control.abort();
     await expect(group.repairTransitionCopies(control.signal)).rejects.toThrow();
+  }, 20_000);
+
+  for (const loseAck of [false, true]) it(`rotates one persistently failing route and recovers a lost mirror (lost ACK: ${loseAck})`, async ({ onTestFinished }) => {
+    const degraded = new FakeRelay();
+    const standby = new FakeRelay();
+    const old = await degraded.start();
+    const next = await standby.start();
+    onTestFinished(() => degraded.stop());
+    onTestFinished(() => standby.stop());
+    let now = Date.now();
+    let fail = true;
+    let readable = false;
+    let hideCommit = true;
+    let ascended = false;
+    let standbyProbe: (() => void) | undefined;
+    const memberStore = createMemoryPersistence();
+    const liveRoutes: string[][] = [];
+    const persistence = createMemoryPersistence();
+    function configured(secret = SECRET_A) {
+      const input = baseInput(secret, secret === SECRET_A ? persistence : memberStore);
+      input.groupRecovery = {
+        peerRelays: [relayUrl], recoveryRelays: () => [],
+        rotationRelays: routes => routes.includes(old) && routes.includes(relayUrl) ? [next] : [],
+      };
+      input.clientOptions = { ...input.clientOptions, maxPublishAttempts: 1, clock: { now: () => now }, timers: {
+        set(callback, ms) {
+          if (ms === 900000 && secret === SECRET_B) standbyProbe = callback;
+          return setTimeout(callback, ms === 5000 && secret === SECRET_B ? 5 : ms);
+        },
+        clear(timer) { clearTimeout(timer as ReturnType<typeof setTimeout>); },
+      } };
+      input.seams!.createTransport = relays => {
+        const base = createClientTransport({ relays });
+        const network = base.transport;
+        return { ...base, transport: { ...network,
+          async publish(targets, event, opts) {
+            if (targets.includes(old) && standby.storedEvents.some(e => e.id === event.id)) return {};
+            const responses = await network.publish(targets, event, opts);
+            if (loseAck && hideCommit && targets.includes(next) && new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size > 1) return {};
+            return responses;
+          },
+          subscription(targets, filter) {
+            liveRoutes.push([...targets]);
+            return network.subscription(targets, filter);
+          },
+          async requestWithDeadline(targets, filters, opts) {
+            if (targets.includes(next) && hideCommit && new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size > 1)
+              return { events: [], timedOut: false, silentRelays: [] };
+            if ([filters].flat().some(f => f.ids) && ((targets.includes(old) && fail) || (targets.includes(next) && !readable)))
+              return { events: [], timedOut: false, silentRelays: [] };
+            const result = await network.requestWithDeadline(targets, filters, opts);
+            const filter = [filters].flat()[0];
+            if (secret === SECRET_B && targets.includes(next) && filter.kinds?.includes(445)) {
+              if ((filter.since ?? 0) > 0) ascended = true;
+              return { ...result, events: [...result.events].sort((a, b) => b.created_at - a.created_at).slice(0, 3) };
+            }
+            if (targets.includes(relayUrl) && [filters].flat().some(f => f.ids))
+              return { ...result, timedOut: true };
+            return result;
+        } } };
+      };
+      return input;
+    }
+    const a = await boot(configured());
+    const b = await boot(configured(SECRET_B));
+    const group = await a.handle.client.groups.create('Managed', { relays: [relayUrl, old] });
+    await group.synced();
+    await group.invite([await keyPackageOf(a, b.handle.pubkey)]);
+    await expect.poll(async () => (await b.handle.client.invitations.pending()).length).toBe(1);
+    const joined = await b.handle.client.invitations.accept((await b.handle.client.invitations.pending())[0].id);
+    await joined.synced();
+    const id = group.id;
+    const epoch = group.epoch;
+    const signal = new AbortController().signal;
+    await sendKind9(a, group, 'Pre-rotation chat');
+    const before = relay.storedEvents.filter(e => e.kind === 445);
+    expect(before).toHaveLength(2);
+    await group.repairTransitionCopies(signal, true, true);
+    await group.repairTransitionCopies(signal, true, true);
+    now += 300000;
+    fail = false;
+    await group.repairTransitionCopies(signal, true, true);
+    fail = true;
+    await group.repairTransitionCopies(signal, true, true);
+    now += 300000;
+    await group.repairTransitionCopies(signal, true, true);
+    expect(standby.storedEvents).toHaveLength(0);
+    await a.teardown();
+    let admin = await boot(configured());
+    let restored = (await admin.handle.client.groups.get(id))!;
+    await restored.synced();
+    now += 300000;
+    await restored.repairTransitionCopies(signal, true, true);
+    expect(standby.storedEvents.map(e => e.id)).toContain(before[0].id);
+    expect(restored.epoch).toBe(epoch);
+    expect(liveRoutes.some(route => route.includes(next))).toBe(false);
+    readable = true;
+    now += 300000;
+    await expect(restored.repairTransitionCopies(signal, true, true)).rejects.toMatchObject({ code: 'publish-failed' });
+    expect(restored.epoch).toBe(epoch);
+    expect(joined.epoch).toBe(epoch);
+    await admin.teardown();
+    hideCommit = false;
+    admin = await boot(configured());
+    restored = (await admin.handle.client.groups.get(id))!;
+    await restored.synced();
+    await expect.poll(() => restored.epoch, { timeout: 8000 }).toBe(epoch + BigInt(1));
+    expect(restored.relays).toEqual([relayUrl, next].sort());
+    // The mirror was lost on both old relays, but they still answer requests.
+    expect(joined.relays).toContain(old);
+    expect(standbyProbe).toBeDefined();
+    const signer = createAppSigner(SECRET_A);
+    const filler = await Promise.all(Array.from({ length: 20 }, (_, index) => signer.signEvent({
+      kind: 445, created_at: Math.floor(Date.now() / 1000) - 600 + index,
+      tags: [['h', restored.nostrGroupId]], content: 'unrelated',
+    })));
+    standby.storedEvents.push(...filler);
+    standbyProbe!();
+    await expect.poll(() => joined.relays, { timeout: 5000 }).toEqual(restored.relays);
+    expect(ascended).toBe(true);
+    await restored.repairTransitionCopies(signal, true, true);
+    expect(standby.storedEvents.map(e => e.id)).not.toContain(before[1].id);
+    const count = new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size;
+    await sendKind9(admin, restored, 'New route');
+    expect(new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size).toBe(count + 1);
   }, 20_000);
 
   it('replaces only the approved member device in one epoch with an exact private offer', async () => {

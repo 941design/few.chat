@@ -161,7 +161,7 @@ export interface BootstrapInput {
   relays: readonly string[];
   /** Deployment policy for authenticated group updates and peer recovery. */
   excludeChat?: (content: string) => boolean;
-  groupRecovery?: { recoveryRelays: RecoveryPolicy; peerRelays: readonly string[] };
+  groupRecovery?: { rotationRelays?: RecoveryPolicy; recoveryRelays: RecoveryPolicy; peerRelays: readonly string[] };
   /** Relay-settings rebuild: retain discovery access without retaining old defaults. */
   relayRebuild?: { previousRelays: readonly string[]; rotatingKeyPackages: () => boolean; expectedPubkey?: string };
   /**
@@ -514,7 +514,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       transport: transport.transport,
       stores,
       ...(input.guardApplicationPublications ? { publicationGuard } : {}),
-      relays: { defaults: [...input.relays], mode: 'discover', ...(recoveryRelays && { recoveryRelays, excludeChat: input.excludeChat }) },
+      relays: { defaults: [...input.relays], mode: 'discover', ...(recoveryRelays && { recoveryRelays, rotationRelays: input.groupRecovery?.rotationRelays, excludeChat: input.excludeChat }) },
       history: {
         append: (entry) => queue.runInCallback(entry.groupId, () => input.history.append(entry)),
         withdraw: (groupId, ids) => queue.runInCallback(groupId, () => input.history.withdraw(groupId, ids)),

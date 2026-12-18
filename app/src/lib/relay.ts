@@ -1,4 +1,4 @@
-import { DEFAULT_RELAYS, STORAGE_KEYS, ORIGINAL_PUBLIC_RELAYS, PUBLIC_RECOVERY_RELAYS, PUBLIC_RELAYS } from '../types'
+import { DEFAULT_RELAYS, PUBLIC_GROUP_OPERATORS_V1, STORAGE_KEYS, ORIGINAL_PUBLIC_RELAYS, PUBLIC_RECOVERY_RELAYS, PUBLIC_RELAYS } from '../types'
 import { fencedSetItem } from './deviceWipeLock'
 
 export function getEffectiveRelays(): string[] {
@@ -43,6 +43,12 @@ export function groupRecoverySettings(account: readonly string[]) {
   return {
     // Implicit new defaults should not expose unrelated groups to new recovery operators.
     peerRelays: account === PUBLIC_RELAYS ? ORIGINAL_PUBLIC_RELAYS : account,
+    rotationRelays(current: readonly string[]): readonly string[] {
+      if (current.length !== PUBLIC_RELAYS.length) return []
+      const origins = new Set(current.map(url => url.endsWith('/') ? url.slice(0, -1) : url))
+      const spare = PUBLIC_GROUP_OPERATORS_V1.filter(url => !origins.has(url))
+      return origins.size === current.length && spare.length === 1 ? spare : []
+    },
     recoveryRelays(current: readonly string[]): readonly string[] {
       if (current.length !== ORIGINAL_PUBLIC_RELAYS.length ||
           !ORIGINAL_PUBLIC_RELAYS.every(origin => current.includes(origin) || current.includes(origin + '/'))) return []

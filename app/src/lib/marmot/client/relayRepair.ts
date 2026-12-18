@@ -55,7 +55,7 @@ export function scheduleRelayRepair(
   return { observe, changed: schedule };
 }
 
-/** Repair lost copies without minting new MLS commits or changing the approved route set. */
+/** Repair missing copies and let the SDK evaluate sustained failures under the group rotation policy. */
 export function maintainTransitionCopies(
   group: Pick<MarmotGroup, 'activeAdmins' | 'relays' | 'epoch' | 'repairTransitionCopies'>,
   account: string, active: () => boolean, report: (error: unknown) => void,
@@ -80,7 +80,7 @@ export function maintainTransitionCopies(
     lastEpoch = group.epoch;
     let retry = true;
     try {
-      const covered = await group.repairTransitionCopies(current.signal, true);
+      const covered = await group.repairTransitionCopies(current.signal, true, true);
       if (!current.signal.aborted && active()) retry = covered.length < group.relays.length;
     } catch (error) {
       if (!current.signal.aborted && active()) report(error);

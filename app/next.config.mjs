@@ -1,4 +1,12 @@
 import { execSync } from 'child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+// Webpack treats node_modules as immutable at a given package version.
+// patch-package can change the runtime without changing that version.
+const marmotRevision = createHash('sha256')
+  .update(readFileSync(new URL('./patches/@941design+marmot+0.2.0-alpha.8.patch', import.meta.url)))
+  .digest('hex');
 
 // When invoked via `make build`, BUILD_VERSION is passed as an env var so both
 // the bundle and version.json derive from the same computed value. Fall back to
@@ -28,6 +36,9 @@ const nextConfig = {
   swcMinify: false,
 
   webpack: (config) => {
+    if (config.cache?.type === 'filesystem') {
+      config.cache.version = (config.cache.version ?? '') + ':' + marmotRevision;
+    }
     // Import `.md` content files as raw strings (long-form page content lives in
     // markdown, per CLAUDE.md's content/i18n split). `asset/source` yields the
     // file's text as the module's default export — resolved at build time, so it
