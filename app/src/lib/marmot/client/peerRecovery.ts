@@ -32,13 +32,14 @@ export function groupPeerRecovery(
       stopSession = undefined;
       return;
     }
-    // Reserve room for both established group routes and account-configured
-    // alternatives even when one of the lists exhausts the SDK's 16-relay bound.
+    // A personal relay is not authorization to expose a private group's recovery tag.
+    // The fallback for groups with no explicit routing matches the SDK's delivery policy.
     const canonical = (urls: readonly string[]) =>
       [...new Set(urls.map(canonicalRelayUrl).filter((url): url is string => url !== undefined))];
     const groupRelays = canonical(group.relays);
     const approved = canonical(recoveryRelays?.(group.relays) ?? []);
-    const relays = [...new Set([...groupRelays.slice(0, 8), ...approved, ...canonical(accountRelays), ...groupRelays])].slice(0, 16);
+    const routes = group.relays.length ? groupRelays : canonical(accountRelays);
+    const relays = [...new Set([...routes.slice(0, 8), ...approved, ...routes])].slice(0, 16);
     const gap = previousSync === 'synced' && availability.sync === 'syncing';
     previousSync = availability.sync;
     if (stopSession && !gap && relays.length === previousRelays.length &&

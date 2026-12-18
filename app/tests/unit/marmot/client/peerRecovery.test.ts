@@ -14,7 +14,7 @@ it('retries a missing peer and failed listener independently while ordinary grou
     ['wss://account'], true, () => true, report);
   update({ membership: 'member', writable: false, fence: { state: 'clear' }, sync: 'syncing' });
   await vi.advanceTimersByTimeAsync(0);
-  expect(request).toHaveBeenCalledExactlyOnceWith({ groupId: 'g', relays: ['wss://group/', 'wss://account/'] });
+  expect(request).toHaveBeenCalledExactlyOnceWith({ groupId: 'g', relays: ['wss://group/'] });
   expect(report).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(respond).toHaveBeenCalledTimes(2);
@@ -37,7 +37,7 @@ it('serializes requests across a reconnect and stops probing a quiet group', asy
   let reconnect!: () => void;
   const update = groupPeerRecovery({ respond, request }, { id: 'g', relays: ['wss://group'] },
     ['wss://alternate'], true, () => true, vi.fn(), (relays, listener) => {
-      expect(relays).toContain('wss://alternate/');
+      expect(relays).toEqual(['wss://group/']);
       reconnect = listener;
     });
   const member = { membership: 'member', fence: { state: 'clear' } } as const;

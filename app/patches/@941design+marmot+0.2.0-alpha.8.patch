@@ -1,5 +1,5 @@
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.d.ts b/node_modules/@941design/marmot/dist/client/create-client.d.ts
-index 1690b73..8d4d26c 100644
+index 1690b73..fbbba82 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.d.ts
 +++ b/node_modules/@941design/marmot/dist/client/create-client.d.ts
 @@ -30,6 +30,7 @@ import type { AvailabilityObservation } from './group-availability.js';
@@ -19,16 +19,18 @@ index 1690b73..8d4d26c 100644
      readonly defaults: readonly string[];
      readonly mode: 'discover' | 'fixed';
  }
-@@ -892,6 +895,8 @@ export type { AvailabilityEndReason, AvailabilityObservation, FenceCause, GroupA
+@@ -892,6 +895,10 @@ export type { AvailabilityEndReason, AvailabilityObservation, FenceCause, GroupA
  export interface MarmotGroup {
      readonly id: string;
      readonly nostrGroupId: string;
 +    /** Admin only. Add the configured recovery relays without replacing existing routes. */
 +    expandRelays(): Promise<void>;
++    /** Return routes serving all eligible signed transitions after bounded repair. */
++    repairTransitionCopies(signal: AbortSignal): Promise<readonly string[]>;
      readonly name: string;
      /** The group's description (`marmot.group.profile.v1`); `''` for a group created without one. Changes with a committed `rename`. */
      readonly description: string;
-@@ -1515,6 +1520,8 @@ export interface MarmotClient {
+@@ -1515,6 +1522,8 @@ export interface MarmotClient {
          sendInboxRumor(input: {
              readonly to: string;
              readonly rumor: Rumor;
@@ -71,10 +73,10 @@ index dab6293..a97e758 100644
                      ...(cursor.resume.above === undefined || cursor.resume.above.length === 0 ? {} : { above: [...cursor.resume.above] }),
                  },
 diff --git a/node_modules/@941design/marmot/dist/client/group-runtime.js b/node_modules/@941design/marmot/dist/client/group-runtime.js
-index b637a96..52e2f57 100644
+index b637a96..b7baf17 100644
 --- a/node_modules/@941design/marmot/dist/client/group-runtime.js
 +++ b/node_modules/@941design/marmot/dist/client/group-runtime.js
-@@ -19,7 +19,7 @@ import { DISBAND_EXTENSION, disbandedError, endLostOwnDisband, groupDisbandedOf,
+@@ -19,12 +19,12 @@ import { DISBAND_EXTENSION, disbandedError, endLostOwnDisband, groupDisbandedOf,
  import { drainConvergence, ingestEvents, requestHistoryResync, scheduleRemovalSettle, restartSyncOnRoutingChange, startGroupSync, stopGroupSync, treeFedPass } from './ingest.js';
  import { clearPendingCommit, clearPendingLeaf, PENDING_COMMIT_EXTENSION, PENDING_LEAF_EXTENSION, pendingWatch, readPendingRestore, resolvePendingCommit, writePendingCommit, } from './pending-leaf.js';
  import { ACCOUNT_SCOPE, transactionHoldingFrame } from './reentrancy-guard.js';
@@ -83,10 +85,79 @@ index b637a96..52e2f57 100644
  import { EvidenceReadTimeout, boundedEvidenceRead, acknowledgePublicationOutcomes, outcomeIdsOf, handoffsOf, isGuardedIntent, listPublicationOutcomes, rumorIdOf } from './publication-guard.js';
  import { assertOwnMessageEventId, assertOwnMessageStatusAllowed, readOwnMessageStatus } from './own-messages.js';
  import { createHistorySilenceTracker, CURSOR_FUTURE_SKEW_S, CURSOR_REDELIVERY_MARGIN_S } from './transport-policy.js';
-@@ -1210,6 +1210,10 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+ import { runConfirmHooks } from './confirm-hooks.js';
+-import { readOriginalCommitEvents } from './original-commit-cache.js';
++import { readTransitionHistory, readOriginalCommitEvents } from './original-commit-cache.js';
+ /** An error thrown by an `onConfirm` hook itself (as opposed to the store or the guard around it). */
+ /** Thrown inside a readmission's replacing transaction to roll it back: a teardown was requested while it ran. */
+ class ReadmitAborted extends Error {
+@@ -1210,6 +1210,73 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
                  assertLive();
                  await rt.run('setAdmins', (rtc) => setAdminsIntent(rtc, accounts));
              },
++            async repairTransitionCopies(signal) {
++                assertLive();
++                signal.throwIfAborted();
++                const self = await guard.call(ACCOUNT_SCOPE, 'signer', () => ctx.signer.getPublicKey());
++                // Snapshot on the group queue. Slow relay reads must not stall normal messaging.
++                const plan = await withRecoveryMaterial(rt.groupId, async ({ tip, window }) => {
++                    if (!isActiveAdmin(tip.ratchetTree, view().adminPubkeys, self))
++                        throw new MarmotError('invalid-options', 'Only an active admin can repair copies', { details: { reason: 'not-admin' } });
++                    if (tip !== rt.exposedState || !rt.caughtUp || !rt.sendGateOpen) return;
++                    const rows = await guard.call(rt.groupId, 'store', () => readTransitionHistory(rt.groupStore, window));
++                    return { rows, tag: window.tipTag, h: getNostrGroupIdHex(tip), relays: [...view().relays] };
++                });
++                if (!plan || !plan.rows.length) return [];
++                function check() {
++                    signal.throwIfAborted();
++                    assertLive();
++                    if (rt.window.tipTag !== plan.tag || !rt.caughtUp || !rt.sendGateOpen || rt.fence ||
++                        availabilityClient.sessionFences.get(rt.groupId) || rt.removal || rt.disbanded || rt.leaseLost ||
++                        purgesInFlight.has(rt.groupId) || restoring.has(rt.groupId) || runtimes.get(rt.groupId) !== rt)
++                        throw new MarmotError('commit-pending', 'Group state changed during relay repair');
++                }
++                // Probe independently. A silent relay cannot mask a healthy relay's missing events.
++                async function repair(url) {
++                    const events = new Map();
++                    for (const row of plan.rows) {
++                        if (!row.relays.includes(url) && !ctx.relays.recoveryRelays?.(row.relays).includes(url)) break;
++                        if (!row.events.every(e => e.tags.some(t => t[0] === 'h' && t[1] === plan.h))) break;
++                        for (const e of [...row.events].reverse()) events.set(e.id, e);
++                    }
++                    const ordered = [...events.values()].reverse();
++                    for (let i = 0; i < ordered.length; i += 32) {
++                        const batch = ordered.slice(i, i + 32);
++                        async function missing(items) {
++                            check();
++                            const result = await ctx.transport.requestWithDeadline([url], { ids: items.map(e => e.id) },
++                                { signal, timeoutMs: ctx.historyTimeoutMs });
++                            if (result.timedOut) return;
++                            const present = new Set(result.events.map(e => e.id));
++                            return items.filter(e => !present.has(e.id));
++                        }
++                        const absent = await missing(batch);
++                        if (!absent) return false;
++                        if (!absent.length) continue;
++                        for (let j = 0; j < absent.length; j += 4) {
++                            check();
++                            await Promise.allSettled(absent.slice(j, j + 4).map(e => ctx.transport.publish([url], e, { signal })));
++                        }
++                        if ((await missing(absent))?.length !== 0) return false;
++                    }
++                    return ordered.length > 0;
++                }
++                const ready = [];
++                for (let i = 0; i < plan.relays.length; i += 4) {
++                    check();
++                    const batch = plan.relays.slice(i, i + 4);
++                    const results = await Promise.allSettled(batch.map(repair));
++                    check();
++                    results.forEach((result, j) => {
++                        if (result.status === 'fulfilled' && result.value) ready.push(batch[j]);
++                    });
++                }
++                return ready;
++            },
 +            async expandRelays() {
 +                assertLive();
 +                await rt.run('expandRelays', (rtc) => expandRelaysIntent(rtc));

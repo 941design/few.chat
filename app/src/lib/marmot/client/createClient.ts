@@ -68,7 +68,7 @@ import { declinePublicationCandidateId, isDeclinePublicationRef, isOrdinaryPubli
 import { createClientTransport, type ClientTransport } from './transport';
 import { openAccountStores, type OpenStoresResult } from './storage';
 import { createJobQueue, INBOX_CALLBACK, type ClientJobQueue, type JobQueue } from './fifo';
-import { scheduleRelayRepair, type RecoveryPolicy } from './relayRepair';
+import { maintainTransitionCopies, scheduleRelayRepair, type RecoveryPolicy } from './relayRepair';
 import { groupPeerRecovery } from './peerRecovery';
 import { ensureKeyPackage, type KeyPackageEnsureOutcome } from './keyPackageEnsure';
 import { ensureKeyPackageCoverage } from './keyPackageCoverage';
@@ -535,13 +535,14 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       if (tornDown || attachedHandles.has(group)) return;
       attachedHandles.add(group);
       const reportRecovery = (error: unknown) => reportError('peerRecovery', error);
+      const copies = recoveryRelays && maintainTransitionCopies(group, pubkey, isActive, reportRecovery);
       const repair = recoveryRelays && scheduleRelayRepair(group, pubkey, recoveryRelays, isActive, reportRecovery);
       unsubscribers.push(
         group.onNotification((notification) => {
           try {
             input.onGroupNotification(group, notification);
             // Admin roster changes need not change availability. Read the committed state outside the SDK callback.
-            if (repair) void Promise.resolve().then(repair.changed).catch(reportRecovery);
+            if (repair && copies) void Promise.resolve().then(() => { repair.changed(); copies.changed(); }).catch(reportRecovery);
           } catch (error) {
             reportError('listener', error);
           }
@@ -556,6 +557,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
         const availability = observation.type === 'availability' ? observation.availability : undefined;
         recover(availability);
         repair?.observe(availability);
+        copies?.observe(availability);
         if (observation.type !== 'availability' || !isActive()) return;
         try {
           input.onGroupAvailability?.(group.id, observation.availability);
@@ -566,6 +568,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       unsubscribers.push(() => {
         unsubscribe();
         repair?.observe();
+        copies?.observe();
         recover();
       });
     };

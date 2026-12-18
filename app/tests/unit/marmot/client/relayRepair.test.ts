@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { groupRecoverySettings } from '@/src/lib/relay';
-import { scheduleRelayRepair } from '@/src/lib/marmot/client/relayRepair';
+import { maintainTransitionCopies, scheduleRelayRepair } from '@/src/lib/marmot/client/relayRepair';
 import { groupPeerRecovery } from '@/src/lib/marmot/client/peerRecovery';
 import { ORIGINAL_PUBLIC_RELAYS as old, PUBLIC_RECOVERY_RELAYS as added, PUBLIC_RELAYS } from '@/src/types';
 
@@ -66,7 +66,7 @@ it.each(['lease', 'demotion', 'ended', 'member', 'sync', 'other-admin'])('cancel
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('does not send private group recovery traffic to new implicit defaults', async () => {
+it('sends private group recovery traffic only to authenticated group relays', async () => {
   const request = vi.fn().mockResolvedValue({ timedOut: true });
   const respond = vi.fn().mockResolvedValue(vi.fn());
   const settings = groupRecoverySettings(PUBLIC_RELAYS)!;
@@ -75,7 +75,7 @@ it('does not send private group recovery traffic to new implicit defaults', asyn
   observe(ready);
   await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
   observe();
-  for (const fn of [request, respond]) for (const url of added) expect(fn.mock.calls[0][0].relays).not.toContain(url + '/');
+  for (const fn of [request, respond]) expect(fn.mock.calls[0][0].relays).toEqual(['wss://private.example/']);
 });
 
 it('notices a promotion without an availability change', async () => {
@@ -88,4 +88,28 @@ it('notices a promotion without an availability change', async () => {
   await vi.advanceTimersByTimeAsync(10_000);
   expect(group.expandRelays).toHaveBeenCalledOnce();
   repair.observe();
+});
+
+it('checks new epochs promptly, coalesces notifications and aborts a pending copy on teardown', async () => {
+  vi.useFakeTimers();
+  const copy = vi.fn().mockResolvedValue(old);
+  const group = { epoch: BigInt(3), relays: old, activeAdmins: () => ['a'], repairTransitionCopies: copy };
+  const repair = maintainTransitionCopies(group, 'a', () => true, vi.fn());
+  repair.observe(ready);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(copy).toHaveBeenCalledOnce();
+  repair.changed();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(copy).toHaveBeenCalledOnce();
+  group.epoch++;
+  repair.changed();
+  repair.changed();
+  copy.mockImplementationOnce((signal: AbortSignal) =>
+    new Promise(resolve => signal.addEventListener('abort', () => resolve([]))));
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(copy).toHaveBeenCalledTimes(2);
+  repair.observe();
+  expect(copy.mock.calls[1][0].aborted).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
 });

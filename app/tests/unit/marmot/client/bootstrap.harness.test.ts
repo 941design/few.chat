@@ -352,6 +352,34 @@ describe('structural attach against the real library (groupCreated / groupJoined
     await group.send({ type: 'application', rumor: { ...rumor, id: getEventHash(rumor) } });
   }
 
+  it('repairs signed transitions lost after expansion without changing epoch or copying chat', async ({ onTestFinished }) => {
+    const other = new FakeRelay();
+    const second = await other.start();
+    onTestFinished(() => other.stop());
+    const input = baseInput(SECRET_A);
+    input.groupRecovery = {
+      peerRelays: [relayUrl], recoveryRelays: routes => routes.includes(second) ? [] : [second],
+    };
+    const a = await boot(input);
+    const group = await a.handle.client.groups.create('Recover copies', { relays: [relayUrl] });
+    await group.synced();
+    for (let i = 0; i < 7; i++) await group.rename('Change ' + i);
+    expect(other.storedEvents.filter(e => e.kind === 445)).toHaveLength(0);
+    await group.expandRelays();
+    expect(group.relays).toContain(second);
+    const originals = other.storedEvents.filter(e => e.kind === 445).map(e => e.id);
+    expect(originals.length).toBe(8);
+    await sendKind9(a, group, 'Do not copy this chat');
+    const before = group.epoch;
+    other.storedEvents.splice(0);
+    const control = new AbortController();
+    expect(await group.repairTransitionCopies(control.signal)).toContain(second);
+    expect(other.storedEvents.filter(e => e.kind === 445).map(e => e.id).sort()).toEqual(originals.sort());
+    expect(group.epoch).toBe(before);
+    control.abort();
+    await expect(group.repairTransitionCopies(control.signal)).rejects.toThrow();
+  }, 20_000);
+
   it('withholds the expansion when a replacement acknowledges but cannot serve the parent', async ({ onTestFinished }) => {
     const next = new FakeRelay();
     const url = await next.start();
@@ -411,6 +439,7 @@ describe('structural attach against the real library (groupCreated / groupJoined
     await expect.poll(async () => (await b.handle.client.invitations.pending()).length).toBe(1);
     const joined = await b.handle.client.invitations.accept((await b.handle.client.invitations.pending())[0].id);
     await joined.synced();
+    await expect(joined.repairTransitionCopies(new AbortController().signal)).rejects.toMatchObject({ details: { reason: 'not-admin' } });
     await expect(joined.expandRelays()).rejects.toMatchObject({ details: { reason: 'not-admin' } });
     await b.teardown();
     // Cross the five-epoch SDK rewind horizon before losing the only relay.
