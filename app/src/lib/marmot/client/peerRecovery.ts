@@ -1,5 +1,6 @@
 import type { GroupAvailability, MarmotClient, MarmotGroup } from '@941design/marmot';
 
+import type { RecoveryPolicy } from './relayRepair';
 import type { ClientTransport } from './transport';
 import { canonicalRelayUrl } from './relayUrl';
 
@@ -15,6 +16,7 @@ export function groupPeerRecovery(
   leaseHeld: () => boolean,
   report: (error: unknown) => void,
   onReconnect?: ClientTransport['onPublicRelayRecovered'],
+  recoveryRelays?: RecoveryPolicy,
 ) {
   let stopSession: (() => void) | undefined;
   let previousSync: GroupAvailability['sync'] | undefined;
@@ -35,7 +37,8 @@ export function groupPeerRecovery(
     const canonical = (urls: readonly string[]) =>
       [...new Set(urls.map(canonicalRelayUrl).filter((url): url is string => url !== undefined))];
     const groupRelays = canonical(group.relays);
-    const relays = [...new Set([...groupRelays.slice(0, 8), ...canonical(accountRelays), ...groupRelays])].slice(0, 16);
+    const approved = canonical(recoveryRelays?.(group.relays) ?? []);
+    const relays = [...new Set([...groupRelays.slice(0, 8), ...approved, ...canonical(accountRelays), ...groupRelays])].slice(0, 16);
     const gap = previousSync === 'synced' && availability.sync === 'syncing';
     previousSync = availability.sync;
     if (stopSession && !gap && relays.length === previousRelays.length &&

@@ -68,6 +68,7 @@ import { declinePublicationCandidateId, isDeclinePublicationRef, isOrdinaryPubli
 import { createClientTransport, type ClientTransport } from './transport';
 import { openAccountStores, type OpenStoresResult } from './storage';
 import { createJobQueue, INBOX_CALLBACK, type ClientJobQueue, type JobQueue } from './fifo';
+import { scheduleRelayRepair, type RecoveryPolicy } from './relayRepair';
 import { groupPeerRecovery } from './peerRecovery';
 import { ensureKeyPackage, type KeyPackageEnsureOutcome } from './keyPackageEnsure';
 import { ensureKeyPackageCoverage } from './keyPackageCoverage';
@@ -158,6 +159,8 @@ export interface BootstrapInput {
   onAccountResolved?: (pubkey: string) => void | Promise<void>;
   /** The user's configured relays: library defaults, and the 10050 list. */
   relays: readonly string[];
+  /** Deployment policy for authenticated group updates and peer recovery. */
+  groupRecovery?: { recoveryRelays: RecoveryPolicy; peerRelays: readonly string[] };
   /** Relay-settings rebuild: retain discovery access without retaining old defaults. */
   relayRebuild?: { previousRelays: readonly string[]; rotatingKeyPackages: () => boolean; expectedPubkey?: string };
   /**
@@ -503,13 +506,14 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
         },
       };
     }
+    const recoveryRelays = input.groupRecovery?.recoveryRelays;
     client = (seams.createMarmotClient ?? libCreateMarmotClient)({
       signer: accountSigner.signer,
       budget: accountSigner.budget,
       transport: transport.transport,
       stores,
       ...(input.guardApplicationPublications ? { publicationGuard } : {}),
-      relays: { defaults: [...input.relays], mode: 'discover' },
+      relays: { defaults: [...input.relays], mode: 'discover', ...(recoveryRelays && { recoveryRelays }) },
       history: {
         append: (entry) => queue.runInCallback(entry.groupId, () => input.history.append(entry)),
         withdraw: (groupId, ids) => queue.runInCallback(groupId, () => input.history.withdraw(groupId, ids)),
@@ -530,10 +534,14 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
     const attachGroup = (group: MarmotGroup, restored = false) => {
       if (tornDown || attachedHandles.has(group)) return;
       attachedHandles.add(group);
+      const reportRecovery = (error: unknown) => reportError('peerRecovery', error);
+      const repair = recoveryRelays && scheduleRelayRepair(group, pubkey, recoveryRelays, isActive, reportRecovery);
       unsubscribers.push(
         group.onNotification((notification) => {
           try {
             input.onGroupNotification(group, notification);
+            // Admin roster changes need not change availability. Read the committed state outside the SDK callback.
+            if (repair) void Promise.resolve().then(repair.changed).catch(reportRecovery);
           } catch (error) {
             reportError('listener', error);
           }
@@ -541,11 +549,13 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       );
       const joined = joinedGroups.delete(group.id);
       const recover = groupPeerRecovery(
-        liveClient.recovery, group, input.relays, restored || joined, isActive,
-        error => reportError('peerRecovery', error), transport?.onPublicRelayRecovered,
+        liveClient.recovery, group, input.groupRecovery?.peerRelays ?? input.relays, restored || joined, isActive,
+        reportRecovery, transport?.onPublicRelayRecovered, recoveryRelays,
       );
       const unsubscribe = group.observeAvailability(observation => {
-        recover(observation.type === 'availability' ? observation.availability : undefined);
+        const availability = observation.type === 'availability' ? observation.availability : undefined;
+        recover(availability);
+        repair?.observe(availability);
         if (observation.type !== 'availability' || !isActive()) return;
         try {
           input.onGroupAvailability?.(group.id, observation.availability);
@@ -555,6 +565,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       });
       unsubscribers.push(() => {
         unsubscribe();
+        repair?.observe();
         recover();
       });
     };

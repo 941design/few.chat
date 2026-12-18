@@ -75,10 +75,11 @@ const lanRelay = process.env.NEXT_PUBLIC_LAN_RELAY_PROXY === '1' && typeof docum
   ? document.querySelector<HTMLMetaElement>('meta[name="simulator-relay"]')?.content
   : undefined;
 
-export const DEFAULT_RELAYS: readonly string[] = lanRelay ? [lanRelay] : ENV_RELAYS ?? [
-  'wss://relay.damus.io',
-  'wss://nos.lol',
-];
+// Keep the historical public pair distinct from deployment and personal overrides.
+export const ORIGINAL_PUBLIC_RELAYS = ['wss://relay.damus.io', 'wss://nos.lol'] as const;
+export const PUBLIC_RECOVERY_RELAYS = ['wss://relay.primal.net', 'wss://relay.ditto.pub'] as const;
+export const PUBLIC_RELAYS = [...PUBLIC_RECOVERY_RELAYS, ...ORIGINAL_PUBLIC_RELAYS] as const;
+export const DEFAULT_RELAYS: readonly string[] = lanRelay ? [lanRelay] : ENV_RELAYS ?? PUBLIC_RELAYS;
 
 export type NostrIdentity = {
   pubkeyHex: string;

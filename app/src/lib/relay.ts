@@ -1,4 +1,4 @@
-import { DEFAULT_RELAYS, STORAGE_KEYS } from '../types'
+import { DEFAULT_RELAYS, STORAGE_KEYS, ORIGINAL_PUBLIC_RELAYS, PUBLIC_RECOVERY_RELAYS, PUBLIC_RELAYS } from '../types'
 import { fencedSetItem } from './deviceWipeLock'
 
 export function getEffectiveRelays(): string[] {
@@ -30,5 +30,23 @@ export function isValidRelayUrl(url: string): boolean {
     return parsed.hostname.length > 0
   } catch {
     return false
+  }
+}
+
+/**
+ * Routing belongs to the group, independent of subsequent edits to personal settings.
+ * Only the original two bare public origins qualify. Never follow hints or extend
+ * a private group to public relays. Deployment overrides keep their own policy.
+ */
+export function groupRecoverySettings(account: readonly string[]) {
+  if (DEFAULT_RELAYS !== PUBLIC_RELAYS || process.env.NEXT_PUBLIC_LAN_RELAY_PROXY === '1') return undefined
+  return {
+    // Implicit new defaults should not expose unrelated groups to new recovery operators.
+    peerRelays: account === PUBLIC_RELAYS ? ORIGINAL_PUBLIC_RELAYS : account,
+    recoveryRelays(current: readonly string[]): readonly string[] {
+      if (current.length !== ORIGINAL_PUBLIC_RELAYS.length ||
+          !ORIGINAL_PUBLIC_RELAYS.every(origin => current.includes(origin) || current.includes(origin + '/'))) return []
+      return PUBLIC_RECOVERY_RELAYS
+    },
   }
 }

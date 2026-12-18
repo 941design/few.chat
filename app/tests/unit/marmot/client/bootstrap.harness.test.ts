@@ -386,16 +386,19 @@ describe('structural attach against the real library (groupCreated / groupJoined
   it('recovers authenticated routing after every old group relay disappears, even with the admin offline', async ({ onTestFinished }) => {
     const original = new FakeRelay();
     const old = await original.start();
+    const refusing = new FakeRelay({ publishOk: () => ({ ok: false, message: 'blocked: unavailable' }) });
+    const refused = await refusing.start();
+    onTestFinished(() => refusing.stop());
     let stopped = false;
     onTestFinished(async () => { if (!stopped) await original.stop(); });
     const alice = createMemoryPersistence();
     const bob = createMemoryPersistence();
     function configured(secret: string, persistence: typeof alice) {
       const input = baseInput(secret, persistence);
-      input.seams!.createMarmotClient = options => libCreateMarmotClient({
-        ...options,
-        relays: { ...options.relays, recoveryRelays: current => current.includes(old) && !current.includes(relayUrl) ? [relayUrl] : [] },
-      });
+      input.groupRecovery = {
+        peerRelays: [relayUrl],
+        recoveryRelays: current => current.includes(old) && !current.includes(relayUrl) ? [relayUrl, refused] : [],
+      };
       return input;
     }
     const a = await boot(configured(SECRET_A, alice));
@@ -418,8 +421,8 @@ describe('structural attach against the real library (groupCreated / groupJoined
     const admin = await boot(configured(SECRET_A, alice));
     const restored = (await admin.handle.client.groups.get(id))!;
     await restored.synced();
-    await restored.expandRelays();
-    expect(restored.relays).toEqual([old, relayUrl].sort());
+    // No action by the returning admin. Bootstrap performs the authenticated upgrade.
+    await expect.poll(() => restored.relays, { timeout: 20_000 }).toEqual([old, relayUrl, refused].sort());
     expect(restored.nostrGroupId).toBe(route);
     const epoch = restored.epoch;
     await restored.expandRelays();
@@ -427,11 +430,35 @@ describe('structural attach against the real library (groupCreated / groupJoined
     expect(relay.storedEvents.some(e => e.kind === 445)).toBe(true);
     await admin.teardown();
 
-    const member = await boot(configured(SECRET_B, bob));
+    const returning = configured(SECRET_B, bob);
+    // Force descending and ascending history windows. Signed unrelated ciphertext
+    // must not prevent the member reaching the transition in the newest window.
+    const signer = createAppSigner(SECRET_A);
+    const filler = await Promise.all(Array.from({ length: 48 }, (_, index) => signer.signEvent({
+      kind: 445, created_at: Math.floor(Date.now() / 1000) - 600 + index,
+      tags: [['h', route]], content: 'unrelated',
+    })));
+    let ascended = false;
+    returning.seams!.createTransport = relays => {
+      const base = createClientTransport({ relays });
+      const network = base.transport;
+      return { ...base, transport: { ...network, async requestWithDeadline(targets, filters, opts) {
+        const result = await network.requestWithDeadline(targets, filters, opts);
+        const filter = [filters].flat()[0];
+        if (!targets.includes(relayUrl) || !filter.kinds?.includes(445)) return result;
+        const since = filter.since ?? 0;
+        if (since > filler[0].created_at && since <= filler[filler.length - 1].created_at) ascended = true;
+        const events = [...result.events, ...filler.filter(e => e.created_at >= since && e.created_at <= (filter.until ?? Infinity))]
+          .sort((a, b) => b.created_at - a.created_at).slice(0, 3);
+        return { ...result, events };
+      } } };
+    };
+    const member = await boot(returning);
     const recovered = (await member.handle.client.groups.get(id))!;
-    await expect.poll(() => recovered.relays, { timeout: 15_000 }).toEqual([old, relayUrl].sort());
+    await expect.poll(() => recovered.relays, { timeout: 15_000 }).toEqual([old, relayUrl, refused].sort());
     await recovered.synced();
     expect(recovered.epoch).toBe(epoch);
+    expect(ascended).toBe(true);
     expect(recovered.name).toBe('While away');
     expect(recovered.nostrGroupId).toBe(route);
     const count = relay.storedEvents.filter(e => e.kind === 445).length;
