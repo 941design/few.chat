@@ -1,5 +1,5 @@
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.d.ts b/node_modules/@941design/marmot/dist/client/create-client.d.ts
-index 1690b73..81f1d51 100644
+index 1690b73..415d0ba 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.d.ts
 +++ b/node_modules/@941design/marmot/dist/client/create-client.d.ts
 @@ -30,6 +30,7 @@ import type { AvailabilityObservation } from './group-availability.js';
@@ -10,18 +10,19 @@ index 1690b73..81f1d51 100644
  import { type LifecycleEventPayloads, type LifecycleEvents } from './lifecycle-events.js';
  import { type EngineSeamsOverride } from './client-config.js';
  import { type CleanupAttempt, type CleanupDisposition, type CleanupDispositionReport } from './admission-cleanup.js';
-@@ -47,6 +48,10 @@ export interface ClientStores {
+@@ -47,6 +48,11 @@ export interface ClientStores {
  }
  /** Relay policy: `discover` resolves inbox relays via 10050/10002; `fixed` is single-relay mode. */
  export interface RelayOptions {
 +    /** Additional approved history routes for an authenticated group route upgrade. */
 +    readonly recoveryRelays?: (current: readonly string[]) => readonly string[];
++    readonly connectionFailed?: (url: string) => Promise<boolean>;
 +    readonly rotationRelays?: (current: readonly string[]) => readonly string[];
 +    readonly excludeChat?: (content: string) => boolean;
      readonly defaults: readonly string[];
      readonly mode: 'discover' | 'fixed';
  }
-@@ -491,6 +496,7 @@ export interface MarmotClientEvents {
+@@ -491,6 +497,7 @@ export interface MarmotClientEvents {
       * replacement surfaces through `welcomeRecorded` with a different one.
       */
      welcomeFailed: {
@@ -29,7 +30,7 @@ index 1690b73..81f1d51 100644
          readonly groupId: string;
          readonly inviteeRef: string;
          readonly reason: string;
-@@ -892,6 +898,10 @@ export type { AvailabilityEndReason, AvailabilityObservation, FenceCause, GroupA
+@@ -892,6 +899,10 @@ export type { AvailabilityEndReason, AvailabilityObservation, FenceCause, GroupA
  export interface MarmotGroup {
      readonly id: string;
      readonly nostrGroupId: string;
@@ -40,7 +41,7 @@ index 1690b73..81f1d51 100644
      readonly name: string;
      /** The group's description (`marmot.group.profile.v1`); `''` for a group created without one. Changes with a committed `rename`. */
      readonly description: string;
-@@ -1100,6 +1110,8 @@ export interface MarmotGroup {
+@@ -1100,6 +1111,8 @@ export interface MarmotGroup {
       * intent id) and `issuance`, on every delivery the operation issues — fork re-drive replacements and parked stale
       * Welcomes included — visible on `invitations.deliveries()`, `welcomeRecorded` and `WelcomeOutcome`.
       */
@@ -49,7 +50,7 @@ index 1690b73..81f1d51 100644
      invite(keyPackages: readonly NostrEvent[], options?: {
          readonly operationRef?: string;
      }): Promise<readonly WelcomeOutcome[]>;
-@@ -1515,6 +1527,8 @@ export interface MarmotClient {
+@@ -1515,6 +1528,8 @@ export interface MarmotClient {
          sendInboxRumor(input: {
              readonly to: string;
              readonly rumor: Rumor;
@@ -59,7 +60,7 @@ index 1690b73..81f1d51 100644
      };
      /**
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.js b/node_modules/@941design/marmot/dist/client/create-client.js
-index 4247402..85f2615 100644
+index 4247402..f9993c9 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.js
 +++ b/node_modules/@941design/marmot/dist/client/create-client.js
 @@ -242,7 +242,7 @@ function validateRelays(relays) {
@@ -67,7 +68,7 @@ index 4247402..85f2615 100644
          throw invalid("relays.mode 'fixed' needs at least one relay in relays.defaults");
      }
 -    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode });
-+    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode, ...(relays.mode === "discover" && relays.recoveryRelays ? { recoveryRelays: relays.recoveryRelays, rotationRelays: relays.rotationRelays, excludeChat: relays.excludeChat } : {}) });
++    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode, ...(relays.mode === "discover" && relays.recoveryRelays ? { recoveryRelays: relays.recoveryRelays, rotationRelays: relays.rotationRelays, connectionFailed: relays.connectionFailed, excludeChat: relays.excludeChat } : {}) });
  }
  function resolveClientOptions(raw) {
      if (raw === undefined) {
@@ -152,7 +153,7 @@ index dab6293..db46e34 100644
                      ...(cursor.resume.above === undefined || cursor.resume.above.length === 0 ? {} : { above: [...cursor.resume.above] }),
                  },
 diff --git a/node_modules/@941design/marmot/dist/client/group-runtime.js b/node_modules/@941design/marmot/dist/client/group-runtime.js
-index b637a96..b1582c2 100644
+index b637a96..c741b20 100644
 --- a/node_modules/@941design/marmot/dist/client/group-runtime.js
 +++ b/node_modules/@941design/marmot/dist/client/group-runtime.js
 @@ -1,3 +1,4 @@
@@ -202,7 +203,7 @@ index b637a96..b1582c2 100644
              invite(keyPackages, options) {
                  return inviteAndDeliver(rt, keyPackages, undefined, undefined, undefined, options);
              },
-@@ -1210,6 +1215,99 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+@@ -1210,6 +1215,108 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
                  assertLive();
                  await rt.run('setAdmins', (rtc) => setAdminsIntent(rtc, accounts));
              },
@@ -229,7 +230,8 @@ index b637a96..b1582c2 100644
 +                        throw new MarmotError('commit-pending', 'Group state changed during relay repair');
 +                }
 +                // Probe independently. A silent relay cannot mask a healthy relay's missing events.
-+                const healthy = new Set();
++                const silent = new Set();
++                const answered = new Set();
 +                async function repair(url, standby = false) {
 +                    const events = new Map();
 +                    for (const row of plan.rows) {
@@ -250,6 +252,8 @@ index b637a96..b1582c2 100644
 +                            check();
 +                            const result = await ctx.transport.requestWithDeadline([url], { ids: items.map(e => e.id) },
 +                                { signal, timeoutMs: ctx.historyTimeoutMs });
++                            if (result.events.length || (!result.timedOut && !result.silentRelays?.length)) answered.add(url);
++                            else silent.add(url);
 +                            const present = new Set(result.events.map(e => e.id));
 +                            const missing = items.filter(e => !present.has(e.id));
 +                            return result.timedOut && missing.length ? undefined : missing;
@@ -257,7 +261,6 @@ index b637a96..b1582c2 100644
 +                        const absent = await missing(batch);
 +                        if (!absent) return false;
 +                        if (!absent.length) {
-+                            if (i === transitions) healthy.add(url);
 +                            continue;
 +                        }
 +                        for (let j = 0; j < absent.length; j += 4) {
@@ -265,7 +268,6 @@ index b637a96..b1582c2 100644
 +                            await Promise.allSettled(absent.slice(j, j + 4).map(e => ctx.transport.publish([url], e, { signal })));
 +                        }
 +                        if ((await missing(absent))?.length !== 0) return false;
-+                        if (i === transitions) healthy.add(url);
 +                    }
 +                    return ordered.length > 0;
 +                }
@@ -282,9 +284,17 @@ index b637a96..b1582c2 100644
 +                const standby = evaluateRotation && ctx.relays.rotationRelays?.(plan.relays)?.[0];
 +                if (standby && plan.rows.length && plan.rows[0].tag === plan.tag) {
 +                    check();
++                    // An unanswered request is only a reason to check the socket.
++                    // Ambiguous observations break the streak. Never infer an outage from retention.
++                    const failures = new Set();
++                    await Promise.all(plan.relays.map(async url => {
++                        if (silent.has(url) && !answered.has(url) && await ctx.relays.connectionFailed?.(url))
++                            failures.add(url);
++                    }));
++                    check();
 +                    const remove = await guard.call(rt.groupId, 'store', () => rt.groupStore.transaction(tx => {
 +                        check();
-+                        return recordHealth(tx.artifact('retainedHistory'), plan.relays, healthy, ctx.clock.now());
++                        return recordHealth(tx.artifact('retainedHistory'), plan.relays, failures, ctx.clock.now());
 +                    }));
 +                    check();
 +                    if (remove && await repair(standby, true)) {
@@ -1256,7 +1266,7 @@ index da296cb..43e5c49 100644
      return {
 diff --git a/node_modules/@941design/marmot/dist/client/relay-rotation.js b/node_modules/@941design/marmot/dist/client/relay-rotation.js
 new file mode 100644
-index 0000000..c6291dd
+index 0000000..652f4a2
 --- /dev/null
 +++ b/node_modules/@941design/marmot/dist/client/relay-rotation.js
 @@ -0,0 +1,34 @@
@@ -1274,22 +1284,22 @@ index 0000000..c6291dd
 +    return before.map(url => url === rotation.remove ? rotation.add : url);
 +}
 +
-+// Only complete transition probes count. Restarting, reconnecting or rapidly
-+// changing epochs cannot turn one transient failure into three observations.
-+export async function recordHealth(view, routes, healthy, now) {
-+    const key = 'route-health-v1';
++// Never inherit v1 archive failures. Require a full day of sampled connection
++// failures with no long offline gap before changing the group route.
++export async function recordHealth(view, routes, failures, now) {
++    const key = 'route-health-v2';
 +    const signature = JSON.stringify([...routes].sort());
 +    const previous = await view.get(key);
 +    const fresh = previous?.signature === signature && now >= previous.at && now - previous.at <= 2 * 3600000;
 +    const counters = [];
 +    let remove;
 +    for (const url of [...routes].sort()) {
-+        if (healthy.has(url)) continue;
++        if (!failures.has(url)) continue;
 +        const old = fresh && previous.counters.find(c => c.url === url);
 +        const row = !old ? { url, since: now, last: now, count: 1 }
 +            : now - old.last < 300000 ? old : { ...old, last: now, count: old.count + 1 };
 +        counters.push(row);
-+        if (!remove && row.count >= 3 && now - row.since >= 600000) remove = url;
++        if (!remove && row.count >= 3 && row.last - row.since >= 24 * 3600000) remove = url;
 +    }
 +    await view.put(key, { signature, counters, at: now });
 +    return remove;

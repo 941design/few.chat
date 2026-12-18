@@ -7,6 +7,25 @@ re-creation) — with the reasoning and failure modes the product deliberately a
 
 ---
 
+## Public relay defaults and recovery
+
+Saved personal relay lists stay in place. Accounts without a saved list use Primal,
+Ditto, Damus and nos.lol on the public deployment. Those defaults also affect
+KeyPackage publication and inbox relay lists managed by Few.
+
+A synced admin can automatically expand a group using exactly Damus and nos.lol
+to include Primal and Ditto. For groups on exactly four of those operators and
+relay.nostr.net, the fifth serves as a standby. Clients query the standby on
+connection and fifteen minutes after a completed scan. That operator sees the
+group filter identifier and connection metadata. Custom routes outside this
+policy and LAN deployments do not participate.
+
+An admin can replace one route automatically after at least a day of repeated
+connection failures and verified readback on the standby. Missing history alone
+does not qualify. Recent encrypted chats can be repaired on shared original
+routes. A new operator receives the available encrypted transition chain and
+no earlier chats through this process. See [Group relay recovery](../group-relay-recovery.md).
+
 ## One active tab per account
 
 In the same browser, one tab at a time sends and processes group activity for an

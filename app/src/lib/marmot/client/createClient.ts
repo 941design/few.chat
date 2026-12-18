@@ -444,6 +444,18 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       },
     });
     const network = transport.transport;
+    const publicPool = transport.pool;
+    // A CLOSED subscription or an empty archive is not a failed connection.
+    // Count only pre-open failures reported by the pinned SimplePool implementation.
+    async function connectionFailed(url: string) {
+      if (!isActive()) return false;
+      try {
+        await publicPool.ensureRelay(url, { connectionTimeout: publicPool.maxWaitForConnection });
+        return false;
+      } catch (reason) {
+        return isActive() && (reason === 'connection timed out' || reason === 'connection failed' || reason === 'websocket closed');
+      }
+    }
     const publish: typeof network.publish = async (relays, event, opts) => {
       opts?.signal?.throwIfAborted();
       if (!isActive()) throw new Error('Publishing requires an active account lease');
@@ -514,7 +526,7 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
       transport: transport.transport,
       stores,
       ...(input.guardApplicationPublications ? { publicationGuard } : {}),
-      relays: { defaults: [...input.relays], mode: 'discover', ...(recoveryRelays && { recoveryRelays, rotationRelays: input.groupRecovery?.rotationRelays, excludeChat: input.excludeChat }) },
+      relays: { defaults: [...input.relays], mode: 'discover', ...(recoveryRelays && { recoveryRelays, rotationRelays: input.groupRecovery?.rotationRelays, connectionFailed, excludeChat: input.excludeChat }) },
       history: {
         append: (entry) => queue.runInCallback(entry.groupId, () => input.history.append(entry)),
         withdraw: (groupId, ids) => queue.runInCallback(groupId, () => input.history.withdraw(groupId, ids)),

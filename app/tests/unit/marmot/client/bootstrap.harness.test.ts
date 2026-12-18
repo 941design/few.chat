@@ -395,6 +395,7 @@ describe('structural attach against the real library (groupCreated / groupJoined
     onTestFinished(() => standby.stop());
     let now = Date.now();
     let fail = true;
+    let offline = false;
     let readable = false;
     let hideCommit = true;
     let ascended = false;
@@ -418,7 +419,14 @@ describe('structural attach against the real library (groupCreated / groupJoined
       input.seams!.createTransport = relays => {
         const base = createClientTransport({ relays });
         const network = base.transport;
-        return { ...base, transport: { ...network,
+        const connect = base.pool.ensureRelay.bind(base.pool);
+        // Keep live traffic independent of this failed maintenance connection.
+        const pool = Object.create(base.pool);
+        pool.ensureRelay = (url: string) => {
+          if (url === old && offline) return Promise.reject(loseAck ? 'connection timed out' : 'connection failed');
+          return connect(url);
+        };
+        return { ...base, pool, transport: { ...network,
           async publish(targets, event, opts) {
             if (targets.includes(old) && standby.storedEvents.some(e => e.id === event.id)) return {};
             const responses = await network.publish(targets, event, opts);
@@ -431,9 +439,11 @@ describe('structural attach against the real library (groupCreated / groupJoined
           },
           async requestWithDeadline(targets, filters, opts) {
             if (targets.includes(next) && hideCommit && new Set(standby.storedEvents.filter(e => e.kind === 445).map(e => e.id)).size > 1)
-              return { events: [], timedOut: false, silentRelays: [] };
+              return { events: [], timedOut: false, eosedRelays: targets, silentRelays: [] };
+            if (offline && targets.includes(old) && [filters].flat().some(f => f.ids))
+              return { events: [], timedOut: loseAck, eosedRelays: [], silentRelays: [old] };
             if ([filters].flat().some(f => f.ids) && ((targets.includes(old) && fail) || (targets.includes(next) && !readable)))
-              return { events: [], timedOut: false, silentRelays: [] };
+              return { events: [], timedOut: false, eosedRelays: targets, silentRelays: [] };
             const result = await network.requestWithDeadline(targets, filters, opts);
             const filter = [filters].flat()[0];
             if (secret === SECRET_B && targets.includes(next) && filter.kinds?.includes(445)) {
@@ -461,21 +471,30 @@ describe('structural attach against the real library (groupCreated / groupJoined
     await sendKind9(a, group, 'Pre-rotation chat');
     const before = relay.storedEvents.filter(e => e.kind === 445);
     expect(before).toHaveLength(2);
+    const hour = 3600_000;
+    // A responsive relay with an incomplete archive must never be rotated.
+    for (let i = 0; i <= 12; i++) {
+      await group.repairTransitionCopies(signal, true, true);
+      now += 2 * hour;
+    }
+    expect(standby.storedEvents).toHaveLength(0);
+    offline = true;
     await group.repairTransitionCopies(signal, true, true);
+    now += hour;
+    offline = fail = false;
     await group.repairTransitionCopies(signal, true, true);
-    now += 300000;
-    fail = false;
+    offline = fail = true;
     await group.repairTransitionCopies(signal, true, true);
-    fail = true;
-    await group.repairTransitionCopies(signal, true, true);
-    now += 300000;
-    await group.repairTransitionCopies(signal, true, true);
+    now += 3 * hour; // A long offline gap breaks even an established failure streak.
+    for (let i = 0; i < 12; i++) {
+      await group.repairTransitionCopies(signal, true, true);
+      now += 2 * hour;
+    }
     expect(standby.storedEvents).toHaveLength(0);
     await a.teardown();
     let admin = await boot(configured());
     let restored = (await admin.handle.client.groups.get(id))!;
     await restored.synced();
-    now += 300000;
     await restored.repairTransitionCopies(signal, true, true);
     expect(standby.storedEvents.map(e => e.id)).toContain(before[0].id);
     expect(restored.epoch).toBe(epoch);
@@ -612,7 +631,7 @@ describe('structural attach against the real library (groupCreated / groupJoined
       const network = base.transport;
       return { ...base, transport: { ...network, async requestWithDeadline(targets, filters, opts) {
         if (targets.includes(url) && [filters].flat().some(f => f.ids)) {
-          return { events: [], timedOut: false, silentRelays: [] };
+          return { events: [], timedOut: false, eosedRelays: targets, silentRelays: [] };
         }
         return network.requestWithDeadline(targets, filters, opts);
       } } };
