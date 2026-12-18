@@ -2,7 +2,7 @@
 
 The production web client recognizes groups whose authenticated relay list consists of exactly Damus and nos.lol. It adds Primal and Ditto to those groups and keeps both original URLs. This is a one-time expansion of a known public configuration. After expansion, sustained failures can trigger the separate rotation policy below.
 
-The decision follows the group across personal relay changes. Even an account with custom settings can contact the recovery and standby relays for such a group. Personal settings and KeyPackage destinations remain unchanged. Other groups, including mixed or private groups, do not qualify. Deployments with a nonempty NEXT_PUBLIC_RELAYS override or the LAN proxy keep their deployment policy.
+The decision follows the group across personal relay changes. Even an account with custom settings can contact the recovery and standby relays for such a group. Saved relay lists stay intact. On the public deployment, accounts without a saved list now use Primal and Ditto alongside Damus and nos.lol. This affects KeyPackage publication and the kind-10050 inbox list when the app manages that list. Group rotation alone never changes those destinations. Other groups, including mixed or private groups, do not qualify. Deployments with a nonempty NEXT_PUBLIC_RELAYS override or the LAN proxy keep their deployment policy.
 
 ## How members reconnect
 

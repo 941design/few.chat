@@ -191,8 +191,16 @@ that did not answer holds one.
   device, so on a new device your side of every conversation is missing — you see the other
   person's messages but not your own replies.
 - **Groups and group history.** Recovery does not restore groups, keys, messages,
-  member profiles, or invite links. An admin may need to remove the old membership before
-  sending a fresh invitation. A recovered account that was the sole admin cannot
+  member profiles, or invite links. If the account has one enrolled device, another
+  current admin can open **Members → Replace a member’s device**. Restore the same
+  account on a fresh device and open **Groups → Recover a group**. Exchange the code
+  and reply privately through an independent channel. The admin checks the member
+  and reply and confirms within 15 minutes. Keep both windows open until the codes
+  have been exchanged. Check both device clocks if verification fails.
+  One update removes the previous device and admits the new one. Accept the new
+  invitation to receive future messages. Admin rights require a separate grant.
+  If replacement is unavailable, an admin may need to remove the old membership
+  before sending a fresh invitation. A recovered account that was the sole admin cannot
   administer that group from the recovered device. An admin who is still in a group
   with other admins gets its invite links, their keys and the remembered join-request
   decisions back **by asking the other admins**: on first use after a restore or fresh

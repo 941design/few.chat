@@ -26,6 +26,9 @@ test('a verified member replaces a lost device with explicit admin approval', as
     await admin.getByLabel('Choose a member').selectOption(USER_B.pubkeyHex);
     await admin.getByRole('button', { name: 'Create recovery code' }).click();
     const code = await admin.getByLabel('Recovery code', { exact: true }).inputValue();
+    await admin.keyboard.press('Escape');
+    await admin.mouse.click(2, 2);
+    await expect(admin.getByLabel('Recovery code', { exact: true })).toHaveValue(code);
     await fresh.getByRole('button', { name: 'Recover a group' }).click();
     await fresh.getByLabel('Recovery code', { exact: true }).fill(code);
     await fresh.getByRole('button', { name: 'Request access' }).click();

@@ -594,8 +594,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
           clientEvents: {
             groupRemoved: (event) => membership().onGroupRemoved(event),
             inboxDisposition: (event) => membership().onInboxDisposition(event),
-            welcomeFailed: ({ reason }) => {
-              if (reason === 'delivered-on-abandoned-branch' || reason === 'commit-withdrawn') {
+            welcomeFailed: ({ reason, replacement }) => {
+              if (reason === 'delivered-on-abandoned-branch' || (replacement && reason === 'commit-withdrawn')) {
                 ui.current.toast({ title: ui.current.copy.groups.inviteRewound, status: 'warning', duration: null, isClosable: true });
               }
             },

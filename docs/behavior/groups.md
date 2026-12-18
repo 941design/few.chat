@@ -83,7 +83,10 @@ Chat stays available while the roster is collapsed. Join requests appear inside 
 
 ### 3.1 Who is an admin
 
-- **The creator** starts as the only admin (§2).
+- **The creator** starts as the only admin (§2). When a trusted member has joined,
+  the sole admin sees a reminder to use **Make Admin**. Confirming shares full
+  admin rights. Nobody is promoted automatically. A second admin can help with
+  [lost-device replacement](backup-and-recovery.md) if the first loses access.
 - **Everyone who joins afterwards** — whether by a direct invitation or by an approved
   join request — joins as a **regular member**. Being admitted grants membership only;
   it never grants admin.

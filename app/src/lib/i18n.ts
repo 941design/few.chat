@@ -293,6 +293,29 @@ export type Copy = {
     inviteLifecycleAccepted: (invitee: string) => string;
     inviteLifecycleDeclined: (invitee: string) => string;
     inviteRewound: string;
+    deviceRecovery: {
+      recover: string;
+      replace: string;
+      member: string;
+      help: string;
+      admin: string;
+      generate: string;
+      copy: string;
+      copied: string;
+      send: string;
+      share: string;
+      reply: string;
+      warning: string;
+      confirm: string;
+      approve: string;
+      input: string;
+      response: string;
+      delivered: string;
+      pending: string;
+      error: string;
+      close: string;
+      clock: string;
+    };
     secondAdminHint: string;
     makeAdminButton: string;
     makeAdminTitle: string;
@@ -1075,6 +1098,22 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLifecycleAccepted: (invitee: string) => `${invitee} joined the group`,
       inviteLifecycleDeclined: (invitee: string) => `${invitee} declined the invitation`,
       inviteRewound: 'A conflicting group update reversed an invitation. Verify recent device replacements and membership before sending sensitive messages.',
+      deviceRecovery: {
+        recover: 'Recover a group', replace: 'Replace a member’s device', member: 'Choose a member',
+        help: 'Ask a current admin for a recovery code. Use the same account on your new device. You can receive future messages. Old messages stay on the original device.',
+        admin: 'Only use this for a lost device. Verify the member’s identity in person or through another trusted channel. Recovery requires exactly one enrolled device.',
+        generate: 'Create recovery code', copy: 'Copy code', copied: 'Copied', send: 'Request access',
+        share: 'Share this code privately with the member. Keep this window open and enter their reply within 15 minutes.',
+        reply: 'Send this reply code privately to the admin. After approval, accept the group invitation here.',
+        warning: 'The old device will lose access. A former admin will need a separate grant of admin rights.',
+        confirm: 'I verified this member and their reply code independently.',
+        approve: 'Approve replacement', input: 'Recovery code', response: 'Reply code',
+        delivered: 'Replacement approved. Ask the member to accept the invitation.',
+        pending: 'Replacement or invitation delivery is unconfirmed. Check with the member before starting another recovery.',
+        error: 'Could not verify or complete recovery. Check the account, codes and connection. If the group changed or the code expired, start again.',
+        close: 'Close',
+        clock: 'Check the date and time on both devices, then start recovery again.',
+      },
       secondAdminHint: 'You’re the only admin. If you lose access, nobody else can manage this group. Choose Make Admin for a trusted member to share full admin rights.',
       makeAdminButton: 'Make Admin',
       makeAdminTitle: 'Make Admin?',
@@ -1742,6 +1781,22 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLifecycleAccepted: (invitee: string) => `${invitee} ist der Gruppe beigetreten`,
       inviteLifecycleDeclined: (invitee: string) => `${invitee} hat die Einladung abgelehnt`,
       inviteRewound: 'Ein Gruppenkonflikt hat eine Einladung rückgängig gemacht. Prüfe Gerätewechsel und Mitglieder vor dem Versand vertraulicher Nachrichten.',
+      deviceRecovery: {
+        recover: 'Gruppe wiederherstellen', replace: 'Gerät eines Mitglieds ersetzen', member: 'Mitglied auswählen',
+        help: 'Bitte einen aktuellen Admin um einen Wiederherstellungscode. Nutze auf dem neuen Gerät dasselbe Konto. Du erhältst künftige Nachrichten. Alte Nachrichten bleiben auf dem ursprünglichen Gerät.',
+        admin: 'Nur für verlorene Geräte. Prüfe die Identität persönlich oder über einen anderen vertrauten Kanal. Genau ein Gerät muss registriert sein.',
+        generate: 'Code erstellen', copy: 'Code kopieren', copied: 'Kopiert', send: 'Zugriff anfragen',
+        share: 'Teile den Code privat mit dem Mitglied. Lass dieses Fenster offen und gib die Antwort innerhalb von 15 Minuten ein.',
+        reply: 'Sende diesen Antwortcode privat an den Admin. Nimm nach der Freigabe hier die Gruppeneinladung an.',
+        warning: 'Das alte Gerät verliert den Zugriff. Bisherige Admin-Rechte müssen erneut erteilt werden.',
+        confirm: 'Ich habe das Mitglied und seinen Antwortcode unabhängig geprüft.',
+        approve: 'Gerätewechsel bestätigen', input: 'Wiederherstellungscode', response: 'Antwortcode',
+        delivered: 'Gerätewechsel bestätigt. Bitte das Mitglied, die Einladung anzunehmen.',
+        pending: 'Gerätewechsel oder Zustellung der Einladung unbestätigt. Frage vor einem neuen Versuch beim Mitglied nach.',
+        error: 'Wiederherstellung fehlgeschlagen. Prüfe Konto, Codes und Verbindung. Bei Gruppenänderungen oder abgelaufenem Code starte erneut.',
+        close: 'Schließen',
+        clock: 'Prüfe Datum und Uhrzeit auf beiden Geräten und starte die Wiederherstellung erneut.',
+      },
       secondAdminHint: 'Du bist der einzige Admin. Verlierst du den Zugriff, kann niemand mehr die Gruppe verwalten. Wähle bei einer vertrauten Person „Als Admin festlegen“, um volle Admin-Rechte zu teilen.',
       makeAdminButton: 'Als Admin festlegen',
       makeAdminTitle: 'Als Admin festlegen?',

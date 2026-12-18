@@ -39,15 +39,25 @@ export async function requestRecovery(session: Session, code: string): Promise<s
   return reply(code.trim(), offerId);
 }
 
+export class RecoveryClockError extends Error {}
+
+export function checkRecoveryTime(started: number, createdSeconds: number, now: number) {
+  // Allow five minutes of clock skew without extending the admin's approval window.
+  if (now < started || createdSeconds < Math.floor(started / 1000) - 300 ||
+      createdSeconds > Math.floor(now / 1000) + 300) throw new RecoveryClockError();
+  if (now - started > 900_000) throw new Error('Recovery expired');
+}
+
 export async function approveRecovery(session: Session, challenge: RecoveryChallenge, response: string) {
   const { groupId, member, epoch, leaf, admin, started } = challenge;
   if (!hex.test(response) || admin !== session.pubkey || !session.leaseHeld()) throw new Error('Invalid approval');
   const group = await session.client.groups.get(groupId);
   const offer = (await session.client.invitations.offers(groupId)).find(o => o.from === member && reply(challenge.code, o.offerId) === response);
   if (!offer || offer.groupId !== groupId || offer.from !== member || offer.keyPackageEvent.pubkey !== member ||
-      offer.receivedAt < started || Date.now() - started > 900_000 || offer.keyPackageEvent.created_at * 1000 < started - 61_000 ||
+      offer.receivedAt < started ||
       !group || !session.leaseHeld() || group.isActiveAdmin(member) !== challenge.wasAdmin ||
       !group.isActiveAdmin(admin)) throw new Error('No matching fresh offer');
+  checkRecoveryTime(started, offer.keyPackageEvent.created_at, Date.now());
   const [delivery] = await group.replaceDevice(offer.keyPackageEvent, leaf, BigInt(epoch), challenge.parent);
   if (!session.leaseHeld() || group.leaves(member).length !== 1 || group.leaves(member)[0].leafKey === leaf)
     return 'pending';

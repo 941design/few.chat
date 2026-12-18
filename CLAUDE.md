@@ -74,10 +74,10 @@ E2E tests (Playwright, under `app/tests/e2e/`) must drive publishes through the 
 
 ### E2E gate (do not ship on a subset)
 
-On December 12, 2026, Playwright discovered 496 tests in 112 spec files. The non-relay bucket runs
-84 tests in 20 files on `next dev`. The relay bucket runs 412 tests in 92 files
-with Docker (strfry and the Blossom mock). The relay bucket has 356 group tests
-in 70 files and 56 DM tests in 22 files. The DM bucket includes 13 pairing
+On December 18, 2026, Playwright discovered 497 tests in 113 spec files. The non-relay bucket runs
+84 tests in 20 files on `next dev`. The relay bucket runs 413 tests in 93 files
+with Docker (strfry and the Blossom mock). The relay bucket has 357 group tests
+in 71 files and 56 DM tests in 22 files. The DM bucket includes 13 pairing
 tests in 8 files and 5 profile tests in 3 files.
 
 - **The definitive E2E gate is `make test-e2e-all` (or `make test`, which adds unit tests).** A feature or bug is E2E-verified when both buckets pass.
