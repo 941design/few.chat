@@ -352,6 +352,93 @@ describe('structural attach against the real library (groupCreated / groupJoined
     await group.send({ type: 'application', rumor: { ...rumor, id: getEventHash(rumor) } });
   }
 
+  it('withholds the expansion when a replacement acknowledges but cannot serve the parent', async ({ onTestFinished }) => {
+    const next = new FakeRelay();
+    const url = await next.start();
+    onTestFinished(() => next.stop());
+    const input = baseInput(SECRET_A);
+    input.seams!.createMarmotClient = options => libCreateMarmotClient({
+      ...options, relays: { ...options.relays, recoveryRelays: () => [url] },
+    });
+    input.seams!.createTransport = relays => {
+      const base = createClientTransport({ relays });
+      const network = base.transport;
+      return { ...base, transport: { ...network, async requestWithDeadline(targets, filters, opts) {
+        if (targets.includes(url) && [filters].flat().some(f => f.ids)) {
+          return { events: [], timedOut: false, silentRelays: [] };
+        }
+        return network.requestWithDeadline(targets, filters, opts);
+      } } };
+    };
+    const a = await boot(input);
+    const group = await a.handle.client.groups.create('Parent');
+    await group.synced();
+    await group.rename('Before expansion');
+    const before = group.epoch;
+    const ids = new Set(relay.storedEvents.filter(e => e.kind === 445).map(e => e.id));
+    await expect(group.expandRelays()).rejects.toThrow();
+    expect(group.epoch).toBe(before);
+    expect(group.relays).toEqual([relayUrl]);
+    expect(next.storedEvents.length).toBeGreaterThan(0);
+    expect(next.storedEvents.every(e => ids.has(e.id))).toBe(true);
+  });
+
+  it('recovers authenticated routing after every old group relay disappears, even with the admin offline', async ({ onTestFinished }) => {
+    const original = new FakeRelay();
+    const old = await original.start();
+    let stopped = false;
+    onTestFinished(async () => { if (!stopped) await original.stop(); });
+    const alice = createMemoryPersistence();
+    const bob = createMemoryPersistence();
+    function configured(secret: string, persistence: typeof alice) {
+      const input = baseInput(secret, persistence);
+      input.seams!.createMarmotClient = options => libCreateMarmotClient({
+        ...options,
+        relays: { ...options.relays, recoveryRelays: current => current.includes(old) && !current.includes(relayUrl) ? [relayUrl] : [] },
+      });
+      return input;
+    }
+    const a = await boot(configured(SECRET_A, alice));
+    const b = await boot(configured(SECRET_B, bob));
+    const group = await a.handle.client.groups.create('Isolated', { relays: [old] });
+    const id = group.id;
+    const route = group.nostrGroupId;
+    await group.synced();
+    await group.invite([await keyPackageOf(a, b.handle.pubkey)]);
+    await expect.poll(async () => (await b.handle.client.invitations.pending()).length).toBe(1);
+    const joined = await b.handle.client.invitations.accept((await b.handle.client.invitations.pending())[0].id);
+    await joined.synced();
+    await expect(joined.expandRelays()).rejects.toMatchObject({ details: { reason: 'not-admin' } });
+    await b.teardown();
+    await group.rename('While away');
+    await a.teardown();
+    await original.stop();
+    stopped = true;
+
+    const admin = await boot(configured(SECRET_A, alice));
+    const restored = (await admin.handle.client.groups.get(id))!;
+    await restored.synced();
+    await restored.expandRelays();
+    expect(restored.relays).toEqual([old, relayUrl].sort());
+    expect(restored.nostrGroupId).toBe(route);
+    const epoch = restored.epoch;
+    await restored.expandRelays();
+    expect(restored.epoch).toBe(epoch);
+    expect(relay.storedEvents.some(e => e.kind === 445)).toBe(true);
+    await admin.teardown();
+
+    const member = await boot(configured(SECRET_B, bob));
+    const recovered = (await member.handle.client.groups.get(id))!;
+    await expect.poll(() => recovered.relays, { timeout: 15_000 }).toEqual([old, relayUrl].sort());
+    await recovered.synced();
+    expect(recovered.epoch).toBe(epoch);
+    expect(recovered.name).toBe('While away');
+    expect(recovered.nostrGroupId).toBe(route);
+    const count = relay.storedEvents.filter(e => e.kind === 445).length;
+    await sendKind9(member, recovered, 'Recovered');
+    expect(relay.storedEvents.filter(e => e.kind === 445)).toHaveLength(count + 1);
+  }, 45_000);
+
   it('recovers a commit made after the Welcome was sent and before it was accepted', async () => {
     const a = await boot(baseInput(SECRET_A));
     const b = await boot(baseInput(SECRET_B));

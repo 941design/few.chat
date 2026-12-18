@@ -1,5 +1,5 @@
 diff --git a/node_modules/@941design/marmot/dist/client/create-client.d.ts b/node_modules/@941design/marmot/dist/client/create-client.d.ts
-index 1690b73..f7cd1e5 100644
+index 1690b73..8d4d26c 100644
 --- a/node_modules/@941design/marmot/dist/client/create-client.d.ts
 +++ b/node_modules/@941design/marmot/dist/client/create-client.d.ts
 @@ -30,6 +30,7 @@ import type { AvailabilityObservation } from './group-availability.js';
@@ -10,7 +10,25 @@ index 1690b73..f7cd1e5 100644
  import { type LifecycleEventPayloads, type LifecycleEvents } from './lifecycle-events.js';
  import { type EngineSeamsOverride } from './client-config.js';
  import { type CleanupAttempt, type CleanupDisposition, type CleanupDispositionReport } from './admission-cleanup.js';
-@@ -1515,6 +1516,8 @@ export interface MarmotClient {
+@@ -47,6 +48,8 @@ export interface ClientStores {
+ }
+ /** Relay policy: `discover` resolves inbox relays via 10050/10002; `fixed` is single-relay mode. */
+ export interface RelayOptions {
++    /** Additional approved history routes for an authenticated group route upgrade. */
++    readonly recoveryRelays?: (current: readonly string[]) => readonly string[];
+     readonly defaults: readonly string[];
+     readonly mode: 'discover' | 'fixed';
+ }
+@@ -892,6 +895,8 @@ export type { AvailabilityEndReason, AvailabilityObservation, FenceCause, GroupA
+ export interface MarmotGroup {
+     readonly id: string;
+     readonly nostrGroupId: string;
++    /** Admin only. Add the configured recovery relays without replacing existing routes. */
++    expandRelays(): Promise<void>;
+     readonly name: string;
+     /** The group's description (`marmot.group.profile.v1`); `''` for a group created without one. Changes with a committed `rename`. */
+     readonly description: string;
+@@ -1515,6 +1520,8 @@ export interface MarmotClient {
          sendInboxRumor(input: {
              readonly to: string;
              readonly rumor: Rumor;
@@ -19,6 +37,43 @@ index 1690b73..f7cd1e5 100644
          }): Promise<InboxRumorDelivery>;
      };
      /**
+diff --git a/node_modules/@941design/marmot/dist/client/create-client.js b/node_modules/@941design/marmot/dist/client/create-client.js
+index 4247402..4039ffa 100644
+--- a/node_modules/@941design/marmot/dist/client/create-client.js
++++ b/node_modules/@941design/marmot/dist/client/create-client.js
+@@ -242,7 +242,7 @@ function validateRelays(relays) {
+     if (relays.mode === 'fixed' && relays.defaults.length === 0) {
+         throw invalid("relays.mode 'fixed' needs at least one relay in relays.defaults");
+     }
+-    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode });
++    return Object.freeze({ defaults: Object.freeze([...relays.defaults]), mode: relays.mode, ...(relays.mode === "discover" && relays.recoveryRelays ? { recoveryRelays: relays.recoveryRelays } : {}) });
+ }
+ function resolveClientOptions(raw) {
+     if (raw === undefined) {
+diff --git a/node_modules/@941design/marmot/dist/client/group-runtime.js b/node_modules/@941design/marmot/dist/client/group-runtime.js
+index b637a96..52e2f57 100644
+--- a/node_modules/@941design/marmot/dist/client/group-runtime.js
++++ b/node_modules/@941design/marmot/dist/client/group-runtime.js
+@@ -19,7 +19,7 @@ import { DISBAND_EXTENSION, disbandedError, endLostOwnDisband, groupDisbandedOf,
+ import { drainConvergence, ingestEvents, requestHistoryResync, scheduleRemovalSettle, restartSyncOnRoutingChange, startGroupSync, stopGroupSync, treeFedPass } from './ingest.js';
+ import { clearPendingCommit, clearPendingLeaf, PENDING_COMMIT_EXTENSION, PENDING_LEAF_EXTENSION, pendingWatch, readPendingRestore, resolvePendingCommit, writePendingCommit, } from './pending-leaf.js';
+ import { ACCOUNT_SCOPE, transactionHoldingFrame } from './reentrancy-guard.js';
+-import { advanceQueue, backoffMs, inviteIntent, proposeSelfRemoveIntent, removeLeafIntent, electionAtRest, removeMemberIntent, disbandIntent, enableAccountDevicesIntent, renameIntent, rekeyIntent, resumePendingInBackground, scheduleAwaitingFenceCleanup, scheduleDeferredReenqueueRetry, scheduleProposalDeadlineCheck, scheduleRekeyFollowUp, scheduleSelfRemoveCommit, notifySettled, ownMessage, scheduleWithdrawnRedrives, sendIntent, detachQueuedCaller, bindOperationRefIntent, endPublication, reconsiderPublicationIntents, revokeIntentOp, setAdminsIntent, writeGuardedOutcome, snapshotIntent, endUnboundOldAdmissionRecords, reportEndedOldAdmissionRecords, scheduleMembershipReconsideration, } from './pipeline.js';
++import { expandRelaysIntent, advanceQueue, backoffMs, inviteIntent, proposeSelfRemoveIntent, removeLeafIntent, electionAtRest, removeMemberIntent, disbandIntent, enableAccountDevicesIntent, renameIntent, rekeyIntent, resumePendingInBackground, scheduleAwaitingFenceCleanup, scheduleDeferredReenqueueRetry, scheduleProposalDeadlineCheck, scheduleRekeyFollowUp, scheduleSelfRemoveCommit, notifySettled, ownMessage, scheduleWithdrawnRedrives, sendIntent, detachQueuedCaller, bindOperationRefIntent, endPublication, reconsiderPublicationIntents, revokeIntentOp, setAdminsIntent, writeGuardedOutcome, snapshotIntent, endUnboundOldAdmissionRecords, reportEndedOldAdmissionRecords, scheduleMembershipReconsideration, } from './pipeline.js';
+ import { EvidenceReadTimeout, boundedEvidenceRead, acknowledgePublicationOutcomes, outcomeIdsOf, handoffsOf, isGuardedIntent, listPublicationOutcomes, rumorIdOf } from './publication-guard.js';
+ import { assertOwnMessageEventId, assertOwnMessageStatusAllowed, readOwnMessageStatus } from './own-messages.js';
+ import { createHistorySilenceTracker, CURSOR_FUTURE_SKEW_S, CURSOR_REDELIVERY_MARGIN_S } from './transport-policy.js';
+@@ -1210,6 +1210,10 @@ export function createGroupRegistry(ctx, guard, invitations, teardown) {
+                 assertLive();
+                 await rt.run('setAdmins', (rtc) => setAdminsIntent(rtc, accounts));
+             },
++            async expandRelays() {
++                assertLive();
++                await rt.run('expandRelays', (rtc) => expandRelaysIntent(rtc));
++            },
+             async rename(name, options) {
+                 assertLive();
+                 await rt.run('rename', (rtc) => renameIntent(rtc, name, options));
 diff --git a/node_modules/@941design/marmot/dist/client/inbox-send.d.ts b/node_modules/@941design/marmot/dist/client/inbox-send.d.ts
 index 36fece7..53b64cd 100644
 --- a/node_modules/@941design/marmot/dist/client/inbox-send.d.ts
@@ -80,6 +135,215 @@ index ae6a74f..deba6a2 100644
 +    const failures = relays.map(relay => Object.freeze({ relay, message: responses[relay]?.message }));
 +    return outcome === 'terminal' ? delivery('failed', 'publish-refused', relays, failures) : delivery('retryable', 'publish-failed', relays, failures);
  }
+diff --git a/node_modules/@941design/marmot/dist/client/ingest.js b/node_modules/@941design/marmot/dist/client/ingest.js
+index 34f67f5..60470b6 100644
+--- a/node_modules/@941design/marmot/dist/client/ingest.js
++++ b/node_modules/@941design/marmot/dist/client/ingest.js
+@@ -1237,7 +1237,10 @@ async function pruneLedger(rt) {
+ }
+ function syncRoutingOf(rt) {
+     const view = getMarmotGroupView(rt.exposedState);
+-    const plane = groupRelayPlane(view?.relays ?? [], rt.ctx.relays.defaults);
++    const current = groupRelayPlane(view?.relays ?? [], rt.ctx.relays.defaults);
++    // A returning member must find the signed transition even when every old relay is gone.
++    const extra = rt.ctx.relays.recoveryRelays?.(view?.relays ?? []) ?? [];
++    const plane = [...new Set([...current, ...extra])];
+     const nostrGroupId = getNostrGroupIdHex(rt.exposedState);
+     return { plane, nostrGroupId, key: `${nostrGroupId}\u241f${[...plane].sort().join(' ')}` };
+ }
+diff --git a/node_modules/@941design/marmot/dist/client/pipeline.js b/node_modules/@941design/marmot/dist/client/pipeline.js
+index da296cb..ea8f7ba 100644
+--- a/node_modules/@941design/marmot/dist/client/pipeline.js
++++ b/node_modules/@941design/marmot/dist/client/pipeline.js
+@@ -1,3 +1,4 @@
++import { encodeNostrRoutingV1, getNostrGroupIdHex, NOSTR_ROUTING_COMPONENT_ID } from '@941design/marmot-engine/core';
+ import { APP_COMPONENTS_COMPONENT_ID, commitDigest, deserializeClientState, encodeGroupLifecycleV1, getMarmotGroupView, getKeyPackage, GROUP_LIFECYCLE_COMPONENT_ID, GROUP_PROFILE_COMPONENT_ID, getPubkeyLeafNodes, serializeApplicationRumor, serializeClientState, } from '@941design/marmot-engine/core';
+ import { decideAutoCommit, decodeOwnCommitRecord, deriveStateNotifications, encodeOwnCommitRecord, nextOwnApplicationGeneration } from '@941design/marmot-engine/engine';
+ import { appDataUpdateProposalType, decode, defaultProposalTypes, encode, getCredentialFromLeafIndex, mlsMessageDecoder, mlsMessageEncoder, nodeTypes, selfRemoveProposalType, } from '@941design/marmot-engine/mls';
+@@ -14,7 +15,7 @@ import { assertNoOwnDisbandPending, assertNotDisbanded, DISBAND_EXTENSION, disba
+ import { changesNeedingKeyPackageCheck, cleanupTargetRefusal, decideChanges } from './commit-redrive.js';
+ import { beginLostLeaseAvailability } from './group-availability.js';
+ import { announceTerminals, assertNotFenced, deliverTransition, dispatch, fenceGroup, lostMessagePlan, rejectSyncWaiters, rejectSyncWaitersFenced, parkWithdrawnWelcomes, planTransition, recordEquivocations, recordTransition, sentOnCanonicalBranch, syncedLeaseLostError, WITHDRAWN_DISPOSITION } from './group-history.js';
+-import { reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
++import { readOriginalCommitEvents, reconcileOriginalCommitEvents, writeOriginalProposalEvents } from './original-commit-cache.js';
+ import { clearRestorePending, deletePendingIntentRecord, deliveryLineageOf, rootIntentIdOf, listPendingIntentRecords, listQueuedRumorRecords, markRatchetSkipDelivered, nextSeq, OWN_COMMIT_EXTENSION, RATCHET_SKIP_EXTENSION, randomIntentId, RESTORE_PENDING_EXTENSION, readPendingIntentRecord, readQueuedRumorRecord, writeGroupState, raiseRootSpend, writeOwnCommitMarker, writePendingIntentRecord, writeQueuedRumorRecord, writeRatchetSkipMarker, writeTerminalLedgerEntry, isCommitRedrive, } from './group-records.js';
+ import { enqueueTerminals, OWN_CHANGE_OUTBOX_EXTENSION, terminalKey } from './own-change-outbox.js';
+ import { writeOwnMessage } from './own-messages.js';
+@@ -39,6 +40,79 @@ function relayPlaneFor(rt) {
+     const view = getMarmotGroupView(rt.engine.state);
+     return groupRelayPlane(view?.relays ?? [], rt.ctx.relays.defaults);
+ }
++// Derive destinations from the durable intent, including on resume after a crash.
++function expansionTargets(rt, record) {
++    // Fork re-drives rebuild components in memory. Use the actual durable MLS states.
++    if (record.kind !== 'commit' || !record.pending?.parentState) return undefined;
++    const before = getMarmotGroupView(deserializeClientState(record.pending.parentState))?.relays ?? [];
++    const after = getMarmotGroupView(deserializeClientState(record.pending.newState))?.relays ?? [];
++    const added = after.filter(url => !before.includes(url));
++    if (!added.length || !before.every(url => after.includes(url))) return undefined;
++    const approved = rt.ctx.relays.recoveryRelays?.(before) ?? [];
++    // An ambiguous prior handoff cannot safely be discarded or sent elsewhere.
++    if (!added.every(url => approved.includes(url)))
++        throw new MarmotError('commit-pending', 'Relay expansion awaiting approved recovery routes');
++    return added;
++}
++// Replay only original signed transitions on the selected branch, never application history.
++async function bridgeHistory(rt, additions) {
++    const edges = await rt.guard.call(rt.groupId, 'store', () => readOriginalCommitEvents(rt.groupStore, rt.window));
++    const selected = new Map(edges.map(edge => [edge.digest, edge]));
++    const events = new Map();
++    const h = getNostrGroupIdHex(rt.exposedState);
++    // A legacy store may have snapshots without originals. Only the contiguous available
++    // suffix is recoverable. A missing edge must not prevent current members from moving.
++    for (const node of canonicalPath(rt.window).reverse()) {
++        const edge = selected.get(node.digest);
++        const snapshot = rt.window.nodes.get(node.parentTag)?.snapshot;
++        if (!edge || !snapshot) break;
++        const parent = getMarmotGroupView(deserializeClientState(snapshot));
++        const approved = rt.ctx.relays.recoveryRelays?.(parent?.relays ?? []) ?? [];
++        const shared = additions.filter(url => approved.includes(url));
++        if (!shared.length) break;
++        const originals = [...edge.proposals, edge.event];
++        if (!originals.every(event => event.tags.some(t => t[0] === 'h' && t[1] === h))) break;
++        additions = shared;
++        for (const event of originals) events.set(event.id, event);
++    }
++    assertNotDisposed(rt);
++    if (!events.size) return additions;
++    // A positive ACK alone does not establish that a returning member can fetch the chain.
++    await Promise.allSettled([...events.values()].map(event =>
++        rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(additions, event))));
++    assertNotDisposed(rt);
++    const ids = [...events.keys()];
++    const checks = await Promise.allSettled(additions.map(async relay => {
++        const result = await rt.guard.callSync(rt.groupId, 'transport', () =>
++            rt.ctx.transport.requestWithDeadline([relay], { ids }, { timeoutMs: rt.ctx.historyTimeoutMs }));
++        const stored = new Set(result.events.map(event => event.id));
++        return ids.every(id => stored.has(id));
++    }));
++    return additions.filter((_, i) => checks[i].status === 'fulfilled' && checks[i].value);
++}
++export async function expandRelaysIntent(rt) {
++    const operation = 'expandRelays';
++    const remaining = await preflight(rt, operation);
++    assertMember(rt, operation);
++    assertSendGateOpen(rt, operation);
++    const self = await callSignerForGroup(rt, () => rt.ctx.signer.getPublicKey());
++    assertNotDisposed(rt);
++    assertLocalAdmin(rt, operation, self);
++    assertNoOwnCommitPending(rt, remaining, operation);
++    const snapshot = rt.engine.state;
++    const view = getMarmotGroupView(snapshot);
++    const extra = rt.ctx.relays.recoveryRelays?.(view?.relays ?? []) ?? [];
++    if (!extra.length || !view?.nostrGroupId) return;
++    // Background repair must never commit a staged membership or policy change.
++    if (Object.keys(snapshot.unappliedProposals).length)
++        throw new MarmotError('commit-pending', 'expandRelays: staged proposals');
++    const relays = [...new Set([...view.relays, ...extra])];
++    if (relays.length === view.relays.length) return;
++    const data = encodeNostrRoutingV1({ nostrGroupId: view.nostrGroupId, relays });
++    const components = [{ id: NOSTR_ROUTING_COMPONENT_ID, data }];
++    const record = await recordIntent(rt, 'commit', { type: 'commit', components }, 'pending-publish', snapshot.groupContext.epoch);
++    await driveIntent(rt, record, true);
++}
+ /** Commit-kind intents produce an own commit (or a proposal that changes the next commit) at the parent epoch. */
+ function isCommitKind(kind) {
+     return kind === 'commit' || kind === 'proposal' || kind === 'self-update';
+@@ -1221,7 +1295,7 @@ function stalePlaneFor(rt, record) {
+  * no budget — so it is armed/spent exactly like a timeout and the ceiling still ends it; a disposal propagates.
+  */
+ async function probeStored(rt, record, envelope) {
+-    const relays = stalePlaneFor(rt, record);
++    const relays = expansionTargets(rt, record) ?? stalePlaneFor(rt, record);
+     let result;
+     try {
+         result = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.requestWithDeadline(relays, { ids: [envelope.id] }, { timeoutMs: rt.ctx.historyTimeoutMs }));
+@@ -2081,7 +2155,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+         return;
+     }
+     const envelope = record.envelope;
+-    const relays = relayPlaneFor(rt);
++    const additions = expansionTargets(rt, record);
++    const relays = additions ?? relayPlaneFor(rt);
+     let alreadyThere = false;
+     // Epic marmot-application-publication-guard: a guarded record whose PERSISTED counter is 0 was never handed to any
+     // transport (the counter is written before every handoff), so no relay can hold its envelope — nothing to probe.
+@@ -2100,7 +2175,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+                 throw error;
+         }
+         assertNotDisposed(rt);
+-        if (result === undefined || result.timedOut) {
++        if (!additions && (result === undefined || result.timedOut)) {
+             // A HELD guarded record goes back to its hold backoff (Design Decision 5), never to a publish retry: that would
+             // arm a second timer beside the reconsider timer (at `backoffMs(attempts)`, 0 ms for attempts 0) and ask the
+             // guard outside the schedule. An already armed reconsider timer is left as it is.
+@@ -2111,7 +2186,8 @@ async function settlePublishedRecord(rt, staged, opts) {
+             schedulePublishRetry(rt, record.intentId, record.attempts);
+             return;
+         }
+-        alreadyThere = result.events.some((e) => e.id === envelope.id);
++        // Expansion handoff always follows readback. A crash may lose the ACK, not that ordering.
++        alreadyThere = result?.events.some((e) => e.id === envelope.id) ?? false;
+     }
+     if (!alreadyThere) {
+         // AC-HOOK-2: after the staging transaction (and the probe), before the first publish of this envelope.
+@@ -2159,9 +2235,12 @@ async function settlePublishedRecord(rt, staged, opts) {
+             return;
+         }
+         let responses;
++        let targets = relays;
+         try {
+-            // Inside the try: a transport whose publish() throws synchronously takes the same recovery path.
+-            responses = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(relays, envelope));
++            if (additions) targets = await bridgeHistory(rt, additions);
++            assertNotDisposed(rt);
++            if (!targets.length) throw new Error('No recovery relay retained the transition history');
++            responses = await rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(targets, envelope));
+         }
+         catch (error) {
+             // 'stored': the retry ceiling was reached but a relay holds the envelope — confirm it below.
+@@ -2170,7 +2249,7 @@ async function settlePublishedRecord(rt, staged, opts) {
+         }
+         assertNotDisposed(rt);
+         if (responses !== undefined) {
+-            const { outcome } = classifyPublish(relays, responses);
++            const { outcome } = classifyPublish(targets, responses);
+             if (outcome === 'terminal') {
+                 await onPublishTerminal(rt, record, opts, new Error('every relay refused the publish'), { reason: 'publish-refused', responses, attempts: record.attempts + 1 });
+                 return;
+@@ -2179,6 +2258,13 @@ async function settlePublishedRecord(rt, staged, opts) {
+                 return;
+         }
+     }
++    // Only after an added relay accepted the commit, mirror it for clients on the original route.
++    if (additions) {
++        try {
++            void rt.guard.callSync(rt.groupId, 'transport', () => rt.ctx.transport.publish(relayPlaneFor(rt), envelope)).catch(() => undefined);
++        } catch { /* the original route may be entirely offline */ }
++        assertNotDisposed(rt);
++    }
+     // A guarded record found already on a relay (the resume probe) settles without a guard call: it is no longer held — its
+     // persisted hold goes with the confirming write and its book entry (and timer) with it. `relay-accepted` is emitted here.
+     const guardedSettle = isGuardedIntent(record, rt.ctx);
+@@ -2325,6 +2411,18 @@ async function driveIntent(rt, given, hasCaller, redrive, remintedFrom) {
+     };
+     // What the commit is built from: the stored intent, or (a commit re-drive) the payload rebuilt in memory after the DD11 checks.
+     const build = redrive?.intent ?? record.intent;
++    const routing = build.components?.find(c => c.id === NOSTR_ROUTING_COMPONENT_ID);
++    if (routing) {
++        const view = getMarmotGroupView(rt.engine.state);
++        const extra = rt.ctx.relays.recoveryRelays?.(view?.relays ?? []) ?? [];
++        const expected = extra.length && view?.nostrGroupId && encodeNostrRoutingV1({
++            nostrGroupId: view.nostrGroupId, relays: [...new Set([...view.relays, ...extra])],
++        });
++        if (!expected || !routing.data || toHex(expected) !== toHex(routing.data) || Object.keys(rt.engine.state.unappliedProposals).length) {
++            await failBuild(new Error('Relay expansion no longer applicable'), undefined, 'concurrent-change');
++            return;
++        }
++    }
+     // A resumed commit-kind intent whose epoch has moved on must be dropped before staging, or the engine
+     // enters PendingPublish for a commit this path then discards.
+     if (isCommitKind(record.kind) && record.parentEpoch !== rt.engine.state.groupContext.epoch) {
 diff --git a/node_modules/@941design/marmot/dist/invitations/relay-planes.d.ts b/node_modules/@941design/marmot/dist/invitations/relay-planes.d.ts
 index 70fc10e..560bc4a 100644
 --- a/node_modules/@941design/marmot/dist/invitations/relay-planes.d.ts
