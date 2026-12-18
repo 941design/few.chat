@@ -479,3 +479,17 @@ describe('MemberList three-dot action menu gating (mobile)', () => {
     expect(getCopy('de').groups.openDirectChat).toBe('Direktchat öffnen');
   });
 });
+
+it('suggests a second admin only to the sole admin with a confirmed candidate', async () => {
+  const { suggestSecondAdmin } = await import('@/src/components/groups/MemberList');
+  const props = {
+    adminPubkeys: ['aa', 'AA'], ownPubkeyHex: 'AA', memberPubkeys: ['aa', 'BB'],
+    confirmedPubkeys: new Set(['aa', 'bb']), isCurrentUserAdmin: true, onMakeAdmin: vi.fn(),
+  };
+  expect(suggestSecondAdmin(props)).toBe(true);
+  for (const change of [
+    { adminPubkeys: ['aa', 'bb'] }, { adminPubkeys: ['bb'] }, { isCurrentUserAdmin: false },
+    { onMakeAdmin: undefined }, { memberPubkeys: ['aa'] }, { confirmedPubkeys: new Set(['aa']) },
+  ]) expect(suggestSecondAdmin({ ...props, ...change })).toBe(false);
+  expect(props.onMakeAdmin).not.toHaveBeenCalled();
+});

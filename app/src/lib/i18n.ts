@@ -292,6 +292,7 @@ export type Copy = {
     inviteLifecycleInvited: (invitee: string) => string;
     inviteLifecycleAccepted: (invitee: string) => string;
     inviteLifecycleDeclined: (invitee: string) => string;
+    secondAdminHint: string;
     makeAdminButton: string;
     makeAdminTitle: string;
     makeAdminBody: string;
@@ -1072,6 +1073,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLifecycleInvited: (invitee: string) => `${invitee} was invited`,
       inviteLifecycleAccepted: (invitee: string) => `${invitee} joined the group`,
       inviteLifecycleDeclined: (invitee: string) => `${invitee} declined the invitation`,
+      secondAdminHint: 'You’re the only admin. If you lose access, nobody else can manage this group. Choose Make Admin for a trusted member to share full admin rights.',
       makeAdminButton: 'Make Admin',
       makeAdminTitle: 'Make Admin?',
       makeAdminBody: 'This cannot be undone. Admins can invite members, accept join requests, cancel invitations, and grant admin to others.',
@@ -1737,6 +1739,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteLifecycleInvited: (invitee: string) => `${invitee} wurde eingeladen`,
       inviteLifecycleAccepted: (invitee: string) => `${invitee} ist der Gruppe beigetreten`,
       inviteLifecycleDeclined: (invitee: string) => `${invitee} hat die Einladung abgelehnt`,
+      secondAdminHint: 'Du bist der einzige Admin. Verlierst du den Zugriff, kann niemand mehr die Gruppe verwalten. Wähle bei einer vertrauten Person „Als Admin festlegen“, um volle Admin-Rechte zu teilen.',
       makeAdminButton: 'Als Admin festlegen',
       makeAdminTitle: 'Als Admin festlegen?',
       makeAdminBody: 'Das kann nicht rückgängig gemacht werden. Admins können Mitglieder einladen, Beitrittsanfragen bestätigen, Einladungen zurückziehen und anderen Admin-Rechte erteilen.',

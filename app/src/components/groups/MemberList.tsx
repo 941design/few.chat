@@ -230,6 +230,15 @@ function PendingRequestRow({
   );
 }
 
+export function suggestSecondAdmin({
+  adminPubkeys, ownPubkeyHex, memberPubkeys, confirmedPubkeys, isCurrentUserAdmin, onMakeAdmin,
+}: MemberListProps): boolean {
+  const self = ownPubkeyHex?.toLowerCase();
+  const admins = new Set(adminPubkeys?.map(key => key.toLowerCase()));
+  return !!self && !!isCurrentUserAdmin && !!onMakeAdmin && admins.size === 1 && admins.has(self) &&
+    memberPubkeys.some(key => key.toLowerCase() !== self && confirmedPubkeys?.has(key.toLowerCase()));
+}
+
 export default function MemberList({
   memberPubkeys,
   ownPubkeyHex,
@@ -276,6 +285,11 @@ export default function MemberList({
 
   return (
     <VStack align="stretch" spacing={2}>
+      {suggestSecondAdmin({ adminPubkeys, ownPubkeyHex, memberPubkeys, confirmedPubkeys, isCurrentUserAdmin, onMakeAdmin }) && (
+        <Alert status="info" borderRadius="md" data-testid="second-admin-hint">
+          <AlertDescription fontSize="sm">{copy.groups.secondAdminHint}</AlertDescription>
+        </Alert>
+      )}
       {requests.map((req) => (
         <PendingRequestRow
           key={req.eventId}
