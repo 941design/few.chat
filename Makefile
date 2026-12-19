@@ -174,6 +174,10 @@ screenshots-serve: ## Serve the captured UI docs gallery in a browser
 run-dev: ensure-deps ## Start development server
 	cd $(APP_DIR) && npm run dev
 
+.PHONY: lighthouse
+lighthouse: ## Run Lighthouse on few.chat (override with LIGHTHOUSE_URL=http://localhost:3000/)
+	@bash scripts/lighthouse.sh
+
 # =============================================================================
 # Production Deployment (Cloudflare Pages → few.chat)
 # =============================================================================
