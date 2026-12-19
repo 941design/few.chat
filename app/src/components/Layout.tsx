@@ -108,6 +108,8 @@ export default function Layout({ children, navigation }: LayoutProps) {
   const router = useRouter();
   const profile = navigation?.profile ?? { nickname: '', avatar: null };
   const backedUp = navigation?.backedUp ?? true;
+  // Reserve the profile's place without showing a placeholder name before the session reports it.
+  const profileVisibility = navigation ? undefined : 'hidden';
   const copy = useCopy();
   const { isOpen, onToggle, onClose } = useDisclosure();
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -321,7 +323,7 @@ export default function Layout({ children, navigation }: LayoutProps) {
                 </Link>
               </NextLink>
               <NextLink prefetch={false} href="/profile" passHref legacyBehavior>
-                <Link minW={0} maxW="30vw" _hover={{ textDecoration: 'none' }}>
+                <Link minW={0} maxW="30vw" visibility={profileVisibility} _hover={{ textDecoration: 'none' }}>
                   <Box
                     px={2}
                     py={1}
@@ -353,6 +355,7 @@ export default function Layout({ children, navigation }: LayoutProps) {
                   borderRadius="full"
                   _focusVisible={{ boxShadow: 'outline' }}
                   _hover={{ textDecoration: 'none' }}
+                  visibility={profileVisibility}
                   data-testid="mobile-header-profile-avatar"
                 >
                   {/* Avatar-only shorthand for the profile — no name, to fit the
@@ -462,6 +465,7 @@ export default function Layout({ children, navigation }: LayoutProps) {
                     p={3}
                     borderRadius="lg"
                     bg="surfaceMutedBg"
+                    visibility={profileVisibility}
                     data-testid="mobile-header-profile-chip"
                     _hover={{ textDecoration: 'none' }}
                     onClick={onClose}

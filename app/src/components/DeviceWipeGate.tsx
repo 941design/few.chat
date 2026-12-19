@@ -14,6 +14,7 @@ import {
   resumeDeviceWipe,
 } from '@/src/lib/storage';
 import type { LanguageCode } from '@/src/types';
+import { revealPage } from '@/src/lib/pendingPaint';
 
 // Chakra normally persists color mode on mount, including during recovery.
 export const transientColorMode = {
@@ -46,7 +47,10 @@ export default function DeviceWipeGate({ children, preview }: { children: ReactN
     };
     window.addEventListener('storage', onStorage);
     window.addEventListener(DEVICE_WIPE_STARTED_EVENT, showProgress);
-    setGeneration(getPendingDeviceWipe());
+    const pending = getPendingDeviceWipe();
+    // Recovery replaces the app, so no provider will reveal a held-back page.
+    if (pending !== null) revealPage();
+    setGeneration(pending);
     return () => {
       uninstall();
       window.removeEventListener('storage', onStorage);

@@ -31,7 +31,7 @@ single `manifest.ts` file. Adding a theme that composes existing treatments requ
 app/src/themes/
   schema.ts               # zod ThemeManifestSchema + ThemeManifest type + validateManifest()
   contrast.ts              # wcagRatio(hex, hex) + evaluateThemeContrast(manifest)
-  fontUnion.ts              # buildThemeFonts(manifests) + buildFontLinkHref(fonts)
+  fontUnion.ts              # buildThemeFonts(manifests)
   buildChakraTheme.ts       # manifest -> Chakra theme-override transform
   treatments/
     elevation.ts            # named per-surface elevation prop-sets
@@ -53,8 +53,9 @@ To add a theme:
    fails if they diverge.
 4. Run the validation gate locally (§9) before committing.
 
-Nothing else needs to change. The registry, the picker, the font `<link>` tag, and
-the Chakra theme object are all derived automatically from the set of folders present.
+Nothing else needs to change unless the theme introduces a new font family (§5).
+The registry, the picker and the Chakra theme object are all derived automatically
+from the set of folders present.
 
 ## 2. The `ThemeManifest` field reference
 
@@ -288,21 +289,22 @@ type FontLoad = {
 };
 ```
 
-Each `typography.fontLoad` entry describes one Google Fonts family to load. At
+Each `typography.fontLoad` entry describes one family the theme needs. At
 build time, every theme's `fontLoad` entries are merged into a single deduplicated
 union (`buildThemeFonts`, `app/src/themes/fontUnion.ts`) — if two themes both use
-the same family, their `weights` are unioned and `ital` is OR'd, so a single
-`<link>` tag serves every theme. **You do not edit `_document.tsx` to add a font**
-— declaring `fontLoad` in your manifest is sufficient; the union and the Google
-Fonts CSS2 URL are both derived automatically.
+the same family, their `weights` are unioned and `ital` is OR'd.
 
-Encoding rules for the built URL (informational — you don't write the URL
-yourself): families are sorted by a stable code-unit comparison (not
-locale-aware); `ital`-only encodes as `Family:ital@0;1`; `weights`-only encodes as
-`Family:wght@w1;w2;...`; both together encodes as
-`Family:ital,wght@0,w1;1,w1;...`; neither produces a bare `Family` (system font —
-no Google Fonts fetch needed, e.g. `calm` and `playful` both use `fontLoad: []`
-with a system font stack).
+Fonts are served from the app itself, never from a font service. A family that is
+not shipped yet needs three manual steps, and `themes-validation.test.ts` fails
+until they are done:
+
+1. Add the WOFF2 subsets and the license file to `app/public/fonts/`.
+2. Add one `@font-face` block per subset to `app/styles/fonts.css`, each with a
+   `unicode-range` and a `font-weight` range that covers the requested weights.
+3. Preload the family's basic Latin subset in `app/pages/_document.tsx`.
+
+A theme that uses only a system font stack declares `fontLoad: []`. Italic faces
+are not shipped; the test rejects `ital: true` until one is added.
 
 `subset` is reserved (accepted by the schema, not yet exercised by any shipped
 theme) for a future need to constrain a font's character subset.

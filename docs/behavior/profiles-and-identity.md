@@ -42,6 +42,22 @@ signing to a key on the device. Group features require a signer that supports
 NIP-44 encryption and decryption. The app reports group access as unsupported when
 the connected signer lacks that capability.
 
+**When the identity is created.** The home page is public content and shows without an
+identity. Every other page needs one and creates it on arrival. On a first visit that
+lands on the home page, creation waits about half a second, or until you first interact
+with the page, switch away from it, or navigate. A device that already holds an identity
+starts its session at once on every page.
+
+| | |
+|---|---|
+| What you gain | A first-time visitor sees the home page sooner, because setting up the account does not compete with showing it. |
+| What you pay | For that moment a first-time visitor has no identity, and your name and avatar appear a moment after the page on every visit. |
+| What you never pay | A returning user's messages are not delayed, and nothing is created or stored while a device wipe is pending. |
+
+The home page appears in your saved appearance and language from its first moment. When
+either differs from the built-in default (English, the default theme), the page stays
+blank until your settings are applied instead of showing the default version first.
+
 Being invitable to groups requires publishing small **cryptographic key packages** to
 relays. These contain public cryptographic material and reveal nothing about your name
 or avatar. The app tries to create a reusable package when group startup finds none.
@@ -183,6 +199,14 @@ the encrypted backup. Group memberships and learned member profiles stay outside
 recovery. You can exchange profiles again after rejoining.
 [Backup & recovery](backup-and-recovery.md#5-what-comes-back-and-what-does-not)
 
+**The account part of the app fails to load.** The home page still shows. Any other page
+reports that it could not be loaded and offers a reload; no identity is created until the
+reload succeeds.
+
+**Your saved settings cannot be applied because the app does not start.** A page held back
+for a saved appearance or language shows after four seconds in its default version rather
+than staying blank.
+
 **A member is offline when their profile is needed.** Another member who holds their signed
 profile relays it on their behalf (§5.1); no one has to wait for the absent member to come
 back.
@@ -258,6 +282,9 @@ shipped implementation, and the automated test suite:
 - `docs/adr/ADR-007-adopt-gift-wrapped-1-1-direct-contact-profile-exchange.md` (gift-wrapped 1:1 profile exchange; the unsigned-announce and
   active-contact-disclosure reasoning), building on `ADR-002`/`ADR-005` (the reachability
   gate profile exchange rides on).
+- `app/pages/_app.tsx`, `app/src/lib/pendingPaint.ts` and
+  `app/tests/e2e/public-startup.spec.ts` — when the session starts and how the home page
+  first appears.
 - `specs/epic-marmot-library-adoption/acceptance-criteria.md` — AC-BOOT-2, AC-CTX,
   AC-MT, AC-REL, AC-SIGN and AC-BKP.
 - Implementation under `app/src/lib/nostrKeys.ts`, `app/src/context/` (identity and

@@ -27,7 +27,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { ThemeManifestSchema } from '@/src/themes/schema';
 import { evaluateThemeContrast, WCAG_AA_THRESHOLD, type ContrastFailure } from '@/src/themes/contrast';
-import { buildFontLinkHref, type FontLoad } from '@/src/themes/fontUnion';
+import { type FontLoad } from '@/src/themes/fontUnion';
 import {
   APP_THEMES as REGISTRY_APP_THEMES,
   THEME_FONTS,
@@ -279,16 +279,9 @@ describe('AC-VAL-4: order uniqueness', () => {
 });
 
 // ===========================================================================
-// AC-FONT-1 (spec AC14, hardened): font-URL parity + _document.tsx wiring
+// AC-FONT-1 (spec AC14, superseded 2026-12): local font faces + _document.tsx wiring
 // ===========================================================================
-describe('AC-FONT-1: font-URL parity (hardened)', () => {
-  const EXPECTED_HREF =
-    'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600&display=swap';
-
-  it('buildFontLinkHref(THEME_FONTS) equals the committed Google Fonts URL byte-for-byte', () => {
-    expect(buildFontLinkHref(THEME_FONTS)).toBe(EXPECTED_HREF);
-  });
-
+describe('AC-FONT-1: local font faces', () => {
   it('ships local font faces covering every theme and embeds them in the static document', () => {
     const source = fs.readFileSync(path.join(APP_ROOT, 'pages', '_document.tsx'), 'utf8');
     expect(source).toContain('styles/fonts.css');
@@ -306,6 +299,25 @@ describe('AC-FONT-1: font-URL parity (hardened)', () => {
         expect(fs.existsSync(path.join(APP_ROOT, 'public/fonts', file)), file).toBe(true);
       }
     }
+  });
+
+  // fonts.css is maintained by hand next to the manifests. A face without a
+  // range would download for every page, and a family without the basic Latin
+  // subset would silently fall back to the system font for English and German.
+  it('declares a unicode range on every face, a basic Latin subset per family, and preloads only shipped faces', () => {
+    const css = fs.readFileSync(path.join(APP_ROOT, 'styles', 'fonts.css'), 'utf8');
+    const faces = css.match(/@font-face\s*\{[^}]+\}/g) ?? [];
+    for (const face of faces) expect(face, face).toMatch(/unicode-range: U\+[0-9A-F]/);
+    const urls = faces.map(face => face.match(/url\(([^)]+)\)/)![1]);
+    expect(new Set(urls).size).toBe(urls.length);
+    for (const { family } of THEME_FONTS) {
+      const latin = faces.filter(face => face.includes(`font-family: '${family}'`) && /unicode-range: U\+0000-00FF,/.test(face));
+      expect(latin.length, family).toBe(1);
+    }
+    const source = fs.readFileSync(path.join(APP_ROOT, 'pages', '_document.tsx'), 'utf8');
+    const preloads = [...source.matchAll(/rel="preload" href="([^"]+)" as="font"/g)].map(match => match[1]);
+    expect(preloads.length).toBe(THEME_FONTS.length);
+    for (const href of preloads) expect(urls, href).toContain(href);
   });
 });
 

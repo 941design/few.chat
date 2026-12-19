@@ -25,6 +25,7 @@ export type Copy = {
     languageLabel: string;
     mobileMenuLabel: string;
     profileNamePlaceholder: string;
+    sessionLoadFailed: string;
     unreadMessages: (count: number) => string;
     backupNeededLabel: string;
     imprintLink: string;
@@ -774,6 +775,7 @@ const copy: Record<LanguageCode, Copy> = {
       languageLabel: 'Language',
       mobileMenuLabel: 'Toggle navigation menu',
       profileNamePlaceholder: 'You',
+      sessionLoadFailed: 'This page could not be loaded. Check your connection and reload.',
       unreadMessages: (count: number) => count === 1 ? '1 new message' : `${count} new messages`,
       backupNeededLabel: 'Backup needed',
       imprintLink: 'Imprint',
@@ -1460,6 +1462,7 @@ const copy: Record<LanguageCode, Copy> = {
       languageLabel: 'Sprache',
       mobileMenuLabel: 'Navigationsmenü umschalten',
       profileNamePlaceholder: 'Du',
+      sessionLoadFailed: 'Diese Seite konnte nicht geladen werden. Prüfe deine Verbindung und lade neu.',
       unreadMessages: (count: number) => count === 1 ? '1 neue Nachricht' : `${count} neue Nachrichten`,
       backupNeededLabel: 'Sicherung erforderlich',
       imprintLink: 'Impressum',

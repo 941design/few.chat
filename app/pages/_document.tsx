@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 import { Html, Head, Main, NextScript } from "next/document";
+import { pendingPaintCss, pendingPaintScript } from "@/src/lib/pendingPaint";
+import { DEFAULT_THEME_NAME } from "@/src/lib/theme";
+import { STORAGE_KEYS } from "@/src/types";
 
 // Inline font declarations in the static export. Browsers fetch only matching subsets.
 const fontCss = readFileSync("styles/fonts.css", "utf8");
@@ -32,7 +35,9 @@ export default function Document() {
         <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
         <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         <link rel="preload" href="/fonts/cormorant-garamond-latin-wght-normal.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
-        <style dangerouslySetInnerHTML={{ __html: fontCss }} />
+        <style dangerouslySetInnerHTML={{ __html: fontCss + pendingPaintCss }} />
+        {/* Runs before first paint. See src/lib/pendingPaint.ts. */}
+        <script dangerouslySetInnerHTML={{ __html: pendingPaintScript(STORAGE_KEYS.settings, DEFAULT_THEME_NAME) }} />
       </Head>
       <body>
         <Main />

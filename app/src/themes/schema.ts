@@ -84,8 +84,8 @@ const ColorsSchema = z
   .strict();
 
 /**
- * FontLoad — sufficient to reproduce a Google Fonts CSS2 request line for one
- * family (see fontUnion.ts's `buildFontLinkHref`). Structurally duplicated
+ * FontLoad — the family and axes a theme requests (see fontUnion.ts's
+ * `buildThemeFonts`). Structurally duplicated
  * here (not imported) because schema.ts has no declared dependency edge to
  * fontUnion.ts.
  */

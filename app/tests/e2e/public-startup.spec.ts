@@ -34,7 +34,11 @@ test('a damaged wipe marker prevents account and settings initialization', async
 test('home starts a session and serves a local avatar even after a client-side round trip', async ({ page }) => {
   await page.goto('/');
   const avatar = page.getByTestId('header-profile-chip').locator('img');
-  await expect.poll(() => avatar.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBe(144);
+  // The header avatar is small enough for the thumbnail at this pixel density.
+  await expect.poll(() => avatar.evaluate(image => {
+    const { currentSrc, naturalWidth } = image as HTMLImageElement;
+    return naturalWidth > 0 && new URL(currentSrc).pathname;
+  })).toMatch(/^\/avatar-thumbs\/[\w-]+\.webp$/);
   await expect.poll(() => page.evaluate(() => !!localStorage.getItem('lp_nostrIdentity_v1'))).toBe(true);
   const src = await avatar.getAttribute('src');
   await page.getByTestId('home-info-btn').click();
@@ -42,4 +46,38 @@ test('home starts a session and serves a local avatar even after a client-side r
   await page.getByTestId('nav-logo-chip').click();
   await expect(page.getByTestId('home-info-btn')).toBeVisible();
   await expect(avatar).toHaveAttribute('src', src!);
+});
+
+test('a saved theme or language holds the first paint back until it is applied', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('lp_settings_v1', JSON.stringify({ theme: 'lagoon', language: 'de' }));
+    // Record whether the page was ever visible with other settings than the saved ones.
+    const seen: string[] = [];
+    (window as unknown as { __seen: string[] }).__seen = seen;
+    const sample = () => {
+      const root = document.documentElement;
+      if (root && document.body && !root.hasAttribute('data-few-pending')) seen.push(`${root.lang}/${root.dataset.theme}`);
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'lagoon');
+  const seen = await page.evaluate(() => [...new Set((window as unknown as { __seen: string[] }).__seen)]);
+  expect(seen).toEqual(['de/lagoon']);
+});
+
+test('a first visit in English with the default theme is never held back', async ({ page }) => {
+  await page.addInitScript(() => {
+    // The mark would stay until the app has started, far longer than a frame.
+    const sample = () => {
+      if (document.documentElement?.hasAttribute('data-few-pending')) (window as unknown as { __held: boolean }).__held = true;
+      requestAnimationFrame(sample);
+    };
+    sample();
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Welcome to few.chat');
+  expect(await page.evaluate(() => (window as unknown as { __held?: boolean }).__held)).toBeUndefined();
 });

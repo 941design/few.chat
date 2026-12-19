@@ -51,7 +51,15 @@ Catalog thumbnails are a snapshot. Refresh them whenever originals change, even 
 (cd app && PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/playwright-few" node scripts/generate-avatar-thumbnails.mjs)
 ```
 
-An optional argument points to a directory of original `<id>.png` files for offline regeneration. Review and commit the generated WebP files in `app/public/avatar-thumbs` alongside catalog changes. Remove obsolete thumbnails when retiring entries. Stored profiles and shared cards continue to reference original URLs.
+An optional argument points to a directory of original `<id>.png` files for offline regeneration. The script also records the hash of every original in `src/data/avatarThumbnailSources.json`. Review and commit that file and the generated WebP files in `app/public/avatar-thumbs` alongside catalog changes. Remove obsolete thumbnails when retiring entries. Stored profiles and shared cards continue to reference original URLs.
+
+To find out whether the committed thumbnails still match the originals, add `--check`. It needs no browser, downloads the originals (or reads them from the optional directory) and lists stale, missing and left-over thumbnails.
+
+```sh
+(cd app && node scripts/generate-avatar-thumbnails.mjs --check)
+```
+
+Thumbnails are 144 pixels wide. Small avatars use them. Where an avatar is drawn larger than a thumbnail can cover at the screen's pixel density, as in the avatar picker on most screens, the browser loads the 512 pixel original instead.
 
 ## Learn More
 

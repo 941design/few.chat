@@ -93,7 +93,7 @@ export function ProfileAvatarThumb({
       data-testid={testId}
     >
       {avatar ? (
-        <AvatarThumbnail src={avatar.imageUrl} alt={displayName} boxSize="full" objectFit="cover" />
+        <AvatarThumbnail src={avatar.imageUrl} sizes={size} alt={displayName} boxSize="full" objectFit="cover" />
       ) : (
         <Text fontWeight="bold" color="textMuted" fontSize={fontSize}>
           {displayName.slice(0, 1).toUpperCase()}

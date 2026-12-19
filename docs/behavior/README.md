@@ -25,8 +25,8 @@ behaviour. UI presentation rules live separately in
   (by identity, by scanning a card), pending & issuer confirmation, blocking, keeping
   profiles in sync, group inbox versus DMs, and the walled-garden reachability model
   (ever-known peers; deprecated groups grant no co-member reachability).
-- **[Profiles & identity](profiles-and-identity.md)** — the auto-generated identity and
-  key packages and inbox relay settings; setting a name and avatar; the never-public privacy invariant; and how
+- **[Profiles & identity](profiles-and-identity.md)** — the auto-generated identity, when
+  it is created and how the home page first appears, key packages and inbox relay settings; setting a name and avatar; the never-public privacy invariant; and how
   profiles propagate (signed in-group, unsigned to contacts) and heal.
 - **[Reactions & emoji](reactions-and-emoji.md)** — reacting to messages in groups and DMs,
   the curated emoji set, aggregation, and the group (member-attested) vs DM (authenticated)

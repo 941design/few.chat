@@ -1,13 +1,14 @@
-import { ChakraProvider } from '@chakra-ui/react';
+import { Button, ChakraProvider, Stack, Text } from '@chakra-ui/react';
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
 import Router from 'next/router';
 import DeviceWipeGate, { transientColorMode } from '@/src/components/DeviceWipeGate';
 import Layout from '@/src/components/Layout';
 import StorageWarning from '@/src/components/StorageWarning';
-import { LanguageProvider, useCopy } from '@/src/context/LanguageContext';
+import { LanguageProvider, useCopy, useLanguage } from '@/src/context/LanguageContext';
 import { useEffect, useState } from 'react';
 import { STORAGE_KEYS } from '@/src/types';
+import { revealPage } from '@/src/lib/pendingPaint';
 import type { NavigationState } from '@/src/components/AccountSession';
 import { AppThemeProvider, useAppTheme } from '@/src/hooks/useMoodTheme';
 import { useUpdateChecker } from '@/src/hooks/useUpdateChecker';
@@ -16,9 +17,15 @@ import dynamic from 'next/dynamic';
 // Dev-only e2e hook (window.__fewPublishDm); inert in production builds.
 import '@/src/lib/dmPublishTestBridge';
 
+// Shown in place of the page when the account bundle fails to download.
 function ReloadSession() {
   const copy = useCopy();
-  return <button onClick={() => window.location.reload()}>{copy.updateBanner.reload}</button>;
+  return (
+    <Stack align="flex-start" spacing={4} py={6} data-testid="session-load-failed">
+      <Text role="alert">{copy.layout.sessionLoadFailed}</Text>
+      <Button onClick={() => window.location.reload()}>{copy.updateBanner.reload}</Button>
+    </Stack>
+  );
 }
 
 // Keep the provider tree mounted when the route changes.
@@ -81,6 +88,16 @@ function useSessionStart(home: boolean) {
   return started || !home;
 }
 
+// Show a page that was held back for a saved theme or language once both apply.
+function RevealWhenSettled() {
+  const { hydrated: languageReady } = useLanguage();
+  const { hydrated: themeReady } = useAppTheme();
+  useEffect(() => {
+    if (languageReady && themeReady) revealPage();
+  }, [languageReady, themeReady]);
+  return null;
+}
+
 // Scheduling the account import should not re-render the public layout.
 function SessionLoader({ home, ...props }: React.ComponentProps<typeof AccountSession> & { home: boolean }) {
   const started = useSessionStart(home);
@@ -96,6 +113,7 @@ function AppShell({ Component, pageProps, router, preview = false }: AppProps & 
   return (
     <ChakraProvider theme={activeTheme} colorModeManager={preview ? transientColorMode : undefined}>
       <LanguageProvider preview={preview}>
+        <RevealWhenSettled />
         <UpdateBanner updateAvailable={updateAvailable} />
         <Layout navigation={navigation}>
           {!preview && <StorageWarning />}
