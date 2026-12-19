@@ -289,10 +289,23 @@ describe('AC-FONT-1: font-URL parity (hardened)', () => {
     expect(buildFontLinkHref(THEME_FONTS)).toBe(EXPECTED_HREF);
   });
 
-  it('_document.tsx renders href from buildFontLinkHref(THEME_FONTS), not a hardcoded URL literal', () => {
-    const documentSource = fs.readFileSync(path.join(APP_ROOT, 'pages', '_document.tsx'), 'utf8');
-    expect(documentSource).toMatch(/buildFontLinkHref\(\s*THEME_FONTS\s*\)/);
-    expect(documentSource).not.toMatch(/https:\/\/fonts\.googleapis\.com\/css2\?family=DM\+Serif/);
+  it('ships local font faces covering every theme and embeds them in the static document', () => {
+    const source = fs.readFileSync(path.join(APP_ROOT, 'pages', '_document.tsx'), 'utf8');
+    expect(source).toContain('styles/fonts.css');
+    expect(source).not.toContain('fonts.googleapis.com');
+    const css = fs.readFileSync(path.join(APP_ROOT, 'styles', 'fonts.css'), 'utf8');
+    const faces = css.match(/@font-face\s*\{[^}]+\}/g) ?? [];
+    for (const { family, weights, ital } of THEME_FONTS) {
+      const matching = faces.filter(face => face.includes(`font-family: '${family}'`));
+      expect(matching.length, family).toBeGreaterThan(0);
+      expect(ital, family).toBeFalsy();
+      for (const face of matching) {
+        const [, min, max] = face.match(/font-weight: (\d+) (\d+)/)!;
+        expect(weights?.every(w => w >= Number(min) && w <= Number(max)), family).toBe(true);
+        const [, file] = face.match(/url\(\/fonts\/([^)]+)\)/)!;
+        expect(fs.existsSync(path.join(APP_ROOT, 'public/fonts', file)), file).toBe(true);
+      }
+    }
   });
 });
 

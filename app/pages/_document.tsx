@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { Html, Head, Main, NextScript } from "next/document";
-import { buildFontLinkHref } from "@/src/themes/fontUnion";
-import { THEME_FONTS } from "@/src/themes/registry.generated";
+
+// Inline font declarations in the static export. Browsers fetch only matching subsets.
+const fontCss = readFileSync("styles/fonts.css", "utf8");
 
 // The Mac gateway selects its port after the VM app starts. Read it per document
 // so both peers advertise the same reachable inbox address in their signed relay lists.
@@ -29,9 +30,8 @@ export default function Document() {
         <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192.png" />
         <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512x512.png" />
         <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href={buildFontLinkHref(THEME_FONTS)} rel="stylesheet" />
+        <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
+        <style dangerouslySetInnerHTML={{ __html: fontCss }} />
       </Head>
       <body>
         <Main />
