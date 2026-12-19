@@ -727,6 +727,7 @@ export type Copy = {
   scanner: {
     doubleZoom: string;
     scanContactCard: string;
+    scanInvitationLink: string;
     fabAriaLabel: string;
     tabLabel: string;
     title: string;
@@ -1429,6 +1430,7 @@ const copy: Record<LanguageCode, Copy> = {
     scanner: {
       doubleZoom: '2× zoom',
       scanContactCard: 'Scan contact card',
+      scanInvitationLink: 'Scan invitation link',
       fabAriaLabel: 'Scan QR code',
       tabLabel: 'Scan',
       title: 'Scan QR Code',
@@ -2116,6 +2118,7 @@ const copy: Record<LanguageCode, Copy> = {
     scanner: {
       doubleZoom: '2×-Zoom',
       scanContactCard: 'Kontaktkarte Scannen',
+      scanInvitationLink: 'Einladungslink scannen',
       fabAriaLabel: 'QR-Code scannen',
       tabLabel: 'Scannen',
       title: 'QR-Code scannen',

@@ -18,8 +18,8 @@ import NpubQrScanner from '@/src/components/groups/NpubQrScanner';
 import { resolveScanDestination } from '@/src/lib/qr';
 import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
-/** Both entry points must pass raw URLs through the same card and invite resolver. */
-export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | 'contacts' }) {
+/** All entry points must pass raw URLs through the same card and invite resolver. */
+export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | 'contacts' | 'groups' }) {
   const copy = useCopy();
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
@@ -94,7 +94,7 @@ export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | '
 
   return (
     <>
-      {placement === 'contacts' ? (
+      {placement !== 'tab' ? (
         <Button
           display={{ base: 'none', md: 'inline-flex' }}
           variant="outline"
@@ -102,7 +102,7 @@ export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | '
           leftIcon={<ThemeIcon name="scan" size={18} aria-hidden />}
           onClick={handleOpen}
         >
-          {copy.scanner.scanContactCard}
+          {placement === 'groups' ? copy.scanner.scanInvitationLink : copy.scanner.scanContactCard}
         </Button>
       ) : (
         <Box as="li" flex="1">

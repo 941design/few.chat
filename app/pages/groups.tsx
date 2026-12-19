@@ -29,6 +29,7 @@ import { readContactCache } from '@/src/lib/contactCache';
 import { buildMemberProfileMap } from '@/src/lib/marmot/memberProfileMap';
 import GroupCard from '@/src/components/groups/GroupCard';
 import DeviceRecovery from '@/src/components/groups/DeviceRecovery';
+import QrScanFab from '@/src/components/QrScanFab';
 import CreateGroupModal from '@/src/components/groups/CreateGroupModal';
 import BackupReminderBanner from '@/src/components/groups/BackupReminderBanner';
 import OfflineBanner from '@/src/components/groups/OfflineBanner';
@@ -1231,9 +1232,12 @@ export default function GroupsPage() {
 
           {ready && <DeviceRecovery key={accountPubkey} />}
           {!unsupported && (
-            <Button onClick={createDisclosure.onOpen} isDisabled={!ready} data-testid="create-group-btn">
-              {copy.groups.createGroup}
-            </Button>
+            <Flex gap={3} wrap="wrap">
+              <QrScanFab placement="groups" />
+              <Button onClick={createDisclosure.onOpen} isDisabled={!ready} data-testid="create-group-btn">
+                {copy.groups.createGroup}
+              </Button>
+            </Flex>
           )}
         </Box>
 

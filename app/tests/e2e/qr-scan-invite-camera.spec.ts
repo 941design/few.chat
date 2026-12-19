@@ -95,12 +95,13 @@ test.describe('In-app scanner opens a real group invitation QR from a camera fee
     rmSync(workDir, { recursive: true, force: true });
   });
 
-  for (const { occupancy, desktop } of [
-    { occupancy: 0.9, desktop: false },
-    { occupancy: 0.35, desktop: false },
-    { occupancy: 0.9, desktop: true },
+  for (const { occupancy, path, button, locale, desktop } of [
+    { occupancy: 0.9, path: '/', button: 'Scan QR code', locale: 'en', desktop: false },
+    { occupancy: 0.35, path: '/groups/', button: 'Scan QR code', locale: 'en', desktop: false },
+    { occupancy: 0.9, path: '/contacts/', button: 'Scan contact card', locale: 'en', desktop: true },
+    { occupancy: 0.9, path: '/groups/', button: 'Einladungslink scannen', locale: 'de', desktop: true },
   ]) {
-    test(`${desktop ? "Desktop" : "Mobile"} QR filling ${Math.round(occupancy * 100)}% of the frame height navigates to the invitation`, async ({}, testInfo) => {
+    test(`${button} on ${path} opens the invitation at ${Math.round(occupancy * 100)}% frame height`, async ({}, testInfo) => {
       test.setTimeout(60_000);
       const { url, nonce } = realInviteUrl();
       const y4m = join(workDir, `invite-${Math.round(occupancy * 100)}.y4m`);
@@ -117,10 +118,14 @@ test.describe('In-app scanner opens a real group invitation QR from a camera fee
       });
       let page: Page | undefined;
       try {
-        const context = await browser.newContext({ baseURL, viewport: desktop ? { width: 1280, height: 800 } : { width: 390, height: 844 } });
+        const context = await browser.newContext({ baseURL, locale, viewport: desktop ? { width: 1280, height: 800 } : { width: 390, height: 844 } });
         page = await context.newPage();
-        await page.goto(desktop ? '/contacts/' : '/');
-        await page.getByRole('button', { name: desktop ? 'Scan contact card' : 'Scan QR code', exact: true }).click();
+        await page.goto(path);
+        if (path === '/groups/' && !desktop) {
+          await expect(page.getByTestId('create-group-btn')).toBeVisible();
+          await expect(page.getByRole('button', { name: 'Scan invitation link' })).toBeHidden();
+        }
+        await page.getByRole('button', { name: button, exact: true }).click();
         await expect(page.getByTestId('qr-scan-fab-modal')).toBeVisible();
 
         // A camera-start failure is not a decode failure: the error alert must be absent.
@@ -137,6 +142,9 @@ test.describe('In-app scanner opens a real group invitation QR from a camera fee
         expect(new URL(page.url()).searchParams.get('name')).toBe('Mushroom Lovers');
         expect(new URL(page.url()).searchParams.get('relay')).toBe(INVITE_RELAY);
         await expect(page.getByTestId('qr-scan-fab-modal')).toBeHidden();
+        if (path === '/groups/') {
+          await expect(page.getByText('Mushroom Lovers', { exact: false }).first()).toBeVisible();
+        }
       } catch (err) {
         console.log(`[qr-scan] FAILED for invite URL: ${url}`);
         if (page) {
