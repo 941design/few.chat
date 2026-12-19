@@ -120,7 +120,7 @@ test.describe('In-app scanner opens a real group invitation QR from a camera fee
         const context = await browser.newContext({ baseURL, viewport: desktop ? { width: 1280, height: 800 } : { width: 390, height: 844 } });
         page = await context.newPage();
         await page.goto(desktop ? '/contacts/' : '/');
-        await page.getByRole('button', { name: 'Scan QR code' }).click();
+        await page.getByRole('button', { name: desktop ? 'Scan contact card' : 'Scan QR code', exact: true }).click();
         await expect(page.getByTestId('qr-scan-fab-modal')).toBeVisible();
 
         // A camera-start failure is not a decode failure: the error alert must be absent.
@@ -193,7 +193,7 @@ for (const { blocked, uppercase, duplicate = false } of [
         await page.goto('/contacts/');
         await expect(page.getByTestId('contacts-empty-state')).toBeVisible();
         await expect(page.getByTestId('qr-scan-fab')).toBeHidden();
-        await page.getByRole('button', { name: 'Scan QR code' }).click();
+        await page.getByRole('button', { name: 'Scan contact card', exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`/contacts/?.*id=${peer}`), { timeout: 20_000 });
         await page.setViewportSize({ width: 412, height: 839 });
       } else {

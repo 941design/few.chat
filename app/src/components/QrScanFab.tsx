@@ -97,10 +97,12 @@ export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | '
       {placement === 'contacts' ? (
         <Button
           display={{ base: 'none', md: 'inline-flex' }}
+          variant="outline"
+          colorScheme="brand"
           leftIcon={<ThemeIcon name="scan" size={18} aria-hidden />}
           onClick={handleOpen}
         >
-          {copy.scanner.fabAriaLabel}
+          {copy.scanner.scanContactCard}
         </Button>
       ) : (
         <Box as="li" flex="1">

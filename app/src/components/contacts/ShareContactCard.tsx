@@ -6,10 +6,12 @@ import {
   AlertIcon,
   Box,
   Button,
+  Flex,
   Heading,
   Text,
   useDisclosure,
 } from '@chakra-ui/react';
+import QrScanFab from '@/src/components/QrScanFab';
 import NpubQrModal from '@/src/components/groups/NpubQrModal';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
@@ -104,15 +106,18 @@ export default function ShareContactCard({
         <Text fontSize="sm" color="textMuted" mb={4}>
           {copy.profile.shareCardDescription}
         </Text>
-        <Button
-          colorScheme="brand"
-          onClick={() => void handleShareCard()}
-          isLoading={shareCardLoading}
-          isDisabled={!canShareCard}
-          data-testid="profile-share-card-btn"
-        >
-          {copy.profile.shareCardButton}
-        </Button>
+        <Flex gap={3}>
+          {context === 'contacts' && <QrScanFab placement="contacts" />}
+          <Button
+            colorScheme="brand"
+            onClick={() => void handleShareCard()}
+            isLoading={shareCardLoading}
+            isDisabled={!canShareCard}
+            data-testid="profile-share-card-btn"
+          >
+            {copy.profile.shareCardButton}
+          </Button>
+        </Flex>
         {!canShareCard && (
           <Alert status="warning" borderRadius="md" mt={3} data-testid="profile-share-card-needs-name">
             <AlertIcon />
