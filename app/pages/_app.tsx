@@ -4,7 +4,7 @@ import Head from 'next/head';
 import DeviceWipeGate from '@/src/components/DeviceWipeGate';
 import Layout from '@/src/components/Layout';
 import { LanguageProvider, useCopy } from '@/src/context/LanguageContext';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { NavigationState } from '@/src/components/AccountSession';
 import { AppThemeProvider, useAppTheme } from '@/src/hooks/useMoodTheme';
 import { useUpdateChecker } from '@/src/hooks/useUpdateChecker';
@@ -18,8 +18,7 @@ function ReloadSession() {
   return <button onClick={() => window.location.reload()}>{copy.updateBanner.reload}</button>;
 }
 
-// Load messaging as soon as the wipe check clears, in parallel with displaying
-// the homepage. Keep the provider tree mounted even when the route changes.
+// Keep the provider tree mounted when the route changes.
 const AccountSession = dynamic(() => import('@/src/components/AccountSession'), {
   ssr: false,
   loading: ({ error }) => error ? <ReloadSession /> : null,
@@ -36,9 +35,35 @@ if (typeof window !== 'undefined') {
   window.__BUILD_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION;
 }
 
+// Full homepage loads yield the first paint to public content. Background
+// tabs may never receive animation frames. Start immediately on visibility changes.
+function useSessionStart(home: boolean) {
+  const [started, setStarted] = useState(!home);
+  useEffect(() => {
+    if (started) return;
+    if (!home || document.hidden) {
+      setStarted(true);
+      return;
+    }
+    const start = () => setStarted(true);
+    const timeout = window.setTimeout(start, 250);
+    document.addEventListener('visibilitychange', start);
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(start);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', start);
+      clearTimeout(timeout);
+    };
+  }, [home, started]);
+  return started || !home;
+}
+
 function AppShell({ Component, pageProps, router }: AppProps) {
   const [navigation, setNavigation] = useState<NavigationState | null>(null);
   const home = router.pathname === '/';
+  const startSession = useSessionStart(home);
   const { activeTheme } = useAppTheme();
   const { updateAvailable } = useUpdateChecker();
 
@@ -48,9 +73,11 @@ function AppShell({ Component, pageProps, router }: AppProps) {
         <UpdateBanner updateAvailable={updateAvailable} />
         <Layout navigation={navigation}>
           {home && <Component {...pageProps} />}
-          <AccountSession onNavigation={setNavigation}>
-            {!home && <Component {...pageProps} />}
-          </AccountSession>
+          {startSession && (
+            <AccountSession onNavigation={setNavigation}>
+              {!home && <Component {...pageProps} />}
+            </AccountSession>
+          )}
         </Layout>
       </LanguageProvider>
     </ChakraProvider>
