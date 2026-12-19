@@ -110,3 +110,19 @@ describe('AC-DEP-4: resolve check (no "Cannot find module" after install)', () =
     expect(typeof mem.createMemoryStorage).toBe('function');
   });
 });
+
+describe('header worker bundling', () => {
+  it.each([
+    { dev: false, isServer: false, splitWorker: false },
+    { dev: true, isServer: false, splitWorker: true },
+    { dev: false, isServer: true, splitWorker: true },
+  ])('keeps Next filtering for dev=$dev and isServer=$isServer', async ({ dev, isServer, splitWorker }) => {
+    const mod = await import(join(APP_ROOT, 'next.config.mjs'));
+    const splitChunks = { chunks: (chunk: { name: string }) => chunk.name !== 'main' };
+    const config = { module: { rules: [] }, optimization: { splitChunks } };
+    mod.default('phase-production-build').webpack(config, { dev, isServer });
+    expect(splitChunks.chunks({ name: 'few-banner' })).toBe(splitWorker);
+    expect(splitChunks.chunks({ name: 'main' })).toBe(false);
+    expect(splitChunks.chunks({ name: 'other' })).toBe(true);
+  });
+});
