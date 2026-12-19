@@ -725,6 +725,7 @@ export type Copy = {
     callEndedNotice: string;
   };
   scanner: {
+    doubleZoom: string;
     scanContactCard: string;
     fabAriaLabel: string;
     tabLabel: string;
@@ -1426,6 +1427,7 @@ const copy: Record<LanguageCode, Copy> = {
       callEndedNotice: 'Call ended',
     },
     scanner: {
+      doubleZoom: '2× zoom',
       scanContactCard: 'Scan contact card',
       fabAriaLabel: 'Scan QR code',
       tabLabel: 'Scan',
@@ -2112,6 +2114,7 @@ const copy: Record<LanguageCode, Copy> = {
       callEndedNotice: 'Anruf beendet',
     },
     scanner: {
+      doubleZoom: '2×-Zoom',
       scanContactCard: 'Kontaktkarte Scannen',
       fabAriaLabel: 'QR-Code scannen',
       tabLabel: 'Scannen',

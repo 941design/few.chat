@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, AlertDescription, AlertIcon, Box, Spinner, Text, VStack } from '@chakra-ui/react';
+import { Alert, AlertDescription, AlertIcon, Box, Button, Spinner, Text, VStack } from '@chakra-ui/react';
 import { canUseCameraQrScanner, normaliseScanPayload } from '@/src/lib/qr';
 import { useCopy } from '@/src/context/LanguageContext';
 
@@ -125,6 +125,23 @@ export function computeScanRegion(videoWidth: number, videoHeight: number): {
   };
 }
 
+// Browser support for camera zoom varies, even when getCapabilities is present.
+// Keep decoding the full source frame when only the preview can be magnified.
+async function setCameraZoom(track: MediaStreamTrack, target: number): Promise<number> {
+  try {
+    const capabilities = track.getCapabilities?.() as MediaTrackCapabilities & { zoom?: DoubleRange };
+    const range = capabilities?.zoom;
+    if (range) {
+      const zoom = Math.min(range.max ?? target, Math.max(range.min ?? 1, target));
+      const constraint = { zoom } as MediaTrackConstraintSet & { zoom: number };
+      await track.applyConstraints({ advanced: [constraint] });
+    }
+  } catch {
+    // A denied or unsupported zoom constraint must not interrupt scanning.
+  }
+  return track.getSettings?.().zoom || 1;
+}
+
 type NpubQrScannerProps = {
   height?: string;
   invalidPayloadMessage: string;
@@ -198,8 +215,20 @@ export default function NpubQrScanner({
     destroy: () => void;
   } | null>(null);
   const handledRef = useRef(false);
+  const [track, setTrack] = useState<MediaStreamTrack>();
+  const [zoom, setZoom] = useState(2);
+  const [cameraZoom, setCameraZoomLevel] = useState(1);
   const [starting, setStarting] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!track) return;
+    let active = true;
+    void setCameraZoom(track, zoom).then(actual => {
+      if (active) setCameraZoomLevel(actual);
+    });
+    return () => { active = false; };
+  }, [track, zoom]);
 
   useEffect(() => {
     if (!canUseCameraQrScanner()) {
@@ -303,6 +332,7 @@ export default function NpubQrScanner({
       )}
 
       <Box
+        data-testid="qr-viewfinder"
         position="relative"
         borderRadius="lg"
         overflow="hidden"
@@ -321,8 +351,30 @@ export default function NpubQrScanner({
           w="100%"
           h="100%"
           objectFit="cover"
+          onPlaying={(event: React.SyntheticEvent<HTMLVideoElement>) => {
+            const stream = event.currentTarget.srcObject;
+            if (stream instanceof MediaStream) setTrack(stream.getVideoTracks()[0]);
+          }}
+          style={{ scale: String(Math.max(1, zoom / cameraZoom)) }}
           data-testid="npub-qr-video"
         />
+        {!starting && !error && (
+          <Button
+            position="absolute"
+            top={2}
+            left={2}
+            size="sm"
+            borderRadius="full"
+            bg="blackAlpha.700"
+            color="white"
+            _hover={{ bg: 'blackAlpha.900' }}
+            aria-label={copy.scanner.doubleZoom}
+            aria-pressed={zoom === 2}
+            onClick={() => setZoom(current => current === 2 ? 1 : 2)}
+          >
+            {zoom}×
+          </Button>
+        )}
         {starting && (
           <VStack
             data-testid="npub-qr-starting-overlay"

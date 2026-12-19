@@ -139,7 +139,7 @@ export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | '
         <ModalContent
           data-testid="qr-scan-fab-modal"
           aria-label={copy.scanner.title}
-          maxW="85vw"
+          maxW="55vw"
           my={0}
           overflow="hidden"
         >
@@ -157,7 +157,7 @@ export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | '
               </Alert>
             )}
             <NpubQrScanner
-              height="85dvh"
+              height="55dvh"
               invalidPayloadMessage={copy.scanner.unrecognisedLink}
               permissionDeniedMessage={copy.scanner.permissionDenied}
               unavailableMessage={copy.scanner.unavailable}

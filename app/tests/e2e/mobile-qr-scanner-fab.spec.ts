@@ -93,17 +93,29 @@ test.describe('Mobile QR scanner FAB', () => {
     await expect(page.getByTestId('npub-qr-starting-overlay')).toBeHidden();
     await expect(page.getByTestId('npub-qr-scan-error')).toHaveCount(0);
 
+    const viewfinder = page.getByTestId('qr-viewfinder');
     const video = page.getByTestId('npub-qr-video');
+    const zoom = modal.getByRole('button', { name: '2× zoom' });
+    const magnification = () => video.evaluate((element: HTMLVideoElement) => {
+      const track = (element.srcObject as MediaStream).getVideoTracks()[0];
+      return (track.getSettings().zoom ?? 1) * Number(getComputedStyle(element).scale);
+    });
+    await expect(zoom).toHaveText('2×');
+    await expect.poll(magnification).toBeCloseTo(2);
+    await zoom.click();
+    await expect.poll(magnification).toBeCloseTo(1);
+    await zoom.click();
+    await expect.poll(magnification).toBeCloseTo(2);
     for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
       await page.setViewportSize(viewport);
       await expect.poll(async () => {
-        const box = await video.boundingBox();
+        const box = await viewfinder.boundingBox();
         if (!box) return false;
         return [box.width / viewport.width, box.height / viewport.height]
-          .every(ratio => ratio >= 0.8 && ratio <= 0.9);
+          .every(ratio => ratio >= 0.5 && ratio <= 0.6);
       }).toBe(true);
     }
-    await modal.getByRole('button').click();
+    await modal.getByRole('button', { name: 'Close' }).click();
     await expect(modal).toBeHidden();
   });
 });
