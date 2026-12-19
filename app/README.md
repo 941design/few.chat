@@ -27,7 +27,31 @@ This app is configured for static export via Next.js, so it does not use API rou
 - Shared-group members are persisted into a contacts list for direct messaging.
 - Contacts can be hidden or archived from that list. Hidden contacts stay in storage and can be revealed and unarchived later.
 
-This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-optimization) to automatically optimize and load Inter, a custom Google Font.
+## Measuring startup
+
+Run these commands from the repository root with Node.js, npm and Chrome or Chromium installed. Use `make playwright` for the project browser, or set `CHROME_PATH` to a browser executable.
+
+```sh
+make build
+make lighthouse-local
+make lighthouse
+```
+
+The local target snapshots the existing `app/out` export, prepares gzip responses and starts a temporary server on loopback. Rebuild after edits. Use `make lighthouse-local LOCAL_DIST=/path/to/export` to compare a saved export. The production target defaults to https://few.chat/ and accepts `LIGHTHOUSE_URL` for a running site. Neither audit deploys anything. The app can still contact external services during an audit.
+
+Reports go under `test-results/lighthouse/`. Compare medians of at least three sequential mobile runs per build on the same idle machine. Check first paint, Speed Index, largest paint, blocking time and total bytes separately. The public homepage renders before the account session starts, so the build's first-load JavaScript figure excludes work that still runs in the background.
+
+## Static assets
+
+Inter and Cormorant Garamond are served from `public/fonts`. The source package versions and Unicode ranges are recorded in `styles/fonts.css`. Keep the licenses with the files. Theme validation checks coverage of requested weights.
+
+Catalog thumbnails are a snapshot. Refresh them whenever originals change, even for replacements under existing IDs. From the repository root, after `make playwright`, run
+
+```sh
+(cd app && PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/playwright-few" node scripts/generate-avatar-thumbnails.mjs)
+```
+
+An optional argument points to a directory of original `<id>.png` files for offline regeneration. Review and commit the generated WebP files in `app/public/avatar-thumbs` alongside catalog changes. Remove obsolete thumbnails when retiring entries. Stored profiles and shared cards continue to reference original URLs.
 
 ## Learn More
 
