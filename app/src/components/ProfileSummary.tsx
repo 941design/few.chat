@@ -1,8 +1,8 @@
+import AvatarThumbnail from '@/src/components/AvatarThumbnail';
 import React from 'react';
 import {
   Box,
   HStack,
-  Image,
   Text,
 } from '@chakra-ui/react';
 import type { UserProfile } from '@/src/types';
@@ -93,7 +93,7 @@ export function ProfileAvatarThumb({
       data-testid={testId}
     >
       {avatar ? (
-        <Image src={avatar.imageUrl} alt={displayName} boxSize="full" objectFit="cover" />
+        <AvatarThumbnail src={avatar.imageUrl} alt={displayName} boxSize="full" objectFit="cover" />
       ) : (
         <Text fontWeight="bold" color="textMuted" fontSize={fontSize}>
           {displayName.slice(0, 1).toUpperCase()}

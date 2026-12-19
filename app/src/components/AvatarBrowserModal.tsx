@@ -1,8 +1,8 @@
+import AvatarThumbnail from '@/src/components/AvatarThumbnail';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Box,
   Button,
-  Image,
   Modal,
   ModalBody,
   ModalContent,
@@ -139,7 +139,7 @@ export default function AvatarBrowserModal({
                         data-testid={`avatar-card-${avatar.id}`}
                       >
                         <Box p={3}>
-                          <Image
+                          <AvatarThumbnail
                             src={avatar.imageUrl}
                             alt={copy.settings.avatarOptionAlt}
                             w="100%"

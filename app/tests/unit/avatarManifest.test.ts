@@ -1,7 +1,15 @@
+import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import manifest from '@/src/data/avatarManifest.json';
 
 describe('avatarManifest', () => {
+  it('ships a static WebP thumbnail for every catalog entry', () => {
+    for (const { id } of manifest.items) {
+      const bytes = readFileSync(new URL(`../../public/avatar-thumbs/${id}.webp`, import.meta.url));
+      expect(bytes.toString('ascii', 8, 12), id).toBe('WEBP');
+    }
+  });
+
   it('every imageUrl uses a protocol-relative or https URL, not http://', () => {
     /**
      * Regression test: avatar images blocked by mixed-content policy on HTTPS
