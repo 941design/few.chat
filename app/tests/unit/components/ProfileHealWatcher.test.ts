@@ -412,12 +412,12 @@ describe('AC-WATCH-2 — dedicated subscription + strict unwrap, isolation', () 
     expect(WATCHER_SOURCE).not.toMatch(/authors:\s*\[/);
   });
 
-  it('Layout.tsx mounts ProfileHealWatcher as a 1-line sibling of the other watchers, with no other change to their JSX', () => {
-    const LAYOUT_SOURCE = fs.readFileSync(path.join(APP_ROOT, 'src', 'components', 'Layout.tsx'), 'utf8');
-    expect(LAYOUT_SOURCE).toMatch(/<ProfileHealWatcher\s*\/>/);
-    expect(LAYOUT_SOURCE).toMatch(/<DirectMessageNotificationsWatcher\s*\/>/);
-    expect(LAYOUT_SOURCE).toMatch(/<PendingPairingIntentWatcher\s*\/>/);
-    expect(LAYOUT_SOURCE).toMatch(/<IncomingCallWatcher\s*\/>/);
+  it('AccountSession.tsx mounts ProfileHealWatcher as a 1-line sibling of the other watchers, with no other change to their JSX', () => {
+    const SESSION_SOURCE = fs.readFileSync(path.join(APP_ROOT, 'src', 'components', 'AccountSession.tsx'), 'utf8');
+    expect(SESSION_SOURCE).toMatch(/<ProfileHealWatcher\s*\/>/);
+    expect(SESSION_SOURCE).toMatch(/<DirectMessageNotificationsWatcher\s*\/>/);
+    expect(SESSION_SOURCE).toMatch(/<PendingPairingIntentWatcher\s*\/>/);
+    expect(SESSION_SOURCE).toMatch(/<IncomingCallWatcher\s*\/>/);
   });
 
   it.skip('regression: the pre-existing kind-1059 consumers keep their own subscription filters unchanged by this story', () => {

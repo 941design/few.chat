@@ -1,3 +1,4 @@
+import type { NavigationState } from '@/src/components/AccountSession';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Box,
@@ -16,27 +17,13 @@ import NextLink from 'next/link';
 import { useRouter } from 'next/router';
 import { useCopy } from '@/src/context/LanguageContext';
 import ProfileSummary from '@/src/components/ProfileSummary';
-import { useProfile } from '@/src/context/ProfileContext';
-import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
-import { useMarmot } from '@/src/context/MarmotContext';
 import StorageWarning from '@/src/components/StorageWarning';
 import { useThemeStyles } from '@/src/hooks/useThemeStyles';
 import { useDynamicBanner } from '@/src/hooks/useDynamicBanner';
 import { useAppTheme } from '@/src/hooks/useMoodTheme';
 import ThemeIcon from '@/src/components/ThemeIcon';
 import { headerIconChipStyle } from '@/src/components/headerIconChip';
-import DirectMessageNotificationsWatcher from '@/src/components/DirectMessageNotificationsWatcher';
-import PendingPairingIntentWatcher from '@/src/components/PendingPairingIntentWatcher';
-import ProfileHealWatcher from '@/src/components/ProfileHealWatcher';
 import QrScanFab from '@/src/components/QrScanFab';
-import { IncomingCallWatcher } from '@/src/components/calls/IncomingCallWatcher';
-import { IncomingCallModal } from '@/src/components/calls/IncomingCallModal';
-import { CallScreen } from '@/src/components/calls/CallScreen';
-import { rememberContactsFromGroups } from '@/src/lib/contacts';
-import { useVisibleNotificationCounts } from '@/src/lib/unreadStore';
-import { contactsDomainTotal, groupsDomainTotal } from '@/src/lib/notificationCounts';
-
-
 
 /**
  * The imprint footer shows on every page EXCEPT the two open-chat pages: the
@@ -58,14 +45,14 @@ export function shouldHideImprintFooter(
 }
 
 type LayoutProps = {
+  navigation: NavigationState | null;
   children: React.ReactNode;
 };
 
-export default function Layout({ children }: LayoutProps) {
+export default function Layout({ children, navigation }: LayoutProps) {
   const router = useRouter();
-  const { profile } = useProfile();
-  const { pubkeyHex, backedUp } = useNostrIdentity();
-  const { activeGroups: groups, ready, pendingInvitations } = useMarmot();
+  const profile = navigation?.profile ?? { nickname: '', avatar: null };
+  const backedUp = navigation?.backedUp ?? true;
   const copy = useCopy();
   const { isOpen, onToggle, onClose } = useDisclosure();
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -92,21 +79,8 @@ export default function Layout({ children }: LayoutProps) {
   }, []);
   const dynamicBanner = useDynamicBanner(activeThemeDefinition, bannerSize);
   const activeBanner = dynamicBanner ?? bannerDecorStyle;
-  // AC-INVITE-8: reactive pending invitation count for Groups nav badge
-  const pendingInvitationCount = pendingInvitations.length;
-
-  // Domain notification totals for the nav pills that replaced the notification
-  // bell (epic: obsolete-notification-bell). The Contacts pill sums DM unread +
-  // pending contacts; the Groups pill sums group unread + join requests + invite
-  // expiries + pending invitations — OIN-1: the received-invitation count merges
-  // into the single Groups number rather than staying a separate badge.
-  const navSlices = useVisibleNotificationCounts();
   const navBadgeCount = (href: string): number =>
-    href === '/groups'
-      ? groupsDomainTotal(navSlices, pendingInvitationCount)
-      : href === '/contacts'
-        ? contactsDomainTotal(navSlices)
-        : 0;
+    href === '/groups' ? navigation?.groups ?? 0 : href === '/contacts' ? navigation?.contacts ?? 0 : 0;
 
   // Both conversation routes share a viewport shell and omit the imprint footer.
   const isChat = shouldHideImprintFooter(router.pathname, router.query.id);
@@ -147,11 +121,6 @@ export default function Layout({ children }: LayoutProps) {
     { label: copy.layout.nav.groups, href: '/groups', icon: 'groups' },
   ];
 
-  React.useEffect(() => {
-    if (!ready) return;
-    rememberContactsFromGroups(groups, pubkeyHex);
-  }, [groups, pubkeyHex, ready]);
-
   return (
     // Flex column + a growing <main> pins the footer to the bottom of the
     // viewport even when the page content is short (sticky-footer pattern).
@@ -177,12 +146,6 @@ export default function Layout({ children }: LayoutProps) {
         },
       }}
     >
-      <DirectMessageNotificationsWatcher />
-      <PendingPairingIntentWatcher />
-      <ProfileHealWatcher />
-      <IncomingCallWatcher />
-      <IncomingCallModal />
-      <CallScreen />
       {/* Navigation Bar */}
       <Box
         as="nav"

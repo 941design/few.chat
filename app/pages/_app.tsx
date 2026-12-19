@@ -3,8 +3,9 @@ import type { AppProps } from 'next/app';
 import Head from 'next/head';
 import DeviceWipeGate from '@/src/components/DeviceWipeGate';
 import Layout from '@/src/components/Layout';
-import { LanguageProvider } from '@/src/context/LanguageContext';
-import { ProfileProvider } from '@/src/context/ProfileContext';
+import { LanguageProvider, useCopy } from '@/src/context/LanguageContext';
+import { useState } from 'react';
+import type { NavigationState } from '@/src/components/AccountSession';
 import { AppThemeProvider, useAppTheme } from '@/src/hooks/useMoodTheme';
 import { useUpdateChecker } from '@/src/hooks/useUpdateChecker';
 import UpdateBanner from '@/src/components/UpdateBanner';
@@ -12,22 +13,17 @@ import dynamic from 'next/dynamic';
 // Dev-only e2e hook (window.__fewPublishDm); inert in production builds.
 import '@/src/lib/dmPublishTestBridge';
 
-// NostrIdentityContext and MarmotContext use heavy crypto packages (NDK, marmot-ts, ts-mls)
-// that cannot be processed by Next.js SWC at build time. Load them as client-only imports.
-const NostrIdentityProvider = dynamic(
-  () => import('@/src/context/NostrIdentityContext').then((m) => ({ default: m.NostrIdentityProvider })),
-  { ssr: false }
-);
+function ReloadSession() {
+  const copy = useCopy();
+  return <button onClick={() => window.location.reload()}>{copy.updateBanner.reload}</button>;
+}
 
-const BackupProvider = dynamic(
-  () => import('@/src/context/BackupContext').then((m) => ({ default: m.BackupProvider })),
-  { ssr: false }
-);
-
-const MarmotProvider = dynamic(
-  () => import('@/src/context/MarmotContext').then((m) => ({ default: m.MarmotProvider })),
-  { ssr: false }
-);
+// Load messaging as soon as the wipe check clears, in parallel with displaying
+// the homepage. Keep the provider tree mounted even when the route changes.
+const AccountSession = dynamic(() => import('@/src/components/AccountSession'), {
+  ssr: false,
+  loading: ({ error }) => error ? <ReloadSession /> : null,
+});
 
 declare global {
   interface Window {
@@ -40,25 +36,22 @@ if (typeof window !== 'undefined') {
   window.__BUILD_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION;
 }
 
-function AppShell({ Component, pageProps }: AppProps) {
+function AppShell({ Component, pageProps, router }: AppProps) {
+  const [navigation, setNavigation] = useState<NavigationState | null>(null);
+  const home = router.pathname === '/';
   const { activeTheme } = useAppTheme();
   const { updateAvailable } = useUpdateChecker();
 
   return (
     <ChakraProvider theme={activeTheme}>
       <LanguageProvider>
-        <ProfileProvider>
-          <NostrIdentityProvider>
-            <BackupProvider>
-              <MarmotProvider>
-                <UpdateBanner updateAvailable={updateAvailable} />
-                <Layout>
-                  <Component {...pageProps} />
-                </Layout>
-              </MarmotProvider>
-            </BackupProvider>
-          </NostrIdentityProvider>
-        </ProfileProvider>
+        <UpdateBanner updateAvailable={updateAvailable} />
+        <Layout navigation={navigation}>
+          {home && <Component {...pageProps} />}
+          <AccountSession onNavigation={setNavigation}>
+            {!home && <Component {...pageProps} />}
+          </AccountSession>
+        </Layout>
       </LanguageProvider>
     </ChakraProvider>
   );

@@ -73,7 +73,7 @@ describe('activeGroups', () => {
   });
 
   it('every live-feature consumer reads activeGroups from the context, not the raw list', () => {
-    for (const file of ['src/components/Layout.tsx', 'pages/contacts.tsx', 'pages/profile.tsx', 'src/components/ProfileHealWatcher.tsx', 'src/components/calls/IncomingCallWatcher.tsx', 'src/components/groups/InviteAwaitingBanner.tsx', 'src/components/groups/JoinRequestCard.tsx']) {
+    for (const file of ['src/components/AccountSession.tsx', 'pages/contacts.tsx', 'pages/profile.tsx', 'src/components/ProfileHealWatcher.tsx', 'src/components/calls/IncomingCallWatcher.tsx', 'src/components/groups/InviteAwaitingBanner.tsx', 'src/components/groups/JoinRequestCard.tsx']) {
       expect(read(file), file).toMatch(/activeGroups: groups/);
     }
     expect(read('src/context/MarmotContext.tsx')).toContain('activeGroups, pendingInvitations');
