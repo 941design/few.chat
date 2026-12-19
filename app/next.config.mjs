@@ -35,7 +35,15 @@ const nextConfig = {
   // This setting is deprecated in Next.js 15 but required here for Next.js 14.
   swcMinify: false,
 
-  webpack: (config) => {
+  webpack: (config, { isServer, dev }) => {
+    // The worker has its own runtime. Keep its small dependency graph in the
+    // entry file to avoid a serial importScripts request during header paint.
+    const split = config.optimization?.splitChunks;
+    if (!isServer && !dev && typeof split?.chunks === 'function') {
+      const shouldSplit = split.chunks;
+      split.chunks = (chunk) => chunk.name !== 'few-banner' && shouldSplit(chunk);
+    }
+
     if (config.cache?.type === 'filesystem') {
       config.cache.version = (config.cache.version ?? '') + ':' + marmotRevision;
     }

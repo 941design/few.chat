@@ -264,7 +264,7 @@ export function useDynamicBanner(
       if (typeof Worker === 'undefined') {
         throw new Error('Worker is not available in this environment');
       }
-      worker = new Worker(new URL('../workers/banner.worker.ts', import.meta.url));
+      worker = new Worker(new URL('../workers/banner.worker.ts', import.meta.url), { name: 'few-banner' });
       worker.onmessage = (event: MessageEvent<BannerWorkerResponse>) => {
         applyResult(resolveWorkerMessageOutcome(event.data));
       };
