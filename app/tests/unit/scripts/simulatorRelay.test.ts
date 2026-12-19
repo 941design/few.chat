@@ -16,6 +16,8 @@ beforeAll(() => {
   for (const file of ['package.json', '.env.development', 'next.config.mjs']) {
     copyFileSync(file, join(app, file));
   }
+  // next.config.mjs hashes the installed Marmot patch when the config loads.
+  symlinkSync(resolve('patches'), join(app, 'patches'), 'dir');
   symlinkSync(resolve('node_modules'), join(app, 'node_modules'), 'dir');
   writeFileSync(join(bin, 'npm'), `#!/bin/sh
 exec node --input-type=module <<'JS'
