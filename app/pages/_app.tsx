@@ -65,9 +65,10 @@ function AppShell({ Component, pageProps }: AppProps) {
 }
 
 export default function App(props: AppProps) {
+  const indexable = props.router.pathname === '/' || props.router.pathname === '/info';
   return (
     <>
-      <Head><meta name="robots" content="noindex, nofollow" /></Head>
+      <Head><meta name="robots" content={indexable ? 'index, follow' : 'noindex, nofollow'} /></Head>
       <DeviceWipeGate>
         <AppThemeProvider>
           <AppShell {...props} />

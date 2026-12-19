@@ -1,6 +1,12 @@
-# Only the landing page and the /info page are crawlable.
-# Groups, contacts, profile, settings and every other route are off-limits.
 User-agent: *
 Allow: /$
-Allow: /info
+Allow: /info$
+Allow: /info/$
+# Crawlers must fetch the imprint to see its noindex directive.
+Allow: /imprint$
+Allow: /imprint/$
+# Public pages need JavaScript and CSS to render.
+Allow: /_next/static/
 Disallow: /
+
+Sitemap: https://few.chat/sitemap.xml
