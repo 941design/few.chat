@@ -17,7 +17,6 @@ import NextLink from 'next/link';
 import { useRouter } from 'next/router';
 import { useCopy } from '@/src/context/LanguageContext';
 import ProfileSummary from '@/src/components/ProfileSummary';
-import StorageWarning from '@/src/components/StorageWarning';
 import { useThemeStyles } from '@/src/hooks/useThemeStyles';
 import { useDynamicBanner } from '@/src/hooks/useDynamicBanner';
 import { useAppTheme } from '@/src/hooks/useMoodTheme';
@@ -647,7 +646,6 @@ export default function Layout({ children, navigation }: LayoutProps) {
           flexDirection="column"
           flex="1 0 auto"
         >
-          <StorageWarning />
           {children}
         </Box>
       </Container>

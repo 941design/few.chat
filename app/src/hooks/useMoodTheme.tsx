@@ -11,15 +11,16 @@ type AppThemeContextValue = {
 
 const AppThemeContext = createContext<AppThemeContextValue | null>(null);
 
-export function AppThemeProvider({ children }: { children: React.ReactNode }) {
+export function AppThemeProvider({ children, preview = false }: { children: React.ReactNode; preview?: boolean }) {
   const [themeName, setThemeName] = useState<AppThemeName>(DEFAULT_THEME_NAME);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
+    if (preview) return;
     const settings = readSettings();
     setThemeName(settings.theme);
     setHydrated(true);
-  }, []);
+  }, [preview]);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {

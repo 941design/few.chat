@@ -15,7 +15,14 @@ import {
 } from '@/src/lib/storage';
 import type { LanguageCode } from '@/src/types';
 
-export default function DeviceWipeGate({ children }: { children: ReactNode }) {
+// Chakra normally persists color mode on mount, including during recovery.
+export const transientColorMode = {
+  type: 'localStorage' as const,
+  get: () => undefined,
+  set: () => {},
+};
+
+export default function DeviceWipeGate({ children, preview }: { children: ReactNode; preview?: ReactNode }) {
   // Check storage after hydration, before any provider can create an identity or write account data.
   const [generation, setGeneration] = useState<string | null | undefined>(undefined);
   const activeWipeDialog = useRef<HTMLDialogElement>(null);
@@ -47,7 +54,8 @@ export default function DeviceWipeGate({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  if (generation === undefined) return null;
+  // The static preview contains only public content and never mounts the session.
+  if (generation === undefined) return <>{preview}</>;
   if (generation === null) return (
     <>
       {children}
@@ -109,14 +117,14 @@ function WipeRecovery({ generation }: { generation: string }) {
   };
   if (view === 'none' || view === 'reload') return null;
   if (view === 'progress') return (
-    <ChakraProvider>
+    <ChakraProvider colorModeManager={transientColorMode}>
       <Stack as="main" lang={language} maxW="lg" mx="auto" p={6} spacing={4} data-testid="wipe-in-progress-sibling">
         <Text role="status">{copy.wipeRecoveryProgress}</Text>
       </Stack>
     </ChakraProvider>
   );
   return (
-    <ChakraProvider>
+    <ChakraProvider colorModeManager={transientColorMode}>
       <Stack as="main" lang={language} maxW="lg" mx="auto" p={6} spacing={4} data-testid="wipe-recovery">
         <Heading as="h1" size="lg">{copy.wipeRecoveryTitle}</Heading>
         <Text role="status">{invalid ? copy.wipeRecoveryCorrupt : messages[status]}</Text>

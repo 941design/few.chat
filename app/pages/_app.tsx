@@ -1,8 +1,9 @@
 import { ChakraProvider } from '@chakra-ui/react';
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
-import DeviceWipeGate from '@/src/components/DeviceWipeGate';
+import DeviceWipeGate, { transientColorMode } from '@/src/components/DeviceWipeGate';
 import Layout from '@/src/components/Layout';
+import StorageWarning from '@/src/components/StorageWarning';
 import { LanguageProvider, useCopy } from '@/src/context/LanguageContext';
 import { useEffect, useState } from 'react';
 import type { NavigationState } from '@/src/components/AccountSession';
@@ -60,7 +61,7 @@ function useSessionStart(home: boolean) {
   return started || !home;
 }
 
-function AppShell({ Component, pageProps, router }: AppProps) {
+function AppShell({ Component, pageProps, router, preview = false }: AppProps & { preview?: boolean }) {
   const [navigation, setNavigation] = useState<NavigationState | null>(null);
   const home = router.pathname === '/';
   const startSession = useSessionStart(home);
@@ -68,12 +69,13 @@ function AppShell({ Component, pageProps, router }: AppProps) {
   const { updateAvailable } = useUpdateChecker();
 
   return (
-    <ChakraProvider theme={activeTheme}>
-      <LanguageProvider>
+    <ChakraProvider theme={activeTheme} colorModeManager={preview ? transientColorMode : undefined}>
+      <LanguageProvider preview={preview}>
         <UpdateBanner updateAvailable={updateAvailable} />
         <Layout navigation={navigation}>
+          {!preview && <StorageWarning />}
           {home && <Component {...pageProps} />}
-          {startSession && (
+          {!preview && startSession && (
             <AccountSession onNavigation={setNavigation}>
               {!home && <Component {...pageProps} />}
             </AccountSession>
@@ -89,7 +91,11 @@ export default function App(props: AppProps) {
   return (
     <>
       <Head><meta name="robots" content={indexable ? 'index, follow' : 'noindex, nofollow'} /></Head>
-      <DeviceWipeGate>
+      <DeviceWipeGate preview={props.router.pathname === '/' ? (
+        <AppThemeProvider preview>
+          <AppShell {...props} preview />
+        </AppThemeProvider>
+      ) : null}>
         <AppThemeProvider>
           <AppShell {...props} />
         </AppThemeProvider>

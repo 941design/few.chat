@@ -11,11 +11,12 @@ type LanguageContextValue = {
 
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
-export function LanguageProvider({ children }: { children: React.ReactNode }) {
+export function LanguageProvider({ children, preview = false }: { children: React.ReactNode; preview?: boolean }) {
   const [language, setLanguageState] = useState<LanguageCode>('en');
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
+    if (preview) return;
     const storedLanguage = readStoredLanguage();
     const resolvedLanguage = storedLanguage ?? detectBrowserLanguage();
 
@@ -25,7 +26,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     if (storedLanguage !== resolvedLanguage) {
       writeSettings({ ...readSettings(), language: resolvedLanguage });
     }
-  }, []);
+  }, [preview]);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
