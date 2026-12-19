@@ -39,3 +39,13 @@ export const CALLS_ENABLED = false;
  * Flip to `true` to re-enable. No re-implementation needed.
  */
 export const ATTACHMENTS_ENABLED = false;
+
+/** Group surveys, including chat announcements, results and unread badges.
+ * Keep syncing poll history so it is available when re-enabled.
+ */
+export const POLLS_ENABLED = false;
+
+/** Manage existing invite links and display their expiry notifications.
+ * Sharing links and enforcing their expiration remain independent.
+ */
+export const MANAGE_LINKS_ENABLED = false;

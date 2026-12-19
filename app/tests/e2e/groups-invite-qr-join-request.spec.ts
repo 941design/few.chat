@@ -1,3 +1,4 @@
+import { MANAGE_LINKS_ENABLED } from '../../src/config/features';
 import { test, expect } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { suppressErrorOverlay } from './helpers/dismiss-error-overlay';
@@ -112,8 +113,17 @@ test('a request sent while the invite QR is displayed reaches the group admin', 
     await expect(request).not.toContainText('npub');
     await approve.click({ trial: true });
     await deny.click({ trial: true });
-    await hostPage.getByTestId('manage-links-btn').click();
-    await expect(hostPage.getByTestId(`invite-link-row-${nonce}`).getByText('Final printed invitation')).toBeVisible();
+    if (MANAGE_LINKS_ENABLED) {
+      await hostPage.getByTestId('manage-links-btn').click();
+      await expect(hostPage.getByTestId(`invite-link-row-${nonce}`).getByText('Final printed invitation')).toBeVisible();
+    } else {
+      await expect(hostPage.getByTestId('manage-links-btn')).toHaveCount(0);
+      await expect(hostPage.getByTestId('invite-link-btn')).toBeVisible();
+      await expect.poll(async () => {
+        const link = await readIdbRecord<{ label?: string }>(hostPage, 'few-invite-links', 'links', [USER_A.pubkeyHex, nonce!]);
+        return link?.label;
+      }).toBe('Final printed invitation');
+    }
   } finally {
     await admin.close();
     await guest.close();

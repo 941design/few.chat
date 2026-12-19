@@ -7,8 +7,6 @@ import {
   Box,
   Button,
   Flex,
-  Heading,
-  Text,
   useDisclosure,
 } from '@chakra-ui/react';
 import QrScanFab from '@/src/components/QrScanFab';
@@ -32,10 +30,8 @@ import { getOwnShareCard, hasShareableName, resolveShareCardError, type ShareCar
  * `activeEventSignerOverride ?? createPrivateKeySigner` precedent.
  */
 export default function ShareContactCard({
-  headingAs = 'h2',
   context = 'profile',
 }: {
-  headingAs?: 'h2' | 'h3';
   // Where this card is mounted. The profile page carries the name field itself,
   // so its "needs a name" hint points "above"; the contacts page has no name
   // field, so it instead links the visitor to the profile page to set one.
@@ -100,12 +96,6 @@ export default function ShareContactCard({
   return (
     <>
       <Box>
-        <Heading as={headingAs} size="md" mb={1}>
-          {copy.profile.shareCardHeading}
-        </Heading>
-        <Text fontSize="sm" color="textMuted" mb={4}>
-          {copy.profile.shareCardDescription}
-        </Text>
         <Flex gap={3}>
           {context === 'contacts' && <QrScanFab placement="contacts" />}
           <Button

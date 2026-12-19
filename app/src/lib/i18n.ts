@@ -522,8 +522,6 @@ export type Copy = {
     backLabel: string;
     copyNpub: string;
     copiedNpub: string;
-    shareCardHeading: string;
-    shareCardDescription: string;
     shareCardButton: string;
     shareCardNeedsName: string;
     shareCardNeedsNameContacts: string;
@@ -1027,7 +1025,7 @@ const copy: Record<LanguageCode, Copy> = {
       storageUnavailable: 'Group storage is unavailable in this browser.',
       staleBuild: 'This page is running an outdated version of Few, and your groups were saved by a newer one. Reload to update; your groups are untouched.',
       unverifiableBuild: 'Few could not check the version of this page. It will retry automatically; your groups are untouched.',
-      inviteLinkButton: 'Invite Link',
+      inviteLinkButton: 'Share Invite Link',
       inviteLinkTitle: 'Generate Invite Link',
       inviteLinkCopy: 'Copy Link',
       inviteLinkCopied: 'Link copied to clipboard',
@@ -1237,9 +1235,6 @@ const copy: Record<LanguageCode, Copy> = {
       backLabel: 'Back',
       copyNpub: 'Copy',
       copiedNpub: 'Copied!',
-      shareCardHeading: 'Share your contact card',
-      shareCardDescription:
-        'Share a signed link that adds you by name — no relay, no public profile broadcast. It stays valid for about 30 minutes, so share it while you can both be online. Others open it or scan the QR to add you.',
       shareCardValidityHint: 'This code works for about 30 minutes.',
       shareCardButton: 'Share contact card',
       shareCardNeedsName: 'Set a name above before you can share your contact card.',
@@ -1716,7 +1711,7 @@ const copy: Record<LanguageCode, Copy> = {
       storageUnavailable: 'Der Gruppenspeicher ist in diesem Browser nicht verfügbar.',
       staleBuild: 'Diese Seite läuft mit einer veralteten Version von Few, deine Gruppen wurden von einer neueren gespeichert. Lade neu, um zu aktualisieren; deine Gruppen bleiben unverändert.',
       unverifiableBuild: 'Few konnte die Version dieser Seite nicht prüfen. Es versucht es automatisch erneut; deine Gruppen bleiben unverändert.',
-      inviteLinkButton: 'Einladungslink',
+      inviteLinkButton: 'Einladungslink teilen',
       inviteLinkTitle: 'Einladungslink erstellen',
       inviteLinkCopy: 'Link kopieren',
       inviteLinkCopied: 'Link in Zwischenablage kopiert',
@@ -1925,9 +1920,6 @@ const copy: Record<LanguageCode, Copy> = {
       backLabel: 'Zurück',
       copyNpub: 'Kopieren',
       copiedNpub: 'Kopiert!',
-      shareCardHeading: 'Kontaktkarte teilen',
-      shareCardDescription:
-        'Teile einen signierten Link, der dich mit Namen hinzufügt — kein Relay, keine öffentliche Profilübertragung. Er ist etwa 30 Minuten lang gültig, teile ihn also, während ihr beide online sein könnt. Andere öffnen ihn oder scannen den QR-Code, um dich hinzuzufügen.',
       shareCardValidityHint: 'Dieser Code funktioniert etwa 30 Minuten lang.',
       shareCardButton: 'Kontaktkarte teilen',
       shareCardNeedsName: 'Lege oben einen Namen fest, um deine Kontaktkarte teilen zu können.',

@@ -22,8 +22,8 @@
  *     success copy for the card-import confirmation/error path (asserted
  *     below too, since AC-INTL-1 names "import confirmation/errors" and S7's
  *     own /add page reuses these same keys — see pages/add.tsx).
- *   - S6 (share-contact-card):        profile.shareCardHeading,
- *     shareCardDescription, shareCardButton, shareCardTitle, copyCardLink,
+ *   - S6 (share-contact-card):
+ *     profile.shareCardButton, shareCardTitle, copyCardLink,
  *     copiedCardLink, shareCardError (all new; the share action lives on the
  *     Profile page — the Settings page keeps a plain bare-npub QR, so
  *     identity.showQr/qrModalTitle reverted to their pre-epic wording and are
@@ -63,8 +63,6 @@ const REQUIRED_KEYS: RequiredKey[] = [
   // S6 — share contact card (lives on the Profile page; Settings keeps a plain
   // bare-npub QR, so identity.showQr/qrModalTitle reverted to their pre-epic
   // wording and are no longer epic-owned keys).
-  { section: 'profile', key: 'shareCardHeading', kind: 'string' },
-  { section: 'profile', key: 'shareCardDescription', kind: 'string' },
   { section: 'profile', key: 'shareCardButton', kind: 'string' },
   { section: 'profile', key: 'shareCardTitle', kind: 'string' },
   { section: 'profile', key: 'copyCardLink', kind: 'string' },

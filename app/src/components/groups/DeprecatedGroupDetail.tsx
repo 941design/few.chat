@@ -1,3 +1,4 @@
+import { POLLS_ENABLED } from '@/src/config/features';
 import React, { useEffect, useState } from 'react';
 import { Alert, AlertIcon, Badge, Box, Button, Flex, Heading, HStack, Text, VStack } from '@chakra-ui/react';
 import Head from 'next/head';
@@ -93,16 +94,18 @@ export default function DeprecatedGroupDetail({ group, view }: { group: Group; v
           <Box>
             <Heading as="h2" size="md" mb={3}>{copy.groups.chatHeading}</Heading>
             <ChatStoreProvider groupId={group.id} group={null} pubkey={accountPubkey ?? ''} chatVersion={chatVersion}>
-              <PollStoreProvider groupId={group.id} group={null} pubkey={accountPubkey ?? ''} pollVersion={pollVersion}>
-                <Flex gap={4} direction={{ base: 'column', md: 'row' }}>
-                  <Box flex="1" minW={0}>
-                    <GroupChat threadId={group.id} pubkey={accountPubkey ?? ''} profileMap={profileMap} readOnly />
-                  </Box>
-                  <Box w={{ base: '100%', md: '280px' }} flexShrink={0}>
-                    <PollPanel pubkey={accountPubkey ?? ''} profileMap={profileMap} readOnly />
-                  </Box>
-                </Flex>
-              </PollStoreProvider>
+              <Flex gap={4} direction={{ base: 'column', md: 'row' }}>
+                <Box flex="1" minW={0}>
+                  <GroupChat threadId={group.id} pubkey={accountPubkey ?? ''} profileMap={profileMap} readOnly />
+                </Box>
+                {POLLS_ENABLED && (
+                  <PollStoreProvider groupId={group.id} group={null} pubkey={accountPubkey ?? ''} pollVersion={pollVersion}>
+                    <Box w={{ base: '100%', md: '280px' }} flexShrink={0}>
+                      <PollPanel pubkey={accountPubkey ?? ''} profileMap={profileMap} readOnly />
+                    </Box>
+                  </PollStoreProvider>
+                )}
+              </Flex>
             </ChatStoreProvider>
           </Box>
         </VStack>

@@ -17,6 +17,12 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
+// Exercise the full enabled lifecycle, including unread counts on replay.
+vi.mock('@/src/config/features', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/src/config/features')>()),
+  POLLS_ENABLED: true,
+}));
+
 const idbStore = mapBacking;
 const { mapTxnStore, mapBacking, realPromisifyRequest, txnFaults } = await vi.hoisted(async () => {
   const { callableMapStore } = await import('../helpers/callableMapStore');

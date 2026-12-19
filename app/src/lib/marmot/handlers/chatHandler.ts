@@ -11,6 +11,7 @@
  *   - All IDB and state-setter deps received via injection
  */
 
+import { isHiddenPollMessage } from '@/src/lib/marmot/pollVisibility';
 import { getEventHash } from 'nostr-tools/pure';
 import { CHAT_MESSAGE_KIND } from '@/src/lib/marmot/chatPersistence';
 import type { ChatMessage } from '@/src/lib/marmot/chatPersistence';
@@ -419,7 +420,7 @@ export async function applyChatRumor(rumor: ApplicationRumor, ctx: DispatcherCon
   // (empty allow-list). Under the stub sender.pubkey === rumor.pubkey, so this
   // is behavior-preserving today; under the backbone it prevents an attacker
   // from suppressing the victim's notification by forging rumor.pubkey.
-  if (!sameKey(sender.pubkey, ctx.selfPubkeyHex)) {
+  if (!sameKey(sender.pubkey, ctx.selfPubkeyHex) && !isHiddenPollMessage(content)) {
     // Epic: notification-domain-invariants. If THIS group is the one currently
     // open in the detail view (getActiveGroupId — the DispatcherContext seam
     // wired to activeViewStore), the open chat already renders the message via

@@ -133,7 +133,7 @@ test.describe.serial('Notification pills — domain invariants', () => {
     expect(await badgeCount(alicePage, 'groups-nav-badge')).toBe(baseline);
   });
 
-  test('INV-1: a group message on the list updates the preview and unread pill', async () => {
+  test('INV-1: a group message on the list raises the unread pill without showing message text', async () => {
     // Alice leaves the detail for the list — no group is the active view now.
     await alicePage.goto('/groups/');
     await expect(alicePage.getByTestId('groups-list')).toBeVisible({ timeout: 60_000 });
@@ -142,8 +142,8 @@ test.describe.serial('Notification pills — domain invariants', () => {
     const card = alicePage.locator('[data-testid^="group-card-"]', {
       has: alicePage.getByText(GROUP_NAME, { exact: true }),
     });
-    const preview = card.locator('[data-testid^="group-card-preview-"]');
-    await expect(preview).toContainText('group-inv2-');
+    await expect(card).toBeVisible();
+    await expect(card).not.toContainText('group-inv2-');
 
     const content = `group-inv1-${Date.now()}`;
     await bobPage.getByTestId('chat-input').fill(content);
@@ -159,7 +159,7 @@ test.describe.serial('Notification pills — domain invariants', () => {
       baseline,
       { timeout: 30_000 },
     );
-    await expect(preview).toContainText(content);
+    await expect(card).not.toContainText(content);
     await card.getByRole('link', { name: GROUP_NAME }).click();
     await expect(alicePage.locator('[data-testid^="msg-"]').filter({ hasText: content })).toBeVisible();
     await expect.poll(() => badgeCount(alicePage, 'groups-nav-badge')).toBe(baseline);

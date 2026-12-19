@@ -76,8 +76,8 @@ test('AC-FLOW-4: a denial removes the row for all admins and the request does no
     // A member promoted AFTER the denial receives both links ...
     await promote(creator.page, USER_D, group);
     await expectSelfAdmin(later.page, USER_D, group);
-    await expectHoldsLink(later.page, link);
-    await expectHoldsLink(later.page, link2);
+    await expectHoldsLink(later, link);
+    await expectHoldsLink(later, link2);
     // ... shows the live link's request (handover and backfill ran) but not the denied one,
     // although both are still stored on the relay; before and after a reload.
     await expect(later.page.getByTestId(liveRow)).toBeVisible({ timeout: 120_000 });
@@ -134,7 +134,7 @@ test('AC-FLOW-8: an approved-then-removed requester is not a pending request for
     // A member promoted now receives the link.
     await promote(creator.page, USER_B, group);
     await expectSelfAdmin(later.page, USER_B, group);
-    await expectHoldsLink(later.page, link);
+    await expectHoldsLink(later, link);
 
     // The undecided request shows (the handover and backfill ran) ...
     await expectRequestVisible(later.page, group, 'Danaville', 120_000);

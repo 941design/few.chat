@@ -288,6 +288,19 @@ describe('unreadStore direct-message counters', () => {
   });
 });
 
+it('counts ordinary group messages but excludes hidden survey announcements and results on reload', async () => {
+  const unread = await import('@/src/lib/unreadStore');
+  const { POLLS_ENABLED } = await import('@/src/config/features');
+  const poll = { pollId: 'p1', title: 'Lunch?' };
+  idbStore.set('few:messages:surveys', [
+    'Hello',
+    JSON.stringify({ ...poll, type: 'poll_open' }),
+    JSON.stringify({ ...poll, type: 'poll_close', results: [] }),
+  ].map((content) => ({ content, createdAt: 10, senderPubkey: 'peer' })));
+  await unread.initUnreadCounts(['surveys'], 'own');
+  expect(unread.useUnreadCounts().counts.surveys).toBe(POLLS_ENABLED ? 3 : 1);
+});
+
 describe('unreadStore init reconciliation (live increment during init)', () => {
   it('preserves a live increment that arrives during initUnreadCounts (no startup clobber)', async () => {
     const unread = await import('@/src/lib/unreadStore');
@@ -2040,4 +2053,18 @@ describe('DM-count scans keep live DM bumps', () => {
     await s.reconcileConfirmedContactDirectMessageCount(PEER, OWN);
     expect(s.useUnreadCounts().directMessages[PEER]).toBe(2);
   });
+});
+
+it('keeps chat and join badges visible while link expiry badges follow the management toggle', async () => {
+  const unread = await import('@/src/lib/unreadStore');
+  const { MANAGE_LINKS_ENABLED } = await import('@/src/config/features');
+  const id = 'manage-links-visibility';
+  unread.incrementUnread(id);
+  unread.incrementJoinRequest(id);
+  unread.incrementInviteExpiry(id);
+  const visible = unread.useVisibleNotificationCounts();
+  expect(visible.counts[id]).toBe(1);
+  expect(visible.joinRequests[id]).toBe(1);
+  expect(unread.useUnreadCounts().inviteExpiries[id]).toBe(1);
+  expect(visible.inviteExpiries[id] ?? 0).toBe(MANAGE_LINKS_ENABLED ? 1 : 0);
 });

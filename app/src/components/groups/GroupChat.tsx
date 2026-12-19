@@ -1,3 +1,4 @@
+import { isHiddenPollMessage } from '@/src/lib/marmot/pollVisibility';
 import React, { useEffect, useRef } from 'react';
 import { useChatStore } from '@/src/context/ChatStoreContext';
 import ChatBox from '@/src/components/chat/ChatBox';
@@ -21,6 +22,11 @@ type GroupChatProps = {
 
 export default function GroupChat({ threadId, pubkey, profileMap, isCurrentUserAdmin, readOnly }: GroupChatProps) {
   const { messages, rowStatuses, retryMessage, sendMessage, sendImageMessage, sendReaction, loading, handleDeleteMessage, handleEditMessage } = useChatStore();
+
+  const visibleMessages = React.useMemo(
+    () => messages.filter((message) => !isHiddenPollMessage(message.content)),
+    [messages],
+  );
 
   // Stable ref so the bridge callback always calls the latest sendReaction
   const sendReactionRef = useRef(sendReaction);
@@ -70,7 +76,7 @@ export default function GroupChat({ threadId, pubkey, profileMap, isCurrentUserA
       threadId={threadId ?? ''}
       pubkey={pubkey}
       profileMap={profileMap}
-      messages={messages}
+      messages={visibleMessages}
       rowStatuses={rowStatuses}
       retryMessage={readOnly ? undefined : retryMessage}
       loading={loading}

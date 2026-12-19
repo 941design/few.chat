@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import EmojiComposerPicker, { type EmojiComposerPickerHandle } from '@/src/components/chat/EmojiComposerPicker';
 import EmojiReactionPicker from '@/src/components/chat/EmojiReactionPicker';
+import { formatTimestamp } from './formatTimestamp';
 import ReactionBadgeRow from '@/src/components/chat/ReactionBadgeRow';
 import { insertAtCursor } from '@/src/lib/reactions/composeInsert';
 import type { ReactionAggregate } from '@/src/lib/reactions/api';
@@ -74,24 +75,6 @@ function getAvatarColor(pubkey: string): string {
     hash = (hash * 31 + pubkey.charCodeAt(i)) >>> 0;
   }
   return AVATAR_COLORS[hash % AVATAR_COLORS.length];
-}
-
-function formatTimestamp(ms: number, locale: string, justNow: string, minutesAgo: (m: number) => string): string {
-  const now = Date.now();
-  const diff = Math.max(0, now - ms);
-  if (diff < 60_000) return justNow;
-  if (diff < 3_600_000) return minutesAgo(Math.floor(diff / 60_000));
-  const d = new Date(ms);
-  const today = new Date();
-  const isToday =
-    d.getDate() === today.getDate() &&
-    d.getMonth() === today.getMonth() &&
-    d.getFullYear() === today.getFullYear();
-  const timeStr = d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
-  if (isToday) return timeStr;
-  const dayStr = d.toLocaleDateString(locale, { weekday: 'short' });
-  const timeStr24 = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hour12: false });
-  return `${dayStr} ${timeStr24}`;
 }
 
 function isGrouped(prev: ChatMessage, curr: ChatMessage): boolean {

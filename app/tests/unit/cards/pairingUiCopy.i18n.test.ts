@@ -15,8 +15,7 @@
  *     this story (stories.json: "S5 finalizes wording + owns all remaining
  *     copy").
  *   - S5 (pairing-ui-i18n, this story): profile.shareCardValidityHint
- *     (AC-UI-1, rendered inside NpubQrModal.tsx), profile.shareCardDescription
- *     (pre-existing key, RETEXTED to mention the ~30-minute window),
+ *     (AC-UI-1, rendered inside NpubQrModal.tsx),
  *     contacts.pairingAdmissionDigest (AC-UI-2, admission-digest toast),
  *     contacts.addContactErrorUnsupportedVersion (AC-UI-3, friendly
  *     "update your app" copy for RD-5's unrecognized header version).
@@ -47,7 +46,6 @@ const REQUIRED_KEYS: RequiredKey[] = [
 
   // S5 — AC-UI-1: ~30-minute validity affordance
   { section: 'profile', key: 'shareCardValidityHint', kind: 'string' },
-  { section: 'profile', key: 'shareCardDescription', kind: 'string' },
 
   // S5 — AC-UI-2: admission digest
   { section: 'contacts', key: 'pairingAdmissionDigest', kind: 'fn', sampleArg: 3 },
@@ -91,13 +89,11 @@ describe('epic contact-pairing-code — UI/i18n completeness (AC-INTL-1)', () =>
     }
   });
 
-  it('AC-UI-1: both the modal hint and the profile description communicate the ~30-minute window', () => {
+  it('AC-UI-1: the modal hint communicates the ~30-minute window', () => {
     const en = getCopy('en');
     const de = getCopy('de');
     expect(en.profile.shareCardValidityHint).toMatch(/30/);
-    expect(en.profile.shareCardDescription).toMatch(/30/);
     expect(de.profile.shareCardValidityHint).toMatch(/30/);
-    expect(de.profile.shareCardDescription).toMatch(/30/);
   });
 
   it('AC-UI-2: the admission digest is a dynamic (count: number) => string and reflects the given count', () => {

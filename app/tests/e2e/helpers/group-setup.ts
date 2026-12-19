@@ -162,9 +162,6 @@ export async function acceptInvitationAndWaitJoined(
   const invitationTestId = await invitation.getAttribute('data-testid');
   if (!invitationTestId) throw new Error('invitation card without data-testid');
 
-  // NB: the `group-card-` prefix also matches each card's child
-  // `group-card-preview-<id>`; the exact-name `has` filter excludes it, so a
-  // raw prefix count would report 2 per group.
   const joinedCards = page.locator('[data-testid^="group-card-"]', { has: exactName });
   const joinedBefore = await joinedCards.count();
 

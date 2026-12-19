@@ -6,6 +6,9 @@
  * a RelayGate; neither publishes anything.
  */
 import { expect, Browser, BrowserContext, Page } from '@playwright/test';
+import { MANAGE_LINKS_ENABLED } from '../../../src/config/features';
+import type { InviteLinkView } from '../../../src/lib/marmot/inviteLinkStorage';
+import { readIdbRecord } from './idb-record';
 import { nip19 } from 'nostr-tools';
 import { USER_A, USER_B, USER_C, USER_D } from './auth-helpers';
 import { dismissErrorOverlay, suppressErrorOverlay } from './dismiss-error-overlay';
@@ -225,8 +228,20 @@ export async function expectNoProfileLeak(
 }
 
 /** The admin's link list holds the link with this nonce (it was replicated or handed over). */
-export async function expectHoldsLink(admin: Page, link: URL): Promise<void> {
+export async function expectHoldsLink({ page: admin, user }: Session, link: URL): Promise<void> {
   const nonce = link.searchParams.get('join')!;
+  if (!MANAGE_LINKS_ENABLED) {
+    const groupId = new URL(admin.url()).searchParams.get('id');
+    expect(groupId).toBeTruthy();
+    await expect.poll(async () => {
+      const row = await readIdbRecord<InviteLinkView & { hasKey: boolean }>(
+        admin, 'few-invite-links', 'links', [user.pubkeyHex, nonce],
+      );
+      return row?.nonce === nonce && row.groupId === groupId && row.ownerPubkey === user.pubkeyHex &&
+        !row.removed && !row.expiredStub && row.expiresAt > Date.now() && row.hasKey;
+    }, { timeout: 60_000 }).toBe(true);
+    return;
+  }
   await admin.getByTestId('manage-links-btn').click();
   await expect(admin.getByTestId('manage-invite-links-modal')).toBeVisible({ timeout: 10_000 });
   await expect(admin.getByTestId(`invite-link-row-${nonce}`)).toBeVisible({ timeout: 60_000 });

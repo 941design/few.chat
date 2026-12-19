@@ -647,6 +647,8 @@ describe('chatHandler', () => {
       const persisted = JSON.parse(msg.content);
       expect(persisted.type).toBe('poll_close');
       expect(persisted.totalVoters).toBe(3);
+      const { POLLS_ENABLED } = await import('@/src/config/features');
+      expect(deps.incrementUnread).toHaveBeenCalledTimes(POLLS_ENABLED ? 1 : 0);
       const byId = Object.fromEntries(persisted.results.map((r: { optionId: string; count: number }) => [r.optionId, r.count]));
       expect(byId.A).toBe(2);
       expect(byId.B).toBe(1);

@@ -56,7 +56,7 @@ import WaitingMembersList from '@/src/components/groups/WaitingMembersList';
 import { deprecatedGroupView, inviteWaitingMember, loadWaitingNames, waitingListProfiles, waitingMembersOf, type WaitingInviteOutcome } from '@/src/components/groups/deprecatedGroupView';
 // Voice/video calls are gated behind the CALLS_ENABLED feature toggle.
 import { GroupCallToolbar } from '@/src/components/calls/CallToolbar';
-import { CALLS_ENABLED } from '@/src/config/features';
+import { CALLS_ENABLED, MANAGE_LINKS_ENABLED, POLLS_ENABLED } from '@/src/config/features';
 import { ChatStoreProvider } from '@/src/context/ChatStoreContext';
 import { createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
 import { PollStoreProvider } from '@/src/context/PollStoreContext';
@@ -627,7 +627,7 @@ function GroupDetailView({ id }: { id: string }) {
   // The guard resets when the query param is absent so a later notification
   // for the same group can open the overlay again.
   const manageLinksDeepLinkHandledRef = useRef<string | null>(null);
-  const manageLinksParam = router.query.manageLinks as string | undefined;
+  const manageLinksParam = MANAGE_LINKS_ENABLED ? router.query.manageLinks as string | undefined : undefined;
   useEffect(() => {
     const { open, handledForId } = nextManageLinksGuard({
       manageLinksParam,
@@ -654,7 +654,7 @@ function GroupDetailView({ id }: { id: string }) {
   // opening for the resolved current group; covers both the deep-link and the
   // in-view "Manage links" button. markInviteExpiriesRead persists
   // expiryAcknowledged so the badge stays cleared across sweep re-derives.
-  const manageLinksOpen = manageLinksDisclosure.isOpen;
+  const manageLinksOpen = MANAGE_LINKS_ENABLED && manageLinksDisclosure.isOpen;
   useEffect(() => {
     if (!ready || !manageLinksOpen || !id || group?.id !== id || isDeprecated(group)) return;
     void markInviteExpiriesRead(id);
@@ -823,7 +823,7 @@ function GroupDetailView({ id }: { id: string }) {
             >
               {copy.groups.inviteLinkButton}
             </Button>
-            {isAdmin && (
+            {MANAGE_LINKS_ENABLED && isAdmin && (
               <Button
                 size="sm"
                 variant="outline"
@@ -907,13 +907,15 @@ function GroupDetailView({ id }: { id: string }) {
                     ownPubkeyHex={pubkeyHex}
                   />
                 )}
-                <Button
-                  size="xs"
-                  onClick={pollDisclosure.onOpen}
-                  data-testid="create-poll-btn"
-                >
-                  {copy.polls.pollButton}
-                </Button>
+                {POLLS_ENABLED && (
+                  <Button
+                    size="xs"
+                    onClick={pollDisclosure.onOpen}
+                    data-testid="create-poll-btn"
+                  >
+                    {copy.polls.pollButton}
+                  </Button>
+                )}
               </HStack>
             </HStack>
             <ChatStoreProvider
@@ -926,22 +928,24 @@ function GroupDetailView({ id }: { id: string }) {
               reactionsVersion={reactionsVersion}
               isCurrentUserAdmin={isAdmin}
             >
-              <PollStoreProvider
-                groupId={group.id}
-                group={mlsGroup}
-                pubkey={pubkeyHex ?? ''}
-                pollVersion={pollVersion}
-              >
-                <Flex gap={4} direction={{ base: 'column', md: 'row' }}>
-                  <Box flex="1" minW={0}>
-                    <GroupChat threadId={group.id} pubkey={pubkeyHex ?? ''} profileMap={profileMap} isCurrentUserAdmin={isAdmin} />
-                  </Box>
-                  <Box w={{ base: '100%', md: '280px' }} flexShrink={0}>
-                    <PollPanel pubkey={pubkeyHex ?? ''} profileMap={profileMap} />
-                  </Box>
-                </Flex>
-                <CreatePollModal isOpen={pollDisclosure.isOpen} onClose={pollDisclosure.onClose} />
-              </PollStoreProvider>
+              <Flex gap={4} direction={{ base: 'column', md: 'row' }}>
+                <Box flex="1" minW={0}>
+                  <GroupChat threadId={group.id} pubkey={pubkeyHex ?? ''} profileMap={profileMap} isCurrentUserAdmin={isAdmin} />
+                </Box>
+                {POLLS_ENABLED && (
+                  <PollStoreProvider
+                    groupId={group.id}
+                    group={mlsGroup}
+                    pubkey={pubkeyHex ?? ''}
+                    pollVersion={pollVersion}
+                  >
+                    <Box w={{ base: '100%', md: '280px' }} flexShrink={0}>
+                      <PollPanel pubkey={pubkeyHex ?? ''} profileMap={profileMap} />
+                    </Box>
+                    <CreatePollModal isOpen={pollDisclosure.isOpen} onClose={pollDisclosure.onClose} />
+                  </PollStoreProvider>
+                )}
+              </Flex>
             </ChatStoreProvider>
           </Box>
         </VStack>
@@ -967,11 +971,13 @@ function GroupDetailView({ id }: { id: string }) {
         ownerPubkey={group.accountPubkey}
       />
 
-      <ManageInviteLinksModal
-        isOpen={manageLinksDisclosure.isOpen}
-        onClose={manageLinksDisclosure.onClose}
-        groupId={group.id}
-      />
+      {MANAGE_LINKS_ENABLED && (
+        <ManageInviteLinksModal
+          isOpen={manageLinksOpen}
+          onClose={manageLinksDisclosure.onClose}
+          groupId={group.id}
+        />
+      )}
     </>
   );
 }
@@ -1106,7 +1112,7 @@ export default function GroupsPage() {
   const joinLinkKey = useMemo(() => resolveInviteLinkKey(joinLinkKeyQuery), [joinLinkKeyQuery]);
   const relayHintQuery = router.query[INVITE_RELAY_HINT_PARAM];
   const relayHint = joinLinkKey && isRelayUrl(relayHintQuery) ? relayHintQuery : undefined;
-  const manageLinksParam = router.query.manageLinks as string | undefined;
+  const manageLinksParam = MANAGE_LINKS_ENABLED ? router.query.manageLinks as string | undefined : undefined;
   const copy = useCopy();
   const { accountPubkey, groups, activeGroups, ready, unsupported, unavailableReason, waitingForLease, pendingInvitations: invitations } = useMarmot();
   const { backedUp, isFreshIdentity, hydrated } = useNostrIdentity();

@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MarmotGroup } from '@941design/marmot';
 import GroupsPage from '@/pages/groups';
 import GroupCard from '@/src/components/groups/GroupCard';
+import { POLLS_ENABLED } from '@/src/config/features';
 import PollPanel from '@/src/components/groups/PollPanel';
 import ReactionBadgeRow from '@/src/components/chat/ReactionBadgeRow';
 import DeleteDeprecatedGroupButton from '@/src/components/groups/DeleteDeprecatedGroupButton';
@@ -92,7 +93,7 @@ describe.each([
     expect(ids.has('group-detail-page')).toBe(false);
     // No composer, no group actions; polls are history only (GroupChat/PollPanel read-only).
     for (const live of ['chat-input', 'chat-send-btn', 'invite-member-btn', 'leave-group-btn', 'create-poll-btn', 'rename-group-btn']) expect(ids.has(live), live).toBe(false);
-    expect(ids.has('poll-history-card-p1')).toBe(true);
+    expect(ids.has('poll-history-card-p1')).toBe(POLLS_ENABLED);
     expect(ids.has('poll-vote-btn-p1')).toBe(false);
     // The delete is offered to the lease holder only; a waiting tab says why instead.
     expect(ids.has('delete-deprecated-group-btn'), state).toBe(deletable);

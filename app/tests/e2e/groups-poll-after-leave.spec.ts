@@ -9,6 +9,7 @@
  * See specs/out-of-band-leave.md for the planned protocol-level solution.
  */
 
+import { POLLS_ENABLED } from '../../src/config/features';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -145,9 +146,17 @@ test.describe.serial('Group works after soft-leave', () => {
     await expect(pgB.locator('[data-testid^="group-card-"]', { hasText: GROUP_NAME })).toHaveCount(0, { timeout: 30_000 });
   });
 
-  test('A can create a poll immediately (no unapplied proposals)', async () => {
-    // No need to wait for proposal propagation — soft-leave sends nothing.
+  test('A opens the group after the soft-leave', async () => {
     await openGroupDetail(pgA, GROUP_NAME);
+    await expect(pgA.getByTestId('chat-input')).toBeVisible();
+    if (!POLLS_ENABLED) {
+      await expect(pgA.getByTestId('create-poll-btn')).toHaveCount(0);
+      await expect(pgA.getByTestId('poll-panel')).toHaveCount(0);
+    }
+  });
+
+  test('A can create a poll immediately (no unapplied proposals)', async () => {
+    test.skip(!POLLS_ENABLED, 'Group surveys are disabled');
 
     await pgA.getByTestId('create-poll-btn').click();
     await expect(pgA.getByTestId('create-poll-modal')).toBeVisible();
@@ -164,6 +173,7 @@ test.describe.serial('Group works after soft-leave', () => {
   });
 
   test('Chat announcement sent successfully', async () => {
+    test.skip(!POLLS_ENABLED, 'Group surveys are disabled');
     await expect(pgA.getByTestId('poll-chat-announcement')).toBeVisible({ timeout: 30_000 });
     await expect(pgA.getByText('Alice started a poll')).toBeVisible();
   });
@@ -176,6 +186,7 @@ test.describe.serial('Group works after soft-leave', () => {
   });
 
   test('A can vote on the poll', async () => {
+    test.skip(!POLLS_ENABLED, 'Group surveys are disabled');
     const panel = pgA.getByTestId('poll-panel');
     const pollCard = panel.locator('[data-testid^="poll-card-"]').first();
 
@@ -185,6 +196,7 @@ test.describe.serial('Group works after soft-leave', () => {
   });
 
   test('A can close the poll', async () => {
+    test.skip(!POLLS_ENABLED, 'Group surveys are disabled');
     const panel = pgA.getByTestId('poll-panel');
     const pollCard = panel.locator('[data-testid^="poll-card-"]').first();
 

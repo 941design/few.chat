@@ -50,7 +50,7 @@ export async function deleteIdbRecord(
 
 /**
  * Read a single record from a named IndexedDB store.
- * Returns null if the record is absent.
+ * Returns null if the record is absent. Invite link keys stay inside the browser.
  */
 export async function readIdbRecord<T = unknown>(
   page: Page,
@@ -82,7 +82,15 @@ export async function readIdbRecord<T = unknown>(
           }
           const objStore = tx.objectStore(store);
           const get = objStore.get(k);
-          get.onsuccess = () => { database.close(); resolve(get.result ?? null); };
+          get.onsuccess = () => {
+            database.close();
+            if (db === 'few-invite-links' && store === 'links' && get.result) {
+              const { privateKey, ...link } = get.result;
+              resolve({ ...link, hasKey: typeof privateKey === 'string' && privateKey.length > 0 });
+              return;
+            }
+            resolve(get.result ?? null);
+          };
           get.onerror = () => { database.close(); reject(get.error); };
         };
         req.onerror = () => reject(req.error);

@@ -1,8 +1,11 @@
+import { POLLS_ENABLED } from '../../src/config/features';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
 import { inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
+
+test.skip(!POLLS_ENABLED, 'Group surveys are disabled');
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
 

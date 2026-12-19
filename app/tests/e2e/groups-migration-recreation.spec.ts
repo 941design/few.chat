@@ -29,6 +29,7 @@ import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
 import { acceptInvitationAndWaitJoined } from './helpers/group-setup';
 import { addRows, loadLegacyManifest, loadLegacyProfile, seedLegacyProfile, type LegacyProfileDump } from './helpers/legacy-profile';
+import { POLLS_ENABLED } from '../../src/config/features';
 import { readIdbRecord } from './helpers/idb-record';
 import { queryRelayForEvents } from './helpers/relay-query';
 
@@ -92,11 +93,22 @@ function deviceOf(label: 'a' | 'b'): LegacyProfileDump {
     attachments: { full: imageAttachment('full'), thumb: imageAttachment('thumb') },
   });
   const options = [{ id: 'a', label: 'Pizza' }, { id: 'b', label: 'Salad' }];
+  const results = [{ optionId: 'a', label: 'Pizza', count: 1 }, { optionId: 'b', label: 'Salad', count: 0 }];
+  (messages[1] as unknown[]).push(
+    {
+      id: 'legacy-close', groupId: ALPHA, senderPubkey: ALICE, createdAt: 1_795_515_370_000,
+      content: JSON.stringify({ type: 'poll_close', pollId: CLOSED_POLL_ID, title: CLOSED_POLL_TITLE, results, totalVoters: 1 }),
+    },
+    {
+      id: 'legacy-open', groupId: ALPHA, senderPubkey: ALICE, createdAt: 1_795_515_400_000,
+      content: JSON.stringify({ type: 'poll_open', pollId: POLL_ID, title: POLL_TITLE, creatorPubkey: ALICE }),
+    },
+  );
   addRows(dump, 'keyval-store', 'keyval', [
     [`few:polls:${ALPHA}`, [
       { id: POLL_ID, groupId: ALPHA, title: POLL_TITLE, options, pollType: 'singlechoice', creatorPubkey: ALICE, createdAt: 1_795_515_400_000, closed: false },
       { id: CLOSED_POLL_ID, groupId: ALPHA, title: CLOSED_POLL_TITLE, options, pollType: 'singlechoice', creatorPubkey: ALICE, createdAt: 1_795_515_350_000, closed: true,
-        results: [{ optionId: 'a', label: 'Pizza', count: 1 }, { optionId: 'b', label: 'Salad', count: 0 }], totalVoters: 1 },
+        results, totalVoters: 1 },
     ]],
     [`few:poll-votes:${CLOSED_POLL_ID}`, [{ id: `${CLOSED_POLL_ID}:${ALICE}`, pollId: CLOSED_POLL_ID, voterPubkey: ALICE, responses: ['a'], votedAt: 1_795_515_360_000 }]],
   ]);
@@ -128,14 +140,29 @@ async function expectHistory(page: Page) {
   await expect(page.getByTestId('deprecated-group-badge')).toBeVisible();
   await expect(page.getByText('alpha from alice')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText('alpha from bob')).toBeVisible();
-  await expect(page.getByTestId(`poll-history-card-${POLL_ID}`)).toBeVisible();
-  await expect(page.getByTestId(`poll-history-card-${POLL_ID}`)).toContainText(POLL_TITLE);
+  const openPoll = page.getByTestId(`poll-history-card-${POLL_ID}`);
+  const closedPoll = page.getByTestId(`poll-results-card-${CLOSED_POLL_ID}`);
+  if (POLLS_ENABLED) {
+    await expect(page.getByTestId('msg-legacy-open')).toContainText(POLL_TITLE);
+    await expect(page.getByTestId('msg-legacy-close')).toContainText(CLOSED_POLL_TITLE);
+    await expect(openPoll).toBeVisible();
+    await expect(openPoll).toContainText(POLL_TITLE);
+    await expect(closedPoll).toContainText('Pizza');
+    await expect(closedPoll).toContainText('1 (100%)');
+  } else {
+    await expect(page.getByTestId('msg-legacy-open')).toHaveCount(0);
+    await expect(page.getByTestId('msg-legacy-close')).toHaveCount(0);
+    const history = await readIdbRecord<Array<{ id: string }>>(page, 'keyval-store', 'keyval', `few:messages:${ALPHA}`);
+    expect(history?.map(({ id }) => id)).toEqual(expect.arrayContaining(['legacy-open', 'legacy-close']));
+    await expect(openPoll).toHaveCount(0);
+    await expect(closedPoll).toHaveCount(0);
+    const polls = await readIdbRecord<Array<{ id: string }>>(page, 'keyval-store', 'keyval', `few:polls:${ALPHA}`);
+    expect(polls?.map(({ id }) => id)).toEqual(expect.arrayContaining([POLL_ID, CLOSED_POLL_ID]));
+  }
   // The bubble shows the cached THUMB (24px), not the full image (48px).
   await expect(page.getByTestId('image-thumbnail')).toBeVisible();
   await expect(page.getByTestId('image-thumbnail')).toHaveJSProperty('naturalWidth', 24);
-  // The closed poll shows its stored result, and its legacy vote row is still on the device (kept or migrated, never lost).
-  await expect(page.getByTestId(`poll-results-card-${CLOSED_POLL_ID}`)).toContainText('Pizza');
-  await expect(page.getByTestId(`poll-results-card-${CLOSED_POLL_ID}`)).toContainText('1 (100%)');
+  // The legacy vote must survive migration even when survey UI is disabled.
   const legacyVotes = await readIdbRecord<Array<{ voterPubkey: string }>>(page, 'keyval-store', 'keyval', `few:poll-votes:${CLOSED_POLL_ID}`);
   const scopedVotes = await readIdbRecord<Array<{ voterPubkey: string }>>(page, 'keyval-store', 'keyval', `few:poll-votes:${ALPHA}:${CLOSED_POLL_ID}`);
   expect([...(legacyVotes ?? []), ...(scopedVotes ?? [])].some((vote) => vote.voterPubkey === ALICE)).toBe(true);

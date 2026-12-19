@@ -22,7 +22,7 @@ test('a LAN phone joins a VM group and delivers a private message to its admin',
     await host.getByTestId('create-group-name-input').fill(name);
     await host.getByTestId('create-group-submit-btn').click();
     await host.getByRole('link', { name }).click();
-    await host.getByRole('button', { name: 'Invite Link', exact: true }).click();
+    await host.getByRole('button', { name: 'Share Invite Link', exact: true }).click();
     const dialog = host.getByRole('dialog');
     const invitation = new URL((await dialog.getByRole('img').getAttribute('alt'))!);
     await dialog.getByRole('button', { name: 'Copy Link' }).click();

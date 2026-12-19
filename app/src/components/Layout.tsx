@@ -33,7 +33,7 @@ import { IncomingCallWatcher } from '@/src/components/calls/IncomingCallWatcher'
 import { IncomingCallModal } from '@/src/components/calls/IncomingCallModal';
 import { CallScreen } from '@/src/components/calls/CallScreen';
 import { rememberContactsFromGroups } from '@/src/lib/contacts';
-import { useUnreadCounts } from '@/src/lib/unreadStore';
+import { useVisibleNotificationCounts } from '@/src/lib/unreadStore';
 import { contactsDomainTotal, groupsDomainTotal } from '@/src/lib/notificationCounts';
 
 
@@ -100,8 +100,7 @@ export default function Layout({ children }: LayoutProps) {
   // pending contacts; the Groups pill sums group unread + join requests + invite
   // expiries + pending invitations — OIN-1: the received-invitation count merges
   // into the single Groups number rather than staying a separate badge.
-  const { counts, joinRequests, directMessages, inviteExpiries, pendingContacts } = useUnreadCounts();
-  const navSlices = { counts, joinRequests, directMessages, inviteExpiries, pendingContacts };
+  const navSlices = useVisibleNotificationCounts();
   const navBadgeCount = (href: string): number =>
     href === '/groups'
       ? groupsDomainTotal(navSlices, pendingInvitationCount)

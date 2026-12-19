@@ -6,6 +6,8 @@
  * in memory and syncs them on mount from IndexedDB.
  */
 
+import { isHiddenPollMessage } from '@/src/lib/marmot/pollVisibility';
+import { MANAGE_LINKS_ENABLED } from '@/src/config/features';
 import { useSyncExternalStore } from 'react';
 import { isPendingConfirmation, readStoredContacts } from '@/src/lib/contacts';
 import { isAllowedDmSender } from '@/src/lib/walledGarden';
@@ -445,11 +447,13 @@ function countStoredUnread(ownPubkey: string): (groupId: string) => Promise<numb
     let readFailed = false;
     try {
       const { get } = await import('idb-keyval');
-      const messages: Array<{ createdAt: number; senderPubkey: string }> | undefined = await get(
+      const messages: Array<{ createdAt: number; senderPubkey: string; content: string }> | undefined = await get(
         `few:messages:${groupId}`,
       );
       if (messages && messages.length > 0) {
-        return messages.filter((m) => m.createdAt > lastRead && String(m.senderPubkey ?? '').toLowerCase() !== own).length;
+        return messages.filter((m) =>
+          m.createdAt > lastRead && String(m.senderPubkey ?? '').toLowerCase() !== own && !isHiddenPollMessage(m.content),
+        ).length;
       }
     } catch {
       // Non-fatal — group messages may not exist yet
@@ -1201,5 +1205,14 @@ export function useUnreadCounts() {
     inviteExpiries: snapshot.inviteExpiries,
     pendingContacts: snapshot.pendingContacts,
     totalUnread,
+  };
+}
+
+/** Expiry badges can only be cleared from the link management dialog. */
+export function useVisibleNotificationCounts() {
+  const { counts, joinRequests, directMessages, inviteExpiries, pendingContacts } = useUnreadCounts();
+  return {
+    counts, joinRequests, directMessages, pendingContacts,
+    inviteExpiries: MANAGE_LINKS_ENABLED ? inviteExpiries : {},
   };
 }
