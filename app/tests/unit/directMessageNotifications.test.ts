@@ -223,7 +223,7 @@ describe('subscribeDirectMessageNotifications', () => {
     expect(rememberContact).toHaveBeenCalledTimes(1);
     expect(rememberContact).toHaveBeenCalledWith(PEER_PUB);
     expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
-    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB);
+    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB, 'rumor-id-abc');
   });
 
   // ── contacts-live-updates: onContactChanged fires the live signal ──────────
@@ -660,7 +660,7 @@ describe('subscribeDirectMessageNotifications', () => {
     });
     await emitEvent(kind1059Sub, { id: 'wrap-member', kind: 1059, pubkey: 'ephemeral2' });
     expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
-    expect(incrementDirectMessage).toHaveBeenCalledWith(MEMBER.toLowerCase());
+    expect(incrementDirectMessage).toHaveBeenCalledWith(MEMBER.toLowerCase(), 'shared-rumor-id');
   });
 
   it('AC-SEC-3/4 (kind-4): stranger kind-4 does NOT ring the bell and does NOT populate seenMessageIds', async () => {
@@ -688,7 +688,7 @@ describe('subscribeDirectMessageNotifications', () => {
     // did NOT occupy the seenMessageIds slot.
     await emitEvent(kind4Sub, { id: 'shared-event-id', pubkey: MEMBER, created_at: 1_700_000_000 });
     expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
-    expect(incrementDirectMessage).toHaveBeenCalledWith(MEMBER.toLowerCase());
+    expect(incrementDirectMessage).toHaveBeenCalledWith(MEMBER.toLowerCase(), 'shared-event-id');
   });
 
   it('AC-OBS-1 (kind-1059): stranger drop emits INFO log with pubkey prefix and kind, no message content', async () => {
@@ -826,7 +826,7 @@ describe('subscribeDirectMessageNotifications', () => {
     await emitEvent(kind4Sub, { id: 'confirmed-e1', pubkey: PEER_PUB, created_at: 1_700_000_000 });
 
     expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
-    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB.toLowerCase());
+    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB.toLowerCase(), 'confirmed-e1');
   });
 
   it('AC-STRUCT-3: isPendingConfirmation is called with the lowercased peer, not a hand-derived value', async () => {

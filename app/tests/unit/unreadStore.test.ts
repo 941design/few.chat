@@ -528,6 +528,46 @@ describe('reconcileConfirmedContactDirectMessageCount — raw idb-keyval read pa
   });
 });
 
+it('a single relay delivery seeds the closed chat and counts once across replay and recounts', async () => {
+  const { subscribeDirectMessageNotifications } = await import('@/src/lib/directMessageNotifications');
+  const plane = await import('@/src/lib/dmPlaneRumor');
+  const { loadMessages } = await import('@/src/lib/marmot/chatPersistence');
+  const unread = await import('@/src/lib/unreadStore');
+  const own = 'ab'.repeat(32);
+  const peer = 'cd'.repeat(32);
+  const id = 'ef'.repeat(32);
+  unread.clearDirectMessageContact(peer);
+  const open = vi.spyOn(plane, 'openDmPlaneRumor').mockResolvedValue({
+    id, kind: 14, pubkey: peer, tags: [['p', own]], created_at: 1800000000,
+    content: JSON.stringify({ type: 'text', text: 'first delivery' }),
+  });
+  let deliver!: (event: object) => Promise<void>;
+  const ndk = {
+    subscribe: ({ kinds }: { kinds: number[] }) => ({
+      on: (_: string, handler: typeof deliver) => { if (kinds[0] === 1059) deliver = handler; },
+    }),
+  };
+  const subscribe = () => subscribeDirectMessageNotifications({
+    ndk: ndk as never, ownPubkeyHex: own, privateKeyHex: '00'.repeat(32), isAllowedSender: () => true,
+  });
+  let stop = subscribe();
+  try {
+    await deliver({ id: 'wrap' });
+    expect((await loadMessages('dm:' + peer)).messages).toMatchObject([{ id, content: 'first delivery' }]);
+    expect(unread.useUnreadCounts().directMessages[peer]).toBe(1);
+    stop();
+    stop = subscribe();
+    await deliver({ id: 'replay' });
+    await unread.initDirectMessageCounts([peer], own);
+    await unread.reconcileConfirmedContactDirectMessageCount(peer, own);
+    expect(unread.useUnreadCounts().directMessages[peer]).toBe(1);
+  } finally {
+    stop();
+    open.mockRestore();
+    unread.clearDirectMessageContact(peer);
+  }
+});
+
 describe('initDirectMessageCounts — batch/startup path never touches self-heal (epic: pending-contact-confirmation, S2 gate-remediation)', () => {
   // Codex P2 finding (2026-07-15): initDirectMessageCounts (called by
   // DirectMessageNotificationsWatcher at startup for every known peer) must

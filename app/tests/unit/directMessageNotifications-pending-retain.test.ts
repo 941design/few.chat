@@ -7,8 +7,7 @@
  * (it IS retained via `chatPersistence.appendMessage`, keyed by the stable
  * message id so a later re-delivery / chat-open re-append is a no-op — the
  * watcher's half of the AC-DM-4 dedup contract). Also asserts a confirmed
- * (non-pending) peer keeps the pre-existing behavior: the bell increments and
- * the watcher does NOT persist (ContactChat persists on open, not the watcher).
+ * peer gets both an unread count and a locally stored message.
  *
  * Conventions mirror directMessageNotifications-block-suppression.test.ts:
  * real `contacts.ts` + a hand-rolled localStorage mock so `pendingConfirmationSince`
@@ -176,7 +175,7 @@ describe('kind-1059 — retain while pending (AC-DM-1/2)', () => {
     expect(appendMessage).toHaveBeenCalledTimes(1);
   });
 
-  it('a confirmed (non-pending) peer rings the bell and is NOT persisted by the watcher', async () => {
+  it('a confirmed (non-pending) peer rings the bell and is persisted by the watcher', async () => {
     rememberPendingContact(PEER, '2021-01-01T00:00:00.000Z');
     confirmContact(PEER); // clears pendingConfirmationSince → no longer pending
 
@@ -191,7 +190,9 @@ describe('kind-1059 — retain while pending (AC-DM-1/2)', () => {
     await emitEvent(kind1059Sub(ndk), { id: 'wrap-n', kind: 1059, pubkey: 'ephemeral' });
 
     expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
-    expect(appendMessage).not.toHaveBeenCalled();
+    expect(appendMessage).toHaveBeenCalledWith(
+      directConversationId(PEER), expect.objectContaining({ id: 'rumor-normal', content: 'normal' }),
+    );
   });
 });
 
@@ -214,16 +215,17 @@ describe('kind-4 — retain while pending (AC-DM-1/2)', () => {
     );
   });
 
-  it('a confirmed peer\'s kind-4 DM rings the bell and is NOT persisted by the watcher', async () => {
+  it('a confirmed peer\'s kind-4 DM rings the bell and is persisted by the watcher', async () => {
     rememberContact(PEER, '2021-01-01T00:00:00.000Z');
-    // not pending
+    vi.mocked(decryptDirectPayload).mockResolvedValue({ content: 'legacy' });
     const ndk = makeFakeNdk();
     subscribe(ndk);
     await emitEvent(kind4Sub(ndk), { id: 'evt-4b', pubkey: PEER, created_at: 1_800_000_000, content: 'ciphertext' });
 
     expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
-    expect(decryptDirectPayload).not.toHaveBeenCalled();
-    expect(appendMessage).not.toHaveBeenCalled();
+    expect(appendMessage).toHaveBeenCalledWith(
+      directConversationId(PEER), expect.objectContaining({ id: 'evt-4b', content: 'legacy' }),
+    );
   });
 });
 
@@ -246,6 +248,43 @@ describe('held DM writes are registered for the confirm-time recount', () => {
   }
 
   beforeEach(() => vi.mocked(trackHeldDirectMessageWrite).mockReset());
+
+  it('refreshes the same tab if the recipient opens the chat during the write', async () => {
+    const { subscribeStoreChangedFor } = await import('@/src/lib/crossTab');
+    const { setActiveView, clearActiveView } = await import('@/src/lib/activeViewStore');
+    const edits = await import('@/src/lib/messageEdits/api');
+    vi.spyOn(edits, 'resolvePendingSignalsForSlot').mockResolvedValue({
+      kind: 'noop', slotId: rumor.id, thread: { kind: 'dm', peerPubkeyHex: PEER },
+    });
+    const refresh = vi.fn();
+    const unsubscribe = subscribeStoreChangedFor('chat', directConversationId(PEER), refresh);
+    const write = deferred();
+    vi.mocked(appendMessage).mockImplementation(() => write.promise);
+    vi.mocked(unwrapAndOpen).mockResolvedValue(rumor);
+    const ndk = makeFakeNdk();
+    subscribe(ndk);
+    try {
+      const handled = emitEvent(kind1059Sub(ndk), { id: 'wrap-open', kind: 1059 });
+      await vi.waitFor(() => expect(appendMessage).toHaveBeenCalledTimes(1));
+      expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
+      setActiveView({ domain: 'dm', id: PEER });
+      write.resolve();
+      await handled;
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      clearActiveView();
+      unsubscribe();
+    }
+  });
+
+  it('does not store or count an edit as a separate incoming message', async () => {
+    vi.mocked(unwrapAndOpen).mockResolvedValue({ ...rumor, tags: [...rumor.tags, ['e', 'original', '', 'edit']] });
+    const ndk = makeFakeNdk();
+    subscribe(ndk);
+    await emitEvent(kind1059Sub(ndk), { id: 'wrap-edit', kind: 1059 });
+    expect(appendMessage).not.toHaveBeenCalled();
+    expect(incrementDirectMessage).not.toHaveBeenCalled();
+  });
 
   it('kind-1059: registered before the write lands; the registered promise settles once it has', async () => {
     rememberPendingContact(PEER, '2021-01-01T00:00:00.000Z');

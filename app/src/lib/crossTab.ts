@@ -204,8 +204,8 @@ export function postStoreChanged(store: CrossTabStore, id?: string): void {
 }
 
 /** Refresh local subscribers after an out-of-band write that also needs a same-tab update. */
-export function notifyStoreChangedLocally(store: CrossTabStore): void {
-  notify(listeners, { type: 'store-changed', store });
+export function notifyStoreChangedLocally(store: CrossTabStore, id?: string): void {
+  notify(listeners, { type: 'store-changed', store, ...(id === undefined ? {} : { id }) });
 }
 
 /**

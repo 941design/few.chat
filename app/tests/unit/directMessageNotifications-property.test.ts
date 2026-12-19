@@ -626,7 +626,7 @@ describe('kind-4 / kind-1059 handlers — pending-confirmation bell gate (AC-OBS
     await emitEvent(kind4Sub(ndk), { id: 'pg-a', pubkey: PEER_PUB, created_at: 1_700_000_000 });
     await emitEvent(kind4Sub(ndk), { id: 'pg-b', pubkey: PEER_B, created_at: 1_700_000_000 });
     expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
-    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_B.toLowerCase());
+    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_B.toLowerCase(), 'pg-b');
   });
 });
 

@@ -96,7 +96,7 @@ describe('directMessageNotifications active-view suppression', () => {
     const ndk = makeFakeNdk();
     subscribeDirectMessageNotifications({ ndk: ndk as any, ownPubkeyHex: OWN_PUB, privateKeyHex: OWN_PRIV, isAllowedSender: allowAll });
     await emitEvent(kind1059(ndk), { id: 'w1', kind: 1059, pubkey: 'eph' });
-    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB);
+    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB, 'r1');
   });
 
   it('INV-2: a DM from the peer whose thread IS open does NOT ring the bell (kind-1059)', async () => {
@@ -131,6 +131,6 @@ describe('directMessageNotifications active-view suppression', () => {
     const ndk = makeFakeNdk();
     subscribeDirectMessageNotifications({ ndk: ndk as any, ownPubkeyHex: OWN_PUB, privateKeyHex: OWN_PRIV, isAllowedSender: allowAll });
     await emitEvent(kind4(ndk), { id: 'e5', pubkey: PEER_PUB, created_at: 1_700_000_000 });
-    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB.toLowerCase());
+    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB.toLowerCase(), 'e5');
   });
 });

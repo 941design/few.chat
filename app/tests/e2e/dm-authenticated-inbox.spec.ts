@@ -49,6 +49,58 @@ async function sendBoth(sender: Page, suffix: string) {
   }), { relay, event });
 }
 
+test('the DM behind the envelope is visible before delayed relay history arrives', async ({ browser, context, page }) => {
+  await computeTestKeypairs({ perTest: true });
+  const sending = await browser.newContext();
+  try {
+    await seedContact(context, USER_A, USER_C);
+    await seedContact(sending, USER_C, USER_A);
+    // Allow normal live delivery. Once the envelope appears, pause only new
+    // gift-wrap reads, so chat history cannot mask a missing local message.
+    let delayHistory = false;
+    const queued: Array<() => void> = [];
+    await context.routeWebSocket(url => url.href === new URL(relay).href, socket => {
+      const upstream = socket.connectToServer();
+      socket.onMessage(message => {
+        const [cmd, , ...filters] = JSON.parse(message.toString());
+        if (delayHistory && cmd === 'REQ' && filters.some(f =>
+          f.kinds?.includes(1059) && f['#p']?.includes(USER_A.pubkeyHex))) {
+          queued.push(() => upstream.send(message));
+        } else {
+          upstream.send(message);
+        }
+      });
+    });
+
+    await page.goto('/contacts/');
+    const card = page.getByTestId('contact-card-' + USER_C.pubkeyHex);
+    const envelope = page.getByTestId('contact-unread-mail-' + USER_C.pubkeyHex);
+    await expect(card).toBeVisible();
+    await expect(envelope).toBeHidden();
+    const sender = await sending.newPage();
+    await sender.goto(new URL('/contacts?id=' + USER_A.pubkeyHex, page.url()).href);
+    const content = 'Message behind the envelope ' + Date.now();
+    await sender.getByPlaceholder('Type a message...').fill(content);
+    await sender.getByRole('button', { name: 'Send message' }).click();
+    await expect(envelope).toBeVisible();
+
+    delayHistory = true;
+    await card.click();
+    await expect(page.getByTestId('contact-detail-page')).toBeVisible();
+    await expect.poll(() => queued.length, { timeout: 5000 }).toBeGreaterThan(0);
+    const bubble = page.locator('[data-testid^="msg-"]').filter({ hasText: content });
+    await expect.soft(bubble, 'Message visible while history is paused').toBeVisible({ timeout: 2000 });
+
+    delayHistory = false;
+    for (const send of queued) send();
+    await expect(page.getByTestId('chat-scroll-container')).toHaveAttribute('aria-busy', 'false');
+    await expect(bubble, 'Message visible after relay history resumes').toBeVisible();
+    await expect(bubble).toHaveCount(1);
+  } finally {
+    await sending.close();
+  }
+});
+
 test('recipient reads historical and live legacy and gift-wrapped DMs after same-socket NIP-42 auth', async ({ browser, context }) => {
   await computeTestKeypairs({ perTest: true });
   const sending = await browser.newContext();

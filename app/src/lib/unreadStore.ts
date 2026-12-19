@@ -74,11 +74,8 @@ function getServerSnapshot(): UnreadState {
 // *before* calling their increment (chatHandler awaits appendMessage first), so
 // a key "touched" by a live increment during init can be authoritatively RE-READ
 // from IDB — capturing the new message without double-counting the live bump.
-// The DM watcher's `incrementDirectMessage` does NOT store the message (only an
-// open conversation does, and an open conversation is never bumped), so the DM
-// slice instead ADDS the live bumps made during the scan to the stored count
-// (`merge: 'additive'`) and leaves keys outside the scan alone
-// (reconcileinit-re-read-overwrites-other-peers).
+// DM scans merge live bumps with stored rows by stable message ID. A write
+// may land before or after its peer's scan, and storage can fail independently.
 type CountSlice = 'counts' | 'joinRequests' | 'directMessages' | 'pendingContacts';
 const initInProgress: Record<CountSlice, boolean> = {
   counts: false,
@@ -120,17 +117,9 @@ function noteLiveIncrement(slice: CountSlice, key: string) {
 // `reconcileInit`'s re-read (above) suits the group-message and join-request
 // slices, which persist BEFORE incrementing; the DM slice merges additively
 // instead. The confirm-time recount
-// (`reconcileConfirmedContactDirectMessageCount`) counts two disjoint sets:
-// DMs the watcher stored while the contact was pending (never counted live),
-// and DMs that arrive once it is confirmed (counted live by
-// `incrementDirectMessage`, never stored by it). So its result is
-// `max(pre-call count, stored count) + live bumps during the call`: a `max`
-// alone would let a live bump stand in for a stored message it is not
-// (Codex, pending-contact-confirm-badge-reads-1). Only the first recount for a
-// peer takes that `max` (its pre-call count may already include stored
-// messages, e.g. a thread opened before); a later one knows which stored
-// messages were counted (`confirmRecountCountedIds`) and adds only the new
-// ones, so a live-only pre-call count is never mistaken for stored messages.
+// (`reconcileConfirmedContactDirectMessageCount`) merges stored IDs with live bumps.
+// The watcher records each counted ID synchronously, before starting its
+// write. Recounts add only IDs absent from that record.
 //
 // Each call keeps its own tracker, registered synchronously when the call
 // starts (both callers confirm the contact in the same tick), so overlapping
@@ -148,7 +137,7 @@ function noteConfirmRecountLive(key: string) {
 
 function noteConfirmRecountRead(key: string) {
   confirmRecountTrackers[key]?.forEach((t) => { t.live = 0; t.readDuring = true; });
-  delete confirmRecountCountedIds[key];
+  delete countedDirectMessageIds[key];
   bumpConfirmRecountEpoch(key);
   // A DM scan in flight must not restore what was unread before this read.
   if (initInProgress.directMessages) {
@@ -157,8 +146,8 @@ function noteConfirmRecountRead(key: string) {
   }
 }
 
-/** Stored messages a confirm-time recount (or its late handler) has counted. */
-const confirmRecountCountedIds: Record<string, Set<string>> = {};
+/** Unread IDs counted by the watcher, startup scan or confirmation recount. */
+const countedDirectMessageIds: Record<string, Set<string>> = {};
 
 // Bumped by a read, a clear and the start of a recount: a late held write (see
 // HELD_WRITE_WAIT_MS) is counted only if none of these happened since its
@@ -228,11 +217,10 @@ async function reconcileInit(
   merge: 'reread' | 'additive' = 'reread',
   onCommit?: (next: Record<string, number>) => void,
   baseFor?: (key: string, pre: number, stored: number) => number,
-  onStart?: () => void,
   exact = false,
   shouldCommit?: () => boolean,
 ): Promise<void> {
-  const run = reconcileChain[slice].then(() => reconcileInitExclusive(slice, keys, computeForKey, merge, onCommit, baseFor, onStart, exact, shouldCommit));
+  const run = reconcileChain[slice].then(() => reconcileInitExclusive(slice, keys, computeForKey, merge, onCommit, baseFor, exact, shouldCommit));
   // Keep the queue alive even if this call rejects — one caller's failure
   // must not wedge every later same-slice reconcile behind a rejected
   // promise forever. The caller of `reconcileInit` still observes the real
@@ -248,7 +236,6 @@ async function reconcileInitExclusive(
   merge: 'reread' | 'additive',
   onCommit?: (next: Record<string, number>) => void,
   baseFor: (key: string, pre: number, stored: number) => number = (_key, pre, stored) => Math.max(pre, stored),
-  onStart?: () => void,
   exact = false,
   shouldCommit?: () => boolean,
 ): Promise<void> {
@@ -262,7 +249,6 @@ async function reconcileInitExclusive(
     if (merge === 'additive') {
       const pre: Record<string, number> = {};
       for (const key of keys) pre[key] = state[slice][key] ?? 0;
-      onStart?.(); // same tick as the pre-scan counts
       const stored: Record<string, number> = {};
       for (const key of keys) stored[key] = await computeForKey(key);
       // No await between reading the live bumps and the write.
@@ -481,7 +467,7 @@ function countStoredUnread(ownPubkey: string): (groupId: string) => Promise<numb
  * Idempotent.
  */
 export async function recomputeUnread(groupId: string, ownPubkey: string): Promise<void> {
-  await reconcileInit('counts', [groupId], countStoredUnread(ownPubkey), 'reread', undefined, undefined, undefined, true);
+  await reconcileInit('counts', [groupId], countStoredUnread(ownPubkey), 'reread', undefined, undefined, true);
 }
 
 /**
@@ -508,7 +494,7 @@ export async function initJoinRequestCounts(groupIds: string[], countVisible: (g
       // Non-fatal — join request store may not exist yet
       return 0;
     }
-  }, 'reread', undefined, undefined, undefined, false, () => version === joinRequestScopeVersion);
+  }, 'reread', undefined, undefined, false, () => version === joinRequestScopeVersion);
 }
 
 // --- Join request counter API ---
@@ -820,8 +806,13 @@ export function clearInviteExpiries(groupId: string) {
 // --- Direct message counter API ---
 
 /** Increment unread direct-message count for a peer (called when a DM arrives). */
-export function incrementDirectMessage(peerPubkeyHex: string) {
+export function incrementDirectMessage(peerPubkeyHex: string, messageId?: string) {
   const key = dmKey(peerPubkeyHex);
+  if (messageId) {
+    const counted = (countedDirectMessageIds[key] ??= new Set());
+    if (counted.has(messageId)) return;
+    counted.add(messageId);
+  }
   noteLiveIncrement('directMessages', key);
   const next = { ...state.directMessages };
   next[key] = (next[key] ?? 0) + 1;
@@ -925,7 +916,6 @@ export async function initDirectMessageCounts(peerPubkeysHex: string[], ownPubke
   const { get } = await import('idb-keyval');
   const storedIds: Record<string, string[]> = {};
   const failed = new Set<string>();
-  let knownAtStart: Record<string, Set<string> | undefined> = {};
   await reconcileInit('directMessages', keys, async (key) => {
     // Read per key, after the chain wait: a thread read since entry stays read.
     const lastRead = loadDirectMessageLastRead()[key] ?? 0;
@@ -952,8 +942,10 @@ export async function initDirectMessageCounts(peerPubkeysHex: string[], ownPubke
     // flight continues from the count written here.
     keys.forEach((key) => {
       if (failed.has(key)) return;
-      if (initReadDuring.directMessages.has(key)) delete confirmRecountCountedIds[key];
-      else confirmRecountCountedIds[key] = new Set(storedIds[key] ?? []);
+      if (!initReadDuring.directMessages.has(key)) {
+        const counted = (countedDirectMessageIds[key] ??= new Set());
+        storedIds[key]?.forEach((id) => counted.add(id));
+      }
       confirmRecountTrackers[key]?.forEach((t) => {
         t.rebased = next[key] ?? 0;
         t.live = 0;
@@ -965,14 +957,8 @@ export async function initDirectMessageCounts(peerPubkeysHex: string[], ownPubke
     // With a confirm recount's record of counted stored messages, add only the
     // stored ones it has not counted (e.g. a late held write) — a `max` would
     // absorb them into a live-only pre-scan count.
-    const known = knownAtStart[key];
+    const known = countedDirectMessageIds[key];
     return known ? pre + (storedIds[key] ?? []).filter((id) => !known.has(id)).length : Math.max(pre, stored);
-  }, () => {
-    // Snapshot the records together with the pre-scan counts they describe.
-    knownAtStart = Object.fromEntries(keys.map((key) => {
-      const known = confirmRecountCountedIds[key];
-      return [key, known ? new Set(known) : undefined];
-    }));
   });
   dropDirectMessageCounters(archivedKeys);
 }
@@ -1073,11 +1059,11 @@ async function recountConfirmedContact(key: string, ownPubkeyHex: string): Promi
     if (!tracker.readDuring && storedIds === undefined) {
       base = tracker.rebased ?? pre; // the storage read failed (or never ran)
     } else if (!tracker.readDuring) {
-      const known = confirmRecountCountedIds[key];
+      const known = countedDirectMessageIds[key];
       const ids = storedIds ?? [];
       const from = tracker.rebased ?? pre;
       base = known ? from + ids.filter((id) => !known.has(id)).length : Math.max(from, ids.length);
-      const counted = (confirmRecountCountedIds[key] ??= new Set());
+      const counted = (countedDirectMessageIds[key] ??= new Set());
       ids.forEach((id) => counted.add(id));
     }
     return base + tracker.live;
@@ -1142,7 +1128,7 @@ async function recountConfirmedContact(key: string, ownPubkeyHex: string): Promi
     held.forEach((w) => {
       w.then((m) => {
         if (!m || confirmRecountEpoch[key] !== epoch) return;
-        if (confirmRecountCountedIds[key]?.has(m.id)) return; // e.g. a redelivery's write
+        if (countedDirectMessageIds[key]?.has(m.id)) return; // e.g. a redelivery's write
         if (m.createdAtMs <= (loadDirectMessageLastRead()[key] ?? 0)) return;
         void reconcileConfirmedContactDirectMessageCount(key, ownPubkeyHex).catch(() => {});
       }, () => {});

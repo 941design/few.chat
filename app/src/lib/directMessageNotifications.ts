@@ -27,6 +27,8 @@ import {
   parseDirectPayload,
 } from '@/src/lib/directMessages';
 import { openDmPlaneRumor } from '@/src/lib/dmPlaneRumor';
+import { hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
+import { resolvePendingSignalsForSlot } from '@/src/lib/messageEdits/api';
 import { appendMessage } from '@/src/lib/marmot/chatPersistence';
 import { createLogger } from '@/src/lib/logger';
 import {
@@ -48,25 +50,13 @@ export type IncomingDmEvent = {
   id?: string;
   pubkey?: string;
   created_at?: number;
-  /** Encrypted NIP-04 payload — needed to retain a pending peer's DM. */
+  /** Encrypted NIP-04 payload — needed to retain the DM. */
   content?: string;
 };
 
-/**
- * Persist an inbound DM received while its sender is a still-pending contact
- * (epic: pending-contact-notification, AC-DM-2). The message is retained (still
- * suppressed from the unread pill/DM bell — AC-DM-1) so that on Confirm,
- * `reconcileConfirmedContactDirectMessageCount` finds it and the pill appears
- * immediately (AC-DM-3). `appendMessage` is insert-if-absent by message id, so
- * a later `ContactChat` mount re-appending the same id is a safe no-op — no
- * double-count (AC-DM-4). Best-effort: any failure is swallowed so retention
- * never breaks the bell watcher.
- *
- * Callers register the write with `trackHeldDirectMessageWrite` in the same
- * tick as their `isPendingConfirmation` check, so a Confirm that overtakes the
- * write waits for it before recounting.
- */
-async function retainPendingInboundDm(
+// Save the first delivery so opening a thread does not depend on relay replay.
+// appendMessage deduplicates against ContactChat's history and live subscriptions.
+async function retainInboundDm(
   peer: string,
   meta: { id: string; senderPubkey: string; createdAtMs: number },
   parsed: ReturnType<typeof parseDirectPayload>,
@@ -81,6 +71,10 @@ async function retainPendingInboundDm(
     createdAt: meta.createdAtMs,
     ...(parsed.attachments ? { attachments: parsed.attachments } : {}),
   });
+  if (isActiveView('dm', peer) && !isDeviceWipeFenced()) {
+    await resolvePendingSignalsForSlot({ kind: 'dm', peerPubkeyHex: peer }, meta.id, peer);
+    notifyStoreChangedLocally('chat', threadId);
+  }
   return { id: meta.id, createdAtMs: meta.createdAtMs };
 }
 
@@ -124,6 +118,28 @@ export function subscribeDirectMessageNotifications(params: {
   // kind-1059 dedup key: inner rumor id (outer id changes per relay redelivery)
   const seenRumorIds = new Set<string>();
 
+  async function receive(
+    peer: string, id: string | undefined, createdAtMs: number,
+    payload: (() => ReturnType<typeof parseDirectPayload> | ReturnType<typeof decryptDirectPayload>) | null,
+  ) {
+    const pending = isPendingConfirmation(peer);
+    if (!pending && !isActiveView('dm', peer)) incrementDirectMessage(peer, id);
+    if (!id || !payload) return;
+    const write = (async () => {
+      try {
+        const parsed = await payload();
+        if (isDeviceWipeFenced() || !isAllowedSender(peer)) return null;
+        return await retainInboundDm(peer, { id, senderPubkey: peer, createdAtMs }, parsed);
+      } catch {
+        logger.info('dm:retain-failed', { pubkey: peer.slice(0, 8) });
+        return null;
+      }
+    })();
+    // Register before yielding so a concurrent confirmation waits for the write.
+    if (pending) trackHeldDirectMessageWrite(peer, write);
+    await write;
+  }
+
   // ── kind-4 handler ──────────────────────────────────────────────────────────
   const kind4Sub = inbox.subscribe({
     kinds: [DIRECT_MESSAGE_KIND],
@@ -149,33 +165,8 @@ export function subscribeDirectMessageNotifications(params: {
     rememberContact(peer);
     // Contacts list re-derives live on this write (epic: contacts-live-updates).
     onContactChanged?.();
-    // Epic: pending-contact-confirmation (AC-OBS-1) / pending-contact-
-    // notification (AC-DM-1/2). rememberContact still fires unconditionally
-    // above. While the sender is a still-pending contact the bell bump stays
-    // held back, but the message is now RETAINED (persisted) so the unread
-    // pill can be revealed on Confirm (AC-DM-2/3). Imports the single exported
-    // predicate (AC-STRUCT-3) rather than re-deriving pendingConfirmationSince.
-    // notification-domain-invariants (INV-2): if this peer's DM thread is the
-    // active view, ContactChat renders + marks it read live, so the bell must
-    // not also ring. Any other view rings it (INV-1).
-    if (isPendingConfirmation(peer)) {
-      const { id, content } = event;
-      if (id && content) {
-        const held = (async () => {
-          try {
-            const parsed = await decryptDirectPayload(content, privateKeyHex, peer);
-            return await retainPendingInboundDm(peer, { id, senderPubkey: peer, createdAtMs: createdMs }, parsed);
-          } catch (err) {
-            logger.info('dm:retain-pending-failed', { pubkey: peer.slice(0, 8), kind: 4 });
-            return null;
-          }
-        })();
-        trackHeldDirectMessageWrite(peer, held);
-        await held;
-      }
-    } else if (!isActiveView('dm', peer)) {
-      incrementDirectMessage(peer);
-    }
+    const { id, content } = event;
+    await receive(peer, id, createdMs, content ? () => decryptDirectPayload(content, privateKeyHex, peer) : null);
   };
 
   kind4Sub.on?.('event', kind4Handler);
@@ -214,7 +205,7 @@ export function subscribeDirectMessageNotifications(params: {
 
       // Only kind-14 (NIP-17 chat messages) bump the DM bell.
       // kind-7 reactions, kind-444 welcomes, kind-21059 join requests — silently skip.
-      if (rumor.kind !== CHAT_MESSAGE_KIND) return;
+      if (rumor.kind !== CHAT_MESSAGE_KIND || hasEditMarkerTag(rumor.tags)) return;
 
       const peer = rumor.pubkey.toLowerCase();
       if (peer === ownLower) return;
@@ -236,32 +227,7 @@ export function subscribeDirectMessageNotifications(params: {
       rememberContact(peer);
       // Contacts list re-derives live on this write (epic: contacts-live-updates).
       onContactChanged?.();
-      // Epic: pending-contact-confirmation (AC-OBS-1) / pending-contact-
-      // notification (AC-DM-1/2) — see kind4Handler's matching comment above.
-      // notification-domain-invariants (INV-2): suppress the bell when this
-      // peer's DM thread is the active view — see the kind-4 branch above.
-      if (isPendingConfirmation(peer)) {
-        // Retain the pending peer's DM (still no pill/bell) so Confirm can
-        // reveal the unread pill immediately (AC-DM-2/3). The rumor is already
-        // the decrypted kind-14 content here.
-        const held = (async () => {
-          try {
-            const parsed = parseDirectPayload(rumor.content);
-            return await retainPendingInboundDm(
-              peer,
-              { id: rumor.id, senderPubkey: peer, createdAtMs: createdMs },
-              parsed,
-            );
-          } catch {
-            logger.info('dm:retain-pending-failed', { pubkey: peer.slice(0, 8), kind: 1059 });
-            return null;
-          }
-        })();
-        trackHeldDirectMessageWrite(peer, held);
-        await held;
-      } else if (!isActiveView('dm', peer)) {
-        incrementDirectMessage(peer);
-      }
+      await receive(peer, rumor.id, createdMs, () => parseDirectPayload(rumor.content));
     } catch {
       // Foreign key, not addressed to us, malformed — silently skip per D3.
       logger.info('dm:unwrap-failed', { eventId: (event as any).id ?? 'unknown', reason: 'unwrap-threw' });
