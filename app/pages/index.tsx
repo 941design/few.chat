@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   Box,
   Heading,
@@ -15,7 +16,7 @@ import { useCopy } from '@/src/context/LanguageContext';
 import { useThemeStyles } from '@/src/hooks/useThemeStyles';
 import HeroAccents from '@/src/components/HeroAccents';
 
-export default function HomePage() {
+function HomePage() {
   const copy = useCopy();
   const { cardStyle } = useThemeStyles();
 
@@ -105,3 +106,5 @@ export default function HomePage() {
     </>
   );
 }
+
+export default memo(HomePage);

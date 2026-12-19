@@ -17,7 +17,7 @@ import NextLink from 'next/link';
 import { useRouter } from 'next/router';
 import { useCopy } from '@/src/context/LanguageContext';
 import ProfileSummary from '@/src/components/ProfileSummary';
-import { useThemeStyles } from '@/src/hooks/useThemeStyles';
+import { useThemeStyles, type ThemeStyles } from '@/src/hooks/useThemeStyles';
 import { useDynamicBanner } from '@/src/hooks/useDynamicBanner';
 import { useAppTheme } from '@/src/hooks/useMoodTheme';
 import ThemeIcon from '@/src/components/ThemeIcon';
@@ -48,18 +48,9 @@ type LayoutProps = {
   children: React.ReactNode;
 };
 
-export default function Layout({ children, navigation }: LayoutProps) {
-  const router = useRouter();
-  const profile = navigation?.profile ?? { nickname: '', avatar: null };
-  const backedUp = navigation?.backedUp ?? true;
-  const copy = useCopy();
-  const { isOpen, onToggle, onClose } = useDisclosure();
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const desktopNav = useBreakpointValue({ base: false, lg: true });
-  useEffect(() => {
-    if (desktopNav) onClose();
-  }, [desktopNav, onClose]);
-  const { navStyle, surfaceStyle, bannerDecorStyle, contentPanelStyle } = useThemeStyles();
+// Keep measurement and worker completion local to the decoration. Neither
+// event needs to reconcile the menu, tab bar, or the active page.
+const HeaderDecoration = React.memo(function HeaderDecoration({ bannerDecorStyle }: Pick<ThemeStyles, 'bannerDecorStyle'>) {
   const { activeThemeDefinition, hydrated } = useAppTheme();
   // Measure the banner box's rendered size the moment it mounts, so the dynamic
   // banner SVG is generated at exactly that size (1:1) rather than an image
@@ -78,6 +69,53 @@ export default function Layout({ children, navigation }: LayoutProps) {
   }, []);
   const dynamicBanner = useDynamicBanner(activeThemeDefinition, bannerSize);
   const activeBanner = dynamicBanner ?? bannerDecorStyle;
+
+  // Wait for the saved theme so a returning visitor never sees the default art.
+  if (!hydrated || !activeBanner) return null;
+  return (
+    <Box
+      ref={measureBanner}
+      data-testid="nav-banner-decor"
+      {...activeBanner.boxProps}
+      {...(dynamicBanner?.hasDynamicBanner
+        ? // Dynamic-banner theme: the watercolor is the FULL HEADER
+          // background, not the small corner box the static themes use.
+          // Override the corner-box geometry to cover the whole nav, and
+          // composite with `mix-blend-mode: multiply` so the transparent
+          // SVG (no paper of its own) multiplies straight onto the real
+          // header background exactly once. The SVG is generated at this
+          // box's measured size (Layout measures it here), so it fills
+          // 1:1 with no stretch. Static-banner themes keep their corner
+          // box untouched (they don't enter this branch).
+          {
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            w: '100%',
+            h: '100%',
+            transform: 'none',
+            sx: { mixBlendMode: 'multiply' },
+          }
+        : {})}
+      style={{ transition: 'background-image 0.3s ease-in-out', ...activeBanner.style }}
+    />
+  );
+});
+
+export default function Layout({ children, navigation }: LayoutProps) {
+  const router = useRouter();
+  const profile = navigation?.profile ?? { nickname: '', avatar: null };
+  const backedUp = navigation?.backedUp ?? true;
+  const copy = useCopy();
+  const { isOpen, onToggle, onClose } = useDisclosure();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const desktopNav = useBreakpointValue({ base: false, lg: true });
+  useEffect(() => {
+    if (desktopNav) onClose();
+  }, [desktopNav, onClose]);
+  const { navStyle, surfaceStyle, bannerDecorStyle, contentPanelStyle } = useThemeStyles();
   const navBadgeCount = (href: string): number =>
     href === '/groups' ? navigation?.groups ?? 0 : href === '/contacts' ? navigation?.contacts ?? 0 : 0;
 
@@ -173,41 +211,7 @@ export default function Layout({ children, navigation }: LayoutProps) {
             expands the <nav>, the banner no longer stretches down behind the
             menu (which then sits on the nav's own opaque surfaceBg). */}
         <Box position="relative">
-        {/* Gate on `hydrated`: until the saved theme is read from storage the
-            app renders the DEFAULT theme (spring), and rendering its banner here
-            would flash the wrong theme's art for a beat before the saved
-            theme's banner swaps in. Waiting for hydration means the first
-            banner shown is already the correct theme's. */}
-        {hydrated && activeBanner && (
-          <Box
-            ref={measureBanner}
-            data-testid="nav-banner-decor"
-            {...activeBanner.boxProps}
-            {...(dynamicBanner?.hasDynamicBanner
-              ? // Dynamic-banner theme: the watercolor is the FULL HEADER
-                // background, not the small corner box the static themes use.
-                // Override the corner-box geometry to cover the whole nav, and
-                // composite with `mix-blend-mode: multiply` so the transparent
-                // SVG (no paper of its own) multiplies straight onto the real
-                // header background exactly once. The SVG is generated at this
-                // box's measured size (Layout measures it here), so it fills
-                // 1:1 with no stretch. Static-banner themes keep their corner
-                // box untouched (they don't enter this branch).
-                {
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  w: '100%',
-                  h: '100%',
-                  transform: 'none',
-                  sx: { mixBlendMode: 'multiply' },
-                }
-              : {})}
-            style={{ transition: 'background-image 0.3s ease-in-out', ...activeBanner.style }}
-          />
-        )}
+          <HeaderDecoration bannerDecorStyle={bannerDecorStyle} />
         <Container maxW="container.xl" position="relative" zIndex={1} px="min(1rem, 4vw)">
           <Flex minH="var(--header-height)" align="center" justify="space-between" gap={1}>
             <NextLink prefetch={false} href="/" passHref legacyBehavior>

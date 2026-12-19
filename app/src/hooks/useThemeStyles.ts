@@ -16,6 +16,7 @@
 // Boundary Rules: useThemeStyles -> lib/theme (type only), treatments/*
 // (value). Never a direct edge to registry.generated.
 import type React from 'react';
+import { useMemo } from 'react';
 import type { BoxProps } from '@chakra-ui/react';
 import { useAppTheme } from '@/src/hooks/useMoodTheme';
 import type { AppThemeDefinition } from '@/src/lib/theme';
@@ -110,5 +111,5 @@ export function computeThemeStyles(definition: AppThemeDefinition): ThemeStyles 
 
 export function useThemeStyles(): ThemeStyles {
   const { activeThemeDefinition } = useAppTheme();
-  return computeThemeStyles(activeThemeDefinition);
+  return useMemo(() => computeThemeStyles(activeThemeDefinition), [activeThemeDefinition]);
 }

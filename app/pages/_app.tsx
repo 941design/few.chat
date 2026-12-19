@@ -61,10 +61,15 @@ function useSessionStart(home: boolean) {
   return started || !home;
 }
 
+// Scheduling the account import should not re-render the public layout.
+function SessionLoader({ home, ...props }: React.ComponentProps<typeof AccountSession> & { home: boolean }) {
+  const started = useSessionStart(home);
+  return started ? <AccountSession {...props} /> : null;
+}
+
 function AppShell({ Component, pageProps, router, preview = false }: AppProps & { preview?: boolean }) {
   const [navigation, setNavigation] = useState<NavigationState | null>(null);
   const home = router.pathname === '/';
-  const startSession = useSessionStart(home);
   const { activeTheme } = useAppTheme();
   const { updateAvailable } = useUpdateChecker();
 
@@ -75,10 +80,10 @@ function AppShell({ Component, pageProps, router, preview = false }: AppProps & 
         <Layout navigation={navigation}>
           {!preview && <StorageWarning />}
           {home && <Component {...pageProps} />}
-          {!preview && startSession && (
-            <AccountSession onNavigation={setNavigation}>
+          {!preview && (
+            <SessionLoader home={home} onNavigation={setNavigation}>
               {!home && <Component {...pageProps} />}
-            </AccountSession>
+            </SessionLoader>
           )}
         </Layout>
       </LanguageProvider>
