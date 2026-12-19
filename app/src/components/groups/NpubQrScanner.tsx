@@ -126,6 +126,7 @@ export function computeScanRegion(videoWidth: number, videoHeight: number): {
 }
 
 type NpubQrScannerProps = {
+  height?: string;
   invalidPayloadMessage: string;
   permissionDeniedMessage: string;
   unavailableMessage: string;
@@ -181,6 +182,7 @@ type NpubQrScannerProps = {
 };
 
 export default function NpubQrScanner({
+  height,
   invalidPayloadMessage,
   permissionDeniedMessage,
   unavailableMessage,
@@ -292,9 +294,9 @@ export default function NpubQrScanner({
   }, [invalidPayloadMessage, onScan, onRawScan, permissionDeniedMessage, unavailableMessage]);
 
   return (
-    <VStack spacing={4} align="stretch">
+    <VStack h={height} spacing={4} align="stretch">
       {error && (
-        <Alert status="warning" borderRadius="md" data-testid="npub-qr-scan-error">
+        <Alert status="warning" borderRadius="md" pr={height ? 14 : undefined} data-testid="npub-qr-scan-error">
           <AlertIcon />
           <AlertDescription>{error}</AlertDescription>
         </Alert>
@@ -305,7 +307,8 @@ export default function NpubQrScanner({
         borderRadius="lg"
         overflow="hidden"
         bg="black"
-        minH="280px"
+        flex={height ? '1' : undefined}
+        minH={height ? 0 : '280px'}
         display="flex"
         alignItems="center"
         justifyContent="center"

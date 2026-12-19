@@ -130,22 +130,34 @@ export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | '
         </Box>
       )}
 
-      <Modal isOpen={isOpen} onClose={handleClose} isCentered size="md">
+      <Modal isOpen={isOpen} onClose={handleClose} isCentered>
         <ModalOverlay />
         {/* No visible header or hint text: a live camera viewfinder is a
             self-explanatory "scan" affordance (project UI rule — keep info
             texts to a minimum). `aria-label` keeps the dialog an accessible
             name for screen readers without rendering a heading. */}
-        <ModalContent data-testid="qr-scan-fab-modal" aria-label={copy.scanner.title}>
-          <LocalizedModalCloseButton />
-          <ModalBody pt={10} pb={6}>
+        <ModalContent
+          data-testid="qr-scan-fab-modal"
+          aria-label={copy.scanner.title}
+          maxW="85vw"
+          my={0}
+          overflow="hidden"
+        >
+          <LocalizedModalCloseButton
+            zIndex={2}
+            color="white"
+            bg="blackAlpha.700"
+            _hover={{ bg: 'blackAlpha.900' }}
+          />
+          <ModalBody p={0}>
             {rejected && (
-              <Alert status="warning" borderRadius="md" mb={4} data-testid="qr-scan-unrecognised">
+              <Alert status="warning" position="absolute" bottom={0} zIndex={1} data-testid="qr-scan-unrecognised">
                 <AlertIcon />
                 <AlertDescription>{copy.scanner.unrecognisedLink}</AlertDescription>
               </Alert>
             )}
             <NpubQrScanner
+              height="85dvh"
               invalidPayloadMessage={copy.scanner.unrecognisedLink}
               permissionDeniedMessage={copy.scanner.permissionDenied}
               unavailableMessage={copy.scanner.unavailable}

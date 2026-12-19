@@ -92,5 +92,18 @@ test.describe('Mobile QR scanner FAB', () => {
     // documented e2e anti-pattern).
     await expect(page.getByTestId('npub-qr-starting-overlay')).toBeHidden();
     await expect(page.getByTestId('npub-qr-scan-error')).toHaveCount(0);
+
+    const video = page.getByTestId('npub-qr-video');
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+      await page.setViewportSize(viewport);
+      await expect.poll(async () => {
+        const box = await video.boundingBox();
+        if (!box) return false;
+        return [box.width / viewport.width, box.height / viewport.height]
+          .every(ratio => ratio >= 0.8 && ratio <= 0.9);
+      }).toBe(true);
+    }
+    await modal.getByRole('button').click();
+    await expect(modal).toBeHidden();
   });
 });
