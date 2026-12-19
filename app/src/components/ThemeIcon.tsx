@@ -11,9 +11,14 @@
 // Boundary Rules: ThemeIcon -> treatments/iconSets (value), lib/theme (type
 // only for the hook's definition shape, sourced indirectly via useAppTheme).
 import React from 'react';
-import { Icon } from '@iconify/react';
+import { addCollection, Icon } from '@iconify/react';
+import lucide from '@/src/data/lucide.json';
 import { useAppTheme } from '@/src/hooks/useMoodTheme';
 import { resolveIconId, type IconSetName } from '@/src/themes/treatments/iconSets';
+
+// Subset of @iconify-json/lucide 1.2.168, licensed in public/lucide-LICENSE.txt.
+// Resolve the shipped line icons during static export and on offline visits.
+addCollection(lucide);
 
 type ThemeIconProps = {
   name: string;
@@ -42,6 +47,7 @@ export default function ThemeIcon({
   return (
     <Icon
       icon={iconId}
+      ssr={iconId.startsWith('lucide:')}
       width={size}
       height={size}
       color={color}

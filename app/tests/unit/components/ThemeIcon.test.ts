@@ -8,10 +8,11 @@
 // icon set; the `filled` and `pixel` sets (still part of the treatment
 // catalog) are exercised directly so all three sets stay covered.
 import { describe, expect, it } from 'vitest';
+import { getIcon } from '@iconify/react';
 import { getThemeIconId } from '@/src/components/ThemeIcon';
 import { APP_THEMES } from '@/src/lib/theme';
 import type { AppThemeName } from '@/src/lib/theme';
-import type { IconSetName } from '@/src/themes/treatments/iconSets';
+import { ICON_SETS, type IconSetName } from '@/src/themes/treatments/iconSets';
 
 // Icon resolution is theme-agnostic given identical `iconSet` values — every
 // theme (spring + the 7 themes.json watercolors) declares `iconSet: 'line'`,
@@ -83,4 +84,10 @@ describe('getThemeIconId (AC-UX-2 / AC11): resolves via manifest.treatments.icon
     expect(actual).not.toBe(wrongExpectation);
     expect(actual).toBe('ph:heart-fill');
   });
+});
+
+it('resolves every line icon locally before rendering', () => {
+  for (const { line } of Object.values(ICON_SETS)) {
+    expect(getIcon(line)?.body, line).toBeTruthy();
+  }
 });
