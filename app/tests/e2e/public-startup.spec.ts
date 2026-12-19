@@ -1,13 +1,20 @@
 import { expect, test } from '@playwright/test';
 
-test('the initial homepage HTML includes readable content and links before JavaScript', async ({ request }) => {
-  const response = await request.get('/');
-  expect(response.ok()).toBe(true);
-  const html = await response.text();
-  expect(html).toMatch(/<h1\b[^>]*>Welcome to few\.chat<\/h1>/);
-  for (const route of ['contacts', 'groups', 'profile', 'info']) {
-    expect(html).toContain(`data-testid="home-${route}-btn"`);
-  }
+test.describe('static homepage', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('includes readable content, links and navigation icons before JavaScript', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Welcome to few.chat');
+    for (const route of ['contacts', 'groups', 'profile', 'info']) {
+      const tile = page.getByTestId(`home-${route}-btn`);
+      await expect(tile).toBeVisible();
+      await expect(tile).toHaveAttribute('href', new RegExp(`^/${route}/?$`));
+    }
+    for (const id of ['header-info-link', 'header-settings-link']) {
+      await expect(page.getByTestId(id).locator('svg.iconify--lucide path').first()).toHaveAttribute('d', /.+/);
+    }
+  });
 });
 
 test('a damaged wipe marker prevents account and settings initialization', async ({ page }) => {

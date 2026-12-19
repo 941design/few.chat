@@ -26,14 +26,13 @@ async function readBannerBackgroundImage(decor: Locator): Promise<string> {
   return decor.evaluate((el) => getComputedStyle(el).backgroundImage);
 }
 
-// AC-UX-3a's static-then-swap window: every load/mount renders the frozen
-// static fallback first, and only swaps to the async worker/idle-generated
-// SVG once generation resolves. `waitForLoadState('networkidle')` does not
-// gate on this — it's CPU work, not network — so reading the banner right
-// after navigation can race the swap. Poll until the DOM has genuinely moved
-// past the known static value before treating a read as "the generated one".
+// A pending banner has no background. The frozen fallback is only shown on
+// failure. Wait for the worker result itself, independently of relay traffic.
 async function waitForDynamicBannerSwap(decor: Locator): Promise<void> {
-  await expect.poll(() => readBannerBackgroundImage(decor), { timeout: 15_000 }).not.toBe(AQUARELLE_STATIC_BANNER_BG);
+  await expect.poll(async () => {
+    const background = await readBannerBackgroundImage(decor);
+    return background.includes('data:image/svg+xml') && background !== AQUARELLE_STATIC_BANNER_BG;
+  }, { timeout: 15_000 }).toBe(true);
 }
 
 // Settle detector for MV-2's rapid live-toggle scenario: rather than a blind
@@ -71,19 +70,16 @@ test.describe('Nav banner decoration', () => {
 
   test('decoration element is present on default theme', async ({ page }) => {
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
 
     const decor = page.getByTestId('nav-banner-decor');
     await expect(decor).toBeVisible();
 
     // Should have an SVG data-URI background-image
-    const bgImage = await decor.evaluate((el) => getComputedStyle(el).backgroundImage);
-    expect(bgImage).toContain('data:image/svg+xml');
+    await expect.poll(() => readBannerBackgroundImage(decor)).toContain('data:image/svg+xml');
   });
 
   test('decoration is positioned top-left and non-interactive', async ({ page }) => {
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
 
     const decor = page.getByTestId('nav-banner-decor');
     const styles = await decor.evaluate((el) => {
@@ -102,7 +98,6 @@ test.describe('Nav banner decoration', () => {
 
   test('decoration is a non-interactive background layer that never blocks menu items', async ({ page }) => {
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
 
     const decor = page.getByTestId('nav-banner-decor');
     const decorBox = await decor.boundingBox();
@@ -132,13 +127,11 @@ test.describe('Nav banner decoration', () => {
         theme,
       );
       await page.goto('/');
-      await page.waitForLoadState('networkidle');
 
       const decor = page.getByTestId('nav-banner-decor');
       await expect(decor).toBeVisible();
 
-      const bgImage = await decor.evaluate((el) => getComputedStyle(el).backgroundImage);
-      expect(bgImage).toContain('data:image/svg+xml');
+      await expect.poll(() => readBannerBackgroundImage(decor)).toContain('data:image/svg+xml');
     });
   }
 
@@ -155,7 +148,6 @@ test.describe('Nav banner decoration', () => {
     );
 
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
     const decor = page.getByTestId('nav-banner-decor');
     await expect(decor).toBeVisible();
 
@@ -170,7 +162,6 @@ test.describe('Nav banner decoration', () => {
     expect(firstLoadBg).not.toBe(AQUARELLE_STATIC_BANNER_BG);
 
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
     await expect(decor).toBeVisible();
     await waitForDynamicBannerSwap(decor);
     const secondLoadBg = await readBannerBackgroundImage(decor);
@@ -188,8 +179,8 @@ test.describe('Nav banner decoration', () => {
       localStorage.setItem('lp_settings_v1', JSON.stringify({ theme: 'spring', language: 'en' })),
     );
     await page.goto('/');
-    await page.waitForLoadState('networkidle');
 
+    await waitForDynamicBannerSwap(page.getByTestId('nav-banner-decor'));
     // The logo chip is opaque and unconditional, so it fully occludes the
     // banner behind it regardless of what the generator produced this load.
     // It carries the same background as the header symbols' chips.
@@ -219,7 +210,6 @@ test.describe('Nav banner decoration', () => {
     });
 
     await page.goto('/settings');
-    await page.waitForLoadState('networkidle');
 
     const springBtn = page.getByTestId('theme-spring-btn');
     await expect(springBtn).toBeVisible();
@@ -227,11 +217,11 @@ test.describe('Nav banner decoration', () => {
     for (let i = 0; i < 5; i++) {
       await springBtn.click();
     }
-    await page.waitForLoadState('networkidle');
 
     const decor = page.getByTestId('nav-banner-decor');
     await expect(decor).toBeVisible();
 
+    await expect.poll(() => readBannerBackgroundImage(decor)).toContain('data:image/svg+xml');
     // Wait for the DOM to genuinely settle (see waitForBannerToSettle) rather
     // than a blind fixed wait — this repo's e2e_ac60 fix established the same
     // rule: a fixed wait after async generation is a known flaky anti-pattern
