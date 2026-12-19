@@ -977,7 +977,7 @@ export default function SettingsPage() {
 
           {/* Advanced Settings Section */}
           <Box>
-            <HStack justify="space-between" align="center">
+            <HStack justify="space-between" align="center" flexWrap="wrap">
               <Heading as="h2" size="md">
                 {copy.advanced.sectionTitle}
               </Heading>
@@ -1133,7 +1133,7 @@ export default function SettingsPage() {
                   </Text>
                 )}
 
-                <HStack mt={3} spacing={2}>
+                <HStack mt={3} spacing={2} flexWrap="wrap">
                   <Button
                     size="sm"
                     variant="ghost"

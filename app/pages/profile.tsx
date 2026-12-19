@@ -746,11 +746,11 @@ export default function ProfilePage() {
         </Button>
 
         <VStack align="start" spacing={6}>
-          <HStack spacing={4} align="center" opacity={isBlocked ? 0.6 : 1}>
+          <HStack spacing={4} align="center" maxW="full" opacity={isBlocked ? 0.6 : 1}>
             <AvatarDisplay avatar={avatar} displayName={displayName} size="80px" />
-            <VStack align="start" spacing={1}>
-              <HStack spacing={2} align="center">
-                <Heading as="h1" size="lg">
+            <VStack align="start" spacing={1} minW={0}>
+              <HStack spacing={2} align="center" flexWrap="wrap" maxW="full">
+                <Heading as="h1" size="lg" overflowWrap="anywhere">
                   {displayName}
                 </Heading>
                 {isBlocked && (

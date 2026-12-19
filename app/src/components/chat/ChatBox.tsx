@@ -281,7 +281,7 @@ export default function ChatBox({
   const imageAttachmentsAllowed = ATTACHMENTS_ENABLED && allowImageAttachments;
   const copy = useCopy();
   const { language } = useLanguage();
-  const isMobile = useBreakpointValue({ base: true, md: false }, { fallback: 'md' });
+  const isMobile = useBreakpointValue({ base: true, lg: false }, { fallback: 'lg' });
   // Story-08: read aggregated reactions from ChatStoreContext (group surface).
   // For DM surface, ContactChat passes reactionsByMessageId as a prop to avoid
   // ChatStoreContext (which is group-only — arch §3 rule 3).
@@ -315,7 +315,8 @@ export default function ChatBox({
   const visibleMessages = useMemo(() => filterVisibleMessages(messages), [messages]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const historyHeightRef = useRef<number | null>(null);
+  const historySizeRef = useRef<{ width: number; height: number } | null>(null);
+  const adaptiveHistory = fillMobileViewport || (isGroupContext && !readOnly);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isNearBottomRef = useRef(true);
   const isPinnedToBottomRef = useRef(true);
@@ -401,34 +402,32 @@ export default function ChatBox({
 
   useEffect(() => {
     const history = scrollRef.current;
-    if (!fillMobileViewport || !isMobile || !history || typeof ResizeObserver === 'undefined') return;
-    historyHeightRef.current = history.clientHeight;
+    if (!adaptiveHistory || !history || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      const height = history.clientHeight;
-      if (historyHeightRef.current === height) return;
-      historyHeightRef.current = height;
+      historySizeRef.current = { width: history.clientWidth, height: history.clientHeight };
       if (isPinnedToBottomRef.current) history.scrollTop = history.scrollHeight;
     });
     observer.observe(history);
     return () => {
       observer.disconnect();
-      historyHeightRef.current = null;
+      historySizeRef.current = null;
     };
-  }, [fillMobileViewport, isMobile]);
+  }, [adaptiveHistory]);
 
   useEffect(() => {
     const composer = textareaRef.current;
-    if (fillMobileViewport && isMobile && composer && composer === document.activeElement) {
+    if (adaptiveHistory && isMobile && composer && composer === document.activeElement) {
       composer.scrollIntoView({ block: 'nearest' });
     }
-  }, [fillMobileViewport, isMobile, inputValue]);
+  }, [adaptiveHistory, isMobile, inputValue, editingMessage]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
     // Let the resize observer preserve the previous scroll intent when the
     // keyboard or draft changes the history viewport before a scroll event.
-    if (historyHeightRef.current !== null && historyHeightRef.current !== el.clientHeight) return;
+    const size = historySizeRef.current;
+    if (size && (size.height !== el.clientHeight || size.width !== el.clientWidth)) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     isPinnedToBottomRef.current = distFromBottom <= 1;
     isNearBottomRef.current = distFromBottom <= SCROLL_NEAR_BOTTOM_PX;
@@ -828,9 +827,11 @@ export default function ChatBox({
   return (
     <Flex
       direction="column"
-      h={fillMobileViewport ? { base: 'auto', md: '400px' } : '400px'}
-      flex={fillMobileViewport ? { base: '1', md: 'initial' } : undefined}
-      minH={fillMobileViewport ? { base: 'min-content', md: 0 } : undefined}
+      // A DM fills the column after its details. Groups share the page with
+      // polls. Both can grow past the available height for a tall edit form.
+      h={adaptiveHistory ? { base: fillMobileViewport ? 'auto' : 'min(400px, 100cqh)', lg: '400px' } : '400px'}
+      flex={fillMobileViewport ? { base: '1 0 min(15rem, 100cqh)', lg: 'initial' } : undefined}
+      minH={adaptiveHistory ? { base: 'min-content', lg: 0 } : undefined}
       borderWidth="1px"
       borderColor="borderSubtle"
       borderRadius="md"
@@ -843,10 +844,11 @@ export default function ChatBox({
         minH={0}
         overflowY="auto"
         px={4}
-        py={3}
-        sx={fillMobileViewport ? {
-          contain: { base: 'size', md: 'none' },
-          maskImage: { base: 'linear-gradient(transparent, black 6px)', md: 'none' },
+        py="var(--chat-spacing, 0.75rem)"
+        sx={adaptiveHistory ? {
+          // Only the composer contributes its intrinsic height to the panel.
+          contain: { base: 'size', lg: 'none' },
+          maskImage: fillMobileViewport ? { base: 'linear-gradient(transparent, black 6px)', lg: 'none' } : undefined,
         } : undefined}
         aria-busy={loading}
         data-testid="chat-scroll-container"
@@ -1218,7 +1220,7 @@ export default function ChatBox({
           </Text>
         )}
 
-        <Flex p={2} gap={2} align="flex-end">
+        <Flex p="var(--chat-spacing, 0.5rem)" gap={2} align="flex-end">
           {imageAttachmentsAllowed && !editingMessage ? <ImageAttachmentButton onFileSelected={attachFile} /> : null}
           <EmojiComposerPicker onSelect={handleEmojiSelect} handleRef={emojiPickerRef} textareaRef={textareaRef} />
           <Textarea
@@ -1230,14 +1232,15 @@ export default function ChatBox({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             rows={1}
+            minW={0}
             minH="36px"
-            maxH={fillMobileViewport ? {
-              base: 'clamp(36px, calc(var(--contact-chat-viewport, 100dvh) * 0.35), 128px)',
-              md: '128px',
+            maxH={adaptiveHistory ? {
+              base: 'clamp(36px, 35cqh, 128px)',
+              lg: '128px',
             } : '128px'}
             resize="none"
             overflowY="auto"
-            fontSize={fillMobileViewport ? { base: 'md', md: 'sm' } : 'sm'}
+            fontSize={adaptiveHistory ? { base: 'max(16px, 1rem)', lg: 'sm' } : 'sm'}
             bg="white"
             _dark={{ bg: 'gray.800' }}
             borderColor="borderSubtle"

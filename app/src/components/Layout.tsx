@@ -8,8 +8,8 @@ import {
   Text,
   Container,
   useDisclosure,
+  useBreakpointValue,
   Fade,
-  SlideFade,
   IconButton,
 } from '@chakra-ui/react';
 import NextLink from 'next/link';
@@ -67,7 +67,12 @@ export default function Layout({ children }: LayoutProps) {
   const { pubkeyHex, backedUp } = useNostrIdentity();
   const { activeGroups: groups, ready, pendingInvitations } = useMarmot();
   const copy = useCopy();
-  const { isOpen, onToggle } = useDisclosure();
+  const { isOpen, onToggle, onClose } = useDisclosure();
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const desktopNav = useBreakpointValue({ base: false, lg: true });
+  useEffect(() => {
+    if (desktopNav) onClose();
+  }, [desktopNav, onClose]);
   const { navStyle, surfaceStyle, bannerDecorStyle, contentPanelStyle } = useThemeStyles();
   const { activeThemeDefinition, hydrated } = useAppTheme();
   // Measure the banner box's rendered size the moment it mounts, so the dynamic
@@ -104,27 +109,27 @@ export default function Layout({ children }: LayoutProps) {
         ? contactsDomainTotal(navSlices)
         : 0;
 
-  // Hide the imprint footer on the two open-chat pages (see helper above).
-  const hideImprintFooter = shouldHideImprintFooter(router.pathname, router.query.id);
-  const isContactThread = router.pathname === '/contacts' && hideImprintFooter;
+  // Both conversation routes share a viewport shell and omit the imprint footer.
+  const isChat = shouldHideImprintFooter(router.pathname, router.query.id);
+  const isContactThread = router.pathname === '/contacts' && isChat;
   const layoutRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const layout = layoutRef.current;
     const viewport = window.visualViewport;
-    if (!isContactThread || !layout || !viewport) return;
+    if (!isChat || !layout || !viewport) return;
 
     const fitVisualViewport = () => {
       if (viewport.scale === 1 && viewport.height > 0) {
-        layout.style.setProperty('--contact-chat-viewport', `${viewport.height}px`);
-        layout.style.setProperty('--contact-chat-top', `${viewport.offsetTop}px`);
+        layout.style.setProperty('--chat-viewport', `${viewport.height}px`);
+        layout.style.setProperty('--chat-top', `${viewport.offsetTop}px`);
         const content = mainRef.current;
         if (content && document.activeElement instanceof HTMLTextAreaElement && content.contains(document.activeElement)) {
-          content.scrollTop = content.scrollHeight;
+          document.activeElement.scrollIntoView({ block: 'nearest' });
         }
       } else {
-        layout.style.removeProperty('--contact-chat-viewport');
-        layout.style.removeProperty('--contact-chat-top');
+        layout.style.removeProperty('--chat-viewport');
+        layout.style.removeProperty('--chat-top');
       }
     };
     fitVisualViewport();
@@ -133,16 +138,10 @@ export default function Layout({ children }: LayoutProps) {
     return () => {
       viewport.removeEventListener('resize', fitVisualViewport);
       viewport.removeEventListener('scroll', fitVisualViewport);
-      layout.style.removeProperty('--contact-chat-viewport');
-      layout.style.removeProperty('--contact-chat-top');
+      layout.style.removeProperty('--chat-viewport');
+      layout.style.removeProperty('--chat-top');
     };
-  }, [isContactThread]);
-
-  const contactThreadContent = isContactThread ? {
-    display: { base: 'flex', md: 'block' },
-    flexDirection: 'column' as const,
-    minH: 0,
-  } : {};
+  }, [isChat]);
 
   const navItems = [
     { label: copy.layout.nav.contacts, href: '/contacts', icon: 'contacts' },
@@ -159,19 +158,23 @@ export default function Layout({ children }: LayoutProps) {
     // viewport even when the page content is short (sticky-footer pattern).
     <Box
       ref={layoutRef}
-      minH={isContactThread ? { base: 0, md: '100vh' } : '100vh'}
-      h={isContactThread ? { base: 'var(--contact-chat-viewport, 100dvh)', md: 'auto' } : undefined}
-      position={isContactThread ? { base: 'fixed', md: 'static' } : undefined}
-      top={isContactThread ? 'var(--contact-chat-top, 0px)' : undefined}
-      insetInline={isContactThread ? 0 : undefined}
+      minH={isChat ? { base: 0, lg: '100vh' } : '100vh'}
+      h={isChat ? { base: 'var(--chat-viewport, 100dvh)', lg: 'auto' } : undefined}
+      position={isChat ? { base: 'fixed', lg: 'static' } : undefined}
+      top={isChat ? 'var(--chat-top, 0px)' : undefined}
+      insetInline={isChat ? 0 : undefined}
       bg="appBg"
       display="flex"
       flexDirection="column"
-      // The contact thread measures the tab bar as part of its viewport layout.
+      // Open chats measure the tab bar as part of their viewport layout.
       // Other mobile pages reserve space for the fixed tabs.
-      sx={isContactThread ? undefined : {
-        '@media (max-width: 47.99em)': {
-          paddingBottom: 'calc(3.5rem + env(safe-area-inset-bottom))',
+      pb={isChat ? undefined : { base: 'calc(4rem + env(safe-area-inset-bottom))', lg: 0 }}
+      sx={{
+        '--header-height': '4rem',
+        '@media (max-height: 25em)': {
+          '--header-height': '48px',
+          '--chat-spacing': '4px',
+          '--tab-padding': '2px',
         },
       }}
     >
@@ -190,8 +193,17 @@ export default function Layout({ children }: LayoutProps) {
         flexShrink={0}
         position="sticky"
         top={0}
-        zIndex={10}
+        zIndex={12}
         aria-label={copy.layout.mainNavigationLabel}
+        onKeyDown={(event) => {
+          if (isOpen && event.key === 'Escape') {
+            onClose();
+            menuButton.current?.focus();
+          }
+        }}
+        onBlur={(event) => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) onClose();
+        }}
         {...navStyle}
       >
         {/* Header-row wrapper — the positioned ancestor the banner decor fills.
@@ -235,8 +247,8 @@ export default function Layout({ children }: LayoutProps) {
             style={{ transition: 'background-image 0.3s ease-in-out', ...activeBanner.style }}
           />
         )}
-        <Container maxW="container.xl" position="relative" zIndex={1}>
-          <Flex h={16} align="center" justify="space-between">
+        <Container maxW="container.xl" position="relative" zIndex={1} px="min(1rem, 4vw)">
+          <Flex minH="var(--header-height)" align="center" justify="space-between" gap={1}>
             <NextLink href="/" passHref legacyBehavior>
               <Link _hover={{ textDecoration: 'none' }}>
                 {/* The wordmark sits on the same permanently-filled chip as the
@@ -255,7 +267,7 @@ export default function Layout({ children }: LayoutProps) {
                   py={1}
                   borderRadius="md"
                 >
-                  <Text fontWeight="bold" fontSize="lg" color="textStrong">
+                  <Text fontWeight="bold" fontSize="min(1.125rem, 9vw)" color="textStrong">
                     {copy.appName}
                   </Text>
                 </Box>
@@ -263,8 +275,8 @@ export default function Layout({ children }: LayoutProps) {
             </NextLink>
 
             {/* Desktop nav */}
-            <HStack spacing={2} display={{ base: 'none', md: 'flex' }}>
-              <HStack as="ul" spacing={2} listStyleType="none">
+            <HStack spacing={2} minW={0} display={{ base: 'none', lg: 'flex' }}>
+              <HStack as="ul" flexShrink={0} spacing={2} listStyleType="none">
                 {navItems.map((item) => {
                   const isActive = router.pathname === item.href;
                   const badgeCount = navBadgeCount(item.href);
@@ -344,7 +356,7 @@ export default function Layout({ children }: LayoutProps) {
                 </Link>
               </NextLink>
               <NextLink href="/profile" passHref legacyBehavior>
-                <Link _hover={{ textDecoration: 'none' }}>
+                <Link minW={0} maxW="30vw" _hover={{ textDecoration: 'none' }}>
                   <Box
                     px={2}
                     py={1}
@@ -358,6 +370,7 @@ export default function Layout({ children }: LayoutProps) {
                       profile={profile}
                       fallbackName={copy.layout.profileNamePlaceholder}
                       size="sm"
+                      truncateName
                     />
                   </Box>
                 </Link>
@@ -366,7 +379,7 @@ export default function Layout({ children }: LayoutProps) {
 
             {/* Mobile actions — avatar (leftmost) + hamburger (rightmost);
                 Info/Settings live in the dropdown. */}
-            <HStack spacing={1} display={{ base: 'flex', md: 'none' }}>
+            <HStack spacing={1} flexShrink={0} display={{ base: 'flex', lg: 'none' }}>
               <NextLink href="/profile" passHref legacyBehavior>
                 <Link
                   aria-label={copy.layout.nav.profile}
@@ -391,12 +404,21 @@ export default function Layout({ children }: LayoutProps) {
               </NextLink>
               <Box position="relative">
                 <IconButton
-                  onClick={onToggle}
+                  ref={menuButton}
+                  onClick={(event) => {
+                    // Safari does not focus a button on pointer activation.
+                    event.currentTarget.focus();
+                    onToggle();
+                  }}
                   variant="unstyled"
                   {...headerIconChipStyle}
                   color="textMuted"
                   aria-label={copy.layout.mobileMenuLabel}
                   data-testid="mobile-menu-btn"
+                  aria-expanded={isOpen}
+                  aria-controls={isOpen ? 'mobile-menu' : undefined}
+                  minW="40px"
+                  boxSize="clamp(40px, 2.5rem, 48px)"
                   icon={
                     <Text fontSize="xl" lineHeight="1">
                       {isOpen ? '✕' : '☰'}
@@ -435,17 +457,19 @@ export default function Layout({ children }: LayoutProps) {
           top="100%"
           left={0}
           right={0}
-          display={{ base: 'block', md: 'none' }}
+          display={{ base: 'block', lg: 'none' }}
           zIndex={1}
-          // Clip the slide so the panel appears to emerge from under the header
-          // rather than floating in from above it. `pb` leaves room for the
-          // panel's drop shadow, which `overflow: hidden` would otherwise crop.
-          overflow="hidden"
+          // The absolute panel's containing block is the actual header row.
+          // Let links scroll above the tabs, including when keyboard focus moves.
+          maxH="calc(var(--chat-viewport, 100dvh) - 100% - 1px - env(safe-area-inset-bottom))"
+          overflowY="auto"
+          overscrollBehavior="contain"
+          // Remove exiting links from keyboard navigation before Fade unmounts.
+          ref={(panel) => { if (panel) panel.inert = !isOpen; }}
           pb={2}
         >
-          <SlideFade
+          <Fade
             in={isOpen}
-            offsetY="-100%"
             unmountOnExit
             transition={{ enter: { duration: 0.2 }, exit: { duration: 0.2 } }}
           >
@@ -461,7 +485,8 @@ export default function Layout({ children }: LayoutProps) {
               listStyleType="none"
               spacing={0}
               pb={4}
-              display={{ base: 'flex', md: 'none' }}
+              display={{ base: 'flex', lg: 'none' }}
+              id="mobile-menu"
               data-testid="mobile-nav"
             >
               <Box w="100%" px={3} pb={3}>
@@ -474,12 +499,13 @@ export default function Layout({ children }: LayoutProps) {
                     bg="surfaceMutedBg"
                     data-testid="mobile-header-profile-chip"
                     _hover={{ textDecoration: 'none' }}
-                    onClick={onToggle}
+                    onClick={onClose}
                   >
                     <ProfileSummary
                       profile={profile}
                       fallbackName={copy.layout.profileNamePlaceholder}
                       size="sm"
+                      truncateName
                     />
                   </Link>
                 </NextLink>
@@ -504,7 +530,7 @@ export default function Layout({ children }: LayoutProps) {
                         bg={isActive ? 'surfaceMutedBg' : 'transparent'}
                         _hover={{ bg: 'surfaceMutedBg', textDecoration: 'none' }}
                         aria-current={isActive ? 'page' : undefined}
-                        onClick={onToggle}
+                        onClick={onClose}
                       >
                         <ThemeIcon name={item.icon} size={20} aria-hidden />
                         {item.label}
@@ -549,7 +575,7 @@ export default function Layout({ children }: LayoutProps) {
                     bg={router.pathname === '/info' ? 'surfaceMutedBg' : 'transparent'}
                     _hover={{ bg: 'surfaceMutedBg', textDecoration: 'none' }}
                     aria-current={router.pathname === '/info' ? 'page' : undefined}
-                    onClick={onToggle}
+                    onClick={onClose}
                     data-testid="mobile-nav-info-link"
                   >
                     <ThemeIcon name="info" size={20} aria-hidden />
@@ -572,7 +598,7 @@ export default function Layout({ children }: LayoutProps) {
                     bg={router.pathname === '/settings' ? 'surfaceMutedBg' : 'transparent'}
                     _hover={{ bg: 'surfaceMutedBg', textDecoration: 'none' }}
                     aria-current={router.pathname === '/settings' ? 'page' : undefined}
-                    onClick={onToggle}
+                    onClick={onClose}
                     data-testid="mobile-nav-settings-link"
                   >
                     <ThemeIcon name="settings" size={20} aria-hidden />
@@ -594,25 +620,25 @@ export default function Layout({ children }: LayoutProps) {
             </VStack>
               </Container>
             </Box>
-          </SlideFade>
+          </Fade>
         </Box>
       </Box>
 
       {/* Tap-scrim for the mobile nav overlay — a full-viewport backdrop that
           dims the page and closes the menu on an outside tap. Sits below the
-          <nav> (zIndex 10, which carries the dropdown) so the header and menu
+          <nav> (zIndex 12, which carries the dropdown) so the header and menu
           stay interactive above it, and above the page content it covers. */}
       {/* Fade (not a bare `isOpen &&`) so the backdrop eases in AND out —
           `unmountOnExit` keeps it in the DOM through the fade-out before it
-          leaves, matching the menu's slide timing for a coordinated feel. */}
+          leaves, matching the menu timing for a coordinated feel. */}
       <Fade in={isOpen} unmountOnExit transition={{ enter: { duration: 0.2 }, exit: { duration: 0.2 } }}>
         <Box
-          display={{ base: 'block', md: 'none' }}
+          display={{ base: 'block', lg: 'none' }}
           position="fixed"
           inset={0}
-          zIndex={5}
+          zIndex={11}
           bg="blackAlpha.500"
-          onClick={onToggle}
+          onClick={onClose}
           data-testid="mobile-nav-scrim"
           aria-hidden
         />
@@ -622,29 +648,50 @@ export default function Layout({ children }: LayoutProps) {
       <Container
         ref={mainRef}
         maxW="container.xl"
-        pt={isContactThread ? { base: 4, md: 8 } : 8}
-        pb={isContactThread ? { base: 0, md: 8 } : 8}
+        pt={isChat ? { base: 'var(--chat-spacing, 1rem)', lg: 8 } : 8}
+        pb={isChat ? { base: 0, lg: 8 } : 8}
         as="main"
         flex="1"
         {...(contentPanelStyle ? undefined : surfaceStyle)}
-        {...contactThreadContent}
-        overflowY={isContactThread ? { base: 'auto', md: 'visible' } : undefined}
+        minH={0}
+        overflowY={isChat ? { base: 'auto', lg: 'visible' } : undefined}
+        // Size chat panels relative to the space left by the actual header and tabs.
+        // The single DM column starts at its end, so overflow scrolls up to the
+        // contact details without pushing the composer below the viewport.
+        overflowWrap="anywhere"
+        sx={{
+          containerType: isChat ? { base: 'size', lg: 'normal' } : undefined,
+          // Text actions need room for translated labels to wrap. Keep square
+          // icon buttons and the navigation's touch targets independent.
+          '@media (max-width: 30em)': {
+            '& .chakra-button:not([aria-label])': {
+              maxWidth: '100%',
+              whiteSpace: 'normal',
+              overflowWrap: 'anywhere',
+              height: 'auto',
+              minHeight: '2.25em',
+              py: '0.375em',
+            },
+          },
+        }}
+        display={isContactThread ? { base: 'flex', lg: 'block' } : undefined}
+        flexDirection="column-reverse"
       >
-        {contentPanelStyle ? (
-          <Box data-testid="content-panel" {...contentPanelStyle} {...surfaceStyle} {...contactThreadContent} flex={isContactThread ? '1' : undefined}>
-            <StorageWarning />
-            {children}
-          </Box>
-        ) : (
-          <>
-            <StorageWarning />
-            {children}
-          </>
-        )}
+        <Box
+          data-testid={contentPanelStyle ? 'content-panel' : undefined}
+          {...contentPanelStyle}
+          {...(contentPanelStyle ? surfaceStyle : undefined)}
+          display={isContactThread ? { base: 'flex', lg: 'block' } : undefined}
+          flexDirection="column"
+          flex="1 0 auto"
+        >
+          <StorageWarning />
+          {children}
+        </Box>
       </Container>
 
       {/* Mobile bottom tab bar — the two primary domains (Contacts, Groups)
-          promoted to a native-feeling fixed bar. Mobile only (hidden at md+,
+          promoted to a native-feeling fixed bar. Mobile only (hidden at lg+,
           where the desktop nav already carries them). Always shown and always
           at the bottom of the visible app — the primary mobile navigation, present on
           every page including open chats and scan-landing views. The header
@@ -652,8 +699,8 @@ export default function Layout({ children }: LayoutProps) {
       <Box
         as="nav"
         aria-label={copy.layout.mobileMenuLabel}
-        display={{ base: 'flex', md: 'none' }}
-        position={isContactThread ? 'relative' : 'fixed'}
+        display={{ base: 'flex', lg: 'none' }}
+        position={isChat ? 'relative' : 'fixed'}
         flexShrink={0}
         bottom={0}
         left={0}
@@ -673,7 +720,7 @@ export default function Layout({ children }: LayoutProps) {
               const badgeTestId = item.href === '/groups' ? 'groups-bottomnav-badge' : 'contacts-bottomnav-badge';
               return (
                 <React.Fragment key={item.href}>
-                <Box as="li" flex="1">
+                <Box as="li" flex="1" minW={0} overflowWrap="anywhere">
                   <NextLink href={item.href} passHref legacyBehavior>
                     <Link
                       aria-label={item.label}
@@ -683,7 +730,8 @@ export default function Layout({ children }: LayoutProps) {
                       alignItems="center"
                       justifyContent="center"
                       gap={0.5}
-                      py={2}
+                      py="var(--tab-padding, 0.5rem)"
+                      minH="44px"
                       position="relative"
                       color={isActive ? 'brand.500' : 'textMuted'}
                       _hover={{ color: 'brand.500', textDecoration: 'none' }}
@@ -724,7 +772,7 @@ export default function Layout({ children }: LayoutProps) {
                     (Contacts | Scan | Groups). Rendered here inside the bar's
                     list — NOT via navItems, so it never reaches the hamburger
                     overlay (AC-FAB-3) — and gated by the enclosing bar's
-                    `md:none` container (AC-FAB-1/4). */}
+                    `lg:none` container (AC-FAB-1/4). */}
                 {index === 0 && <QrScanFab />}
                 </React.Fragment>
               );
@@ -735,7 +783,7 @@ export default function Layout({ children }: LayoutProps) {
       {/* Footer — legal links at the very bottom of every page, except the two
           open-chat pages (DM thread, group chat) where the composer owns the
           bottom of the viewport. */}
-      {!hideImprintFooter && (
+      {!isChat && (
         <Box as="footer" borderTopWidth="1px" borderTopColor="borderSubtle" py={4}>
           <Container maxW="container.xl">
             <Flex justify="center">

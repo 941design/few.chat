@@ -339,6 +339,7 @@ export default function ThemePreviewPage() {
         >
           <Flex
             align="center"
+            wrap="wrap"
             gap={4}
             p={4}
             bg="surfaceMutedBg"
@@ -414,16 +415,23 @@ export default function ThemePreviewPage() {
               de-emphasised to outline/ghost); danger runs solid → outline → ghost
               (the quiet-to-loud destructive ladder). 'warning' is absent — warning
               is a state (badge/banner), never a button. */}
-          <Grid templateColumns="70px repeat(5, max-content)" gap={3} alignItems="center">
+          <Grid
+            data-testid="theme-preview-buttons"
+            templateColumns={{ base: 'repeat(auto-fit, minmax(min(100%, 8rem), 1fr))', md: '70px repeat(5, max-content)' }}
+            gap={3}
+            alignItems="center"
+          >
             {([
               { scheme: 'brand', uses: ['solid', 'outline', 'ghost', 'link', 'disabled'] },
               { scheme: 'success', uses: ['solid', 'disabled'] },
               { scheme: 'danger', uses: ['solid', 'outline', 'ghost', 'disabled'] },
             ] as const).flatMap(({ scheme, uses }) => [
-              <TokenLabel key={`${scheme}-label`}>{scheme}</TokenLabel>,
+              <Box key={`${scheme}-label`} gridColumn={{ base: '1 / -1', md: 'auto' }}>
+                <TokenLabel>{scheme}</TokenLabel>
+              </Box>,
               ...(['solid', 'outline', 'ghost', 'link', 'disabled'] as const).map((col) => {
                 const key = `${scheme}-${col}`;
-                if (!(uses as readonly string[]).includes(col)) return <Box key={key} />;
+                if (!(uses as readonly string[]).includes(col)) return <Box key={key} display={{ base: 'none', md: 'block' }} />;
                 if (col === 'solid')
                   return <Button key={key} colorScheme={scheme} sx={buttonSx}>Solid</Button>;
                 if (col === 'disabled')

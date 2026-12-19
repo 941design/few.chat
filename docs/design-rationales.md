@@ -73,3 +73,36 @@ accessible name via `aria-label` on the `ModalContent` (role=dialog) so screen
 readers still announce it. Delete the now-dead i18n strings rather than leaving
 orphaned copy. Error/empty/rejection states and genuinely non-obvious flows
 still get their text — the rule targets redundant reassurance, not all copy.
+
+## Keep navigation and conversations usable when zoomed
+
+**Rule** — Keep navigation available as the window narrows. Give the open
+menu priority over the bottom tabs. In a short conversation view, make room
+for reading and writing by letting contact and group details scroll away.
+
+**Why** — At 250% zoom a 1280 × 800 window has only 512 × 320 CSS pixels.
+A fixed tab bar can cover Settings even when the link has keyboard focus.
+Conversation details can consume nearly all of the space above the composer.
+
+**How to apply** — Below the large breakpoint (62em), use the avatar, menu
+and bottom tabs. Close the menu when returning to desktop navigation. Constrain
+the menu to the space beneath the rendered header, accounting for safe areas.
+Allow independent scrolling and keep the focused link visible. Escape closes
+the menu and returns focus to its button. Tabbing out dismisses it. Use an ellipsis
+for long names in the header and wrap identifiers and action labels in the page.
+Compact the bars on short displays. Keep browser zoom enabled.
+
+Direct conversations open at the composer end. Scroll up to reach the contact
+details. In groups, scroll past the member controls to the conversation. The
+chat panel fits between the bars on short screens and polls remain reachable
+below it. When a keyboard changes the visible height, preserve the draft and
+keep the focused input in view. Let a tall edit form expand into the scrollable
+page. Preserve the newest message on resize for readers already at the bottom.
+
+Run the Playwright specs in `app/tests/e2e/adaptive-layout.spec.ts` and
+`app/tests/e2e/contact-chat-mobile-layout.spec.ts` against the local development
+server. Check 512 × 320, 427 × 267 and 320 × 200 for reflow, 320 × 568 with
+200% root text, and the transition to a desktop window and back. Check Tab,
+pointer access and scrolling separately. A visible element can still be covered.
+Viewport resizing simulates desktop reflow. Pinch zoom magnifies a portion of
+the layout and needs a separate mobile check.

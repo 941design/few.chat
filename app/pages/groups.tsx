@@ -731,11 +731,11 @@ function GroupDetailView({ id }: { id: string }) {
       </Head>
       <Box data-testid="group-detail-page">
         <HStack mb={4} justify="space-between" flexWrap="wrap" gap={3}>
-          <Box>
+          <Box minW={0} maxW="full">
             {/* Back-link is desktop-only: on mobile the always-present bottom
                 tab bar carries the Groups destination, so this row is redundant. */}
             <NextLink href="/groups" passHref legacyBehavior>
-              <Button as="a" variant="ghost" size="sm" mb={2} display={{ base: 'none', md: 'inline-flex' }}>
+              <Button as="a" variant="ghost" size="sm" mb={2} display={{ base: 'none', lg: 'inline-flex' }}>
                 ← {copy.groups.navLabel}
               </Button>
             </NextLink>
@@ -779,7 +779,7 @@ function GroupDetailView({ id }: { id: string }) {
               </HStack>
             ) : (
               <HStack spacing={1} align="center">
-                <Heading as="h1" size="xl">
+                <Heading as="h1" size="xl" overflowWrap="anywhere">
                   {group.name}
                 </Heading>
                 {isAdmin && (

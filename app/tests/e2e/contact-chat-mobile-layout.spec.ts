@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { bootIdentity } from './helpers/contact-card';
 import { seedContact } from './helpers/group-setup';
-import { writeIdbRecord } from './helpers/idb-record';
+import { seedChatHistory } from './helpers/chat-history';
 
 test('mobile contact chat uses the visible height above the bottom navigation', async ({ browser }) => {
   await computeTestKeypairs({ perTest: true });
@@ -12,14 +12,7 @@ test('mobile contact chat uses the visible height above the bottom navigation', 
     await page.setViewportSize({ width: 412, height: 839 });
     await seedContact(page, USER_B.npub);
     const threadId = `dm:${USER_B.pubkeyHex}`;
-    const messages = Array.from({ length: 24 }, (_, index) => ({
-      id: index.toString(16).padStart(64, '0'),
-      content: `Saved message ${index + 1}`,
-      senderPubkey: USER_A.pubkeyHex,
-      groupId: threadId,
-      createdAt: Date.now() - (24 - index) * 1000,
-    }));
-    await writeIdbRecord(page, 'keyval-store', 'keyval', `few:messages:${threadId}`, messages);
+    await seedChatHistory(page, threadId, USER_A.pubkeyHex);
     await page.reload({ waitUntil: 'domcontentloaded' });
     const composer = page.getByTestId('chat-input');
     const send = page.getByTestId('chat-send-btn');
@@ -95,6 +88,23 @@ test('mobile contact chat uses the visible height above the bottom navigation', 
       const nav = (await navigation.boundingBox())!;
       return Math.round(nav.y + nav.height);
     }).toBe(839);
+
+    // Reflow while the short thread header and an existing draft compete
+    // for space. The input must be reachable even before it receives focus.
+    await composer.fill('');
+    await composer.blur();
+    for (const [width, height] of [[512, 320], [427, 267], [320, 200]]) {
+      await page.setViewportSize({ width, height });
+      await expect.poll(composerBounds).toEqual({ inputFits: true, sendFits: true, viewportBottom: height });
+      await expect.poll(async () => (await history.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expect(history).toBeInViewport({ ratio: 0.99 });
+      await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
+    }
+    await page.getByTestId('contact-detail-avatar').scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('contact-detail-avatar')).toBeInViewport();
+    await composer.fill(draft);
+    await expect.poll(composerBounds).toEqual({ inputFits: true, sendFits: true, viewportBottom: 200 });
+    await expect(composer).toHaveValue(draft);
 
     await page.setViewportSize({ width: 1024, height: 839 });
     await expect(history).toHaveCSS('mask-image', 'none');

@@ -417,11 +417,11 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
       <Head>
         <title>{`${displayName} - ${copy.contacts.pageTitle} - ${copy.appName}`}</title>
       </Head>
-      <Flex data-testid="contact-detail-page" direction="column" display={{ base: 'flex', md: 'block' }} flex="1" minH={0}>
+      <Flex data-testid="contact-detail-page" direction="column" display={{ base: 'flex', lg: 'block' }} flex="1 0 auto">
         {/* Back-link is desktop-only: on mobile the always-present bottom tab
             bar carries the Contacts destination, so this row is redundant. */}
         <NextLink href="/contacts" passHref legacyBehavior>
-          <Button as="a" variant="ghost" size="sm" mb={2} display={{ base: 'none', md: 'inline-flex' }}>
+          <Button as="a" variant="ghost" size="sm" mb={2} display={{ base: 'none', lg: 'inline-flex' }}>
             ← {copy.contacts.backToContacts}
           </Button>
         </NextLink>
@@ -502,7 +502,7 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
         ) : null}
         {!restricted && (
           <>
-            <Divider my={6} flexShrink={0} />
+            <Divider my="var(--chat-spacing, 1.5rem)" flexShrink={0} />
             <ContactChat
               // Keyed by account: an in-place account switch must not carry the previous
               // account's rendered rows into the merge-based thread seed.

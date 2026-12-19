@@ -31,6 +31,7 @@ type ProfileSummaryProps = {
    * there is no room for the name. `alt` still carries the name for a11y.
    */
   hideName?: boolean;
+  truncateName?: boolean;
 };
 
 export default function ProfileSummary({
@@ -40,6 +41,7 @@ export default function ProfileSummary({
   nameTestId = 'profile-display-name',
   avatarTestId = 'profile-avatar-thumb',
   hideName = false,
+  truncateName = false,
 }: ProfileSummaryProps) {
   const displayName = profile.nickname || fallbackName;
   const avatarSize = size === 'sm' ? '44px' : '64px';
@@ -55,7 +57,7 @@ export default function ProfileSummary({
         testId={avatarTestId}
       />
       {!hideName && (
-        <Text minW={0} fontWeight="bold" fontSize={nameSize} overflowWrap="anywhere" data-testid={nameTestId}>
+        <Text minW={0} isTruncated={truncateName} title={truncateName ? displayName : undefined} fontWeight="bold" fontSize={nameSize} overflowWrap="anywhere" data-testid={nameTestId}>
           {displayName}
         </Text>
       )}
