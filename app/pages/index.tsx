@@ -91,7 +91,8 @@ export default function HomePage() {
                 {...cardStyle}
               >
                 <Heading as="h2" size="md" mb={2}>
-                  <NextLink href={tile.href} passHref legacyBehavior>
+                  {/* Fetch route bundles on navigation intent, keeping startup bandwidth for the current page. */}
+                  <NextLink prefetch={false} href={tile.href} passHref legacyBehavior>
                     <LinkOverlay data-testid={tile.testid}>{tile.title}</LinkOverlay>
                   </NextLink>
                 </Heading>

@@ -248,7 +248,7 @@ export default function Layout({ children }: LayoutProps) {
         )}
         <Container maxW="container.xl" position="relative" zIndex={1} px="min(1rem, 4vw)">
           <Flex minH="var(--header-height)" align="center" justify="space-between" gap={1}>
-            <NextLink href="/" passHref legacyBehavior>
+            <NextLink prefetch={false} href="/" passHref legacyBehavior>
               <Link _hover={{ textDecoration: 'none' }}>
                 {/* The wordmark sits on the same permanently-filled chip as the
                     header symbols, so the whole bar reads as one set of controls
@@ -283,7 +283,7 @@ export default function Layout({ children }: LayoutProps) {
                   const badgeTestId = item.href === '/groups' ? 'groups-nav-badge' : 'contacts-nav-badge';
                   return (
                     <Box as="li" key={item.href}>
-                      <NextLink href={item.href} passHref legacyBehavior>
+                      <NextLink prefetch={false} href={item.href} passHref legacyBehavior>
                         <Link
                           aria-label={item.label}
                           {...headerIconChipStyle}
@@ -320,7 +320,7 @@ export default function Layout({ children }: LayoutProps) {
                   );
                 })}
               </HStack>
-              <NextLink href="/info" passHref legacyBehavior>
+              <NextLink prefetch={false} href="/info" passHref legacyBehavior>
                 <Link
                   aria-label={copy.layout.nav.info}
                   {...headerIconChipStyle}
@@ -330,7 +330,7 @@ export default function Layout({ children }: LayoutProps) {
                   <ThemeIcon name="info" size={20} aria-hidden />
                 </Link>
               </NextLink>
-              <NextLink href="/settings" passHref legacyBehavior>
+              <NextLink prefetch={false} href="/settings" passHref legacyBehavior>
                 <Link
                   aria-label={copy.layout.nav.settings}
                   {...headerIconChipStyle}
@@ -354,7 +354,7 @@ export default function Layout({ children }: LayoutProps) {
                   )}
                 </Link>
               </NextLink>
-              <NextLink href="/profile" passHref legacyBehavior>
+              <NextLink prefetch={false} href="/profile" passHref legacyBehavior>
                 <Link minW={0} maxW="30vw" _hover={{ textDecoration: 'none' }}>
                   <Box
                     px={2}
@@ -379,7 +379,7 @@ export default function Layout({ children }: LayoutProps) {
             {/* Mobile actions — avatar (leftmost) + hamburger (rightmost);
                 Info/Settings live in the dropdown. */}
             <HStack spacing={1} flexShrink={0} display={{ base: 'flex', lg: 'none' }}>
-              <NextLink href="/profile" passHref legacyBehavior>
+              <NextLink prefetch={false} href="/profile" passHref legacyBehavior>
                 <Link
                   aria-label={copy.layout.nav.profile}
                   display="inline-flex"
@@ -489,7 +489,7 @@ export default function Layout({ children }: LayoutProps) {
               data-testid="mobile-nav"
             >
               <Box w="100%" px={3} pb={3}>
-                <NextLink href="/profile" passHref legacyBehavior>
+                <NextLink prefetch={false} href="/profile" passHref legacyBehavior>
                   <Link
                     display="block"
                     mb={3}
@@ -516,7 +516,7 @@ export default function Layout({ children }: LayoutProps) {
                 const badgeTestId = item.href === '/groups' ? 'groups-nav-badge-mobile' : 'contacts-nav-badge-mobile';
                 return (
                   <Box as="li" key={item.href} w="100%">
-                    <NextLink href={item.href} passHref legacyBehavior>
+                    <NextLink prefetch={false} href={item.href} passHref legacyBehavior>
                       <Link
                         display="flex"
                         alignItems="center"
@@ -561,7 +561,7 @@ export default function Layout({ children }: LayoutProps) {
               {/* Info + Settings also live in the dropdown so it lists every
                   destination, not only the two promoted to the bottom bar. */}
               <Box as="li" key="/info" w="100%">
-                <NextLink href="/info" passHref legacyBehavior>
+                <NextLink prefetch={false} href="/info" passHref legacyBehavior>
                   <Link
                     display="flex"
                     alignItems="center"
@@ -583,7 +583,7 @@ export default function Layout({ children }: LayoutProps) {
                 </NextLink>
               </Box>
               <Box as="li" key="/settings" w="100%">
-                <NextLink href="/settings" passHref legacyBehavior>
+                <NextLink prefetch={false} href="/settings" passHref legacyBehavior>
                   <Link
                     display="flex"
                     alignItems="center"
@@ -720,7 +720,7 @@ export default function Layout({ children }: LayoutProps) {
               return (
                 <React.Fragment key={item.href}>
                 <Box as="li" flex="1" minW={0} overflowWrap="anywhere">
-                  <NextLink href={item.href} passHref legacyBehavior>
+                  <NextLink prefetch={false} href={item.href} passHref legacyBehavior>
                     <Link
                       aria-label={item.label}
                       aria-current={isActive ? 'page' : undefined}
@@ -786,7 +786,7 @@ export default function Layout({ children }: LayoutProps) {
         <Box as="footer" borderTopWidth="1px" borderTopColor="borderSubtle" py={4}>
           <Container maxW="container.xl">
             <Flex justify="center">
-              <NextLink href="/imprint" passHref legacyBehavior>
+              <NextLink prefetch={false} href="/imprint" passHref legacyBehavior>
                 <Link
                   fontSize="sm"
                   color="textMuted"
