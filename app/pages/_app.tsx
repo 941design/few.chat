@@ -1,11 +1,13 @@
 import { ChakraProvider } from '@chakra-ui/react';
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
+import Router from 'next/router';
 import DeviceWipeGate, { transientColorMode } from '@/src/components/DeviceWipeGate';
 import Layout from '@/src/components/Layout';
 import StorageWarning from '@/src/components/StorageWarning';
 import { LanguageProvider, useCopy } from '@/src/context/LanguageContext';
 import { useEffect, useState } from 'react';
+import { STORAGE_KEYS } from '@/src/types';
 import type { NavigationState } from '@/src/components/AccountSession';
 import { AppThemeProvider, useAppTheme } from '@/src/hooks/useMoodTheme';
 import { useUpdateChecker } from '@/src/hooks/useUpdateChecker';
@@ -36,10 +38,24 @@ if (typeof window !== 'undefined') {
   window.__BUILD_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION;
 }
 
-// Full homepage loads yield the first paint to public content. Background
-// tabs may never receive animation frames. Start immediately on visibility changes.
+// A fresh homepage has no inbox to resume. Let its fonts, artwork and
+// navigation paint before the first account setup competes for bandwidth.
+// Activation, visibility changes, or route navigation end this short grace period.
+const FIRST_VISIT_GRACE_MS = 500;
+
+function hasStoredAccount() {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.nostrIdentity) !== null ||
+      localStorage.getItem(STORAGE_KEYS.signerMode) !== null;
+  } catch {
+    // Let the normal account initialization handle unavailable storage.
+    return true;
+  }
+}
+
 function useSessionStart(home: boolean) {
-  const [started, setStarted] = useState(!home);
+  // SessionLoader only mounts after DeviceWipeGate clears.
+  const [started, setStarted] = useState(() => !home || document.hidden || hasStoredAccount());
   useEffect(() => {
     if (started) return;
     if (!home || document.hidden) {
@@ -47,14 +63,18 @@ function useSessionStart(home: boolean) {
       return;
     }
     const start = () => setStarted(true);
-    const timeout = window.setTimeout(start, 250);
+    const timeout = window.setTimeout(start, FIRST_VISIT_GRACE_MS);
     document.addEventListener('visibilitychange', start);
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(start);
-    });
+    document.addEventListener('pointerdown', start, true);
+    document.addEventListener('keydown', start, true);
+    document.addEventListener('click', start, true);
+    Router.events.on('routeChangeStart', start);
     return () => {
-      cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', start);
+      document.removeEventListener('pointerdown', start, true);
+      document.removeEventListener('keydown', start, true);
+      document.removeEventListener('click', start, true);
+      Router.events.off('routeChangeStart', start);
       clearTimeout(timeout);
     };
   }, [home, started]);
