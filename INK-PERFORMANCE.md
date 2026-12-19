@@ -22,7 +22,7 @@ A separate Node 22.23.5 run with five warmups and 100 samples per width gave med
 
 ## Reproduction
 
-Run in a browser module with the package imported through a bundler. Call the function sequentially 23 times per width and discard the first three samples. Save the resolved parameters for slow cases so candidate changes can be compared on identical inputs.
+Run in a browser module with the package imported through a bundler. Call the function sequentially 23 times per width and discard the first three samples. Keep the raw SVG for each slow case to replay the same artwork. Version 0.1.2 also uses Math.random() for jitter, so parameters alone cannot guarantee an identical composition. For repeatable generator comparisons, record and replay the random stream in an isolated test harness.
 
 ```js
 import { randomizeParams, renderSVG } from '@rotheric/visuals'
@@ -48,7 +48,7 @@ async function sample(width) {
   const draw = performance.now()
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
   ctx.getImageData(0, 0, canvas.width, canvas.height)
-  return [generation, svg.length, performance.now() - draw]
+  return { generation, characters: svg.length, drawMs: performance.now() - draw, svg, params }
 }
 ```
 
