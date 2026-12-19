@@ -4,6 +4,7 @@ import {
   AlertDescription,
   AlertIcon,
   Box,
+  Button,
   Modal,
   ModalBody,
   ModalContent,
@@ -17,34 +18,8 @@ import NpubQrScanner from '@/src/components/groups/NpubQrScanner';
 import { resolveScanDestination } from '@/src/lib/qr';
 import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
 
-/**
- * Mobile bottom-bar scanner tab that opens the camera scanner
- * (epic: mobile-qr-scanner, story S2). Rendered as a centered slot INSIDE
- * the bottom tab bar's list (between the two domain tabs) by Layout.tsx —
- * NOT added to `navItems`, because that array drives BOTH the bottom bar
- * AND the hamburger overlay, so joining it would leak the scanner into the
- * hamburger (AC-FAB-3). Placement inside the bar's `md:none` container is
- * what gates its visibility (AC-FAB-1/AC-FAB-4) — it no longer carries its
- * own route/breakpoint gate. The bar (and so this tab) is always shown, on
- * every route including open chats.
- *
- * Presented as a peer of the domain tabs (themed scan icon + label) rather
- * than a floating action button, so it reads as part of the native-feeling
- * tab bar instead of hovering over it.
- *
- * A decoded value is classified via the QR lib's `resolveScanDestination`
- * seam (S1): a match navigates and closes the scanner (AC-SCAN-2); a
- * rejection shows the unrecognised-link message and keeps scanning
- * (AC-SCAN-3) — no intermediate confirmation step either way.
- *
- * Wires `NpubQrScanner` via its additive `onRawScan` prop rather than the
- * default `onScan`/`normaliseScanPayload` gate: that gate only recognises
- * card/npub shapes and would silently reject every group-invite QR before
- * ever handing it to this component. `onRawScan` hands over every decoded
- * raw string unfiltered, so `resolveScanDestination` — not `NpubQrScanner`
- * — is the sole classification authority.
- */
-export default function QrScanFab() {
+/** Both entry points must pass raw URLs through the same card and invite resolver. */
+export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | 'contacts' }) {
   const copy = useCopy();
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
@@ -119,33 +94,39 @@ export default function QrScanFab() {
 
   return (
     <>
-      {/* Centered tab slot — mirrors the domain-tab markup in Layout.tsx's
-          bottom bar (Box as="li" flex="1", column icon + 2xs label) so the
-          scanner reads as a peer tab, not a floating overlay. Visibility is
-          owned by the enclosing bar (`md:none`; always shown). */}
-      <Box as="li" flex="1">
-        <Box
-          as="button"
-          type="button"
+      {placement === 'contacts' ? (
+        <Button
+          display={{ base: 'none', md: 'inline-flex' }}
+          leftIcon={<ThemeIcon name="scan" size={18} aria-hidden />}
           onClick={handleOpen}
-          aria-label={copy.scanner.fabAriaLabel}
-          data-testid="qr-scan-fab"
-          display="flex"
-          flexDirection="column"
-          alignItems="center"
-          justifyContent="center"
-          gap={0.5}
-          py={2}
-          w="100%"
-          bg="transparent"
-          color="textMuted"
-          _hover={{ color: 'brand.500' }}
-          _active={{ color: 'brand.500' }}
         >
-          <ThemeIcon name="scan" size={22} aria-hidden />
-          <Text fontSize="2xs">{copy.scanner.tabLabel}</Text>
+          {copy.scanner.fabAriaLabel}
+        </Button>
+      ) : (
+        <Box as="li" flex="1">
+          <Box
+            as="button"
+            type="button"
+            onClick={handleOpen}
+            aria-label={copy.scanner.fabAriaLabel}
+            data-testid="qr-scan-fab"
+            display="flex"
+            flexDirection="column"
+            alignItems="center"
+            justifyContent="center"
+            gap={0.5}
+            py={2}
+            w="100%"
+            bg="transparent"
+            color="textMuted"
+            _hover={{ color: 'brand.500' }}
+            _active={{ color: 'brand.500' }}
+          >
+            <ThemeIcon name="scan" size={22} aria-hidden />
+            <Text fontSize="2xs">{copy.scanner.tabLabel}</Text>
+          </Box>
         </Box>
-      </Box>
+      )}
 
       <Modal isOpen={isOpen} onClose={handleClose} isCentered size="md">
         <ModalOverlay />

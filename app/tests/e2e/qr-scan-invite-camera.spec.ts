@@ -95,8 +95,12 @@ test.describe('In-app scanner opens a real group invitation QR from a camera fee
     rmSync(workDir, { recursive: true, force: true });
   });
 
-  for (const occupancy of [0.9, 0.35]) {
-    test(`QR filling ${Math.round(occupancy * 100)}% of the frame height navigates to the invitation`, async ({}, testInfo) => {
+  for (const { occupancy, desktop } of [
+    { occupancy: 0.9, desktop: false },
+    { occupancy: 0.35, desktop: false },
+    { occupancy: 0.9, desktop: true },
+  ]) {
+    test(`${desktop ? "Desktop" : "Mobile"} QR filling ${Math.round(occupancy * 100)}% of the frame height navigates to the invitation`, async ({}, testInfo) => {
       test.setTimeout(60_000);
       const { url, nonce } = realInviteUrl();
       const y4m = join(workDir, `invite-${Math.round(occupancy * 100)}.y4m`);
@@ -113,10 +117,10 @@ test.describe('In-app scanner opens a real group invitation QR from a camera fee
       });
       let page: Page | undefined;
       try {
-        const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 } });
+        const context = await browser.newContext({ baseURL, viewport: desktop ? { width: 1280, height: 800 } : { width: 390, height: 844 } });
         page = await context.newPage();
-        await page.goto('/');
-        await page.getByTestId('qr-scan-fab').click();
+        await page.goto(desktop ? '/contacts/' : '/');
+        await page.getByRole('button', { name: 'Scan QR code' }).click();
         await expect(page.getByTestId('qr-scan-fab-modal')).toBeVisible();
 
         // A camera-start failure is not a decode failure: the error alert must be absent.
@@ -184,7 +188,17 @@ for (const { blocked, uppercase, duplicate = false } of [
         localStorage.setItem('lp_userProfile_v1', JSON.stringify({ nickname: 'Brooke', avatar: null }));
       }, USER_A);
       const page = await context.newPage();
-      await page.goto(`/add/#c=${card}`);
+      if (!blocked && !uppercase) {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.goto('/contacts/');
+        await expect(page.getByTestId('contacts-empty-state')).toBeVisible();
+        await expect(page.getByTestId('qr-scan-fab')).toBeHidden();
+        await page.getByRole('button', { name: 'Scan QR code' }).click();
+        await expect(page).toHaveURL(new RegExp(`/contacts/?.*id=${peer}`), { timeout: 20_000 });
+        await page.setViewportSize({ width: 412, height: 839 });
+      } else {
+        await page.goto(`/add/#c=${card}`);
+      }
       await expect(page.getByTestId('contact-added-success')).toBeVisible();
       if (blocked) {
         await page.getByTestId('contact-detail-view-profile').click();
@@ -215,7 +229,7 @@ for (const { blocked, uppercase, duplicate = false } of [
       } else if (!blocked) {
         await expect(row).toBeVisible();
       }
-      await page.getByTestId('qr-scan-fab').click();
+      await page.getByRole('button', { name: 'Scan QR code' }).click();
       await expect(page.getByTestId('qr-scan-fab-modal')).toBeHidden({ timeout: 20_000 });
       await expect(page).toHaveURL(new RegExp(`/contacts/?.*id=${peer}`));
       await expect(page.getByTestId('contact-already-exists-info')).toHaveText(blocked

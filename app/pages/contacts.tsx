@@ -18,6 +18,7 @@ import {
   Text,
   VStack,
 } from '@chakra-ui/react';
+import QrScanFab from '@/src/components/QrScanFab';
 import ThemeIcon from '@/src/components/ThemeIcon';
 import UserCard, { ConfirmButton } from '@/src/components/UserCard';
 import UnreadCountBadge from '@/src/components/UnreadCountBadge';
@@ -121,11 +122,12 @@ function ContactListView() {
         <title>{`${copy.contacts.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Box data-testid="contacts-page">
-        <Box mb={6}>
-          <Heading as="h1" size="xl" mb={2}>
+        <Flex mb={6} align="center" justify="space-between" gap={3} wrap="wrap">
+          <Heading as="h1" size="xl">
             {copy.contacts.heading}
           </Heading>
-        </Box>
+          <QrScanFab placement="contacts" />
+        </Flex>
 
         {/* The same "Share contact card" surface the profile page offers,
             duplicated here because handing out your own card is what a user
