@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updated_at": "2026-12-14T09:04:51Z",
+  "updated_at": "2026-12-20T15:58:20Z",
   "epics": [
     {
       "path": "specs/epic-cancel-pending-invitations/",
@@ -666,6 +666,19 @@
       "behavior": "Both entry points are disabled by GROUP_DEVICE_RECOVERY_ENABLED pending design.",
       "approach": "Prototype both sides of the handoff. Cover eligibility, independent identity checks, code exchange, expiry, retry, pending approval, invitation acceptance and confirmation. Explain old device removal, missing history, admin rights and alternatives when no other admin is available.",
       "success_signal": "In a paired usability test, a member and an admin complete replacement without coaching, recover from an expired code and correctly explain which device has access and what was lost."
+    },
+    {
+      "slug": "pwa-installation-and-account-continuity",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/pages/_document.tsx"
+      },
+      "text": "Guide users through PWA installation without losing access to their identity or groups",
+      "created_at": "2026-12-20",
+      "motivation": "Users should be able to launch few.chat from the Home Screen and understand which account and conversations will be available before switching.",
+      "behavior": "The site links app icons but has no web app manifest or guided install flow. On iOS and iPadOS, Home Screen apps can start with separate local storage. Cookie transfer does not carry over IndexedDB or localStorage (https://webkit.org/blog/14787/webkit-features-in-safari-17-2/). Restoring a Nostr identity alone cannot guarantee MLS group access or complete message history. See docs/behavior/backup-and-recovery.md and design-group-device-recovery.",
+      "approach": "Add a standalone manifest using the existing icons. Compare a Settings-only action with a dismissible onboarding offer before identity creation. Keep browser use available. Trigger the native prompt on a tap when beforeinstallprompt is available. Otherwise guide iOS users through Share → Add to Home Screen → Open as Web App where available, or Mac Safari users through Add to Dock. Hide prompts in standalone mode. For existing accounts, explain storage isolation before install and offer continued browser use until a verified transfer or recovery path exists. Avoid silently creating a replacement identity. Treat offline caching, badges and notifications separately. Installation cannot keep relay connections alive during suspension.",
+      "success_signal": "On iPhone, Android and desktop, test dismissal, retry and standalone launch. Existing users can verify identity, group messaging and history separately or safely resume the original session."
     }
   ],
   "archive": [
