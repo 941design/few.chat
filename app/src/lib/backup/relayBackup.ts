@@ -12,7 +12,6 @@ import { STORAGE_KEYS } from '@/src/types';
 import { getEffectiveRelays } from '@/src/lib/relay';
 import type { EventSigner } from 'applesauce-core';
 import type NDK from '@nostr-dev-kit/ndk';
-import { connectNdk, fetchEventsWithTimeout } from '@/src/lib/ndkClient';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -170,6 +169,7 @@ export async function fetchBackup(
   let timedOut: boolean;
   try {
     const relayUrls = relays ?? getEffectiveRelays();
+    const { fetchEventsWithTimeout } = await import('@/src/lib/ndkClient');
     const { NDKRelaySet } = await import('@nostr-dev-kit/ndk');
     const relaySet = NDKRelaySet.fromRelayUrls(relayUrls, ndk);
     ({ events, timedOut } = await fetchEventsWithTimeout(
@@ -229,7 +229,9 @@ export async function lookupBackup(
   privateKeyHex: string, pubkeyHex: string, stillCurrent: () => boolean = () => true,
 ): Promise<BackupLookup> {
   try {
-    const { createPrivateKeySigner } = await import('@/src/lib/marmot/signerAdapter');
+    const [{ createPrivateKeySigner }, { connectNdk }] = await Promise.all([
+      import('@/src/lib/marmot/signerAdapter'), import('@/src/lib/ndkClient'),
+    ]);
     if (!stillCurrent()) return { status: 'unreachable' };
     const ndk = await connectNdk(privateKeyHex);
     if (!stillCurrent()) return { status: 'unreachable' };

@@ -167,6 +167,7 @@ import {
   PAIRING_ACK_KIND,
   sendPairingAck,
   handlePairingAck,
+  handleAuthenticatedPairingAck,
   getPairingAckAdmissions,
   _resetPairingAckAdmissionsForTests,
   type PairingAckContent,
@@ -478,11 +479,44 @@ describe('handlePairingAck', () => {
     });
     allowDm = true;
     await receive(dm);
-    expect(dmBell).toHaveBeenCalledExactlyOnceWith(dmSender.pubHex);
+    expect(dmBell).toHaveBeenCalledExactlyOnceWith(dmSender.pubHex, expect.stringMatching(/^[a-f0-9]{64}$/));
 
     stop();
     unsubscribeChanges();
     expect(stops.every((fn) => fn.mock.calls.length === 1)).toBe(true);
+  });
+
+  it('distinguishes cancellation before admission from cancellation during profile exchange', async () => {
+    const issuer = makeIdentity();
+    const scanner = makeIdentity();
+    const minted = await getOrMintActiveNonce(T0);
+    const card = await buildIdentityCard(scanner, 'Bob');
+    const wrap = await buildGiftWrap({
+      senderIdentity: scanner, recipientPubHex: issuer.pubHex,
+      kind: PAIRING_ACK_KIND, content: ackContent(minted.nonce, card),
+    });
+    const rumor = await unwrapAndOpen(wrap as never, issuer.privHex);
+    const first = new AbortController();
+    first.abort();
+    const options = { nowSec: T0 + 1, ndk: {} as never };
+    expect(await handleAuthenticatedPairingAck(rumor, issuer.privHex, { ...options, signal: first.signal }))
+      .toEqual({ status: 'cancelled' });
+    expect(rememberKnownPeersCalls).toEqual([]);
+
+    const second = new AbortController();
+    const keys = await import('@/src/lib/nostrKeys');
+    const derive = vi.spyOn(keys, 'derivePublicKeyHex').mockImplementationOnce(async () => {
+      second.abort();
+      return issuer.pubHex;
+    });
+    try {
+      const result = await handleAuthenticatedPairingAck(rumor, issuer.privHex, { ...options, signal: second.signal });
+      expect(second.signal.aborted).toBe(true);
+      expect(result).toEqual({ status: 'admitted', senderPubkeyHex: scanner.pubHex });
+      expect(rememberPendingContactCalls).toEqual([scanner.pubHex]);
+    } finally {
+      derive.mockRestore();
+    }
   });
 
   it('AC-ADMIT-1/AC-ADMIT-2: admissible nonce + valid card → admits, calling rememberKnownPeers strictly BEFORE rememberPendingContact (ADR-005)', async () => {

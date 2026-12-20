@@ -1,7 +1,7 @@
 /**
  * CallScreen.tsx — Full-screen in-call overlay (Story S7).
  *
- * Mounted in Layout.tsx alongside IncomingCallModal. Renders only when
+ * Loaded by ActiveCallOverlay when a call becomes active. Renders only when
  * callStore.active !== null. Presents a video/avatar grid, a bottom
  * controls bar (mute, camera, hang-up), and a participant list.
  *
@@ -156,6 +156,7 @@ function RemoteVideo({
         autoPlay
         playsInline
         style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '8px' }}
+        muted
         data-testid={`remote-video-${participant.pubkey.slice(0, 8)}`}
       />
       {participant.muted && (

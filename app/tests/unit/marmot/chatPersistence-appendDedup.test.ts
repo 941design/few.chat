@@ -274,3 +274,13 @@ describe('appendMessage resolves true iff a row was inserted or a placeholder su
     expect(await appendMessage('ret-2', makeMsg('p', { content: ANNOUNCEMENT }))).toBe(false);
   });
 });
+
+it('drops queued messages after the receiving account is replaced', async () => {
+  const owner = new AbortController();
+  const first = appendMessage('g', makeMsg('first'));
+  const queued = appendMessage('g', makeMsg('stale'), owner.signal);
+  owner.abort();
+  expect(await first).toBe(true);
+  expect(await queued).toBe(false);
+  expect((await loadMessages('g')).messages.map(m => m.id)).toEqual(['first']);
+});

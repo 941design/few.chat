@@ -679,6 +679,7 @@ export class CallManager {
     // Resolve group and roster for this offer
     const { groupId, rosterSnapshot } = await this._resolveGroupAndRoster(evt);
 
+    if (this.destroyed) return;
     // Authorization: sender must be in the resolved group's roster
     if (!rosterSnapshot.has(evt.senderPubkey)) {
       console.warn('[callManager] _handleOffer: sender not in roster, dropping', evt.senderPubkey);

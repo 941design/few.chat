@@ -60,20 +60,23 @@ async function retainInboundDm(
   peer: string,
   meta: { id: string; senderPubkey: string; createdAtMs: number },
   parsed: ReturnType<typeof parseDirectPayload>,
+  signal?: AbortSignal,
 ): Promise<{ id: string; createdAtMs: number } | null> {
   if (!parsed) return null;
   const threadId = directConversationId(peer);
-  await appendMessage(threadId, {
+  const message = {
     id: meta.id,
     content: parsed.content,
     senderPubkey: meta.senderPubkey,
     groupId: threadId,
     createdAt: meta.createdAtMs,
     ...(parsed.attachments ? { attachments: parsed.attachments } : {}),
-  });
-  if (isActiveView('dm', peer) && !isDeviceWipeFenced()) {
+  };
+  await appendMessage(threadId, message, signal);
+  if (signal?.aborted || isDeviceWipeFenced()) return null;
+  if (isActiveView('dm', peer)) {
     await resolvePendingSignalsForSlot({ kind: 'dm', peerPubkeyHex: peer }, meta.id, peer);
-    notifyStoreChangedLocally('chat', threadId);
+    if (!signal?.aborted && !isDeviceWipeFenced()) notifyStoreChangedLocally('chat', threadId);
   }
   return { id: meta.id, createdAtMs: meta.createdAtMs };
 }
@@ -97,6 +100,7 @@ async function retainInboundDm(
 export function subscribeDirectMessageNotifications(params: {
   ndk: NDK;
   inbox?: Pick<NDK, 'subscribe'>;
+  accountSignal?: AbortSignal;
   ownPubkeyHex: string;
   privateKeyHex: string;
   isAllowedSender: (peer: string) => boolean;
@@ -111,6 +115,9 @@ export function subscribeDirectMessageNotifications(params: {
 }): () => void {
   const { ndk, inbox = ndk, ownPubkeyHex, privateKeyHex, isAllowedSender, onContactChanged } = params;
   const ownLower = ownPubkeyHex.toLowerCase();
+  // Stopping NDK subscriptions cannot cancel an already-running async handler.
+  let stopped = false;
+  const inactive = () => params.accountSignal?.aborted || isDeviceWipeFenced();
 
   // kind-4 dedup key: event id (the outer event is the DM itself)
   const seenMessageIds = new Set<string>();
@@ -128,8 +135,8 @@ export function subscribeDirectMessageNotifications(params: {
     const write = (async () => {
       try {
         const parsed = await payload();
-        if (isDeviceWipeFenced() || !isAllowedSender(peer)) return null;
-        return await retainInboundDm(peer, { id, senderPubkey: peer, createdAtMs }, parsed);
+        if (inactive() || !isAllowedSender(peer)) return null;
+        return await retainInboundDm(peer, { id, senderPubkey: peer, createdAtMs }, parsed, params.accountSignal);
       } catch {
         logger.info('dm:retain-failed', { pubkey: peer.slice(0, 8) });
         return null;
@@ -148,7 +155,7 @@ export function subscribeDirectMessageNotifications(params: {
 
   const kind4Handler = async (event: IncomingDmEvent) => {
     // A device wipe is pending: whatever arrives now must not outlive it.
-    if (isDeviceWipeFenced()) return;
+    if (stopped || inactive()) return;
     const peer = (event.pubkey ?? '').toLowerCase();
     if (!peer || peer === ownLower) return;
     // AC-SEC-3/4: gate before dedup-set population and all side-effects.
@@ -181,6 +188,7 @@ export function subscribeDirectMessageNotifications(params: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const kind1059Handler = async (event: any) => {
     try {
+      if (stopped || inactive()) return;
       // openDmPlaneRumor (unwrapAndOpen) wants a NostrEvent shape (created_at: number).
       // NDKEvent has created_at?: number; supply a fallback rather than narrow upstream.
       const rumor = await openDmPlaneRumor(
@@ -189,12 +197,13 @@ export function subscribeDirectMessageNotifications(params: {
       );
       if (!rumor) return;
       // Unwrapping is async; a wipe may have started meanwhile. Drop with no side effects.
-      if (isDeviceWipeFenced()) return;
+      if (inactive()) return;
 
       // Pairing acknowledgements admit new contacts, so they must be handled
       // before the DM sender whitelist and without treating them as messages.
       if (rumor.kind === PAIRING_ACK_KIND) {
-        const result = await handleAuthenticatedPairingAck(rumor, privateKeyHex, { ndk });
+        const result = await handleAuthenticatedPairingAck(rumor, privateKeyHex, { ndk, signal: params.accountSignal });
+        if (inactive()) return;
         if (result.status === 'admitted') {
           incrementPendingContact(result.senderPubkeyHex);
           notifyStoreChangedLocally('known');
@@ -238,6 +247,8 @@ export function subscribeDirectMessageNotifications(params: {
 
   // ── cleanup ──────────────────────────────────────────────────────────────────
   const stopSubscriptions = () => {
+    if (stopped) return;
+    stopped = true;
     try {
       kind4Sub.stop?.();
     } catch {

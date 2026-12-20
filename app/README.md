@@ -75,3 +75,26 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/deployment) for more details.
+
+### Messaging startup
+
+In a fresh browser tab, inspect the User Timing marks in the Performance panel or run the following in DevTools.
+
+```js
+performance.getEntriesByType('mark')
+  .filter(entry => entry.name.startsWith('few:messaging:'))
+  .map(({ name, startTime }) => [name, Math.round(startTime)])
+```
+
+Times are milliseconds since navigation. Each mark records only the first occurrence in this document. No identity or message data is recorded.
+
+| Mark suffix | Meaning |
+| --- | --- |
+| `requested` | Identity bundle requested after the wipe check and any first-visit grace period |
+| `identity` | Local identity available in React, possibly before an external signer reconnects |
+| `groups` | Group account lease held and session installed |
+| `dm-subscribed` | Local DM handlers registered, prior to any guarantee of relay delivery |
+
+A quiet first visit gives the homepage 500 ms before requesting identity and messaging in parallel. Saved accounts, direct routes and early interaction bypass the delay. Background startup remains automatic. Missing marks can reflect a pending wipe, unsupported storage, another tab holding the group lease, or a connection failure. Compare fresh and returning visits separately.
+
+The relay suite's `dm-messaging-startup.spec.ts` holds individual development chunks to check both download paths. Use a static export for Lighthouse comparisons. The two environments have different bundling and timing.

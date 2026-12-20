@@ -1,3 +1,4 @@
+import { markMessagingStartup } from '@/src/lib/messagingStartup';
 import { beginRecovery, requestRecovery, approveRecovery, type RecoveryChallenge } from '@/src/lib/marmot/deviceRecovery';
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
@@ -182,6 +183,20 @@ const pageWipeGuard = createStoreWipeGuard({
     fetchPublishedBuildId: (signal) => fetchPublishedBuildId({ signal }),
   }),
 });
+
+// Global watchers and navigation do not consume per-message, reaction, poll
+// or profile revisions. Keep their provider stable during those updates.
+type SessionSignals = Pick<MarmotContextValue,
+  'activeGroups' | 'groups' | 'ready' | 'pendingInvitations' | 'knownPeersRevision' |
+  'blockedPeersRevision' | 'notifyContactsChanged' | 'getDmGroups' | 'whenDmGroupsReady' |
+  'getLiveMemberPubkeys' | 'sendGroupNotice'>;
+const SessionSignalsContext = createContext<SessionSignals | null>(null);
+
+export function useSessionSignals(): SessionSignals {
+  const signals = useContext(SessionSignalsContext);
+  if (!signals) throw new Error('Missing MarmotProvider');
+  return signals;
+}
 
 const MarmotContext = createContext<MarmotContextValue | null>(null);
 const notReady = () => new Error('Groups are not ready');
@@ -667,6 +682,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
           void reloadOverlay().catch((error) => { console.warn(error); ownDmGate.resolve(); });
           return;
         }
+        markMessagingStartup('groups');
         account.current = result.account;
         if (process.env.NODE_ENV !== 'production') {
           void import('@/src/lib/testHooks/marmotSession').then(({ installMarmotSessionTestHook }) => {
@@ -1057,7 +1073,19 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     knownPeersRevision, notifyKnownPeersChanged, contactsRevision, notifyContactsChanged,
     blockedPeersRevision, notifyBlockedPeersChanged,
   };
-  return <MarmotContext.Provider value={value}>{children}</MarmotContext.Provider>;
+  const ready = value.ready;
+  const signals = useMemo<SessionSignals>(() => ({
+    activeGroups, groups, ready, pendingInvitations, knownPeersRevision, blockedPeersRevision,
+    notifyContactsChanged, getDmGroups, whenDmGroupsReady, getLiveMemberPubkeys, sendGroupNotice,
+  }), [
+    activeGroups, groups, ready, pendingInvitations, knownPeersRevision, blockedPeersRevision,
+    notifyContactsChanged, getDmGroups, whenDmGroupsReady, getLiveMemberPubkeys, sendGroupNotice,
+  ]);
+  return (
+    <MarmotContext.Provider value={value}>
+      <SessionSignalsContext.Provider value={signals}>{children}</SessionSignalsContext.Provider>
+    </MarmotContext.Provider>
+  );
 }
 
 const DEFAULT_MARMOT: MarmotContextValue = {

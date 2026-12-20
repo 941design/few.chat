@@ -252,7 +252,10 @@ async function reconcileInitExclusive(
       const pre: Record<string, number> = {};
       for (const key of keys) pre[key] = state[slice][key] ?? 0;
       const stored: Record<string, number> = {};
-      for (const key of keys) stored[key] = await computeForKey(key);
+      for (const key of keys) {
+        if (shouldCommit && !shouldCommit()) return;
+        stored[key] = await computeForKey(key);
+      }
       // No await between reading the live bumps and the write.
       const next = { ...state[slice] };
       for (const key of keys) {
@@ -270,6 +273,7 @@ async function reconcileInitExclusive(
 
     const next: Record<string, number> = {};
     for (const key of keys) {
+      if (shouldCommit && !shouldCommit()) return;
       const n = await computeForKey(key);
       if (n > 0) next[key] = n;
     }
@@ -284,6 +288,7 @@ async function reconcileInitExclusive(
       const toReread = Array.from(initTouched[slice]);
       initTouched[slice].clear();
       for (const key of toReread) {
+        if (shouldCommit && !shouldCommit()) return;
         const n = await computeForKey(key);
         if (n > 0) next[key] = n;
         else delete next[key];
@@ -451,9 +456,11 @@ function countStoredUnread(ownPubkey: string): (groupId: string) => Promise<numb
         `few:messages:${groupId}`,
       );
       if (messages && messages.length > 0) {
-        return messages.filter((m) =>
-          m.createdAt > lastRead && String(m.senderPubkey ?? '').toLowerCase() !== own && !isHiddenPollMessage(m.content),
-        ).length;
+        let count = 0;
+        for (const m of messages) {
+          if (m.createdAt > lastRead && String(m.senderPubkey ?? '').toLowerCase() !== own && !isHiddenPollMessage(m.content)) count++;
+        }
+        return count;
       }
     } catch {
       // Non-fatal — group messages may not exist yet
@@ -571,7 +578,7 @@ export function clearJoinRequestGroup(groupId: string) {
  * condition is combined explicitly here. Routes through `reconcileInit` so a
  * live `incrementPendingContact` arriving during the recompute is not lost.
  */
-export async function initPendingContactCounts(): Promise<void> {
+export async function initPendingContactCounts(signal?: AbortSignal): Promise<void> {
   const isPendingNonArchived = (c: { pendingConfirmationSince?: string | null; archivedAt?: string | null }) =>
     Boolean(c.pendingConfirmationSince) && !c.archivedAt;
   const pendingKeys = Object.values(readStoredContacts())
@@ -582,7 +589,7 @@ export async function initPendingContactCounts(): Promise<void> {
       (c) => c.pubkeyHex.toLowerCase() === key && isPendingNonArchived(c),
     );
     return stillPending ? 1 : 0;
-  });
+  }, 'reread', undefined, undefined, false, () => !signal?.aborted);
 }
 
 /**
@@ -892,7 +899,7 @@ export function clearDirectMessageContact(peerPubkeyHex: string) {
  * noted above) and once more for `reconcileConfirmedContactDirectMessageCount`
  * (see that function's doc comment) before both converged on the raw read.
  */
-export async function initDirectMessageCounts(peerPubkeysHex: string[], ownPubkeyHex: string) {
+export async function initDirectMessageCounts(peerPubkeysHex: string[], ownPubkeyHex: string, signal?: AbortSignal) {
   // Key the slice by dmKey (lowercased peer) — matches incrementDirectMessage and
   // state.directMessages. A live DM during the scan is added to the scanned
   // peer's max(pre-scan, stored) count (the additive merge), so a stale computed
@@ -916,6 +923,9 @@ export async function initDirectMessageCounts(peerPubkeysHex: string[], ownPubke
   const keys = peerPubkeysHex
     .map(dmKey)
     .filter((key) => !isPendingConfirmation(key, storedList) && !archivedKeys.has(key));
+  // The additive scan has nothing to merge when no thread is eligible.
+  // An archive sweep still needs the normal serialized reconciliation.
+  if (!keys.length && !archivedKeys.size) return;
   const own = ownPubkeyHex.toLowerCase();
   const { get } = await import('idb-keyval');
   const storedIds: Record<string, string[]> = {};
@@ -923,15 +933,15 @@ export async function initDirectMessageCounts(peerPubkeysHex: string[], ownPubke
   await reconcileInit('directMessages', keys, async (key) => {
     // Read per key, after the chain wait: a thread read since entry stays read.
     const lastRead = loadDirectMessageLastRead()[key] ?? 0;
-    let unread: string[] = [];
+    const unread: string[] = [];
     try {
       const messages: Array<{ id: string; createdAt: number; senderPubkey: string }> | undefined = await get(
         `few:messages:dm:${key}`,
       );
       if (messages && messages.length > 0) {
-        unread = messages
-          .filter((m) => m.createdAt > lastRead && m.senderPubkey.toLowerCase() !== own)
-          .map((m) => m.id);
+        for (const m of messages) {
+          if (m.createdAt > lastRead && m.senderPubkey.toLowerCase() !== own) unread.push(m.id);
+        }
       }
     } catch {
       // A failed read is not "nothing stored": that peer keeps its count and record.
@@ -963,8 +973,8 @@ export async function initDirectMessageCounts(peerPubkeysHex: string[], ownPubke
     // absorb them into a live-only pre-scan count.
     const known = countedDirectMessageIds[key];
     return known ? pre + (storedIds[key] ?? []).filter((id) => !known.has(id)).length : Math.max(pre, stored);
-  });
-  dropDirectMessageCounters(archivedKeys);
+  }, false, () => !signal?.aborted);
+  if (!signal?.aborted) dropDirectMessageCounters(archivedKeys);
 }
 
 /** Removes in-memory DM counters for `keys` (never touches last-read timestamps). */
@@ -1085,15 +1095,15 @@ async function recountConfirmedContact(key: string, ownPubkeyHex: string): Promi
     const { get } = await import('idb-keyval');
     await reconcileInit('directMessages', [key], async (k) => {
       const lastRead = loadDirectMessageLastRead()[k] ?? 0;
-      let unread: string[] = [];
+      const unread: string[] = [];
       try {
         const messages: Array<{ id: string; createdAt: number; senderPubkey: string }> | undefined = await get(
           `few:messages:dm:${k}`,
         );
         if (messages && messages.length > 0) {
-          unread = messages
-            .filter((m) => m.createdAt > lastRead && m.senderPubkey.toLowerCase() !== own)
-            .map((m) => m.id);
+          for (const m of messages) {
+            if (m.createdAt > lastRead && m.senderPubkey.toLowerCase() !== own) unread.push(m.id);
+          }
         }
       } catch {
         // A failed read is not "nothing stored": keep the count and the record.

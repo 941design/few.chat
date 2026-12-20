@@ -173,3 +173,28 @@ describe('singleton basics', () => {
     expect(ssr.getNdk(newKey().sk)).toBeNull();
   });
 });
+
+describe('overlapping watcher connections', () => {
+  it('shares attempts within each pool only, and allows later reconnects', async () => {
+    const { sk } = newKey();
+    const [a, b, inbox, other] = await Promise.all([
+      client.connectNdk(sk), client.connectNdk(sk), client.connectInboxNdk(sk), client.connectInboxNdk(sk),
+    ]);
+    expect(a).toBe(b);
+    expect(inbox).toBe(other);
+    expect(inbox).not.toBe(a);
+    expect(NDK.prototype.connect).toHaveBeenCalledTimes(2);
+    await client.connectNdk(sk);
+    expect(NDK.prototype.connect).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not share across signer changes or retain a failed connection', async () => {
+    const { sk } = newKey();
+    vi.mocked(NDK.prototype.connect).mockRejectedValueOnce(new Error('offline'));
+    const first = client.connectNdk(sk);
+    const second = client.connectNdk(sk);
+    await Promise.all([expect(first).rejects.toThrow('offline'), expect(second).rejects.toThrow('offline')]);
+    await Promise.all([client.connectNdk(sk), client.connectNdk(newKey().sk)]);
+    expect(NDK.prototype.connect).toHaveBeenCalledTimes(3);
+  });
+});

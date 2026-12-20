@@ -3,13 +3,13 @@
  *
  * On first mount (client-side only):
  * 1. Load or generate a Nostr keypair from localStorage.
- * 2. Connect NDK to default relays.
- * 3. Publish kind 0 (metadata). KeyPackages (kind 30443) are published by MarmotContext.
+ * 2. Reconnect a configured external signer. Group publication belongs to MarmotContext.
  *
  * Provides pubkeyHex, npub, and (optionally) a NIP-46 signer to the app.
  * When signerMode === 'nip46', reconnects the stored session on mount (AC-SIGNER-6).
  */
 
+import { markMessagingStartup } from '@/src/lib/messagingStartup';
 import React, {
   createContext,
   useCallback,
@@ -30,7 +30,7 @@ import {
   type StoredNostrIdentity,
 } from '@/src/lib/nostrKeys';
 import { deriveIsFreshIdentity } from '@/src/lib/freshIdentity';
-import { buildNip46PermsParam, connectBunkerWithPermissions, loadNip46Session, loadVerifiedNip46Account, parseSignerAccountPubkey, requestVerifiedNip46Account, saveNip46Session } from '@/src/lib/nip46Perms';
+import { loadVerifiedNip46Account, parseSignerAccountPubkey } from '@/src/lib/signerAccount';
 import { postAccountChangedIfSwitched } from '@/src/lib/crossTab';
 import { detachBackupForReplace } from '@/src/lib/backup/suspension';
 import { getDeviceResetGeneration, getPendingDeviceWipe } from '@/src/lib/storage';
@@ -160,6 +160,10 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
     return () => signerAttempt.current === attempt && isCurrentDevice();
   }, [isCurrentDevice]);
 
+  useEffect(() => {
+    if (hydrated && identity) markMessagingStartup('identity');
+  }, [hydrated, identity]);
+
   // Initialize identity on client
   useEffect(() => {
     let cancelled = false;
@@ -205,11 +209,9 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
       }
 
       if (cancelled || !isCurrentDevice()) return;
-      let sessionPayload: string | null = null;
       if (isCurrent() && effectiveMode !== 'local') {
         if (typeof localStorage !== 'undefined') {
           if (effectiveMode === 'nip46') {
-            sessionPayload = loadNip46Session(localStorage);
             setSignerAccountPubkey(loadVerifiedNip46Account(localStorage));
           } else {
             setSignerAccountPubkey(parseSignerAccountPubkey(localStorage.getItem(STORAGE_KEYS.nip07Account)));
@@ -250,8 +252,22 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
 
       // AC-SIGNER-6: If previously in nip46 mode, restore session on mount.
       if (effectiveMode === 'nip46') {
+        setSignerReconnecting(true);
+        // Keep permission checks out of the local identity bundle.
+        let sessionPayload: string | null;
+        let remote: typeof import('@/src/lib/nip46Perms');
+        try {
+          remote = await import('@/src/lib/nip46Perms');
+          if (!isCurrent()) return;
+          sessionPayload = remote.loadNip46Session(localStorage);
+        } catch {
+          if (isCurrent()) {
+            setSignerError('connection_failed');
+            setSignerReconnecting(false);
+          }
+          return;
+        }
         if (sessionPayload) {
-          setSignerReconnecting(true);
           setSignerAvailable(false);
           try {
             const { connectNdk } = await import('@/src/lib/ndkClient');
@@ -264,7 +280,7 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
               if (typeof window !== 'undefined') window.open(url, '_blank');
             });
 
-            await _activateNip46Signer(restoredSigner, connectBunkerWithPermissions(restoredSigner), stored, isCurrent);
+            await _activateNip46Signer(restoredSigner, remote.connectBunkerWithPermissions(restoredSigner), stored, isCurrent);
           } catch (error) {
             if (isCurrent()) {
               if (error instanceof Nip46AccountMismatchError) {
@@ -284,6 +300,7 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
             if (isCurrent()) setSignerReconnecting(false);
           }
         } else {
+          setSignerReconnecting(false);
           setSignerError('connection_failed');
           setSignerAvailable(false);
         }
@@ -339,6 +356,8 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
   ): Promise<void> {
     const verified = await raceWithTimeout(connect.then(async (user) => {
       if (!isCurrent()) return null;
+      const { requestVerifiedNip46Account } = await import('@/src/lib/nip46Perms');
+      if (!isCurrent()) return null;
       return { user, account: await requestVerifiedNip46Account(signer) };
     }), BUNKER_TIMEOUT_MS);
     if (!verified || !isCurrent()) return;
@@ -351,6 +370,7 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
     // before the signer is applied: applyNdkSigner sticks until a disconnect,
     // so a failed activation must not leave it bound while the mode stays local.
     const { applyNdkSigner } = await import('@/src/lib/ndkClient');
+    const { saveNip46Session } = await import('@/src/lib/nip46Perms');
     const { createNip46EventSigner, activeEventSignerOverride } = await import('@/src/lib/marmot/signerAdapter');
     if (!isCurrent()) return;
     const eventSigner = createNip46EventSigner(signer);
@@ -477,6 +497,7 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
 
     try {
       const { connectNdk, getNdkInstance } = await import('@/src/lib/ndkClient');
+      const { buildNip46PermsParam } = await import('@/src/lib/nip46Perms');
       const { NDKNip46Signer, NDKPrivateKeySigner } = await import('@nostr-dev-kit/ndk');
 
       let ndk = getNdkInstance();
@@ -554,6 +575,7 @@ export function NostrIdentityProvider({ children }: { children: React.ReactNode 
     try {
       const { connectNdk, getNdkInstance } = await import('@/src/lib/ndkClient');
       const { NDKNip46Signer } = await import('@nostr-dev-kit/ndk');
+      const { connectBunkerWithPermissions } = await import('@/src/lib/nip46Perms');
 
       let ndk = getNdkInstance();
       if (!ndk) {

@@ -436,6 +436,30 @@ describe('subscribeDirectMessageNotifications', () => {
     expect(JSON.stringify([capturedLoggerInfo.mock.calls, capturedLoggerWarn.mock.calls, capturedLoggerError.mock.calls])).not.toContain(signature);
   });
 
+  it.each([true, false])('finishes in-flight deliveries only for the same owner (account changed: %s)', async (changed) => {
+    const owner = new AbortController();
+    vi.mocked(unwrapAndOpen).mockResolvedValue({
+      id: 'late', pubkey: PEER_PUB, kind: 14, content: 'late', tags: [], created_at: 1700000000,
+    });
+    const ndk = makeFakeNdk();
+    const isAllowedSender = vi.fn(() => true);
+    const stop = subscribeDirectMessageNotifications({
+      ndk: ndk as never, ownPubkeyHex: OWN_PUB, privateKeyHex: OWN_PRIV, isAllowedSender, accountSignal: owner.signal,
+    });
+    const pending = emitEvent(ndk.subs.find(s => JSON.stringify(s.filter).includes('[1059]'))!, { id: 'wrap' });
+    stop();
+    if (changed) owner.abort();
+    await pending;
+    expect(unwrapAndOpen).toHaveBeenCalledOnce();
+    if (!changed) {
+      expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB, 'late');
+      return;
+    }
+    expect(isAllowedSender).not.toHaveBeenCalled();
+    expect(rememberContact).not.toHaveBeenCalled();
+    expect(incrementDirectMessage).not.toHaveBeenCalled();
+  });
+
   it('AC-INBOX-1 unwraps pairing acknowledgements once and notifies only on fresh admission', async () => {
     vi.mocked(handleAuthenticatedPairingAck)
       .mockResolvedValueOnce({ status: 'admitted', senderPubkeyHex: PEER_PUB })
@@ -463,7 +487,7 @@ describe('subscribeDirectMessageNotifications', () => {
     await emitEvent(kind1059Sub, wrap);
 
     expect(unwrapAndOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(wrap), OWN_PRIV);
-    expect(handleAuthenticatedPairingAck).toHaveBeenCalledExactlyOnceWith(rumor, OWN_PRIV, { ndk });
+    expect(handleAuthenticatedPairingAck).toHaveBeenCalledExactlyOnceWith(rumor, OWN_PRIV, { ndk, signal: undefined });
     expect(notifyStoreChangedLocally).toHaveBeenCalledExactlyOnceWith('known');
     expect(incrementPendingContact).toHaveBeenCalledExactlyOnceWith(PEER_PUB);
     expect(onContactChanged).toHaveBeenCalledOnce();

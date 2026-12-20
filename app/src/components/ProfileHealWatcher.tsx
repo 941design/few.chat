@@ -71,9 +71,9 @@
 import { connectInboxNdk, connectNdk, useInboxRevision } from '@/src/lib/ndkClient';
 import { useEffect, useRef } from 'react';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
-import { useMarmot } from '@/src/context/MarmotContext';
+import { useSessionSignals } from '@/src/context/MarmotContext';
 import { useProfile } from '@/src/context/ProfileContext';
-import { loadKnownPeers } from '@/src/lib/knownPeers';
+import { usePeerAccess, useAccountLifetime } from '@/src/context/PeerAccess';
 import { listContacts, readStoredContacts } from '@/src/lib/contacts';
 import { readContactEntry } from '@/src/lib/contactCache';
 import { GIFT_WRAP_KIND } from '@/src/lib/directMessages';
@@ -357,7 +357,7 @@ export async function applyInboundReachabilitySignal(
 export default function ProfileHealWatcher() {
   const { hydrated, pubkeyHex, privateKeyHex } = useNostrIdentity();
   const inboxRevision = useInboxRevision();
-  const { activeGroups: groups, knownPeersRevision, notifyContactsChanged } = useMarmot();
+  const { activeGroups: groups, notifyContactsChanged } = useSessionSignals();
   const { profile } = useProfile();
 
   // Live ref to the contacts change-signal so the long-lived subscription
@@ -377,10 +377,8 @@ export default function ProfileHealWatcher() {
     groupsRef.current = groups;
   }, [groups]);
 
-  const knownPeersRef = useRef(loadKnownPeers());
-  useEffect(() => {
-    knownPeersRef.current = loadKnownPeers();
-  }, [groups, knownPeersRevision]);
+  const { knownPeersRef } = usePeerAccess();
+  const owner = useAccountLifetime();
 
   const profileRef = useRef<UserProfile>(profile);
   useEffect(() => {
@@ -391,6 +389,7 @@ export default function ProfileHealWatcher() {
     if (!hydrated || !pubkeyHex || !privateKeyHex) return;
     if (typeof window === 'undefined') return;
 
+    const accountSignal = owner.current!.signal;
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
     let intervalId: ReturnType<typeof setInterval> | undefined;
@@ -480,7 +479,7 @@ export default function ProfileHealWatcher() {
               { ...event, created_at: event.created_at ?? Math.floor(Date.now() / 1000) },
               ownPrivateKeyHex,
             );
-            if (!rumor) return;
+            if (accountSignal.aborted || !rumor) return;
             const senderHex = rumor.pubkey.toLowerCase();
             const decision = decideDispatch(rumor.kind);
             if (decision.action === 'ignore') return;
@@ -493,6 +492,7 @@ export default function ProfileHealWatcher() {
                 // answering. A no-op when we track no schedule for them.
                 await applyInboundReachabilitySignal(senderHex, Math.floor(Date.now() / 1000));
               }
+              if (accountSignal.aborted) return;
               await handleProfileRequest(rumor, senderHex, {
                 ...gateCtx(),
                 ndk,
@@ -504,7 +504,7 @@ export default function ProfileHealWatcher() {
               // Only re-derive the contacts surfaces when the announce actually
               // updated a displayed value (won LWW) — a stale/gate-dropped
               // announce changes nothing to show (epic: contacts-live-updates).
-              if (wrote) notifyContactsChangedRef.current();
+              if (wrote && !accountSignal.aborted) notifyContactsChangedRef.current();
             }
           } catch {
             // Foreign key, not addressed to us, malformed, or a non-profile

@@ -141,11 +141,11 @@ export default function AddPage(): JSX.Element {
   // ONLY the pure marker-extraction addDeepLink.ts already does (never a
   // second `parseContactCard`/decode call) — `deriveInviterName` below is
   // what actually decodes, for display only.
-  const [cardPayload, setCardPayload] = useState<string | null>(null);
-  useEffect(() => {
-    const hash = readLocationHash(typeof window === 'undefined' ? undefined : window);
-    setCardPayload(extractCardPayloadFromHash(hash));
-  }, []);
+  // The client-only page can mount after identity hydration. Take the
+  // snapshot before the first effect decides whether to add the contact.
+  const [cardPayload] = useState(() =>
+    extractCardPayloadFromHash(readLocationHash(typeof window === 'undefined' ? undefined : window)),
+  );
 
   const inviterName = useMemo(
     () => (cardPayload !== null ? deriveInviterName(cardPayload) : null),
@@ -157,17 +157,6 @@ export default function AddPage(): JSX.Element {
   // link and hasn't yet submitted the welcome screen (AC-CONTACT-1). A
   // returning user (isFreshIdentity === false) is never true here, so their
   // flow below is byte-identical to pre-S3 behavior (AC-RETURN-1).
-  //
-  // Implicit ordering dependency (gate-remediation, Finding C): this reads
-  // `cardPayload`, which the effect above commits asynchronously (one tick
-  // after mount) — `hydrated`/`isFreshIdentity` from useNostrIdentity() also
-  // flip true asynchronously, on a separate effect in a separate provider.
-  // `showContactWelcome` is only correct because `cardPayload` is already
-  // committed (non-null-or-confirmed-null) by the time `hydrated &&
-  // isFreshIdentity` becomes true in practice. A future refactor of either
-  // effect's timing (e.g. deferring the hash read, or resolving identity
-  // synchronously) could silently flip this comparison's assumptions —
-  // re-verify AC-CONTACT-1 if either effect's scheduling changes.
   const showContactWelcome = hydrated && isFreshIdentity && cardPayload !== null && !welcomeConfirmed;
 
   function handleContactWelcomeSubmit(): void {

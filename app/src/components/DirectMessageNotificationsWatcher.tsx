@@ -1,12 +1,13 @@
+import { markMessagingStartup } from '@/src/lib/messagingStartup';
 import { connectInboxNdk, connectNdk, useInboxRevision } from '@/src/lib/ndkClient';
 import { useEffect, useRef } from 'react';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { initDirectMessageCounts, initPendingContactCounts } from '@/src/lib/unreadStore';
 import { readStoredContacts } from '@/src/lib/contacts';
 import type { StoredContact } from '@/src/lib/contacts';
-import { useMarmot } from '@/src/context/MarmotContext';
-import { isAllowedDmSenderComposite, loadBlockedPeers } from '@/src/lib/blockedPeers';
-import { loadKnownPeers } from '@/src/lib/knownPeers';
+import { useSessionSignals } from '@/src/context/MarmotContext';
+import { isAllowedDmSenderComposite } from '@/src/lib/blockedPeers';
+import { usePeerAccess, useAccountLifetime } from '@/src/context/PeerAccess';
 
 /**
  * Builds the peer list the startup batch scan (`initDirectMessageCounts`)
@@ -31,8 +32,9 @@ export function buildInitDirectMessagePeerList(
 
 export default function DirectMessageNotificationsWatcher() {
   const { hydrated, pubkeyHex, privateKeyHex } = useNostrIdentity();
+  const owner = useAccountLifetime();
   const inboxRevision = useInboxRevision();
-  const { groups, getDmGroups, whenDmGroupsReady, knownPeersRevision, blockedPeersRevision, notifyContactsChanged } = useMarmot();
+  const { getDmGroups, whenDmGroupsReady, notifyContactsChanged } = useSessionSignals();
 
   // Live ref to the contacts change-signal so the long-lived subscription
   // callback can bump it after an inbound-DM rememberContact write without
@@ -41,22 +43,7 @@ export default function DirectMessageNotificationsWatcher() {
   const notifyContactsChangedRef = useRef(notifyContactsChanged);
   useEffect(() => { notifyContactsChangedRef.current = notifyContactsChanged; }, [notifyContactsChanged]);
 
-  // Ever-known peers ref — refreshed whenever groups change (when MarmotContext's
-  // maintenance effect may have updated lp_knownPeers_v1) OR when
-  // knownPeersRevision bumps (an out-of-band write, e.g. manual add-contact-by-npub,
-  // that doesn't correlate with a groups change).
-  const knownPeersRef = useRef(loadKnownPeers());
-  useEffect(() => { knownPeersRef.current = loadKnownPeers(); }, [groups, knownPeersRevision]);
-  // Block-set ref (epic: block-contact, S2) — refreshed whenever groups/knownPeers
-  // would refresh (the same out-of-band triggers) OR when blockedPeersRevision
-  // bumps (an archiveContact/unarchiveContact call, S1's dedicated counter — kept
-  // separate from knownPeersRevision per MarmotContext's own doc). A peer blocked
-  // while this watcher is already mounted is picked up on the very next inbound
-  // event via this ref, with NO subscription teardown/rebuild (AC-INBOUND-3).
-  const blockedPeersRef = useRef(loadBlockedPeers());
-  useEffect(() => {
-    blockedPeersRef.current = loadBlockedPeers();
-  }, [groups, knownPeersRevision, blockedPeersRevision]);
+  const { knownPeersRef, blockedPeersRef } = usePeerAccess();
 
   useEffect(() => {
     if (!hydrated || !pubkeyHex || !privateKeyHex) return;
@@ -67,32 +54,30 @@ export default function DirectMessageNotificationsWatcher() {
     let unsubscribe: (() => void) | null = null;
 
     const ownPubkey = pubkeyHex;
+    const accountSignal = owner.current!.signal;
 
     void (async () => {
       try {
         const peerPubkeys = buildInitDirectMessagePeerList(readStoredContacts(), ownPubkey);
-        await initDirectMessageCounts(peerPubkeys, ownPubkey);
-        // Initialise the pending-contact bell from persisted contact state so a
-        // pending contact carried over from a previous session appears without a
-        // new event (epic: pending-contact-notification, AC-LIFE-2). Derives its
-        // own key list from readStoredContacts(), so no peer list is passed.
-        await initPendingContactCounts();
-        if (cancelled) return;
-
-        const [inbox, ndk] = await Promise.all([connectInboxNdk(privateKeyHex), connectNdk(privateKeyHex)]);
-        if (cancelled) return;
-
-        const { subscribeDirectMessageNotifications } = await import(
-          '@/src/lib/directMessageNotifications'
-        );
+        // Counts and the relay pools are independent. Wait for all of them
+        // before installing the subscription so replay cannot race the scan.
+        const [inbox, ndk, { subscribeDirectMessageNotifications }] = await Promise.all([
+          connectInboxNdk(privateKeyHex),
+          connectNdk(privateKeyHex),
+          import('@/src/lib/directMessageNotifications'),
+          initDirectMessageCounts(peerPubkeys, ownPubkey, accountSignal),
+          initPendingContactCounts(accountSignal),
+        ]);
+        if (cancelled || accountSignal.aborted) return;
         await Promise.race([
           whenDmGroupsReady(),
           new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
         ]);
-        if (cancelled) return;
+        if (cancelled || accountSignal.aborted) return;
         unsubscribe = subscribeDirectMessageNotifications({
           inbox,
           ndk,
+          accountSignal,
           ownPubkeyHex: ownPubkey,
           privateKeyHex,
           isAllowedSender: (peer) => isAllowedDmSenderComposite(
@@ -104,6 +89,7 @@ export default function DirectMessageNotificationsWatcher() {
           ),
           onContactChanged: () => notifyContactsChangedRef.current(),
         });
+        markMessagingStartup('dm-subscribed');
       } catch (err) {
         console.warn('[DMNotifications] subscribe failed:', err);
       }

@@ -308,6 +308,7 @@ export async function sendPairingAck(params: SendPairingAckParams): Promise<Pair
 // ── handlePairingAck — unwrap, validate, sender-bind, admit ────────────
 
 export type HandlePairingAckResult =
+  | { status: 'cancelled' }
   /** `giftWrapEvent` could not be unwrapped as a gift wrap addressed to us at all — not necessarily a pairing-ack (could be any foreign/malformed kind-1059). Caller should fall through to its existing dispatch. */
   | { status: 'unwrap-failed' }
   /** Unwrapped successfully, but the inner rumor's kind is not `PAIRING_ACK_KIND` — caller should fall through to its existing dispatch (e.g. Welcome/join-request). */
@@ -397,7 +398,7 @@ export async function handlePairingAck(
 export async function handleAuthenticatedPairingAck(
   rumor: UnsignedRumor,
   ownPrivateKeyHex: string,
-  opts?: { nowSec?: number; ndk?: NDK },
+  opts?: { nowSec?: number; ndk?: NDK; signal?: AbortSignal },
 ): Promise<HandlePairingAckResult> {
   try {
     // Step 2: kind gate — caller falls through to its existing dispatch.
@@ -426,6 +427,7 @@ export async function handleAuthenticatedPairingAck(
     // Step 5: nonce admissibility, called verbatim — never re-derive the
     // grace math here.
     const admissible = await isNonceAdmissible(payload.nonce, nowSec);
+    if (opts?.signal?.aborted || isDeviceWipeFenced()) return { status: 'cancelled' };
     if (!admissible) {
       return { status: 'nonce-inadmissible' };
     }
@@ -490,6 +492,7 @@ export async function handleAuthenticatedPairingAck(
     if (opts?.ndk && !senderIsBlocked && !isDeviceWipeFenced()) {
       try {
         const ownPubkeyHex = await derivePublicKeyHex(ownPrivateKeyHex);
+        if (opts.signal?.aborted || isDeviceWipeFenced()) return { status: 'admitted', senderPubkeyHex: senderHex };
         await sendProfileAnnounce({
           ndk: opts.ndk,
           recipientPubkeyHex: senderHex,

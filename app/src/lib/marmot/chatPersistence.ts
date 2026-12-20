@@ -467,8 +467,9 @@ export async function loadMessages(
  * placeholder superseded); false for an insert-if-absent no-op. Callers that
  * count "new messages" (chatHandler's version bump / unread) gate on it.
  */
-export function appendMessage(groupId: string, message: ChatMessage): Promise<boolean> {
-  return serialised(groupId, async () => (await insertIfAbsentLocked(groupId, message)) === 'inserted');
+export function appendMessage(groupId: string, message: ChatMessage, signal?: AbortSignal): Promise<boolean> {
+  return serialised(groupId, async () => !signal?.aborted &&
+    (await insertIfAbsentLocked(groupId, message, undefined, signal)) === 'inserted');
 }
 
 /**
@@ -477,9 +478,10 @@ export function appendMessage(groupId: string, message: ChatMessage): Promise<bo
  */
 type DeliveryResult = 'inserted' | 'duplicate' | 'conflict';
 
-async function insertIfAbsentLocked(groupId: string, message: ChatMessage, declineId?: string): Promise<DeliveryResult> {
+async function insertIfAbsentLocked(groupId: string, message: ChatMessage, declineId?: string, signal?: AbortSignal): Promise<DeliveryResult> {
   const key = storageKey(groupId);
   const existing = (await get<ChatMessage[]>(key)) ?? [];
+  if (signal?.aborted) return 'duplicate';
   const existingIndex = existing.findIndex((m) => m.id === message.id);
   // Existing versions included the claimed recipient in the derived row id.
   // Keep those ids addressable by withdrawal, but never let a sponsor change

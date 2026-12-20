@@ -1,15 +1,17 @@
-import { Button, ChakraProvider, Stack, Text } from '@chakra-ui/react';
+import ReloadSession from '@/src/components/ReloadSession';
+import { markMessagingStartup, yieldBeforeMount } from '@/src/lib/messagingStartup';
+import { ChakraProvider } from '@chakra-ui/react';
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
 import Router from 'next/router';
 import DeviceWipeGate, { transientColorMode } from '@/src/components/DeviceWipeGate';
 import Layout from '@/src/components/Layout';
 import StorageWarning from '@/src/components/StorageWarning';
-import { LanguageProvider, useCopy, useLanguage } from '@/src/context/LanguageContext';
+import { LanguageProvider, useLanguage } from '@/src/context/LanguageContext';
 import { useEffect, useState } from 'react';
 import { STORAGE_KEYS } from '@/src/types';
 import { revealPage } from '@/src/lib/pendingPaint';
-import type { NavigationState } from '@/src/components/AccountSession';
+import type { NavigationState } from '@/src/components/IdentitySession';
 import { AppThemeProvider, useAppTheme } from '@/src/hooks/useMoodTheme';
 import { useUpdateChecker } from '@/src/hooks/useUpdateChecker';
 import UpdateBanner from '@/src/components/UpdateBanner';
@@ -17,19 +19,14 @@ import dynamic from 'next/dynamic';
 // Dev-only e2e hook (window.__fewPublishDm); inert in production builds.
 import '@/src/lib/dmPublishTestBridge';
 
-// Shown in place of the page when the account bundle fails to download.
-function ReloadSession() {
-  const copy = useCopy();
-  return (
-    <Stack align="flex-start" spacing={4} py={6} data-testid="session-load-failed">
-      <Text role="alert">{copy.layout.sessionLoadFailed}</Text>
-      <Button onClick={() => window.location.reload()}>{copy.updateBanner.reload}</Button>
-    </Stack>
-  );
-}
-
 // Keep the provider tree mounted when the route changes.
-const AccountSession = dynamic(() => import('@/src/components/AccountSession'), {
+const IdentitySession = dynamic(() => {
+  markMessagingStartup('requested');
+  const identity = import('@/src/components/IdentitySession');
+  // Preload alongside identity. The mounted boundary handles download errors.
+  void import('@/src/components/AccountSession').catch(() => {});
+  return identity.then(yieldBeforeMount);
+}, {
   ssr: false,
   loading: ({ error }) => error ? <ReloadSession /> : null,
 });
@@ -99,9 +96,9 @@ function RevealWhenSettled() {
 }
 
 // Scheduling the account import should not re-render the public layout.
-function SessionLoader({ home, ...props }: React.ComponentProps<typeof AccountSession> & { home: boolean }) {
+function SessionLoader({ home, ...props }: React.ComponentProps<typeof IdentitySession> & { home: boolean }) {
   const started = useSessionStart(home);
-  return started ? <AccountSession {...props} /> : null;
+  return started ? <IdentitySession {...props} /> : null;
 }
 
 function AppShell({ Component, pageProps, router, preview = false }: AppProps & { preview?: boolean }) {

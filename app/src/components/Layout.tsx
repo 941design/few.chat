@@ -1,4 +1,4 @@
-import type { NavigationState } from '@/src/components/AccountSession';
+import type { NavigationState } from '@/src/components/IdentitySession';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Box,

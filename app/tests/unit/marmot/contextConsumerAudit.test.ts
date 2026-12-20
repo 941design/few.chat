@@ -70,7 +70,7 @@ it('AC-CTXT-1: every context field has a production consumer or an explicit acce
       }
       for (const binding of bindings.elements) {
         const imported = (binding.propertyName ?? binding.name).text;
-        if (imported === 'useMarmot') hooks.add(binding.name.text);
+        if (imported === 'useMarmot' || imported === 'useSessionSignals') hooks.add(binding.name.text);
         if (['PairingDigestDispatch', 'applyPairingAdmissionDigest', 'resolveAndApplyPairingAdmissionDigest'].includes(imported)) {
           legacyImports.push(`${file}: ${imported}`);
         }

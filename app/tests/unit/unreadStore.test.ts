@@ -2068,3 +2068,38 @@ it('keeps chat and join badges visible while link expiry badges follow the manag
   expect(unread.useUnreadCounts().inviteExpiries[id]).toBe(1);
   expect(visible.inviteExpiries[id] ?? 0).toBe(MANAGE_LINKS_ENABLED ? 1 : 0);
 });
+
+it('stops reading an old account between threads and releases the scan queue', async () => {
+  const { get } = await import('idb-keyval');
+  const { initDirectMessageCounts } = await import('@/src/lib/unreadStore');
+  const owner = new AbortController();
+  const read = vi.mocked(get);
+  read.mockClear();
+  read.mockImplementationOnce(async () => { owner.abort(); return []; });
+  await initDirectMessageCounts(['one', 'two'], 'old', owner.signal);
+  await initDirectMessageCounts(['three'], 'new');
+  expect(read.mock.calls.map(([key]) => key)).toEqual(['few:messages:dm:one', 'few:messages:dm:three']);
+});
+
+it('leaves the pending bell untouched on abort and allows the next scan to run', async () => {
+  const { initPendingContactCounts, useUnreadCounts, clearPendingContact } = await import('@/src/lib/unreadStore');
+  const { rememberPendingContact } = await import('@/src/lib/contacts');
+  const peer = '3b'.repeat(32);
+  rememberPendingContact(peer);
+  const owner = new AbortController();
+  const scan = initPendingContactCounts(owner.signal);
+  owner.abort();
+  await scan;
+  expect(useUnreadCounts().pendingContacts[peer]).toBeUndefined();
+  await initPendingContactCounts();
+  expect(useUnreadCounts().pendingContacts[peer]).toBe(1);
+  clearPendingContact(peer);
+});
+
+it('does not open any message history for an empty account', async () => {
+  const { get } = await import('idb-keyval');
+  const { initDirectMessageCounts } = await import('@/src/lib/unreadStore');
+  vi.mocked(get).mockClear();
+  await initDirectMessageCounts([], 'owner');
+  expect(get).not.toHaveBeenCalled();
+});

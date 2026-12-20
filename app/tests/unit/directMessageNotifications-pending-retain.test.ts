@@ -156,6 +156,7 @@ describe('kind-1059 — retain while pending (AC-DM-1/2)', () => {
         groupId: directConversationId(PEER),
         createdAt: 1_800_000_000 * 1000,
       }),
+      undefined,
     );
   });
 
@@ -192,6 +193,7 @@ describe('kind-1059 — retain while pending (AC-DM-1/2)', () => {
     expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
     expect(appendMessage).toHaveBeenCalledWith(
       directConversationId(PEER), expect.objectContaining({ id: 'rumor-normal', content: 'normal' }),
+      undefined,
     );
   });
 });
@@ -212,6 +214,7 @@ describe('kind-4 — retain while pending (AC-DM-1/2)', () => {
     expect(appendMessage).toHaveBeenCalledWith(
       directConversationId(PEER),
       expect.objectContaining({ id: 'evt-4', content: 'held-4', senderPubkey: PEER, createdAt: 1_800_000_000 * 1000 }),
+      undefined,
     );
   });
 
@@ -225,6 +228,7 @@ describe('kind-4 — retain while pending (AC-DM-1/2)', () => {
     expect(incrementDirectMessage).toHaveBeenCalledTimes(1);
     expect(appendMessage).toHaveBeenCalledWith(
       directConversationId(PEER), expect.objectContaining({ id: 'evt-4b', content: 'legacy' }),
+      undefined,
     );
   });
 });

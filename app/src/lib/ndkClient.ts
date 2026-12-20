@@ -12,6 +12,19 @@ import { createInboxAuthHandler } from './ndkInboxAuth';
 let ndkInstance: NDK | null = null;
 let inboxNdk: NDK | undefined;
 
+// Share only overlapping connection attempts for one pool. Never cache a
+// success, failure or an attempt that belongs to a previous signer.
+const connecting = new WeakMap<NDK, Promise<void>>();
+function connectPool(pool: NDK) {
+  const pending = connecting.get(pool);
+  if (pending) return pending;
+  const attempt = pool.connect(2500).finally(() => {
+    if (connecting.get(pool) === attempt) connecting.delete(pool);
+  });
+  connecting.set(pool, attempt);
+  return attempt;
+}
+
 /** Only subscriptions and their configured targets are exposed on the authenticated pool. */
 export type InboxReader = Pick<NDK, 'subscribe' | 'explicitRelayUrls'>;
 
@@ -65,7 +78,7 @@ export function getNdk(privateKeyHex?: string): NDK | null {
  */
 export async function connectNdk(privateKeyHex: string): Promise<NDK> {
   const ndk = getNdk(privateKeyHex)!;
-  await ndk.connect(2500);
+  await connectPool(ndk);
   return ndk;
 }
 
@@ -86,7 +99,7 @@ export async function connectInboxNdk(privateKeyHex: string): Promise<InboxReade
     inboxNdk = reader;
   }
   const reader = inboxNdk;
-  await reader.connect(2500);
+  await connectPool(reader);
   if (reader !== inboxNdk) throw new Error('Inbox account changed during connection');
   return reader;
 }
@@ -103,6 +116,7 @@ export function useInboxRevision() {
 }
 
 function closeInbox() {
+  if (ndkInstance) connecting.delete(ndkInstance);
   const reader = inboxNdk;
   if (!reader) return;
   inboxNdk = undefined;
@@ -216,6 +230,7 @@ export function applyRelayChangesToPool(
   for (const url of previousUrls) {
     if (!nextSet.has(url)) ndk.pool.removeRelay(tryNormalizeRelayUrl(url) ?? url);
   }
+  connecting.delete(ndk);
   ndk.explicitRelayUrls = nextUrls;
 }
 

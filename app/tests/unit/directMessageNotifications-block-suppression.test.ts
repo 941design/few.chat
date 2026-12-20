@@ -324,19 +324,11 @@ describe('DirectMessageNotificationsWatcher.tsx — block-set ref wiring (source
     'utf8',
   );
 
-  it('imports isBlockedPeer/loadBlockedPeers from blockedPeers.ts and reads blockedPeersRevision from useMarmot()', () => {
-    expect(WATCHER_SOURCE).toMatch(/from ['"]@\/src\/lib\/blockedPeers['"]/);
-    expect(WATCHER_SOURCE).toMatch(/blockedPeersRevision/);
-  });
-
-  it('declares a blockedPeersRef initialized from loadBlockedPeers()', () => {
-    expect(WATCHER_SOURCE).toMatch(/blockedPeersRef\s*=\s*useRef\(loadBlockedPeers\(\)\)/);
-  });
-
-  it('refreshes blockedPeersRef in a useEffect keyed on [groups, knownPeersRevision, blockedPeersRevision]', () => {
-    expect(WATCHER_SOURCE).toMatch(
-      /useEffect\(\(\)\s*=>\s*\{\s*blockedPeersRef\.current\s*=\s*loadBlockedPeers\(\);\s*\},\s*\[groups,\s*knownPeersRevision,\s*blockedPeersRevision\]\)/,
-    );
+  it('reads shared peer sets refreshed before subscriptions on account, group and block changes', () => {
+    expect(WATCHER_SOURCE).toContain('const { knownPeersRef, blockedPeersRef } = usePeerAccess()');
+    const provider = fs.readFileSync(path.join(APP_ROOT, 'src/context/PeerAccess.tsx'), 'utf8');
+    expect(provider).toMatch(/useLayoutEffect\(\(\) => \{\s*blockedPeersRef.current = loadBlockedPeers\(\);\s*\}, \[pubkeyHex, groups, knownPeersRevision, blockedPeersRevision\]/);
+    expect(provider).toMatch(/knownPeersRef.current = loadKnownPeers\(\);\s*\}, \[pubkeyHex, groups, knownPeersRevision\]/);
   });
 
   it('the injected isAllowedSender closure passed to subscribeDirectMessageNotifications reads blockedPeersRef.current', () => {

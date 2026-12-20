@@ -21,9 +21,7 @@ describe('IncomingCallWatcher — block deny wiring', () => {
     expect(SOURCE).toMatch(/isBlockedCaller:\s*\(pk: string\)\s*=>\s*isBlockedPeer\(pk,\s*blockedPeersRef\.current\)/);
   });
 
-  it('refreshes the blocked-peers ref when blockedPeersRevision bumps', () => {
-    expect(SOURCE).toMatch(
-      /blockedPeersRef\.current = loadBlockedPeers\(\);\s*\},\s*\[groups,\s*knownPeersRevision,\s*blockedPeersRevision\]\)/,
-    );
+  it('shares the live block set with DM notifications', () => {
+    expect(SOURCE).toContain('const { knownPeersRef, blockedPeersRef } = usePeerAccess()');
   });
 });

@@ -151,12 +151,13 @@ describe('verified signer account binding', () => {
     unmount?.();
   });
 
-  it('exposes the bunker account across reloads after its permissions invalidate the session', () => {
+  it('exposes the bunker account across reloads after its permissions invalidate the session', async () => {
     localStorage.setItem(STORAGE_KEYS.signerMode, 'nip46');
     localStorage.setItem(STORAGE_KEYS.nip46Session, payload);
     localStorage.setItem(STORAGE_KEYS.nip46Account, JSON.stringify({ source: 'get_public_key', pubkey: bunkerAccount }));
     const first = mountIdentity();
-    expect(first.read()).toMatchObject({ signerAccountPubkey: bunkerAccount, signerError: 'connection_failed' });
+    expect(first.read()).toMatchObject({ signerAccountPubkey: bunkerAccount, signerAvailable: false, signerReconnecting: true });
+    await vi.waitFor(() => expect(first.read()).toMatchObject({ signerError: 'connection_failed', signerReconnecting: false }));
     expect(localStorage.getItem(STORAGE_KEYS.nip46Session)).toBeNull();
     first.unmount?.();
 

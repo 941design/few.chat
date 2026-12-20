@@ -18,10 +18,10 @@
 import { connectInboxNdk, connectNdk, useInboxRevision } from '@/src/lib/ndkClient';
 import { useEffect, useRef } from 'react';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
-import { useMarmot } from '@/src/context/MarmotContext';
+import { useSessionSignals } from '@/src/context/MarmotContext';
 import { isAllowedDmSender } from '@/src/lib/walledGarden';
-import { loadKnownPeers } from '@/src/lib/knownPeers';
-import { isBlockedPeer, loadBlockedPeers } from '@/src/lib/blockedPeers';
+import { usePeerAccess } from '@/src/context/PeerAccess';
+import { isBlockedPeer } from '@/src/lib/blockedPeers';
 import type { Group } from '@/src/types';
 import type { CallManager } from '@/src/lib/calls/callManager';
 
@@ -48,31 +48,14 @@ export function getCallManager(): CallManager | null {
 export function IncomingCallWatcher() {
   const { hydrated, pubkeyHex, privateKeyHex } = useNostrIdentity();
   const inboxRevision = useInboxRevision();
-  const { activeGroups: groups, getLiveMemberPubkeys, sendGroupNotice, knownPeersRevision, blockedPeersRevision } = useMarmot();
+  const { activeGroups: groups, getLiveMemberPubkeys, sendGroupNotice } = useSessionSignals();
 
   // Live ref keeps the group roster current without tearing down the subscription
   // on every membership change. Mirrors the pattern in ContactChat.tsx / DMNotificationsWatcher.
   const groupsRef = useRef<Group[]>(groups);
   useEffect(() => { groupsRef.current = groups; }, [groups]);
 
-  // Ever-known peers ref — refreshed whenever groups change (MarmotContext's
-  // maintenance effect may have updated lp_knownPeers_v1) OR when knownPeersRevision
-  // bumps (an out-of-band write, e.g. manual add-contact-by-npub, that doesn't
-  // correlate with a groups change). Mirrors DirectMessageNotificationsWatcher so
-  // call authorization uses the same walled-garden whitelist as DMs, which is what
-  // makes the spec §5.3 1:1 fallback (calls from a known contact with no shared MLS
-  // group) reachable.
-  const knownPeersRef = useRef(loadKnownPeers());
-  useEffect(() => { knownPeersRef.current = loadKnownPeers(); }, [groups, knownPeersRevision]);
-
-  // Block-set ref (mirrors DirectMessageNotificationsWatcher): refreshed on the
-  // same triggers plus blockedPeersRevision, so a block made while mounted takes
-  // effect on the next offer without a subscription rebuild. Feeds CallManager's
-  // isBlockedCaller, which denies DIRECT 1:1 calls only (group calls: owner Q8).
-  const blockedPeersRef = useRef(loadBlockedPeers());
-  useEffect(() => {
-    blockedPeersRef.current = loadBlockedPeers();
-  }, [groups, knownPeersRevision, blockedPeersRevision]);
+  const { knownPeersRef, blockedPeersRef } = usePeerAccess();
 
   // getClient is stable (useCallback) — safe to read directly in the effect.
   const groupActions = useRef({ getLiveMemberPubkeys, sendGroupNotice });

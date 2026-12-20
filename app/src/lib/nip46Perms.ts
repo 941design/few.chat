@@ -8,6 +8,8 @@
  *
  * Session storage is injected by the identity provider.
  */
+import { parseSignerAccountPubkey } from './signerAccount';
+export { parseSignerAccountPubkey, loadVerifiedNip46Account } from './signerAccount';
 import { permissions } from '@941design/marmot';
 import { NDKKind, type NDKNip46Signer } from '@nostr-dev-kit/ndk';
 import { verifyEvent } from 'nostr-tools/pure';
@@ -88,20 +90,7 @@ export function shouldDiscardStoredNip46Session(
   return buildNip46Permissions().some((perm) => !have.has(perm));
 }
 
-export function parseSignerAccountPubkey(value: unknown): string | null {
-  return typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value) ? value.toLowerCase() : null;
-}
-
 type VerifiedNip46Account = { source: 'get_public_key'; pubkey: string };
-
-export function loadVerifiedNip46Account(storage: Pick<Storage, 'getItem'>): string | null {
-  try {
-    const binding = JSON.parse(storage.getItem(STORAGE_KEYS.nip46Account) ?? 'null');
-    return binding?.source === 'get_public_key' ? parseSignerAccountPubkey(binding.pubkey) : null;
-  } catch {
-    return null;
-  }
-}
 
 export function saveNip46Session(storage: Pick<Storage, 'setItem' | 'removeItem'>, payload: string, account: VerifiedNip46Account): void {
   // A partial session replacement must leave offline wipe unbound.
