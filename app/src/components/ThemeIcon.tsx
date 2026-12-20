@@ -29,7 +29,7 @@ type ThemeIconProps = {
   'aria-hidden'?: boolean;
 };
 
-export default function ThemeIcon({
+function ThemeIcon({
   name,
   size = 20,
   color,
@@ -57,6 +57,8 @@ export default function ThemeIcon({
     />
   );
 }
+
+export default React.memo(ThemeIcon);
 
 /** Get the raw icon identifier for use in non-React contexts. */
 export function getThemeIconId(name: string, iconSet: IconSetName): string {

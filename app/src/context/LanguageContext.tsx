@@ -5,9 +5,14 @@ import { detectBrowserLanguage, getCopy } from '@/src/lib/i18n';
 
 type LanguageContextValue = {
   language: LanguageCode;
-  hydrated: boolean;
   setLanguage: (language: LanguageCode) => void;
 };
+
+// A readiness change alone should not redraw consumers of the saved value.
+const LanguageReadyContext = createContext(false);
+export function useLanguageReady() {
+  return useContext(LanguageReadyContext);
+}
 
 const LanguageContext = createContext<LanguageContextValue | null>(null);
 
@@ -41,11 +46,15 @@ export function LanguageProvider({ children, preview = false }: { children: Reac
   }, []);
 
   const value = useMemo(
-    () => ({ language, hydrated, setLanguage }),
-    [language, hydrated, setLanguage]
+    () => ({ language, setLanguage }),
+    [language, setLanguage]
   );
 
-  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+  return (
+    <LanguageContext.Provider value={value}>
+      <LanguageReadyContext.Provider value={hydrated}>{children}</LanguageReadyContext.Provider>
+    </LanguageContext.Provider>
+  );
 }
 
 export function useLanguage() {

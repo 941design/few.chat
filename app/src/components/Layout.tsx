@@ -19,7 +19,7 @@ import { useCopy } from '@/src/context/LanguageContext';
 import ProfileSummary from '@/src/components/ProfileSummary';
 import { useThemeStyles, type ThemeStyles } from '@/src/hooks/useThemeStyles';
 import { useDynamicBanner } from '@/src/hooks/useDynamicBanner';
-import { useAppTheme } from '@/src/hooks/useMoodTheme';
+import { useAppTheme, useThemeReady } from '@/src/hooks/useMoodTheme';
 import ThemeIcon from '@/src/components/ThemeIcon';
 import { headerIconChipStyle } from '@/src/components/headerIconChip';
 import QrScanFab from '@/src/components/QrScanFab';
@@ -51,7 +51,8 @@ type LayoutProps = {
 // Keep measurement and worker completion local to the decoration. Neither
 // event needs to reconcile the menu, tab bar, or the active page.
 const HeaderDecoration = React.memo(function HeaderDecoration({ bannerDecorStyle }: Pick<ThemeStyles, 'bannerDecorStyle'>) {
-  const { activeThemeDefinition, hydrated } = useAppTheme();
+  const { activeThemeDefinition } = useAppTheme();
+  const hydrated = useThemeReady();
   // Measure the banner box's rendered size the moment it mounts, so the dynamic
   // banner SVG is generated at exactly that size (1:1) rather than an image
   // stretched to fit. For the dynamic-banner theme the box covers the WHOLE

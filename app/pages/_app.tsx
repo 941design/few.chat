@@ -7,12 +7,12 @@ import Router from 'next/router';
 import DeviceWipeGate, { transientColorMode } from '@/src/components/DeviceWipeGate';
 import Layout from '@/src/components/Layout';
 import StorageWarning from '@/src/components/StorageWarning';
-import { LanguageProvider, useLanguage } from '@/src/context/LanguageContext';
+import { LanguageProvider, useLanguageReady } from '@/src/context/LanguageContext';
 import { useEffect, useState } from 'react';
 import { STORAGE_KEYS } from '@/src/types';
 import { revealPage } from '@/src/lib/pendingPaint';
 import type { NavigationState } from '@/src/components/IdentitySession';
-import { AppThemeProvider, useAppTheme } from '@/src/hooks/useMoodTheme';
+import { AppThemeProvider, useAppTheme, useThemeReady } from '@/src/hooks/useMoodTheme';
 import { useUpdateChecker } from '@/src/hooks/useUpdateChecker';
 import UpdateBanner from '@/src/components/UpdateBanner';
 import dynamic from 'next/dynamic';
@@ -87,8 +87,8 @@ function useSessionStart(home: boolean) {
 
 // Show a page that was held back for a saved theme or language once both apply.
 function RevealWhenSettled() {
-  const { hydrated: languageReady } = useLanguage();
-  const { hydrated: themeReady } = useAppTheme();
+  const languageReady = useLanguageReady();
+  const themeReady = useThemeReady();
   useEffect(() => {
     if (languageReady && themeReady) revealPage();
   }, [languageReady, themeReady]);

@@ -5,9 +5,14 @@ import { getChakraTheme, getThemeDefinition, DEFAULT_THEME_NAME } from '@/src/li
 
 type AppThemeContextValue = {
   themeName: AppThemeName;
-  hydrated: boolean;
   setTheme: (theme: AppThemeName) => void;
 };
+
+// A readiness change alone should not redraw consumers of the saved value.
+const ThemeReadyContext = createContext(false);
+export function useThemeReady() {
+  return useContext(ThemeReadyContext);
+}
 
 const AppThemeContext = createContext<AppThemeContextValue | null>(null);
 
@@ -38,11 +43,15 @@ export function AppThemeProvider({ children, preview = false }: { children: Reac
   }, []);
 
   const value = useMemo(
-    () => ({ themeName, hydrated, setTheme }),
-    [themeName, hydrated, setTheme]
+    () => ({ themeName, setTheme }),
+    [themeName, setTheme]
   );
 
-  return <AppThemeContext.Provider value={value}>{children}</AppThemeContext.Provider>;
+  return (
+    <AppThemeContext.Provider value={value}>
+      <ThemeReadyContext.Provider value={hydrated}>{children}</ThemeReadyContext.Provider>
+    </AppThemeContext.Provider>
+  );
 }
 
 export function useAppTheme() {
