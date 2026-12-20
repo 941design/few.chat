@@ -145,6 +145,22 @@ test.describe.serial('DM gift-wrapped notification — AC-22', () => {
         { timeout: 30_000 },
       );
 
+      // Resizing and opening the menu must preserve the live count.
+      const desktop = alicePage.getByTestId('contacts-nav-badge');
+      await expect(desktop).toBeVisible();
+      const count = String(initialBadgeCount + 1);
+      await expect(desktop).toHaveText(count);
+      const viewport = alicePage.viewportSize();
+      await alicePage.setViewportSize({ width: 390, height: 844 });
+      const tabBadge = alicePage.getByTestId('contacts-bottomnav-badge');
+      await expect(tabBadge).toBeVisible();
+      await expect(tabBadge).toHaveText(count);
+      await alicePage.getByTestId('mobile-menu-btn').click();
+      const menuBadge = alicePage.getByTestId('contacts-nav-badge-mobile');
+      await expect(menuBadge).toBeVisible();
+      await expect(menuBadge).toHaveText(count);
+      if (viewport) await alicePage.setViewportSize(viewport);
+
       // ── 4. Alice navigates to the DM chat and the message renders ─────────────
       await alicePage.goto(`/contacts?id=${USER_B.pubkeyHex}`);
       await alicePage.waitForLoadState('networkidle');

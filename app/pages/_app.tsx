@@ -11,7 +11,7 @@ import { LanguageProvider, useLanguageReady } from '@/src/context/LanguageContex
 import { useEffect, useState } from 'react';
 import { STORAGE_KEYS } from '@/src/types';
 import { revealPage } from '@/src/lib/pendingPaint';
-import type { NavigationState } from '@/src/components/IdentitySession';
+import { NavigationProvider } from '@/src/context/NavigationContext';
 import { AppThemeProvider, useAppTheme, useThemeReady } from '@/src/hooks/useMoodTheme';
 import { useUpdateChecker } from '@/src/hooks/useUpdateChecker';
 import UpdateBanner from '@/src/components/UpdateBanner';
@@ -102,7 +102,6 @@ function SessionLoader({ home, ...props }: React.ComponentProps<typeof IdentityS
 }
 
 function AppShell({ Component, pageProps, router, preview = false }: AppProps & { preview?: boolean }) {
-  const [navigation, setNavigation] = useState<NavigationState | null>(null);
   const home = router.pathname === '/';
   const { activeTheme } = useAppTheme();
   const { updateAvailable } = useUpdateChecker();
@@ -112,15 +111,17 @@ function AppShell({ Component, pageProps, router, preview = false }: AppProps & 
       <LanguageProvider preview={preview}>
         <RevealWhenSettled />
         <UpdateBanner updateAvailable={updateAvailable} />
-        <Layout navigation={navigation}>
-          {!preview && <StorageWarning />}
-          {home && <Component {...pageProps} />}
-          {!preview && (
-            <SessionLoader home={home} onNavigation={setNavigation}>
-              {!home && <Component {...pageProps} />}
-            </SessionLoader>
-          )}
-        </Layout>
+        <NavigationProvider>
+          <Layout>
+            {!preview && <StorageWarning />}
+            {home && <Component {...pageProps} />}
+            {!preview && (
+              <SessionLoader home={home}>
+                {!home && <Component {...pageProps} />}
+              </SessionLoader>
+            )}
+          </Layout>
+        </NavigationProvider>
       </LanguageProvider>
     </ChakraProvider>
   );

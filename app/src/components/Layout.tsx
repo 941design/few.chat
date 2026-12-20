@@ -1,4 +1,4 @@
-import type { NavigationState } from '@/src/components/IdentitySession';
+import { BackupDot, NavigationBadge, ProfileLink } from './NavigationIndicators';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Box,
@@ -16,7 +16,6 @@ import {
 import NextLink from 'next/link';
 import { useRouter } from 'next/router';
 import { useCopy } from '@/src/context/LanguageContext';
-import ProfileSummary from '@/src/components/ProfileSummary';
 import { useThemeStyles, type ThemeStyles } from '@/src/hooks/useThemeStyles';
 import { useDynamicBanner } from '@/src/hooks/useDynamicBanner';
 import { useAppTheme, useThemeReady } from '@/src/hooks/useMoodTheme';
@@ -44,7 +43,6 @@ export function shouldHideImprintFooter(
 }
 
 type LayoutProps = {
-  navigation: NavigationState | null;
   children: React.ReactNode;
 };
 
@@ -105,12 +103,8 @@ const HeaderDecoration = React.memo(function HeaderDecoration({ bannerDecorStyle
   );
 });
 
-export default function Layout({ children, navigation }: LayoutProps) {
+export default function Layout({ children }: LayoutProps) {
   const router = useRouter();
-  const profile = navigation?.profile ?? { nickname: '', avatar: null };
-  const backedUp = navigation?.backedUp ?? true;
-  // Reserve the profile's place without showing a placeholder name before the session reports it.
-  const profileVisibility = navigation ? undefined : 'hidden';
   const copy = useCopy();
   const { isOpen, onToggle, onClose } = useDisclosure();
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -119,9 +113,6 @@ export default function Layout({ children, navigation }: LayoutProps) {
     if (desktopNav) onClose();
   }, [desktopNav, onClose]);
   const { navStyle, surfaceStyle, bannerDecorStyle, contentPanelStyle } = useThemeStyles();
-  const navBadgeCount = (href: string): number =>
-    href === '/groups' ? navigation?.groups ?? 0 : href === '/contacts' ? navigation?.contacts ?? 0 : 0;
-
   // Both conversation routes share a viewport shell and omit the imprint footer.
   const isChat = shouldHideImprintFooter(router.pathname, router.query.id);
   const isContactThread = router.pathname === '/contacts' && isChat;
@@ -157,9 +148,9 @@ export default function Layout({ children, navigation }: LayoutProps) {
   }, [isChat]);
 
   const navItems = [
-    { label: copy.layout.nav.contacts, href: '/contacts', icon: 'contacts' },
-    { label: copy.layout.nav.groups, href: '/groups', icon: 'groups' },
-  ];
+    { label: copy.layout.nav.contacts, href: '/contacts', domain: 'contacts' },
+    { label: copy.layout.nav.groups, href: '/groups', domain: 'groups' },
+  ] as const;
 
   return (
     // Flex column + a growing <main> pins the footer to the bottom of the
@@ -247,9 +238,6 @@ export default function Layout({ children, navigation }: LayoutProps) {
               <HStack as="ul" flexShrink={0} spacing={2} listStyleType="none">
                 {navItems.map((item) => {
                   const isActive = router.pathname === item.href;
-                  const badgeCount = navBadgeCount(item.href);
-                  const showBadge = badgeCount > 0;
-                  const badgeTestId = item.href === '/groups' ? 'groups-nav-badge' : 'contacts-nav-badge';
                   return (
                     <Box as="li" key={item.href}>
                       <NextLink prefetch={false} href={item.href} passHref legacyBehavior>
@@ -259,30 +247,8 @@ export default function Layout({ children, navigation }: LayoutProps) {
                           color={isActive ? 'brand.500' : 'textMuted'}
                           aria-current={isActive ? 'page' : undefined}
                         >
-                          <ThemeIcon name={item.icon} size={20} aria-hidden />
-                          {showBadge && (
-                            <Box
-                              as="span"
-                              position="absolute"
-                              top="1"
-                              right="1"
-                              display="inline-flex"
-                              alignItems="center"
-                              justifyContent="center"
-                              bg="orange.500"
-                              color="white"
-                              fontSize="2xs"
-                              fontWeight="bold"
-                              lineHeight="1"
-                              minW="16px"
-                              h="16px"
-                              borderRadius="full"
-                              px="4px"
-                              data-testid={badgeTestId}
-                            >
-                              {badgeCount > 99 ? '99+' : badgeCount}
-                            </Box>
-                          )}
+                          <ThemeIcon name={item.domain} size={20} aria-hidden />
+                          <NavigationBadge domain={item.domain} placement="desktop" />
                         </Link>
                       </NextLink>
                     </Box>
@@ -307,70 +273,16 @@ export default function Layout({ children, navigation }: LayoutProps) {
                   data-testid="header-settings-link"
                 >
                   <ThemeIcon name="settings" size={20} aria-hidden />
-                  {!backedUp && (
-                    <Box
-                      as="span"
-                      position="absolute"
-                      top="6px"
-                      right="6px"
-                      w="8px"
-                      h="8px"
-                      borderRadius="full"
-                      bg="orange.400"
-                      aria-label={copy.layout.backupNeededLabel}
-                      data-testid="gear-backup-dot"
-                    />
-                  )}
+                  <BackupDot placement="desktop" />
                 </Link>
               </NextLink>
-              <NextLink prefetch={false} href="/profile" passHref legacyBehavior>
-                <Link minW={0} maxW="30vw" visibility={profileVisibility} _hover={{ textDecoration: 'none' }}>
-                  <Box
-                    px={2}
-                    py={1}
-                    borderWidth="1px"
-                    borderRadius="full"
-                    borderColor="borderSubtle"
-                    bg="surfaceMutedBg"
-                    data-testid="header-profile-chip"
-                  >
-                    <ProfileSummary
-                      profile={profile}
-                      fallbackName={copy.layout.profileNamePlaceholder}
-                      size="sm"
-                      truncateName
-                    />
-                  </Box>
-                </Link>
-              </NextLink>
+              <ProfileLink placement="desktop" />
             </HStack>
 
             {/* Mobile actions — avatar (leftmost) + hamburger (rightmost);
                 Info/Settings live in the dropdown. */}
             <HStack spacing={1} flexShrink={0} display={{ base: 'flex', lg: 'none' }}>
-              <NextLink prefetch={false} href="/profile" passHref legacyBehavior>
-                <Link
-                  aria-label={copy.layout.nav.profile}
-                  display="inline-flex"
-                  alignItems="center"
-                  borderRadius="full"
-                  _focusVisible={{ boxShadow: 'outline' }}
-                  _hover={{ textDecoration: 'none' }}
-                  visibility={profileVisibility}
-                  data-testid="mobile-header-profile-avatar"
-                >
-                  {/* Avatar-only shorthand for the profile — no name, to fit the
-                      compact mobile header row. ProfileSummary's avatar is its
-                      own bordered circle, so no chip wrapper is needed. The full
-                      Profile row (with name) still lives in the dropdown below. */}
-                  <ProfileSummary
-                    profile={profile}
-                    fallbackName={copy.layout.profileNamePlaceholder}
-                    size="sm"
-                    hideName
-                  />
-                </Link>
-              </NextLink>
+              <ProfileLink placement="avatar" />
               <Box position="relative">
                 <IconButton
                   ref={menuButton}
@@ -394,21 +306,7 @@ export default function Layout({ children, navigation }: LayoutProps) {
                     </Text>
                   }
                 />
-                {!backedUp && !isOpen && (
-                  <Box
-                    as="span"
-                    position="absolute"
-                    top="6px"
-                    right="6px"
-                    w="8px"
-                    h="8px"
-                    borderRadius="full"
-                    bg="orange.400"
-                    aria-label={copy.layout.backupNeededLabel}
-                    data-testid="mobile-menu-backup-dot"
-                    pointerEvents="none"
-                  />
-                )}
+                {!isOpen && <BackupDot placement="toggle" />}
               </Box>
             </HStack>
           </Flex>
@@ -459,32 +357,10 @@ export default function Layout({ children, navigation }: LayoutProps) {
               data-testid="mobile-nav"
             >
               <Box w="100%" px={3} pb={3}>
-                <NextLink prefetch={false} href="/profile" passHref legacyBehavior>
-                  <Link
-                    display="block"
-                    mb={3}
-                    p={3}
-                    borderRadius="lg"
-                    bg="surfaceMutedBg"
-                    visibility={profileVisibility}
-                    data-testid="mobile-header-profile-chip"
-                    _hover={{ textDecoration: 'none' }}
-                    onClick={onClose}
-                  >
-                    <ProfileSummary
-                      profile={profile}
-                      fallbackName={copy.layout.profileNamePlaceholder}
-                      size="sm"
-                      truncateName
-                    />
-                  </Link>
-                </NextLink>
+                <ProfileLink placement="menu" onClose={onClose} />
               </Box>
               {navItems.map((item) => {
                 const isActive = router.pathname === item.href;
-                const badgeCount = navBadgeCount(item.href);
-                const showBadge = badgeCount > 0;
-                const badgeTestId = item.href === '/groups' ? 'groups-nav-badge-mobile' : 'contacts-nav-badge-mobile';
                 return (
                   <Box as="li" key={item.href} w="100%">
                     <NextLink prefetch={false} href={item.href} passHref legacyBehavior>
@@ -502,28 +378,9 @@ export default function Layout({ children, navigation }: LayoutProps) {
                         aria-current={isActive ? 'page' : undefined}
                         onClick={onClose}
                       >
-                        <ThemeIcon name={item.icon} size={20} aria-hidden />
+                        <ThemeIcon name={item.domain} size={20} aria-hidden />
                         {item.label}
-                        {showBadge && (
-                          <Box
-                            as="span"
-                            display="inline-flex"
-                            alignItems="center"
-                            justifyContent="center"
-                            bg="orange.500"
-                            color="white"
-                            fontSize="2xs"
-                            fontWeight="bold"
-                            lineHeight="1"
-                            minW="16px"
-                            h="16px"
-                            borderRadius="full"
-                            px="4px"
-                            data-testid={badgeTestId}
-                          >
-                            {badgeCount > 99 ? '99+' : badgeCount}
-                          </Box>
-                        )}
+                        <NavigationBadge domain={item.domain} placement="menu" />
                       </Link>
                     </NextLink>
                   </Box>
@@ -573,17 +430,7 @@ export default function Layout({ children, navigation }: LayoutProps) {
                   >
                     <ThemeIcon name="settings" size={20} aria-hidden />
                     {copy.layout.nav.settings}
-                    {!backedUp && (
-                      <Box
-                        as="span"
-                        w="8px"
-                        h="8px"
-                        borderRadius="full"
-                        bg="orange.400"
-                        aria-label={copy.layout.backupNeededLabel}
-                        data-testid="mobile-nav-settings-backup-dot"
-                      />
-                    )}
+                    <BackupDot placement="menu" />
                   </Link>
                 </NextLink>
               </Box>
@@ -684,9 +531,6 @@ export default function Layout({ children, navigation }: LayoutProps) {
           <HStack as="ul" listStyleType="none" spacing={0} w="100%">
             {navItems.map((item, index) => {
               const isActive = router.pathname === item.href;
-              const badgeCount = navBadgeCount(item.href);
-              const showBadge = badgeCount > 0;
-              const badgeTestId = item.href === '/groups' ? 'groups-bottomnav-badge' : 'contacts-bottomnav-badge';
               return (
                 <React.Fragment key={item.href}>
                 <Box as="li" flex="1" minW={0} overflowWrap="anywhere">
@@ -706,30 +550,8 @@ export default function Layout({ children, navigation }: LayoutProps) {
                       _hover={{ color: 'brand.500', textDecoration: 'none' }}
                     >
                       <Box position="relative">
-                        <ThemeIcon name={item.icon} size={22} aria-hidden />
-                        {showBadge && (
-                          <Box
-                            as="span"
-                            position="absolute"
-                            top="-4px"
-                            right="-8px"
-                            display="inline-flex"
-                            alignItems="center"
-                            justifyContent="center"
-                            bg="orange.500"
-                            color="white"
-                            fontSize="2xs"
-                            fontWeight="bold"
-                            lineHeight="1"
-                            minW="16px"
-                            h="16px"
-                            borderRadius="full"
-                            px="4px"
-                            data-testid={badgeTestId}
-                          >
-                            {badgeCount > 99 ? '99+' : badgeCount}
-                          </Box>
-                        )}
+                        <ThemeIcon name={item.domain} size={22} aria-hidden />
+                        <NavigationBadge domain={item.domain} placement="tab" />
                       </Box>
                       <Text fontSize="2xs" fontWeight={isActive ? 'semibold' : 'normal'}>
                         {item.label}

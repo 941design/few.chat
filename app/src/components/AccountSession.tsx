@@ -1,6 +1,6 @@
 import { PeerAccessProvider } from '@/src/context/PeerAccess';
 import { useEffect, type ReactNode } from 'react';
-import type { NavigationState } from './IdentitySession';
+import { useNavigationUpdates } from '@/src/context/NavigationContext';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { MarmotProvider, useSessionSignals } from '@/src/context/MarmotContext';
 import DirectMessageNotificationsWatcher from '@/src/components/DirectMessageNotificationsWatcher';
@@ -15,19 +15,22 @@ import { contactsDomainTotal, groupsDomainTotal } from '@/src/lib/notificationCo
 
 type SessionProps = {
   children: ReactNode;
-  onCounts: (state: Pick<NavigationState, 'groups' | 'contacts'>) => void;
 };
 
-function SessionContent({ children, onCounts }: SessionProps) {
+function SessionContent({ children }: SessionProps) {
+  const { reportCounts } = useNavigationUpdates();
   const { pubkeyHex } = useNostrIdentity();
   const { activeGroups: groups, ready, pendingInvitations } = useSessionSignals();
   const counts = useVisibleNotificationCounts();
   const contacts = contactsDomainTotal(counts);
   const groupCount = groupsDomainTotal(counts, pendingInvitations.length);
 
+  // The navigation survives the session. Clear old badges on teardown,
+  // independently of ordinary count updates and route changes.
+  useEffect(() => () => reportCounts({ contacts: 0, groups: 0 }), [reportCounts]);
   useEffect(() => {
-    onCounts({ contacts, groups: groupCount });
-  }, [onCounts, contacts, groupCount]);
+    reportCounts({ contacts, groups: groupCount });
+  }, [reportCounts, contacts, groupCount]);
 
   useEffect(() => {
     if (ready) rememberContactsFromGroups(groups, pubkeyHex);

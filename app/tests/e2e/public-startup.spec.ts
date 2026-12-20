@@ -81,3 +81,18 @@ test('a first visit in English with the default theme is never held back', async
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Welcome to few.chat');
   expect(await page.evaluate(() => (window as unknown as { __held?: boolean }).__held)).toBeUndefined();
 });
+
+test('a fresh account shows the backup reminder on the visible settings control', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await expect(page.getByTestId('gear-backup-dot')).toBeVisible({ timeout: 15_000 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  const toggle = page.getByTestId('mobile-menu-btn');
+  const reminder = page.getByTestId('mobile-menu-backup-dot');
+  await expect(reminder).toBeVisible();
+  await toggle.click();
+  await expect(reminder).toHaveCount(0);
+  await expect(page.getByTestId('mobile-nav-settings-backup-dot')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(reminder).toBeVisible();
+});

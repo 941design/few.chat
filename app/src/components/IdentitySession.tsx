@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import dynamic from 'next/dynamic';
-import type { UserProfile } from '@/src/types';
+import { useNavigationUpdates } from '@/src/context/NavigationContext';
 import { ProfileProvider, useProfile } from '@/src/context/ProfileContext';
 import { NostrIdentityProvider, useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { BackupProvider } from '@/src/context/BackupContext';
@@ -12,33 +12,20 @@ const AccountSession = dynamic(() => import('./AccountSession').then(yieldBefore
   loading: ({ error }) => error ? <ReloadSession /> : null,
 });
 
-export type NavigationState = {
-  profile: UserProfile;
-  backedUp: boolean;
-  contacts: number;
-  groups: number;
-};
-
-type Props = {
-  children: ReactNode;
-  onNavigation: (state: NavigationState) => void;
-};
+type Props = { children: ReactNode };
 
 // Make the avatar available as soon as the profile loads. The messaging
 // boundary fills in unread counts independently and persists across routes.
-function IdentityContent({ children, onNavigation }: Props) {
+function IdentityContent({ children }: Props) {
   const { profile, hydrated } = useProfile();
   const { backedUp } = useNostrIdentity();
-  const [counts, setCounts] = useState({ contacts: 0, groups: 0 });
-  // The initial empty inbox already matches the public navigation.
-  const onCounts = useCallback((next: typeof counts) => {
-    setCounts(previous => previous.contacts === next.contacts && previous.groups === next.groups ? previous : next);
-  }, []);
+  const { reportAccount } = useNavigationUpdates();
+  useEffect(() => () => reportAccount(null), [reportAccount]);
   useEffect(() => {
-    if (hydrated) onNavigation({ profile, backedUp, ...counts });
-  }, [hydrated, onNavigation, profile, backedUp, counts]);
+    if (hydrated) reportAccount({ profile, backedUp });
+  }, [hydrated, reportAccount, profile, backedUp]);
 
-  return <AccountSession onCounts={onCounts}>{children}</AccountSession>;
+  return <AccountSession>{children}</AccountSession>;
 }
 
 export default function IdentitySession(props: Props) {
