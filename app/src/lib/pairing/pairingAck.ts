@@ -103,7 +103,7 @@ import { rememberKnownPeers } from '@/src/lib/knownPeers';
 // re-pairing sender's existing pendingConfirmationSince (and archivedAt) is
 // preserved exactly, mirroring the archivedAt-preservation precedent
 // immediately below this import.
-import { rememberPendingContact } from '@/src/lib/contacts';
+import { readStoredContacts, rememberPendingContact } from '@/src/lib/contacts';
 import { hexToBytes, derivePublicKeyHex, loadStoredIdentity } from '@/src/lib/nostrKeys';
 // §10.1 fix seam (epic: direct-contact-profile-exchange, story 07; AC-CARD-1)
 // — reuses story 04's already-landed neutralized cache-write primitive
@@ -482,26 +482,9 @@ export async function handleAuthenticatedPairingAck(
       });
     }
 
-    // Issuer-side push trigger (AC-PROF-11b): fire an
-    // immediate profile-announce to the freshly-admitted sender so their
-    // avatar/nickname appears at once. Additive, best-effort, and gated on
-    // the caller having supplied a live NDK instance (see this function's
-    // doc) — never affects the 'admitted' result below either way. Also
-    // gated on `!senderIsBlocked` (gate-remediation finding 1) — never sent
-    // to a blocked peer.
-    if (opts?.ndk && !senderIsBlocked && !isDeviceWipeFenced()) {
-      try {
-        const ownPubkeyHex = await derivePublicKeyHex(ownPrivateKeyHex);
-        if (opts.signal?.aborted || isDeviceWipeFenced()) return { status: 'admitted', senderPubkeyHex: senderHex };
-        await sendProfileAnnounce({
-          ndk: opts.ndk,
-          recipientPubkeyHex: senderHex,
-          keys: { ownPubkeyHex, ownPrivateKeyHex },
-          localProfile: readUserProfile(),
-        });
-      } catch {
-        // Never let a push-announce failure affect admission.
-      }
+    if (opts?.ndk && !senderIsBlocked) {
+      const ndk = opts.ndk;
+      await announcePairedProfile(senderHex, ownPrivateKeyHex, async () => ndk, opts.signal);
     }
 
     return { status: 'admitted', senderPubkeyHex: senderHex };
@@ -510,6 +493,33 @@ export async function handleAuthenticatedPairingAck(
     // never-throw-on-bad-input discipline at this module's own boundary.
     logger.info('pairing-ack:handle-unexpected-error', {});
     return { status: 'malformed-content' };
+  }
+}
+
+/**
+ * Best-effort issuer reply (AC-PROF-11b). The inbox can notify listeners of
+ * admission before it waits for the publisher's relay discovery.
+ */
+export async function announcePairedProfile(
+  sender: string,
+  ownPrivateKeyHex: string,
+  getPublisher: () => Promise<NDK>,
+  signal?: AbortSignal,
+): Promise<void> {
+  const senderHex = sender.toLowerCase();
+  try {
+    if (signal?.aborted || isDeviceWipeFenced() || isBlockedPeer(senderHex, loadBlockedPeers())) return;
+    const [ndk, ownPubkeyHex] = await Promise.all([getPublisher(), derivePublicKeyHex(ownPrivateKeyHex)]);
+    if (signal?.aborted || isDeviceWipeFenced() || isBlockedPeer(senderHex, loadBlockedPeers())) return;
+    if (!Object.values(readStoredContacts()).some(contact => contact.pubkeyHex.toLowerCase() === senderHex)) return;
+    await sendProfileAnnounce({
+      ndk,
+      recipientPubkeyHex: senderHex,
+      keys: { ownPubkeyHex, ownPrivateKeyHex },
+      localProfile: readUserProfile(),
+    });
+  } catch {
+    // A profile reply failure cannot undo admission.
   }
 }
 

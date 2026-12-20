@@ -167,6 +167,7 @@ import {
   PAIRING_ACK_KIND,
   sendPairingAck,
   handlePairingAck,
+  announcePairedProfile,
   handleAuthenticatedPairingAck,
   getPairingAckAdmissions,
   _resetPairingAckAdmissionsForTests,
@@ -417,7 +418,7 @@ describe('sendPairingAck (AC-ACK-1, AC-PRIV-1)', () => {
 // ── AC-ADMIT-1/2/3 + AC-SEC-1/2 — handlePairingAck core ─────────────────
 
 describe('handlePairingAck', () => {
-  it('AC-INBOX-1: the production NDK receiver admits an ack and keeps DM notifications separate', async () => {
+  it.each(['reconnect', 'account teardown'])('AC-INBOX-1: admission and DM notifications during %s', async mode => {
     const issuer = makeIdentity();
     const scanner = makeIdentity();
     const minted = await getOrMintActiveNonce();
@@ -448,8 +449,18 @@ describe('handlePairingAck', () => {
       bumpKnownPeers: refreshKnownPeers, bumpBlockedPeers: vi.fn(), bumpContacts: vi.fn(), refreshReactions: vi.fn(),
     }));
     let allowDm = false;
+    type Publisher = import('@nostr-dev-kit/ndk').default;
+    let finish!: (value: Publisher) => void;
+    const publisher = new Promise<Publisher>(resolve => { finish = resolve; });
+    setLocalUserProfile({ nickname: 'Alice', avatar: null });
+    const send = await import('@/src/lib/dmProfile/send');
+    const owner = new AbortController();
+    const announce = vi.spyOn(send, 'sendProfileAnnounce').mockResolvedValue({
+      recipientPubkeyHex: scanner.pubHex, result: 'sent',
+    });
     const stop = subscribeDirectMessageNotifications({
-      ndk: ndk as never, ownPubkeyHex: issuer.pubHex, privateKeyHex: issuer.privHex,
+      inbox: ndk as never, getPublisher: () => publisher, accountSignal: owner.signal,
+      ownPubkeyHex: issuer.pubHex, privateKeyHex: issuer.privHex,
       isAllowedSender: () => allowDm, onContactChanged: contactChanged,
     });
     const receive = handlers.get(1059)!;
@@ -458,7 +469,8 @@ describe('handlePairingAck', () => {
     expect(knownPeersState.size).toBe(0);
     expect(pendingBell).not.toHaveBeenCalled();
     expect(refreshKnownPeers).not.toHaveBeenCalled();
-    await receive(ack);
+    const firstDelivery = receive(ack);
+    await vi.waitFor(() => expect(pendingBell).toHaveBeenCalledOnce());
     expect(callOrder).toEqual(['knownPeers', 'contact']);
     expect(knownPeersState.has(scanner.pubHex)).toBe(true);
     expect(contactsState[scanner.pubHex].pendingConfirmationSince).toBeTruthy();
@@ -482,9 +494,49 @@ describe('handlePairingAck', () => {
     expect(dmBell).toHaveBeenCalledExactlyOnceWith(dmSender.pubHex, expect.stringMatching(/^[a-f0-9]{64}$/));
 
     stop();
+    if (mode === 'account teardown') owner.abort();
+    finish({} as Publisher);
+    await firstDelivery;
+    expect(announce).toHaveBeenCalledTimes(mode === 'reconnect' ? 1 : 0);
+    announce.mockRestore();
     unsubscribeChanges();
     expect(stops.every((fn) => fn.mock.calls.length === 1)).toBe(true);
   });
+
+  it.each(['ready', 'offline', 'blocked', 'removed', 'aborted', 'wiped'])(
+    'rechecks the account, wipe, block and contact state after publisher discovery (%s)',
+    async outcome => {
+      const issuer = makeIdentity();
+      const scanner = makeIdentity();
+      const now = new Date().toISOString();
+      contactsState[scanner.pubHex] = {
+        pubkeyHex: scanner.pubHex, firstSeenAt: now, lastSeenAt: now, archivedAt: null,
+      };
+      const send = await import('@/src/lib/dmProfile/send');
+      const publish = vi.spyOn(send, 'sendProfileAnnounce').mockResolvedValue({
+        recipientPubkeyHex: scanner.pubHex, result: 'sent',
+      });
+      const wipe = await import('@/src/lib/deviceWipeLock');
+      const fence = vi.spyOn(wipe, 'isDeviceWipeFenced').mockReturnValue(false);
+      const owner = new AbortController();
+      const connect = vi.fn(async () => {
+        if (outcome === 'offline') throw new Error('offline');
+        if (outcome === 'blocked') contactsState[scanner.pubHex].archivedAt = now;
+        if (outcome === 'removed') delete contactsState[scanner.pubHex];
+        if (outcome === 'aborted') owner.abort();
+        if (outcome === 'wiped') fence.mockReturnValue(true);
+        return {} as never;
+      });
+      try {
+        await announcePairedProfile(scanner.pubHex.toUpperCase(), issuer.privHex, connect, owner.signal);
+        expect(connect).toHaveBeenCalledOnce();
+        expect(publish).toHaveBeenCalledTimes(outcome === 'ready' ? 1 : 0);
+      } finally {
+        fence.mockRestore();
+        publish.mockRestore();
+      }
+    },
+  );
 
   it('distinguishes cancellation before admission from cancellation during profile exchange', async () => {
     const issuer = makeIdentity();

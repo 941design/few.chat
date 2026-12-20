@@ -59,11 +59,9 @@ export default function DirectMessageNotificationsWatcher() {
     void (async () => {
       try {
         const peerPubkeys = buildInitDirectMessagePeerList(readStoredContacts(), ownPubkey);
-        // Counts and the relay pools are independent. Wait for all of them
-        // before installing the subscription so replay cannot race the scan.
-        const [inbox, ndk, { subscribeDirectMessageNotifications }] = await Promise.all([
+        // Finish both count scans before replay can change the same counters.
+        const [inbox, { subscribeDirectMessageNotifications }] = await Promise.all([
           connectInboxNdk(privateKeyHex),
-          connectNdk(privateKeyHex),
           import('@/src/lib/directMessageNotifications'),
           initDirectMessageCounts(peerPubkeys, ownPubkey, accountSignal),
           initPendingContactCounts(accountSignal),
@@ -76,7 +74,8 @@ export default function DirectMessageNotificationsWatcher() {
         if (cancelled || accountSignal.aborted) return;
         unsubscribe = subscribeDirectMessageNotifications({
           inbox,
-          ndk,
+          // Outbox discovery is only needed for a pairing reply.
+          getPublisher: () => connectNdk(privateKeyHex),
           accountSignal,
           ownPubkeyHex: ownPubkey,
           privateKeyHex,

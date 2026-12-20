@@ -22,10 +22,10 @@ import { APP_INBOX_KINDS, RESERVED_KINDS } from '@/src/lib/marmot/kinds';
 type FakeSub = {
   id: string;
   filter: object;
-  handlers: Array<(ev: object) => void>;
+  handlers: Array<(ev: object) => void | Promise<void>>;
   stop: () => void;
   /** Mirrors NDKSubscription.on() — registers an event handler. */
-  on: (event: string, handler: (ev: object) => void) => void;
+  on: (event: string, handler: (ev: object) => void | Promise<void>) => void;
 };
 
 type FakeNdk = {
@@ -44,7 +44,7 @@ function makeFakeNdk(): FakeNdk & { subs: FakeSub[] } {
         stop: vi.fn(),
         // Mirrors NDKSubscription.on — handlers are stored in `handlers` array
         // and emitted by emitEvent(). The `on` method also registers handlers.
-        on(event: string, handler: (ev: object) => void) {
+        on(event: string, handler: (ev: object) => void | Promise<void>) {
           this.handlers.push(handler);
         },
       };
@@ -60,10 +60,7 @@ function makeFakeNdk(): FakeNdk & { subs: FakeSub[] } {
  * Awaits async handlers so callers can assert on post-handler state synchronously.
  */
 async function emitEvent(sub: FakeSub, event: object) {
-  await Promise.all(sub.handlers.map(async (handler) => {
-    const result = handler(event);
-    if (result instanceof Promise) await result;
-  }));
+  await Promise.all(sub.handlers.map(handler => handler(event)));
 }
 
 // ── Shared test keypair (from architecture.md) ────────────────────────────────
@@ -192,6 +189,25 @@ describe('subscribeDirectMessageNotifications', () => {
     );
     expect(kind1059Sub).toBeDefined();
     expect(kind1059Sub!.filter).toMatchObject({ kinds: [1059], '#p': [OWN_PUB] });
+  });
+
+  it('handles a gift-wrapped DM without requesting a publisher', async () => {
+    const inbox = makeFakeNdk();
+    const getPublisher = vi.fn();
+    vi.mocked(unwrapAndOpen).mockResolvedValue({
+      id: 'early', pubkey: PEER_PUB, kind: 14, content: 'hello',
+      tags: [['p', OWN_PUB]], created_at: 1_700_000_000,
+    });
+    const stop = subscribeDirectMessageNotifications({
+      inbox: inbox as never, getPublisher, accountSignal: new AbortController().signal,
+      ownPubkeyHex: OWN_PUB, privateKeyHex: OWN_PRIV,
+      isAllowedSender: allowPeerOnly,
+    });
+    const sub = inbox.subs.find(s => JSON.stringify(s.filter).includes('[1059]'))!;
+    await emitEvent(sub, { id: 'early-wrap', kind: 1059 });
+    expect(incrementDirectMessage).toHaveBeenCalledWith(PEER_PUB, 'early');
+    expect(getPublisher).not.toHaveBeenCalled();
+    stop();
   });
 
   // ── AC-16 ────────────────────────────────────────────────────────────────────

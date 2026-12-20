@@ -39,7 +39,7 @@ import {
 } from '@/src/lib/unreadStore';
 import { isPendingConfirmation, rememberContact } from '@/src/lib/contacts';
 import { isActiveView } from '@/src/lib/activeViewStore';
-import { handleAuthenticatedPairingAck, PAIRING_ACK_KIND } from '@/src/lib/pairing/pairingAck';
+import { announcePairedProfile, handleAuthenticatedPairingAck, PAIRING_ACK_KIND } from '@/src/lib/pairing/pairingAck';
 import { notifyStoreChangedLocally } from '@/src/lib/crossTab';
 import { isDeviceWipeFenced } from '@/src/lib/deviceWipeLock';
 import { DEVICE_WIPE_STARTED_EVENT } from '@/src/lib/storage';
@@ -81,11 +81,17 @@ async function retainInboundDm(
   return { id: meta.id, createdAtMs: meta.createdAtMs };
 }
 
+type NotificationRelays =
+  | { ndk?: never; inbox: Pick<NDK, 'subscribe'>; getPublisher: () => Promise<NDK>; accountSignal: AbortSignal }
+  | { ndk: NDK; getPublisher?: never; inbox?: Pick<NDK, 'subscribe'>; accountSignal?: AbortSignal };
+
 /**
  * Subscribe to inbound DMs (kind-4 NIP-04 and kind-1059 NIP-17 gift wraps)
  * and bump the notification bell for each new message from a non-self sender.
  *
- * @param params.ndk              NDK instance for relay subscriptions.
+ * @param params.ndk              Established NDK when the caller provides the publisher directly.
+ * @param params.getPublisher     Connect only for a newly admitted pairing reply.
+ * @param params.inbox            Authenticated reader when separate from the publisher.
  * @param params.ownPubkeyHex     The local user's hex pubkey.
  * @param params.privateKeyHex    The local user's hex private key. Required to
  *                                unwrap NIP-17 gift wraps. Obtained from
@@ -97,10 +103,7 @@ async function retainInboundDm(
  *                                before any side-effect (rememberContact,
  *                                incrementDirectMessage, dedup-set population).
  */
-export function subscribeDirectMessageNotifications(params: {
-  ndk: NDK;
-  inbox?: Pick<NDK, 'subscribe'>;
-  accountSignal?: AbortSignal;
+export function subscribeDirectMessageNotifications(params: NotificationRelays & {
   ownPubkeyHex: string;
   privateKeyHex: string;
   isAllowedSender: (peer: string) => boolean;
@@ -113,7 +116,8 @@ export function subscribeDirectMessageNotifications(params: {
    */
   onContactChanged?: () => void;
 }): () => void {
-  const { ndk, inbox = ndk, ownPubkeyHex, privateKeyHex, isAllowedSender, onContactChanged } = params;
+  const inbox = params.getPublisher ? params.inbox : params.inbox ?? params.ndk;
+  const { ownPubkeyHex, privateKeyHex, isAllowedSender, onContactChanged } = params;
   const ownLower = ownPubkeyHex.toLowerCase();
   // Stopping NDK subscriptions cannot cancel an already-running async handler.
   let stopped = false;
@@ -202,12 +206,22 @@ export function subscribeDirectMessageNotifications(params: {
       // Pairing acknowledgements admit new contacts, so they must be handled
       // before the DM sender whitelist and without treating them as messages.
       if (rumor.kind === PAIRING_ACK_KIND) {
-        const result = await handleAuthenticatedPairingAck(rumor, privateKeyHex, { ndk, signal: params.accountSignal });
+        const result = await handleAuthenticatedPairingAck(rumor, privateKeyHex, {
+          ndk: params.ndk,
+          signal: params.accountSignal,
+        });
         if (inactive()) return;
         if (result.status === 'admitted') {
           incrementPendingContact(result.senderPubkeyHex);
           notifyStoreChangedLocally('known');
           onContactChanged?.();
+          // Same-account reconnects replace the reader, but update the
+          // publisher in place. Replay cannot repeat an admitted reply.
+          if (params.getPublisher) {
+            await announcePairedProfile(
+              result.senderPubkeyHex, privateKeyHex, params.getPublisher, params.accountSignal,
+            );
+          }
         }
         return;
       }

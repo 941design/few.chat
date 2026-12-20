@@ -95,6 +95,8 @@ Times are milliseconds since navigation. Each mark records only the first occurr
 | `groups` | Group account lease held and session installed |
 | `dm-subscribed` | Local DM handlers registered, prior to any guarantee of relay delivery |
 
+The DM watcher waits for the authenticated inbox, unread scans and the group readiness check. Other watchers may already be connecting to the general publisher. Outbox discovery does not delay inbox registration. A newly admitted pairing updates the pending-contact bell before requesting the publisher for its best-effort profile reply.
+
 A quiet first visit gives the homepage 500 ms before requesting identity and messaging in parallel. Saved accounts, direct routes and early interaction bypass the delay. Background startup remains automatic. Missing marks can reflect a pending wipe, unsupported storage, another tab holding the group lease, or a connection failure. Compare fresh and returning visits separately.
 
 The relay suite's `dm-messaging-startup.spec.ts` holds individual development chunks to check both download paths. Use a static export for Lighthouse comparisons. The two environments have different bundling and timing.
