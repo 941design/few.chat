@@ -1,3 +1,4 @@
+import { GROUP_DEVICE_RECOVERY_ENABLED } from '@/src/config/features';
 import { markMessagingStartup } from '@/src/lib/messagingStartup';
 import { beginRecovery, requestRecovery, approveRecovery, type RecoveryChallenge } from '@/src/lib/marmot/deviceRecovery';
 import {
@@ -1066,9 +1067,9 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     profileVersion, chatVersion, groupDataVersion, pollVersion, reactionsVersion,
     pendingRequests, loadPendingRequestsForGroup, requestProfilesIfStale,
     ...membershipActions,
-    beginRecovery: (id, member) => beginRecovery(requireSession().handle, id, member),
-    requestRecovery: code => requestRecovery(requireSession().handle, code),
-    approveRecovery: (challenge, response) => approveRecovery(requireSession().handle, challenge, response),
+    beginRecovery: GROUP_DEVICE_RECOVERY_ENABLED ? (id, member) => beginRecovery(requireSession().handle, id, member) : unavailable,
+    requestRecovery: GROUP_DEVICE_RECOVERY_ENABLED ? code => requestRecovery(requireSession().handle, code) : unavailable,
+    approveRecovery: GROUP_DEVICE_RECOVERY_ENABLED ? (challenge, response) => approveRecovery(requireSession().handle, challenge, response) : unavailable,
     rebuildForRelays, wipeLocalGroups,
     knownPeersRevision, notifyKnownPeersChanged, contactsRevision, notifyContactsChanged,
     blockedPeersRevision, notifyBlockedPeersChanged,

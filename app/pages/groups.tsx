@@ -56,7 +56,7 @@ import WaitingMembersList from '@/src/components/groups/WaitingMembersList';
 import { deprecatedGroupView, inviteWaitingMember, loadWaitingNames, waitingListProfiles, waitingMembersOf, type WaitingInviteOutcome } from '@/src/components/groups/deprecatedGroupView';
 // Voice/video calls are gated behind the CALLS_ENABLED feature toggle.
 import { GroupCallToolbar } from '@/src/components/calls/CallToolbar';
-import { CALLS_ENABLED, MANAGE_LINKS_ENABLED, POLLS_ENABLED } from '@/src/config/features';
+import { CALLS_ENABLED, GROUP_DEVICE_RECOVERY_ENABLED, MANAGE_LINKS_ENABLED, POLLS_ENABLED } from '@/src/config/features';
 import { ChatStoreProvider } from '@/src/context/ChatStoreContext';
 import { createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
 import { PollStoreProvider } from '@/src/context/PollStoreContext';
@@ -555,7 +555,7 @@ function GroupDetailView({ id }: { id: string }) {
       if (cancelled) return;
       // The client can abandon a handle between lookup and the admin read.
       setLiveGroup(handle ? { group: handle, adminPubkeys: [...handle.activeAdmins()],
-        recoverable: handle.members().filter(key => handle.leaves(key).length === 1) } : null);
+        recoverable: GROUP_DEVICE_RECOVERY_ENABLED ? handle.members().filter(key => handle.leaves(key).length === 1) : [] } : null);
     }).catch(() => {
       if (!cancelled) setLiveGroup(null);
     });
@@ -882,7 +882,7 @@ function GroupDetailView({ id }: { id: string }) {
                 approvingRequestId={approvingRequestId}
                 requestErrors={requestErrors}
               />
-              {isAdmin && liveGroup?.recoverable.some(key => key !== pubkeyHex) && <DeviceRecovery key={pubkeyHex + group.id} admin={{
+              {GROUP_DEVICE_RECOVERY_ENABLED && isAdmin && liveGroup?.recoverable.some(key => key !== pubkeyHex) && <DeviceRecovery key={pubkeyHex + group.id} admin={{
                 groupId: group.id,
                 members: liveGroup.recoverable.filter(key => key !== pubkeyHex)
                   .map(key => ({ key, name: profileMap[key]?.nickname })),
@@ -1236,7 +1236,7 @@ export default function GroupsPage() {
             {copy.groups.heading}
           </Heading>
 
-          {ready && <DeviceRecovery key={accountPubkey} />}
+          {GROUP_DEVICE_RECOVERY_ENABLED && ready && <DeviceRecovery key={accountPubkey} />}
           {!unsupported && (
             <Flex gap={3} wrap="wrap">
               <QrScanFab placement="groups" />

@@ -191,7 +191,8 @@ that did not answer holds one.
   device, so on a new device your side of every conversation is missing — you see the other
   person's messages but not your own replies.
 - **Groups and group history.** Recovery does not restore groups, keys, messages,
-  member profiles, or invite links. If the account has one enrolled device, another
+  member profiles, or invite links. **Group recovery and device replacement are disabled by default.**
+  When `GROUP_DEVICE_RECOVERY_ENABLED` is enabled and the account has one enrolled device, another
   current admin can open **Members → Replace a member’s device**. Restore the same
   account on a fresh device and open **Groups → Recover a group**. Exchange the code
   and reply privately through an independent channel. The admin checks the member

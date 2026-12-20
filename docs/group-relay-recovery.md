@@ -68,6 +68,8 @@ A separate bounded index of 4,096 hashed author/target references and branch rev
 
 ## Replacing one lost device
 
+This workflow is disabled by default. Set `GROUP_DEVICE_RECOVERY_ENABLED` to `true` in `app/src/config/features.ts` and rebuild to enable both sides.
+
 A different current admin opens Members → Replace a member’s device and selects an account with exactly one enrolled device. Keep the dialog open. Exchange both codes privately over an independently verified channel. The member restores the same identity on a fresh device, opens Groups → Recover a group, and enters the first code. The SDK publishes a fresh KeyPackage and sends the group-specific offer privately to the admin. The reply is a digest of the random challenge and that exact offer ID.
 
 The admin checks the member and reply independently and explicitly approves within 15 minutes on the admin’s clock. The package timestamp allows five minutes of clock skew. A change to the original device, epoch, role or admin authority cancels approval. One MLS commit removes the old leaf and adds the new one. The member accepts the resulting invitation. Verify access before sharing sensitive messages. Restore any lost admin role separately through Make Admin. A conflict can withdraw the commit, in which case check membership and restart recovery as needed. The client never independently retries half of a replacement.

@@ -49,3 +49,6 @@ export const POLLS_ENABLED = false;
  * Sharing links and enforcing their expiration remain independent.
  */
 export const MANAGE_LINKS_ENABLED = false;
+
+/** Member recovery and admin device replacement must be enabled together. */
+export const GROUP_DEVICE_RECOVERY_ENABLED = false;

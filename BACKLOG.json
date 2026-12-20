@@ -653,6 +653,19 @@
       "behavior": "Accepted residuals of 873c4d5 (legacy bare seen-key fallback): (F2) a per-account wipe keeps bare seen marks, so if that account signs in again, still-undecided pre-upgrade requests are rejected as seen; (F3) when two local admin accounts share a group, a pre-upgrade rumor already claimed by A is rejected as seen for B, and a legacy row dropped at claim by the cap or duplicate branch is unrecoverable.",
       "approach": "Copy bare seen marks to each verified admin account on first read (as 6ede2c2 did for invite links) and clear only the wiping account's copy.",
       "success_signal": "Tests for both scenarios show B (and a re-signed-in account) still see the undecided request."
+    },
+    {
+      "slug": "design-group-device-recovery",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/components/groups/DeviceRecovery.tsx"
+      },
+      "text": "Design the member recovery and admin device replacement workflow together",
+      "created_at": "2026-12-20",
+      "motivation": "Members who lose a device need to understand what they can recover and how to ask an admin for help.",
+      "behavior": "Both entry points are disabled by GROUP_DEVICE_RECOVERY_ENABLED pending design.",
+      "approach": "Prototype both sides of the handoff. Cover eligibility, independent identity checks, code exchange, expiry, retry, pending approval, invitation acceptance and confirmation. Explain old device removal, missing history, admin rights and alternatives when no other admin is available.",
+      "success_signal": "In a paired usability test, a member and an admin complete replacement without coaching, recover from an expired code and correctly explain which device has access and what was lost."
     }
   ],
   "archive": [
