@@ -456,7 +456,7 @@ function OwnProfileSection() {
                 <Box
                   w={{ base: '100%', md: '140px' }}
                   minW={{ md: '140px' }}
-                  p={3}
+                  overflow="hidden"
                   borderWidth="1px"
                   borderRadius="xl"
                   borderColor="borderSubtle"
@@ -472,12 +472,11 @@ function OwnProfileSection() {
                       alt={copy.settings.selectedAvatarAlt}
                       w="100%"
                       aspectRatio={1}
-                      objectFit="contain"
+                      objectFit="cover"
                       bg="white"
-                      borderRadius="lg"
                     />
                   ) : (
-                    <Box aspectRatio={1} borderRadius="lg" bg="surfaceBg" />
+                    <Box aspectRatio={1} bg="surfaceBg" />
                   )}
                 </Box>
 

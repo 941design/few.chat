@@ -138,20 +138,17 @@ export default function AvatarBrowserModal({
                         onClick={() => onSelect({ imageUrl: avatar.imageUrl })}
                         data-testid={`avatar-card-${avatar.id}`}
                       >
-                        <Box p={3}>
-                          <AvatarThumbnail
-                            src={avatar.imageUrl}
-                            // Follows the grid: six columns in the full-width dialog, else three or two.
-                            sizes="(min-width: 80em) 150px, (min-width: 48em) 30vw, 45vw"
-                            alt={copy.settings.avatarOptionAlt}
-                            w="100%"
-                            aspectRatio={1}
-                            objectFit="contain"
-                            bg="white"
-                            borderRadius="lg"
-                            loading="lazy"
-                          />
-                        </Box>
+                        <AvatarThumbnail
+                          src={avatar.imageUrl}
+                          // Follows the grid: six columns in the full-width dialog, else three or two.
+                          sizes="(min-width: 80em) 150px, (min-width: 48em) 30vw, 45vw"
+                          alt={copy.settings.avatarOptionAlt}
+                          w="100%"
+                          aspectRatio={1}
+                          objectFit="cover"
+                          bg="white"
+                          loading="lazy"
+                        />
                       </Box>
                   ))}
                 </SimpleGrid>
