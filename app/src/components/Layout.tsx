@@ -550,6 +550,9 @@ export default function Layout({ children }: LayoutProps) {
           data-testid={contentPanelStyle ? 'content-panel' : undefined}
           {...contentPanelStyle}
           {...(contentPanelStyle ? surfaceStyle : undefined)}
+          w={isChat ? 'full' : undefined}
+          maxW={isChat ? { lg: '800px' } : undefined}
+          alignSelf={isChat ? 'center' : undefined}
           display={isChat ? 'flex' : undefined}
           flexDirection="column"
           flex="1 0 auto"

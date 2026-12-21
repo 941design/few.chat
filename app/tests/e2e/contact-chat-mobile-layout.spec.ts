@@ -26,6 +26,9 @@ async function expectDesktopChatToFillWindow(page: Page) {
     return main.y + main.height;
   }).toBeCloseTo(900, 0);
   await expect(history).toHaveCSS('mask-image', 'none');
+  const thread = page.getByTestId(/^(contact|group)-detail-page$/);
+  await expect(thread).toHaveCSS('width', '800px');
+  expect((await thread.boundingBox())!.x).toBeCloseTo((1280 - 800) / 2, 0);
   await expect(composer).toBeInViewport({ ratio: 1 });
   const initialHeight = (await history.boundingBox())!.height;
   await page.setViewportSize({ width: 1280, height: 1100 });
