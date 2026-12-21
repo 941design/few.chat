@@ -146,14 +146,23 @@ export default function Layout({ children }: LayoutProps) {
     const viewport = window.visualViewport;
     if (!isChat || !layout || !viewport) return;
 
+    // Ignore small changes from browser toolbars. Once the keyboard opens,
+    // keep the bar out of the way through blur until the viewport recovers.
+    const keyboardThresholdPx = 120;
+    let keyboardOpen = false;
     const fitVisualViewport = () => {
-      if (viewport.scale === 1 && viewport.height > 0) {
+      const active = document.activeElement;
+      const typing = active instanceof HTMLTextAreaElement && mainRef.current?.contains(active) === true;
+      const fitViewport = viewport.scale === 1 && viewport.height > 0;
+      const keyboardSizedGap = window.innerHeight - viewport.height >= keyboardThresholdPx;
+      keyboardOpen = fitViewport && keyboardSizedGap && (keyboardOpen || typing);
+      if (keyboardOpen) layout.style.setProperty('--bottom-nav-display', 'none');
+      else layout.style.removeProperty('--bottom-nav-display');
+
+      if (fitViewport) {
         layout.style.setProperty('--chat-viewport', `${viewport.height}px`);
         layout.style.setProperty('--chat-top', `${viewport.offsetTop}px`);
-        const content = mainRef.current;
-        if (content && document.activeElement instanceof HTMLTextAreaElement && content.contains(document.activeElement)) {
-          document.activeElement.scrollIntoView({ block: 'nearest' });
-        }
+        if (typing) active.scrollIntoView({ block: 'nearest' });
       } else {
         layout.style.removeProperty('--chat-viewport');
         layout.style.removeProperty('--chat-top');
@@ -163,6 +172,7 @@ export default function Layout({ children }: LayoutProps) {
     viewport.addEventListener('resize', fitVisualViewport);
     viewport.addEventListener('scroll', fitVisualViewport);
     return () => {
+      layout.style.removeProperty('--bottom-nav-display');
       viewport.removeEventListener('resize', fitVisualViewport);
       viewport.removeEventListener('scroll', fitVisualViewport);
       layout.style.removeProperty('--chat-viewport');

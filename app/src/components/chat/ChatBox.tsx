@@ -417,9 +417,10 @@ export default function ChatBox({
     if (!el) return;
     // Let the resize observer preserve the previous scroll intent when the
     // keyboard or draft changes the history viewport before a scroll event.
+    // A scroll to the bottom is valid even before the observer catches up.
     const size = historySizeRef.current;
-    if (size && (size.height !== el.clientHeight || size.width !== el.clientWidth)) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distFromBottom > 1 && size && (size.height !== el.clientHeight || size.width !== el.clientWidth)) return;
     isPinnedToBottomRef.current = distFromBottom <= 1;
     isNearBottomRef.current = distFromBottom <= SCROLL_NEAR_BOTTOM_PX;
     if (isNearBottomRef.current) setShowBadge(false);

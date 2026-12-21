@@ -1,12 +1,22 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
-import { bootIdentity } from './helpers/contact-card';
-import { seedContact } from './helpers/group-setup';
+import { bootIdentity, newIdentityPage } from './helpers/contact-card';
+import { createGroup, seedContact } from './helpers/group-setup';
 import { seedChatHistory } from './helpers/chat-history';
 
 test.use({ hasTouch: true });
 
-test('mobile contact chat uses the visible height above the bottom navigation', async ({ browser }) => {
+// Mobile browsers can shrink only the visual viewport for the keyboard.
+const resizeVisibleViewport = (page: Page, height: number, offsetTop = 0) =>
+  page.evaluate(({ height, offsetTop }) => {
+    const viewport = window.visualViewport!;
+    Object.defineProperty(viewport, 'height', { configurable: true, value: height });
+    Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: offsetTop });
+    viewport.dispatchEvent(new Event('resize'));
+    viewport.dispatchEvent(new Event('scroll'));
+  }, { height, offsetTop });
+
+test('mobile contact chat reclaims the bottom navigation space while typing', async ({ browser }) => {
   await computeTestKeypairs({ perTest: true });
   const { context, page } = await bootIdentity(browser, USER_A, 'Mobile Chat');
 
@@ -24,11 +34,12 @@ test('mobile contact chat uses the visible height above the bottom navigation', 
       const input = (await composer.boundingBox())!;
       const button = (await send.boundingBox())!;
       const main = (await page.getByRole('main').boundingBox())!;
-      const nav = (await navigation.boundingBox())!;
+      const nav = await navigation.boundingBox();
+      const bottom = nav?.y ?? main.y + main.height;
       return {
-        inputFits: input.y >= main.y && input.y + input.height <= nav.y,
-        sendFits: button.y >= main.y && button.y + button.height <= nav.y,
-        viewportBottom: Math.round(nav.y + nav.height),
+        inputFits: input.y >= main.y && input.y + input.height <= bottom,
+        sendFits: button.y >= main.y && button.y + button.height <= bottom,
+        viewportBottom: Math.round(bottom + (nav?.height ?? 0)),
       };
     };
     await expect(composer).toBeVisible();
@@ -45,15 +56,6 @@ test('mobile contact chat uses the visible height above the bottom navigation', 
     }).toBeLessThanOrEqual(12);
     await expect(history).toHaveCSS('mask-image', /linear-gradient\(.*6px\)/);
 
-    // Mobile browsers can shrink only the visual viewport for the keyboard.
-    const resizeVisibleViewport = (height: number, offsetTop = 0) =>
-      page.evaluate(({ height, offsetTop }) => {
-        const viewport = window.visualViewport!;
-        Object.defineProperty(viewport, 'height', { configurable: true, value: height });
-        Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: offsetTop });
-        viewport.dispatchEvent(new Event('resize'));
-        viewport.dispatchEvent(new Event('scroll'));
-      }, { height, offsetTop });
     const scrollHistoryTo = (top: number) => history.evaluate((el, top) => new Promise<void>((resolve) => {
       el.addEventListener('scroll', () => resolve(), { once: true });
       el.scrollTop = top;
@@ -61,18 +63,25 @@ test('mobile contact chat uses the visible height above the bottom navigation', 
 
     const earlierMessagePosition = await history.evaluate((el) => el.scrollHeight - el.clientHeight - 60);
     await scrollHistoryTo(earlierMessagePosition);
-    await resizeVisibleViewport(650);
+    await resizeVisibleViewport(page, 650);
+    await expect(navigation).toBeVisible();
     await expect.poll(composerBounds).toEqual({ inputFits: true, sendFits: true, viewportBottom: 650 });
+    await expect.poll(() => history.evaluate((el) => el.scrollTop)).toBe(earlierMessagePosition);
+    await resizeVisibleViewport(page, 839);
+    await composer.focus();
+    await expect(navigation).toBeVisible();
+    await resizeVisibleViewport(page, 510);
+    await expect(navigation).toBeHidden();
     await expect.poll(() => history.evaluate((el) => el.scrollTop)).toBe(earlierMessagePosition);
     await scrollHistoryTo(10_000);
 
     const draft = Array.from({ length: 12 }, (_, line) => `Draft line ${line + 1}`).join('\n');
     await composer.fill(draft);
-    await resizeVisibleViewport(510);
     await expect.poll(composerBounds).toEqual({ inputFits: true, sendFits: true, viewportBottom: 510 });
     await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
 
-    await resizeVisibleViewport(255, 98);
+    await resizeVisibleViewport(page, 255, 98);
+    await expect(navigation).toBeHidden();
     await expect.poll(composerBounds).toEqual({ inputFits: true, sendFits: true, viewportBottom: 353 });
     await expect(composer).toBeFocused();
     await composer.fill('Short draft');
@@ -90,6 +99,10 @@ test('mobile contact chat uses the visible height above the bottom navigation', 
       const nav = (await navigation.boundingBox())!;
       return Math.round(nav.y + nav.height);
     }).toBe(839);
+
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue(draft);
+    await expect.poll(distanceFromBottom).toBeLessThanOrEqual(1);
 
     // Reflow while the short thread header and an existing draft compete
     // for space. The input must be reachable even before it receives focus.
@@ -117,6 +130,42 @@ test('mobile contact chat uses the visible height above the bottom navigation', 
     await expect(page.getByTestId('feedback-page')).toBeVisible();
     await expect(history).toHaveCSS('mask-image', 'none');
     await expect(history.locator('..')).toHaveCSS('height', '400px');
+  } finally {
+    await context.close();
+  }
+});
+
+test('mobile group chat keeps navigation until the keyboard opens and restores it on dismissal', async ({ browser }) => {
+  await computeTestKeypairs({ perTest: true });
+  const { context, page } = await newIdentityPage(browser, USER_A, 'Group admin');
+  try {
+    await page.setViewportSize({ width: 412, height: 839 });
+    await page.goto('/groups');
+    await createGroup(page, 'Keyboard');
+    await page.getByText('Keyboard', { exact: true }).click();
+    const composer = page.getByTestId('chat-input');
+    const navigation = page.getByTestId('mobile-bottom-nav');
+    await composer.fill('Still typing');
+    await resizeVisibleViewport(page, 790);
+    await expect(navigation).toBeVisible();
+    await resizeVisibleViewport(page, 510);
+    await expect(navigation).toBeHidden();
+    await expect(page.getByTestId('mobile-menu-btn')).toBeInViewport();
+    await expect.poll(async () => {
+      const input = (await composer.boundingBox())!;
+      return Math.abs(510 - input.y - input.height);
+    }).toBeLessThanOrEqual(12);
+    await resizeVisibleViewport(page, 839);
+    await expect(navigation).toBeVisible();
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue('Still typing');
+
+    await resizeVisibleViewport(page, 510);
+    await composer.blur();
+    await resizeVisibleViewport(page, 600);
+    await expect(navigation).toBeHidden();
+    await resizeVisibleViewport(page, 839);
+    await expect(navigation).toBeVisible();
   } finally {
     await context.close();
   }
