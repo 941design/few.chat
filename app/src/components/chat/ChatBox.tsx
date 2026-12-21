@@ -57,7 +57,7 @@ import ImageAttachmentButton from '@/src/components/groups/ImageAttachmentButton
 import ImageMessageBubble from '@/src/components/groups/ImageMessageBubble';
 import { ATTACHMENTS_ENABLED } from '@/src/config/features';
 
-const GROUP_WINDOW_MS = 5 * 60 * 1000;
+const HEADER_WINDOW_MS = 10 * 60 * 1000;
 const SCROLL_NEAR_BOTTOM_PX = 100;
 const CHAT_AVATAR_SIZE = '63px';
 
@@ -78,11 +78,6 @@ function getAvatarColor(pubkey: string): string {
     hash = (hash * 31 + pubkey.charCodeAt(i)) >>> 0;
   }
   return AVATAR_COLORS[hash % AVATAR_COLORS.length];
-}
-
-function isGrouped(prev: ChatMessage, curr: ChatMessage): boolean {
-  const delta = curr.createdAt - prev.createdAt;
-  return prev.senderPubkey === curr.senderPubkey && delta >= 0 && delta <= GROUP_WINDOW_MS;
 }
 
 type ChatBoxProps = {
@@ -871,7 +866,9 @@ export default function ChatBox({
           >
             {visibleMessages.map((msg, i) => {
               const prev = visibleMessages[i - 1];
-              const grouped = prev ? isGrouped(prev, msg) : false;
+              const showAvatar = prev?.senderPubkey.toLowerCase() !== msg.senderPubkey.toLowerCase();
+              const showHeader = showAvatar || Math.abs(msg.createdAt - prev.createdAt) > HEADER_WINDOW_MS;
+              const edited = shouldShowEditedMarker(msg);
               // Gate-remediation (S6, finding 8): case-insensitive compare, matching
               // the epic's other seam guards (e.g. ContactChat's own-message auth
               // checks), which all `.toLowerCase()` both sides before comparing.
@@ -891,14 +888,15 @@ export default function ChatBox({
                   key={msg.id}
                   data-testid={`msg-${msg.id}`}
                   gap={2}
-                  mt={grouped ? '2px' : 3}
+                  mt={showHeader ? 3 : '2px'}
                   direction={isSelf ? 'row-reverse' : 'row'}
                   align="flex-start"
                   // role="group" enables _groupHover on the reaction trigger inside
                   role="group"
                 >
-                  {!grouped ? (
+                  {showAvatar ? (
                     <Flex
+                      data-testid="chat-avatar"
                       boxSize={CHAT_AVATAR_SIZE}
                       flexShrink={0}
                       align="center"
@@ -923,14 +921,7 @@ export default function ChatBox({
                   )}
 
                   <Flex direction="column" maxW="75%" align={isSelf ? 'flex-end' : 'flex-start'}>
-                    {/*
-                      AC-EDIT-3: the "(edited)" marker renders near the timestamp on both
-                      DM and group surfaces. Grouped (consecutive, same-sender) messages
-                      normally hide the name/timestamp row entirely — force it to render
-                      for an edited message so the marker always has a timestamp to sit
-                      next to, rather than dropping it silently.
-                    */}
-                    {(!grouped || shouldShowEditedMarker(msg)) && (
+                    {(showHeader || edited) && (
                       <Flex
                         gap={2}
                         mb="2px"
@@ -939,11 +930,15 @@ export default function ChatBox({
                         direction={isSelf ? 'row-reverse' : 'row'}
                         align="baseline"
                       >
-                        {!grouped && <Text fontWeight="medium" color="text">{displayName}</Text>}
-                        <Text title={new Date(msg.createdAt).toLocaleString()}>
-                          {formatTimestamp(msg.createdAt, language, copy.groups.chatJustNow, copy.groups.chatMinutesAgo)}
-                        </Text>
-                        {shouldShowEditedMarker(msg) && (
+                        {showHeader && (
+                          <>
+                            <Text data-testid="chat-sender" fontWeight="medium" color="text">{displayName}</Text>
+                            <Text data-testid="chat-timestamp" title={new Date(msg.createdAt).toLocaleString()}>
+                              {formatTimestamp(msg.createdAt, language, copy.groups.chatJustNow, copy.groups.chatMinutesAgo)}
+                            </Text>
+                          </>
+                        )}
+                        {edited && (
                           <Text
                             data-testid={`edited-marker-${msg.id}`}
                             fontStyle="italic"
@@ -980,7 +975,7 @@ export default function ChatBox({
                       onPointerCancel={cancelReactionLongPress}
                     >
                       <Box
-                        {...(structured?.type !== 'image' && grouped
+                        {...(structured?.type !== 'image' && !showHeader
                           ? {
                               borderTopRightRadius: isSelf ? 'sm' : undefined,
                               borderTopLeftRadius: !isSelf ? 'sm' : undefined,
