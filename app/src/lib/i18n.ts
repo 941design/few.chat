@@ -133,6 +133,13 @@ export type Copy = {
     heading: string;
     /** Shown when the account's signer cannot do NIP-44 (group features are unsupported; no fallback encryption). */
     unsupportedNip44: string;
+    tabSend: string;
+    tabDraft: string;
+    tabUnknown: string;
+    tabRefused: string;
+    otherTab: string;
+    transferHere: string;
+    transferTimeout: string;
     leaseHeldElsewhere: string;
     groupDisbanded: (name: string) => string;
     groupFenced: (name: string) => string;
@@ -947,6 +954,13 @@ const copy: Record<LanguageCode, Copy> = {
     groups: {
       pageTitle: 'Groups',
       heading: 'Groups',
+      tabSend: 'Send',
+      tabDraft: 'Write a message',
+      tabUnknown: 'Delivery unknown. Check the conversation before sending again.',
+      tabRefused: 'Could not start sending. Switch groups to this tab and try again.',
+      otherTab: 'Groups are active in another tab or window.',
+      transferHere: 'Use groups here',
+      transferTimeout: 'Finish any drafts or pending actions in the other tab and try again, or close that tab.',
       leaseHeldElsewhere: 'Few is already open in another tab or window. Close it there to use groups here.',
       groupDisbanded: (name) => `${name} has been disbanded.`,
       groupFenced: (name) => `${name} is unavailable on this device. The encrypted group state can no longer be verified.`,
@@ -1637,6 +1651,13 @@ const copy: Record<LanguageCode, Copy> = {
     groups: {
       pageTitle: 'Gruppen',
       heading: 'Gruppen',
+      tabSend: 'Senden',
+      tabDraft: 'Nachricht schreiben',
+      tabUnknown: 'Zustellung unklar. Prüfe den Verlauf, bevor du erneut sendest.',
+      tabRefused: 'Senden nicht möglich. Nutze Gruppen in diesem Tab und versuche es erneut.',
+      otherTab: 'Gruppen sind in einem anderen Tab oder Fenster aktiv.',
+      transferHere: 'Gruppen hier nutzen',
+      transferTimeout: 'Schließe Entwürfe oder laufende Aktionen im anderen Tab ab und versuche es erneut oder schließe den Tab.',
       leaseHeldElsewhere: 'Few ist bereits in einem anderen Tab oder Fenster geöffnet. Schließe es dort, um Gruppen hier zu nutzen.',
       groupDisbanded: (name) => `${name} wurde aufgelöst.`,
       groupFenced: (name) => `${name} ist auf diesem Gerät nicht verfügbar. Der verschlüsselte Gruppenzustand kann nicht mehr überprüft werden.`,

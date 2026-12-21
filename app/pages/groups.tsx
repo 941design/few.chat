@@ -1,3 +1,5 @@
+import WaitingGroupThread, { GroupDeliveryWarning } from '@/src/components/groups/WaitingGroupThread';
+import { mirrorGroups } from '@/src/lib/marmot/groupTabs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { acceptErrorKind } from '@/src/lib/marmot/inviteAcceptError';
 import {
@@ -360,6 +362,7 @@ function GroupDetailView({ id }: { id: string }) {
   const membersDisclosure = useDisclosure({ defaultIsOpen: true });
   const pollDisclosure = useDisclosure();
   const group = groups.find((g) => g.id === id);
+  const tabDraft = useMemo(() => ({ current: '' }), [id, accountPubkey, group?.createdAt]);
   const [profileMap, setProfileMap] = useState<Record<string, MemberProfile>>({});
   // Names of members still waiting for an update: they are not in this group, so their profiles come from the deprecated group this one recreates (local read).
   const [waitingNames, setWaitingNames] = useState<Record<string, MemberProfile>>({});
@@ -570,7 +573,6 @@ function GroupDetailView({ id }: { id: string }) {
       requestedOnEntryForRef.current = id;
       void requestProfilesIfStale(id);
     }
-    markAsRead(id);
     // Load open join requests for the inline approve/deny rows at the top of
     // the member list (admin-only render; harmless empty read for non-admins).
     void loadPendingRequestsForGroup(id);
@@ -613,8 +615,22 @@ function GroupDetailView({ id }: { id: string }) {
   // ring the bell again once it is no longer on screen (INV-1).
   useEffect(() => {
     if (!ready || group?.id !== id || isDeprecated(group)) return;
-    setActiveView({ domain: 'group', id });
-    return () => clearActiveView();
+    const update = () => {
+      if (document.visibilityState === 'visible' && document.hasFocus()) {
+        setActiveView({ domain: 'group', id });
+        if (!group.disbanded && !group.fenced) markAsRead(id);
+      } else clearActiveView();
+    };
+    update();
+    window.addEventListener('focus', update);
+    window.addEventListener('blur', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.removeEventListener('focus', update);
+      window.removeEventListener('blur', update);
+      document.removeEventListener('visibilitychange', update);
+      clearActiveView();
+    };
   }, [ready, group, id]);
 
   // Deep-link: `?manageLinks=1` opens the manage-invite-links overlay once
@@ -673,6 +689,9 @@ function GroupDetailView({ id }: { id: string }) {
       <VStack align="stretch" spacing={3}>
         {group && <Heading size="md">{group.name}</Heading>}
         <GroupsLeaseHeldAlert />
+        {group && <GroupDeliveryWarning key={group.id} group={group} />}
+        {mirrorGroups && group && !group.disbanded && !group.fenced && !group.unloadable &&
+          <WaitingGroupThread key={accountPubkey + group.id + group.createdAt} group={group} draft={tabDraft} />}
       </VStack>
     );
   }
@@ -730,6 +749,7 @@ function GroupDetailView({ id }: { id: string }) {
         <title>{`${group.name} - ${copy.groups.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Box data-testid="group-detail-page">
+        <GroupDeliveryWarning key={group.id} group={group} />
         <HStack mb={4} justify="space-between" flexWrap="wrap" gap={3}>
           <Box minW={0} maxW="full">
             {/* Back-link is desktop-only: on mobile the always-present bottom
@@ -930,7 +950,7 @@ function GroupDetailView({ id }: { id: string }) {
             >
               <Flex gap={4} direction={{ base: 'column', md: 'row' }}>
                 <Box flex="1" minW={0}>
-                  <GroupChat threadId={group.id} pubkey={pubkeyHex ?? ''} profileMap={profileMap} isCurrentUserAdmin={isAdmin} />
+                  <GroupChat initialDraft={tabDraft} threadId={group.id} pubkey={pubkeyHex ?? ''} profileMap={profileMap} isCurrentUserAdmin={isAdmin} />
                 </Box>
                 {POLLS_ENABLED && (
                   <PollStoreProvider

@@ -1,0 +1,7 @@
+{
+  "tests": "cd app && node_modules/.bin/vitest run tests/unit/marmot/client/{lease,lifecycle,wipeRace}.test.ts tests/unit/crossTab.test.ts",
+  "passed": 93,
+  "typecheck": "tsc --noEmit clean",
+  "lint": "npm run lint prompts for configuration",
+  "browser_timing": "No pre-edit wall-clock timing was captured. The same-build close and transfer measurements and rollout matrix are in evidence.md."
+}

@@ -156,6 +156,7 @@ export interface BootstrapInput {
   eventSigner: AppEventSigner;
   signerKind: SignerKind;
   /** Called after signer identity resolves and before account lease acquisition. */
+  deferLease?: () => boolean;
   onAccountResolved?: (pubkey: string) => void | Promise<void>;
   /** The user's configured relays: library defaults, and the 10050 list. */
   relays: readonly string[];
@@ -365,10 +366,15 @@ export async function bootstrapAccountClient(input: BootstrapInput): Promise<Boo
   if (aborted()) return { status: 'aborted' };
 
   // 2. stores (lease)
+  if (input.deferLease?.()) return { status: 'lease-held' };
   const opened = await (seams.openStores ?? ((pk: string) => openAccountStores(pk)))(pubkey);
   if (opened.status === 'unsupported') return aborted() ? { status: 'aborted' } : { status: 'unsupported', reason: opened.reason };
   if (opened.status === 'lease-held') return aborted() ? { status: 'aborted' } : { status: 'lease-held' };
   const { stores } = opened;
+  if (input.deferLease?.()) {
+    await stores.close();
+    return { status: 'lease-held' };
+  }
 
   const queue = (seams.createQueue ?? (() => createJobQueue({ onError: (e) => reportError('queuedJob', e) })))();
   const unsubscribers: Array<() => void> = [];

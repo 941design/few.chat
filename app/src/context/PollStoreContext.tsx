@@ -1,3 +1,4 @@
+import { trackedActions } from '@/src/lib/marmot/groupTabs';
 /**
  * PollStoreContext — manages polls and votes for the active group.
  *
@@ -286,7 +287,7 @@ export function PollStoreProvider({
   );
 
   return (
-    <PollStoreContext.Provider value={{ polls, votes, createPoll, castVote, closePoll, loading }}>
+    <PollStoreContext.Provider value={{ polls, votes, ...trackedActions({ createPoll, castVote, closePoll }), loading }}>
       {children}
     </PollStoreContext.Provider>
   );

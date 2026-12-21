@@ -1,3 +1,5 @@
+import { performGroupSendMessage } from '@/src/lib/marmot/send/groupText';
+import { trackedActions } from '@/src/lib/marmot/groupTabs';
 /**
  * Manages chat messages and reactions for the active group. Incoming rumors
  * are applied by the group history handlers.
@@ -11,7 +13,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { rememberText, forgetText } from '@/src/lib/marmot/send/interruptedText';
 import type { ChatMessage } from '@/src/lib/marmot/chatPersistence';
 import type { AuthenticatedSender } from '@/src/lib/marmot/handlers/types';
 import {
@@ -352,53 +353,7 @@ export interface GroupComposeDeps {
   isGroupDeprecated?: DeprecatedGroupPredicate;
 }
 
-/** Group text send: builds the rumor with its canonical id, shows the optimistic row, sends through the group sender. */
-export async function performGroupSendMessage(
-  content: string,
-  deps: GroupComposeDeps & { sender: GroupRumorSender },
-): Promise<void> {
-  const { group, sender: groupSender, groupId, pubkey, setMessages } = deps;
-  assertGroupNotDeprecated(groupId, deps.isGroupDeprecated);
-  if (!content.trim()) return;
-  // Build the rumor with its canonical id BEFORE the optimistic write so
-  // the local row uses the same id peers will store on receive (the
-  // chatHandler keys by rumor.id). Otherwise sender and receiver carry
-  // different ids for the same message and reactions / bubble lookups
-  // diverge across pages — see AC-AR-21.
-  const prepared = groupSender.prepare(group, CHAT_MESSAGE_KIND, content, [], { userText: true });
-  const rumor = prepared.rumor;
-  const optimistic: ChatMessage = {
-    id: rumor.id,
-    content,
-    senderPubkey: pubkey,
-    groupId,
-    createdAt: rumor.created_at * 1000,
-  };
-
-  rememberText(pubkey, groupId, rumor.id, content, rumor.created_at, prepared.operationRef);
-  registerPendingOwnSend(pubkey, optimistic);
-  setMessages((prev) => [...prev, optimistic]);
-
-  try {
-    await prepared.send();
-    forgetText(pubkey, groupId, rumor.id, prepared.operationRef);
-    // S5 gate-remediation (finding 4): resolve-after-append calling
-    // convention (messageEdits/api.ts module doc comment) — a same-
-    // account other-device delete/edit for this SAME rumor id arriving
-    // between publish and this IDB commit would otherwise buffer as
-    // pending with no resolve hook ever firing on THIS device. Swallowed
-    // independently of the appendMessage failure log below.
-    appendMessage(groupId, optimistic)
-      .then(() => resolvePendingSignalsForSlot({ kind: 'group', groupId }, rumor.id, pubkey).catch(() => {}))
-      .catch((err) => {
-        console.error('[chat-store] Failed to persist sent message:', err);
-      });
-  } catch (err) {
-    // A completed failure stays with the explicit retry UI. Only interrupted calls need replay.
-    forgetText(pubkey, groupId, rumor.id, prepared.operationRef);
-    return;
-  }
-}
+export { performGroupSendMessage } from '@/src/lib/marmot/send/groupText';
 
 /** Group image send (button, paste and drop all arrive here): processes, uploads and sends one image message. */
 export async function performGroupSendImage(
@@ -939,19 +894,17 @@ export function ChatStoreProvider({
     };
   }, [handleDeleteMessage, handleEditMessage, groupId]);
 
+  const actions = React.useMemo(() => trackedActions({
+    retryMessage, sendMessage, sendImageMessage, sendReaction, handleDeleteMessage, handleEditMessage,
+  }), [retryMessage, sendMessage, sendImageMessage, sendReaction, handleDeleteMessage, handleEditMessage]);
   return (
     <ChatStoreContext.Provider
       value={{
         messages,
         rowStatuses,
-        retryMessage,
-        sendMessage,
-        sendImageMessage,
-        sendReaction,
+        ...actions,
         reactionsByMessageId,
         loading,
-        handleDeleteMessage,
-        handleEditMessage,
       }}
     >
       {children}

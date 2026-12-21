@@ -1,3 +1,4 @@
+import { reconcileTabTexts } from './send/tabText';
 import type { MarmotClientEvents, MarmotGroup, PendingIntent, PublicationOutcome } from '@941design/marmot';
 import { writeContactEntry } from '@/src/lib/contactCache';
 import { rememberKnownPeer } from '@/src/lib/knownPeers';
@@ -125,6 +126,15 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
   // is still being written. Drop its browser marker before allowing Marmot to prune it.
   const acknowledge = async (group: MarmotGroup, outcomes: readonly Pick<PublicationOutcome, 'operationRef' | 'intentId' | 'outcome'>[]) => {
     if (!outcomes.length || !publicationActive()) return;
+    // Acknowledgement permits SDK pruning. Retain the publication outcome
+    // until its matching mailbox entry records the same evidence, including
+    // when a new build has disabled admissions.
+    const confirmed = new Set(outcomes.flatMap(event =>
+      event.outcome === 'confirmed' && event.operationRef ? [event.operationRef] : []));
+    if (confirmed.size && typeof indexedDB !== 'undefined') {
+      await reconcileTabTexts(pubkey, group.id, { confirmed }, chat.hasMessage);
+      if (!publicationActive()) return;
+    }
     const byRef = new Map(outcomes.map(event => [event.operationRef, event]));
     const retain = new Set<string>();
     for (const text of interruptedTexts(pubkey, group.id, true)) {
@@ -191,8 +201,8 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
     if (status !== undefined) return; // The live send still owns this marker.
     const prepared = restoreTextRow(group, text);
     if (!prepared) return;
-    if (!isOrdinaryPublicationRef(operationRef)) {
-      // Older markers cannot be correlated with a terminal SDK outcome. Offer explicit retry.
+    if (text.remote || !isOrdinaryPublicationRef(operationRef)) {
+      // Never replay an ambiguous cross-tab request or an uncorrelated legacy marker.
       tracker.sendRejected(groupId, id);
       forgetText(pubkey, groupId, id, operationRef);
       return;
@@ -339,7 +349,10 @@ export function createGroupSessionHistory(deps: GroupSessionHistoryDeps): GroupS
     removePendingCloseAnnouncements: polls.removePendingCloseAnnouncements,
     settleHeldCloses: createHeldCloseSettler(pollDeps),
     rememberKnownPeer,
-    onOwnEcho: tracker.onOwnEcho,
+    onOwnEcho: (groupId: string, rumorId: string, eventId?: string) => {
+      tracker.onOwnEcho(groupId, rumorId, eventId);
+      if (typeof indexedDB !== 'undefined') void reconcileTabTexts(pubkey, groupId, { echo: rumorId }, chat.hasMessage).catch(() => {});
+    },
     onOwnWithdrawn: tracker.onOwnWithdrawn,
     recomputeMessageReactions,
     releaseHeldReactions: (groupId, id, releasedAt) => reactions.releaseHeldReactions({ kind: 'group', groupId }, id, releasedAt),

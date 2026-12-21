@@ -1,3 +1,4 @@
+import { holdGroupSession } from '@/src/lib/marmot/groupTabs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import EmojiComposerPicker, { type EmojiComposerPickerHandle } from '@/src/components/chat/EmojiComposerPicker';
 import EmojiReactionPicker from '@/src/components/chat/EmojiReactionPicker';
@@ -84,6 +85,7 @@ function isGrouped(prev: ChatMessage, curr: ChatMessage): boolean {
 }
 
 type ChatBoxProps = {
+  initialDraft?: { current: string };
   rowStatuses?: Map<string, 'sending' | 'failed' | 'confirmed'>;
   retryMessage?: (id: string) => Promise<void>;
   threadId: string;
@@ -236,6 +238,7 @@ export default function ChatBox({
   rowStatuses,
   retryMessage,
   threadId,
+  initialDraft,
   pubkey,
   messages,
   loading,
@@ -291,6 +294,13 @@ export default function ChatBox({
   // S6: edit-mode composer state — the message currently being edited (null when composing new).
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
   // S6: AC-DEL-6 two-click confirm — the message id currently armed for delete confirmation.
+  // The waiting composer hands its draft to this mounted thread once. Keep
+  // the initial value through React's development remount of the effect.
+  const importedDraft = useMemo(() => initialDraft?.current ?? '', [initialDraft]);
+  const hasDraft = !!(inputValue || attachedFile || editingMessage);
+  useEffect(() => {
+    if (isGroupContext && !readOnly && hasDraft) return holdGroupSession();
+  }, [isGroupContext, readOnly, hasDraft]);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
   // S6: belt-and-suspenders tombstone render-filter (closes the AC-DEL-3/AC-DEL-5 render
@@ -354,11 +364,12 @@ export default function ChatBox({
   useEffect(() => {
     setEditingMessage(null);
     setPendingDeleteId(null);
-    setInputValue('');
+    setInputValue(importedDraft);
+    if (initialDraft) initialDraft.current = '';
     setMessageSendFailed(nextMessageSendFailed('cancelEdit'));
     removeAttachment();
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
-  }, [threadId, removeAttachment]);
+  }, [threadId, removeAttachment, initialDraft, importedDraft]);
 
   useEffect(() => {
     if (!loading) {

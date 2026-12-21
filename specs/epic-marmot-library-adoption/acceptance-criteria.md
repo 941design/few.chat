@@ -264,7 +264,7 @@ Reconciliation note (Mode 1): AC text names new modules (`client/`, `history/`, 
 
 **AC-MT-2** — When the lease holder closes (lock released), the waiting tab MUST acquire the lease automatically (retrying `openForWrite` on `lease-held`), build the client, and flip to `ready:true` with no reload; thereafter sweeps run. [L: unit (lease mock with release) + e2e:groups-multi-tab]
 
-**AC-MT-3** — Cross-tab store-changed sync for group data MUST be removed (no `storage`/BroadcastChannel listener for group stores) while DM, contacts and block cross-tab sync MUST remain (`dm-block-cross-tab` unchanged). [L: structural + e2e:dm-block-cross-tab (kept)]
+**AC-MT-3** — Amended by [multi-tab groups](../epic-multi-tab-groups/spec.md). Keep the general cross-tab channel restricted to DM, contacts, reactions and block changes. The account-scoped channel may coordinate voluntary handoff, invalidate committed group views, forward read markers and notify the owner of text requests. Only the lease holder executes SDK commands and runs sweeps. [L: groupTabs, groups-multi-tab, dm-block-cross-tab]
 
 **AC-MT-4** — DM gating and known-peers reads MUST work in a tab without the lease: a unit test with the lease-held state evaluating the walled-garden predicate over the overlay MUST return the same decision as in the lease-holder tab. [L: unit]
 

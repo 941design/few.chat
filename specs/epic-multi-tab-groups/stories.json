@@ -1,0 +1,25 @@
+{
+  "epic_name": "multi-tab-groups",
+  "created_at": "2026-12-21T11:09:33.902679+00:00",
+  "total_stories": 1,
+  "stories": [
+    {
+      "id": "S1",
+      "name": "coordination",
+      "title": "Group coordination across tabs",
+      "description": "Coordinate handoff, stored views and the owner-side text pilot.",
+      "acceptance_criteria": [
+        "AC-TAB-1",
+        "AC-TAB-2",
+        "AC-TAB-3",
+        "AC-TAB-4"
+      ],
+      "complexity": "high",
+      "status": "done",
+      "owning_module": "coordination"
+    }
+  ],
+  "story_order": [
+    "S1"
+  ]
+}

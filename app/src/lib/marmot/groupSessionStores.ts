@@ -1,3 +1,4 @@
+import { clearTabTexts } from './send/tabText';
 import { createStore, del } from 'idb-keyval';
 import { bareRowBelongsTo, clearAllGroupData as clearGroupMetadata, clearMemberProfiles, deleteGroup, loadAllGroups } from './groupStorage';
 import { clearUnreadGroup, clearJoinRequestGroup, clearInviteExpiries } from '../unreadStore';
@@ -20,6 +21,7 @@ export async function clearAllGroupData(pubkey: string): Promise<void> {
   if (typeof pubkey !== 'string' || !/^[0-9a-f]{64}$/i.test(pubkey)) throw new TypeError('clearAllGroupData: invalid pubkey');
   const account = pubkey.toLowerCase();
   forgetAccountTexts(account);
+  await clearTabTexts(account);
   const overlay = await loadAllGroups();
   // An unclaimed legacy row that does not belong to this account is another local account's group (AC-DEP-2/13):
   // the wholesale clear would destroy it, and an owned row sharing its id must not clear its id-keyed history.

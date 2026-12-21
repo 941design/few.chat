@@ -1,0 +1,44 @@
+{
+  "epic": "multi-tab-groups",
+  "concepts": [
+    {
+      "id": "group-lease",
+      "name": "Only the account lease holder executes group actions",
+      "type": "invariant",
+      "owning_module": "coordination",
+      "added_by_story": "S1"
+    }
+  ],
+  "stories": [
+    {
+      "story_id": "S1",
+      "surfaces_touched": [
+        "app/pages/groups.tsx",
+        "app/src/components/chat/ChatBox.tsx",
+        "app/src/components/groups/GroupChat.tsx",
+        "app/src/components/groups/GroupsLeaseHeldAlert.tsx",
+        "app/src/context/ChatStoreContext.tsx",
+        "app/src/context/MarmotContext.tsx",
+        "app/src/context/PollStoreContext.tsx",
+        "app/src/lib/i18n.ts",
+        "app/src/lib/marmot/chatPersistence.ts",
+        "app/src/lib/marmot/client/createClient.ts",
+        "app/src/lib/marmot/client/lease.ts",
+        "app/src/lib/marmot/groupSessionHistory.ts",
+        "app/src/lib/marmot/groupSessionStores.ts",
+        "app/src/lib/marmot/send/interruptedText.ts",
+        "app/src/lib/unreadStore.ts",
+        "app/tests/e2e/groups-multi-tab.spec.ts",
+        "app/tests/unit/marmot/groupMessageEdits.test.ts",
+        "app/tests/unit/unreadRecompute.test.ts",
+        "specs/epic-marmot-library-adoption/acceptance-criteria.md",
+        "app/src/components/groups/WaitingGroupThread.tsx",
+        "app/src/lib/marmot/groupTabs.ts",
+        "app/src/lib/marmot/mirroredThread.ts",
+        "app/src/lib/marmot/send/groupText.ts",
+        "app/src/lib/marmot/send/tabText.ts",
+        "app/tests/unit/marmot/groupTabs.test.ts"
+      ]
+    }
+  ]
+}

@@ -52,6 +52,27 @@ beforeEach(() => {
 });
 
 describe('recomputeUnread', () => {
+  it.each(['carrier', 'batch'])('moves a withdrawn read cursor behind the last surviving read message (%s)', async mode => {
+    const { retractMessageCarrier, removeMessages } = await import('@/src/lib/marmot/chatPersistence');
+    const original = rows();
+    markAsRead(G, 3000, 'm1');
+    seed(G, original);
+    if (mode === 'carrier') await retractMessageCarrier(G, 'm1', 'event', BOB);
+    else await removeMessages(G, ['m1']);
+    await recomputeUnread(G, SELF);
+    expect(count(G)).toBe(1);
+  });
+
+  it.each([1000, 2000, 3000])('keeps a later append with sender time %i unread across a mirrored read', async createdAt => {
+    seed(G, [{ id: 'one', createdAt: 2000, senderPubkey: BOB }, { id: 'two', createdAt, senderPubkey: BOB }]);
+    markAsRead(G, 2000, 'one');
+    await recomputeUnread(G, SELF);
+    expect(count(G)).toBe(1);
+    markAsRead(G, 2000, 'two');
+    await recomputeUnread(G, SELF);
+    expect(count(G)).toBeUndefined();
+  });
+
   it('counts the non-own rows after last-read over the remaining rows: 3 before, 2 after a withdrawn row, 0 after all', async () => {
     seed(G, rows());
     await initUnreadCounts([G], SELF);

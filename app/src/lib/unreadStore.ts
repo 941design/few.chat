@@ -386,10 +386,15 @@ export function incrementUnread(groupId: string) {
 }
 
 /** Mark a group as read — resets its unread count and persists the timestamp. */
-export function markAsRead(groupId: string) {
+export function markAsRead(groupId: string, through = Date.now(), cursor?: string) {
   noteGroupReadDuringScan(groupId);
   const timestamps = loadLastReadTimestamps();
-  timestamps[groupId] = Date.now();
+  // The persisted thread is in append order. Sender timestamps can tie or
+  // arrive out of order, so a mirror records the last row in its snapshot.
+  const prefix = 'through:' + groupId + ':';
+  for (const key of Object.keys(timestamps)) if (key.startsWith(prefix)) delete timestamps[key];
+  timestamps[groupId] = Math.max(timestamps[groupId] ?? 0, through);
+  if (cursor) timestamps[prefix + cursor] = timestamps[groupId];
   saveLastReadTimestamps(timestamps);
 
   if (state.counts[groupId]) {
@@ -414,11 +419,28 @@ export function dropUnreadCount(groupId: string) {
   }
 }
 
+// A withdrawn cursor moves to its nearest surviving predecessor. If there
+// is none, every surviving row was appended after the displayed snapshot.
+export function moveReadCursor(groupId: string, rows: readonly { id: string }[], removed: ReadonlySet<string>) {
+  const marks = loadLastReadTimestamps();
+  const prefix = 'through:' + groupId + ':';
+  let previous = '';
+  for (const row of rows) {
+    if (!removed.has(row.id)) { previous = row.id; continue; }
+    if (marks[prefix + row.id] === undefined) continue;
+    delete marks[prefix + row.id];
+    marks[prefix + previous] = marks[groupId];
+    saveLastReadTimestamps(marks);
+    return;
+  }
+}
+
 /** Remove tracking for a group (called on group leave). */
 export function clearUnreadGroup(groupId: string) {
   noteGroupReadDuringScan(groupId);
   const timestamps = loadLastReadTimestamps();
   delete timestamps[groupId];
+  for (const key of Object.keys(timestamps)) if (key.startsWith('through:' + groupId + ':')) delete timestamps[key];
   saveLastReadTimestamps(timestamps);
 
   if (state.counts[groupId]) {
@@ -447,18 +469,23 @@ export async function initUnreadCounts(groupIds: string[], ownPubkey: string) {
 function countStoredUnread(ownPubkey: string): (groupId: string) => Promise<number> {
   const own = ownPubkey.toLowerCase();
   return async (groupId) => {
-    const lastRead = loadLastReadTimestamps()[groupId] ?? 0;
+    const marks = loadLastReadTimestamps();
+    const lastRead = marks[groupId] ?? 0;
+    const prefix = 'through:' + groupId + ':';
     // A failed storage read must not clear the badge: keep the current count.
     let readFailed = false;
     try {
       const { get } = await import('idb-keyval');
-      const messages: Array<{ createdAt: number; senderPubkey: string; content: string }> | undefined = await get(
+      const messages: Array<{ id: string; createdAt: number; senderPubkey: string; content: string }> | undefined = await get(
         `few:messages:${groupId}`,
       );
       if (messages && messages.length > 0) {
         let count = 0;
-        for (const m of messages) {
-          if (m.createdAt > lastRead && String(m.senderPubkey ?? '').toLowerCase() !== own && !isHiddenPollMessage(m.content)) count++;
+        const hasCursor = Object.keys(marks).some(key => key.startsWith(prefix));
+        const boundary = hasCursor ? messages.findIndex(row => marks[prefix + row.id] === lastRead) : -1;
+        for (const [index, m] of messages.entries()) {
+          const unread = hasCursor ? index > boundary : m.createdAt > lastRead;
+          if (unread && String(m.senderPubkey ?? '').toLowerCase() !== own && !isHiddenPollMessage(m.content)) count++;
         }
         return count;
       }

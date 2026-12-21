@@ -1,0 +1,49 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "files_modified": [
+    "app/pages/groups.tsx",
+    "app/src/components/chat/ChatBox.tsx",
+    "app/src/components/groups/GroupChat.tsx",
+    "app/src/components/groups/GroupsLeaseHeldAlert.tsx",
+    "app/src/context/ChatStoreContext.tsx",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/context/PollStoreContext.tsx",
+    "app/src/lib/i18n.ts",
+    "app/src/lib/marmot/chatPersistence.ts",
+    "app/src/lib/marmot/client/createClient.ts",
+    "app/src/lib/marmot/client/lease.ts",
+    "app/src/lib/marmot/groupSessionHistory.ts",
+    "app/src/lib/marmot/groupSessionStores.ts",
+    "app/src/lib/marmot/send/interruptedText.ts",
+    "app/src/lib/unreadStore.ts",
+    "app/tests/e2e/groups-multi-tab.spec.ts",
+    "app/tests/unit/marmot/groupMessageEdits.test.ts",
+    "app/tests/unit/unreadRecompute.test.ts",
+    "specs/epic-marmot-library-adoption/acceptance-criteria.md"
+  ],
+  "files_created": [
+    "app/src/components/groups/WaitingGroupThread.tsx",
+    "app/src/lib/marmot/groupTabs.ts",
+    "app/src/lib/marmot/mirroredThread.ts",
+    "app/src/lib/marmot/send/groupText.ts",
+    "app/src/lib/marmot/send/tabText.ts",
+    "app/tests/unit/marmot/groupTabs.test.ts"
+  ],
+  "modules_touched": [
+    "coordination"
+  ],
+  "remediation_rounds": 5,
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine"
+  },
+  "spec_adversary_review": "Amended AC-MT-3. Bound handoff and require independent peer delivery. Remote execution remains gated pending recovery evidence.",
+  "review_notes": [
+    "Covered the full lifecycle of leave, notice, recovery and delete operations. Revalidate mirrored history against the current owner, device and stored account. Transfer the draft once.",
+    "Persist and check the owner grant, retry transient timeouts, retain a durable text outcome and expire abandoned plaintext. Test competing tabs and draft round trips.",
+    "Use the append-order cursor for delayed rows. Persist matching publication evidence before acknowledging a terminal SDK result, including after rollout is disabled.",
+    "Move withdrawn read cursors to their surviving predecessor and retain the original deadline during renewed contention.",
+    "Exercise cursor migration through real carrier and batch removal paths."
+  ]
+}

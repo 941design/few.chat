@@ -1200,17 +1200,10 @@ describe('sendMessage / sendImageMessage resolve-after-append (S5 gate-remediati
   const APP_ROOT = path.resolve(TEST_FILE_DIR, '..', '..', '..'); // app/tests/unit/marmot -> app/
   const CHAT_STORE_SOURCE = fs.readFileSync(path.join(APP_ROOT, 'src', 'context', 'ChatStoreContext.tsx'), 'utf8');
 
-  it('sendMessage and sendImageMessage both chain resolvePendingSignalsForSlot after their appendMessage call — the only original-append sites in this file must comply with S3\'s calling convention, matching chatHandler.ts and both S4 DM append sites', () => {
-    // The bodies live in the exported action functions the provider closures delegate to (S4: directly testable).
-    const sendMessageStart = CHAT_STORE_SOURCE.indexOf('export async function performGroupSendMessage');
-    const sendImageMessageStart = CHAT_STORE_SOURCE.indexOf('export async function performGroupSendImage');
-    const sendReactionStart = CHAT_STORE_SOURCE.indexOf('export async function performGroupReaction');
-    expect(sendMessageStart).toBeGreaterThan(-1);
-    expect(sendImageMessageStart).toBeGreaterThan(sendMessageStart);
-    expect(sendReactionStart).toBeGreaterThan(sendImageMessageStart);
-
-    const sendMessageBody = CHAT_STORE_SOURCE.slice(sendMessageStart, sendImageMessageStart);
-    const sendImageMessageBody = CHAT_STORE_SOURCE.slice(sendImageMessageStart, sendReactionStart);
+  it('resolves pending signals after the original text or image is appended', () => {
+    const sendMessageBody = fs.readFileSync(path.join(APP_ROOT, 'src/lib/marmot/send/groupText.ts'), 'utf8');
+    const sendImageMessageBody = CHAT_STORE_SOURCE.slice(CHAT_STORE_SOURCE.indexOf('export async function performGroupSendImage'),
+      CHAT_STORE_SOURCE.indexOf('export async function performGroupReaction'));
 
     expect(sendMessageBody).toMatch(/appendMessage\(groupId, optimistic\)[\s\S]*?resolvePendingSignalsForSlot/);
     expect(sendImageMessageBody).toMatch(/appendMessage\(groupId, row\)[\s\S]*?resolvePendingSignalsForSlot/);

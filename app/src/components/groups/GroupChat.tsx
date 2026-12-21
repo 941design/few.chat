@@ -7,6 +7,7 @@ import type { ChatMessage } from '@/src/lib/marmot/chatPersistence';
 
 type GroupChatProps = {
   threadId?: string;
+  initialDraft?: { current: string };
   pubkey: string;
   profileMap: Record<string, MemberProfile>;
   /**
@@ -20,7 +21,7 @@ type GroupChatProps = {
   readOnly?: boolean;
 };
 
-export default function GroupChat({ threadId, pubkey, profileMap, isCurrentUserAdmin, readOnly }: GroupChatProps) {
+export default function GroupChat({ initialDraft, threadId, pubkey, profileMap, isCurrentUserAdmin, readOnly }: GroupChatProps) {
   const { messages, rowStatuses, retryMessage, sendMessage, sendImageMessage, sendReaction, loading, handleDeleteMessage, handleEditMessage } = useChatStore();
 
   const visibleMessages = React.useMemo(
@@ -73,6 +74,7 @@ export default function GroupChat({ threadId, pubkey, profileMap, isCurrentUserA
 
   return (
     <ChatBox
+      initialDraft={initialDraft}
       threadId={threadId ?? ''}
       pubkey={pubkey}
       profileMap={profileMap}

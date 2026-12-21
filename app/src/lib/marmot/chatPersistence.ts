@@ -1,3 +1,4 @@
+import { tabTextPrefix } from './send/tabText';
 /**
  * Chat message persistence layer — idb-keyval implementation.
  *
@@ -13,10 +14,22 @@ import { get, set as idbSet, del as idbDel, keys, delMany as idbDelMany } from '
 import { parseDirectPayload, directConversationId } from '@/src/lib/directMessages';
 import type { RoledAttachments } from '@/src/lib/media/imageMessage';
 import * as walledGarden from '@/src/lib/walledGarden';
-import { clearDirectMessageContact } from '@/src/lib/unreadStore';
+import { clearDirectMessageContact, moveReadCursor } from '@/src/lib/unreadStore';
 import { isInformativeAnnouncementContent } from '@/src/lib/marmot/announcementFamily';
 import { postStoreChanged } from '@/src/lib/crossTab';
 import { forgetDmSendsForPeer, listDmSends } from '@/src/lib/dmInterruptedSend';
+
+// Group invalidations use the owning account's channel. The general
+// cross-tab channel only carries direct-message thread identifiers.
+const groupCommits = new Set<(id: string) => void>();
+export function subscribeGroupCommits(listener: (id: string) => void) {
+  groupCommits.add(listener);
+  return () => { groupCommits.delete(listener); };
+}
+function notifyThread(id: string) {
+  if (id.startsWith('dm:')) postStoreChanged('chat', id);
+  else for (const listener of groupCommits) listener(id);
+}
 
 /** MLS application-message kind discriminator for chat messages. */
 export const CHAT_MESSAGE_KIND = 9;
@@ -503,14 +516,14 @@ async function insertIfAbsentLocked(groupId: string, message: ChatMessage, decli
     const replaced = existing.slice();
     replaced[existingIndex] = message;
     if (!(await set(key, replaced))) return 'duplicate';
-    postStoreChanged('chat', groupId);
+    notifyThread(groupId);
     if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
       (window as any).__fewTest?.onChatIdbWrite?.({ groupId, messageId: message.id });
     }
     return 'inserted';
   }
   if (!(await set(key, [...existing, message]))) return 'duplicate';
-  postStoreChanged('chat', groupId);
+  notifyThread(groupId);
   // Dev-only hook: notify E2E tests when a message is written to IDB.
   if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') {
     (window as any).__fewTest?.onChatIdbWrite?.({ groupId, messageId: message.id });
@@ -617,8 +630,9 @@ export function retractMessageCarrier(groupId: string, rumorId: string, eventId:
         return 0;
       }
     }
-    await set(key, existing.filter((_, i) => i !== idx));
-    postStoreChanged('chat', groupId);
+    if (!await set(key, existing.filter((_, i) => i !== idx))) return 0;
+    if (!groupId.startsWith('dm:')) moveReadCursor(groupId, existing, new Set([rumorId]));
+    notifyThread(groupId);
     return 1;
   });
 }
@@ -820,7 +834,7 @@ export function updateMessageInPlace(
     const updatedRows = mergePatchCore(existing, id, patch, options);
     if (updatedRows === null) return;
     await set(key, updatedRows);
-    postStoreChanged('chat', groupId);
+    notifyThread(groupId);
   });
   const settled = next.catch(() => {});
   appendQueues.set(key, settled);
@@ -871,9 +885,12 @@ export function resetSlotsToOriginal(groupId: string, ids: readonly string[], ca
       next.push(restored);
       changed = true;
     }
-    if (!changed) return existing;
-    await set(key, next);
-    postStoreChanged('chat', groupId);
+    if (!changed || !await set(key, next)) return existing;
+    if (existing.length !== next.length && !groupId.startsWith('dm:')) {
+      const removed = new Set(existing.filter(row => row.materializedFromEdit && slots.has(row.id)).map(row => row.id));
+      moveReadCursor(groupId, existing, removed);
+    }
+    notifyThread(groupId);
     return next;
   });
 }
@@ -976,7 +993,7 @@ export function tombstoneMessage(
     const updatedRows = mergeTombstone(existing, id, rev, options?.restoreBase === true, options?.captureOriginal !== false);
     if (updatedRows === null) return false;
     await set(key, updatedRows);
-    postStoreChanged('chat', groupId);
+    notifyThread(groupId);
     return true;
   });
   const settled = next.then(
@@ -1024,8 +1041,9 @@ export function removeMessages(groupId: string, ids: readonly string[], cancelle
     if (cancelled?.()) return 0;
     const filtered = existing.filter((m) => !dropSet.has(m.id));
     if (filtered.length === existing.length) return 0;
-    await set(key, filtered);
-    postStoreChanged('chat', groupId);
+    if (!await set(key, filtered)) return 0;
+    if (!groupId.startsWith('dm:')) moveReadCursor(groupId, existing, dropSet);
+    notifyThread(groupId);
     return existing.length - filtered.length;
   });
   const settled = next.then(() => {}, () => {});
@@ -1043,7 +1061,7 @@ export function clearMessages(groupId: string): Promise<void> {
   const next = prev.then(async () => {
     const existed = (await get(key)) !== undefined;
     await del(key);
-    if (existed) postStoreChanged('chat', groupId);
+    if (existed) notifyThread(groupId);
   });
   const settled = next.then(
     () => {},
@@ -1187,7 +1205,7 @@ export async function clearAllMessages(): Promise<void> {
   appendQueues.clear();
   const allKeys = await keys();
   const messageKeys = allKeys.filter(
-    (k): k is string => typeof k === 'string' && k.startsWith('few:messages:'),
+    (k): k is string => typeof k === 'string' && (k.startsWith('few:messages:') || k.startsWith(tabTextPrefix)),
   );
   if (messageKeys.length > 0) {
     await delMany(messageKeys);

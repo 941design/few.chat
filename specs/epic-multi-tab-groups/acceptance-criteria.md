@@ -1,0 +1,4 @@
+**AC-TAB-1** — A waiting tab can explicitly request ownership in English and German. Respect existing automatic acquisition, single writer, unrelated accounts, missing channels, multiple contenders, stale requests and blocked transfers.
+**AC-TAB-2** — A waiting tab can read current persisted group messages and see updates while the owner stays open. Do not mount writable effects or expose stale content after account or group change.
+**AC-TAB-3** — Either tab can initiate text. Preserve canonical IDs, interrupted-send recovery, drafts and explicit unknown outcomes. Enable remote execution only after the proposal's recovery gate passes.
+**AC-TAB-4** — Preserve access to other actions via transfer until each operation passes the safety gate. Preserve local-only sensitive operations and DM behavior.

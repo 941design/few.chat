@@ -27,6 +27,7 @@ export interface AccountLifecycleOptions {
   start?: (input: BootstrapInput) => Promise<BootstrapResult>;
   /** One guard per page load (it enforces at most one incompatible wipe) with its build guard injected. Required: no implicit default. */
   wipeGuard: StoreWipeGuard;
+  shouldYield?(): boolean;
   pollMs?: number;
   keyPackageRetryMs?: number;
   startupRetryMs?: number;
@@ -108,7 +109,7 @@ export function startAccountLifecycle(options: AccountLifecycleOptions): Account
       if (isLive()) emit({ state: 'held', account });
       while (isLive()) {
         await wait(pollMs, signal);
-        if (!isLive()) break;
+        if (!isLive() || (!running && options.shouldYield?.())) break;
         if ((needsKeyPackage || needsInboxRelayList) && !running && Date.now() >= retryAt) {
           running = true;
           void retryEnsures()

@@ -4,9 +4,9 @@ import { fencedSetItem } from '@/src/lib/deviceWipeLock';
 export const INTERRUPTED_TEXT_PREFIX = 'few:group-send:';
 const prefix = (account: string, groupId: string) => `${INTERRUPTED_TEXT_PREFIX}${account}:${groupId}:`;
 
-export function rememberText(account: string, groupId: string, id: string, content: string, createdAt: number, operationRef?: string, retry?: true) {
+export function rememberText(account: string, groupId: string, id: string, content: string, createdAt: number, operationRef?: string, retry?: true, remote = false) {
   try {
-    return fencedSetItem(prefix(account, groupId) + id, JSON.stringify({ content, createdAt, operationRef, retry }));
+    return fencedSetItem(prefix(account, groupId) + id, JSON.stringify({ content, createdAt, operationRef, retry, remote: remote || undefined }));
   } catch {
     // The SDK can still send and persist its intent when browser storage is full or denied.
     return false;
@@ -50,14 +50,14 @@ export function forgetAccountTexts(account: string) {
 }
 
 export function interruptedTexts(account: string, groupId: string, strict = false) {
-  const entries: { id: string; content: string; createdAt: number; operationRef?: string; retry?: true }[] = [];
+  const entries: { id: string; content: string; createdAt: number; operationRef?: string; retry?: true; remote?: true }[] = [];
   const start = prefix(account, groupId);
   for (const key of textKeys(start, strict)) {
     const id = key.slice(start.length);
     try {
       const entry = JSON.parse(localStorage.getItem(key) ?? 'null');
       if (typeof entry?.content === 'string' && Number.isSafeInteger(entry.createdAt) && entry.createdAt >= 0) {
-        entries.push({ id, content: entry.content, createdAt: entry.createdAt, operationRef: typeof entry.operationRef === 'string' ? entry.operationRef : undefined, ...(entry.retry === true ? { retry: true } : {}) });
+        entries.push({ id, content: entry.content, createdAt: entry.createdAt, operationRef: typeof entry.operationRef === 'string' ? entry.operationRef : undefined, ...(entry.remote === true ? { remote: true } : {}), ...(entry.retry === true ? { retry: true } : {}) });
       }
     } catch (error) {
       if (strict && !(error instanceof SyntaxError)) throw error;

@@ -6,7 +6,7 @@ import { createGroup } from './helpers/group-setup';
 import { waitForHistoryDispatch, waitForPersistedRumor } from './helpers/session-cutover';
 
 test('a waiting tab lists groups and takes over the real lease without reload', async ({ browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   await computeTestKeypairs();
   const context = await browser.newContext({ baseURL: process.env.BASE_URL || 'http://localhost:3100' });
   try {
@@ -22,10 +22,13 @@ test('a waiting tab lists groups and takes over the real lease without reload', 
     const name = `Multi tab ${Date.now()}`;
     await createGroup(first, name);
 
+    const third = await context.newPage();
+    await third.goto('/groups/');
+    await expect(third.getByTestId('groups-claim')).toBeVisible({ timeout: 45_000 });
     const second = await context.newPage();
     await second.goto('/groups/');
     await expect(second.getByTestId('groups-lease-held')).toBeVisible({ timeout: 60_000 });
-    await expect(second.getByTestId('groups-lease-held')).toContainText('Few is already open in another tab or window. Close it there to use groups here.');
+    await expect(second.getByTestId('groups-lease-held')).toContainText('Groups are active in another tab or window.');
     const card = second.locator('[data-testid^="group-card-"]', { has: second.getByText(name, { exact: true }) });
     await expect(card).toHaveCount(1, { timeout: 60_000 });
     const groupId = (await card.getAttribute('data-testid'))?.replace('group-card-', '');
@@ -37,9 +40,42 @@ test('a waiting tab lists groups and takes over the real lease without reload', 
     await expect(second.getByTestId('groups-lease-held')).toBeVisible();
     await expect(second.getByTestId('group-detail-loading')).toHaveCount(0);
     await second.evaluate(() => { (window as any).__s25PageLifetime = 'same-document'; });
+    const text = 'Transferred ' + Date.now();
+    if (process.env.NEXT_PUBLIC_GROUP_REMOTE_TEXT === '1') {
+      const remote = 'remote ' + Date.now();
+      await second.getByTestId('tab-text').fill(remote);
+      await second.getByTestId('tab-send').click();
+      await expect(second.locator('[data-testid^="msg-"]', { hasText: remote })).toHaveCount(1, { timeout: 30_000 });
+      await expect(second.getByTestId('tab-text')).toBeVisible({ timeout: 25_000 });
+      await expect(second.getByText('Delivery unknown.', { exact: false })).toHaveCount(0);
+      await second.getByTestId('tab-text').fill(text);
+    }
+    const startTransfer = Date.now();
+    await second.getByTestId('groups-claim').click();
+    await expect(second.getByTestId('chat-input')).toBeEnabled({ timeout: 45_000 });
+    const transferMs = Date.now() - startTransfer;
+    await expect(third.getByTestId('groups-claim')).toBeVisible();
+    await third.close();
+    if (process.env.NEXT_PUBLIC_GROUP_REMOTE_TEXT === '1') {
+      await expect(second.getByTestId('chat-input')).toHaveValue(text);
+    } else await second.getByTestId('chat-input').fill(text);
+    await second.getByTestId('chat-input').press('Enter');
+    await first.locator('[data-testid^="group-card-"]', { hasText: name }).click();
+    await expect(first.getByText(text, { exact: true })).toBeVisible({ timeout: 30_000 });
+    await first.getByTestId('groups-claim').click();
+    await expect(first.getByTestId('chat-input')).toBeEnabled({ timeout: 45_000 });
+    await expect(second.getByTestId('groups-claim')).toBeVisible();
+    if (process.env.NEXT_PUBLIC_GROUP_REMOTE_TEXT === '1') {
+      await expect(second.getByTestId('tab-text')).toHaveValue('', { timeout: 20_000 });
+    }
+    const startClose = Date.now();
     await first.close();
     await expect(second.getByTestId('groups-lease-held')).toHaveCount(0, { timeout: 90_000 });
     await expect(second.getByTestId('chat-input')).toBeEnabled({ timeout: 90_000 });
+    await test.info().attach('takeover-timing', {
+      contentType: 'application/json',
+      body: JSON.stringify({ transferMs, closeMs: Date.now() - startClose }),
+    });
     expect(await second.evaluate(() => (window as any).__s25PageLifetime)).toBe('same-document');
     const message = `lease-handoff-${Date.now()}`;
     const marker = 'multi-tab-sink-rumor';
@@ -103,7 +139,7 @@ test('an invite link opened in a waiting tab completes after the holder tab clos
     const waiting = await invitee.context.newPage();
     await waiting.goto(target.pathname + target.search);
     await dismissErrorOverlay(waiting);
-    await expect(waiting.getByTestId('groups-lease-held')).toContainText('Close it there', { timeout: 60_000 });
+    await expect(waiting.getByTestId('groups-lease-held')).toContainText('Groups are active', { timeout: 60_000 });
     await expect(waiting.getByTestId('invite-awaiting-banner')).toBeVisible({ timeout: 30_000 });
     await expect(waiting.getByTestId('invite-awaiting-request-btn')).toBeDisabled();
 
@@ -120,7 +156,24 @@ test('an invite link opened in a waiting tab completes after the holder tab clos
     await expect(admin.page.locator('[data-testid^="pending-request-row-"]').first()).toBeVisible({ timeout: 90_000 });
     await admin.page.locator('[data-testid^="approve-request-"]').first().click();
     await expect(admin.page.locator('[data-testid^="pending-request-row-"]')).toHaveCount(0, { timeout: 60_000 });
-    await expect(waiting.locator('[data-testid^="group-card-"]', { hasText: name })).toBeVisible({ timeout: 120_000 });
+    const joined = waiting.locator('[data-testid^="group-card-"]', { hasText: name });
+    await expect(joined).toBeVisible({ timeout: 120_000 });
+    await joined.click();
+    const sibling = await admin.context.newPage();
+    await sibling.goto(admin.page.url());
+    await expect(sibling.getByTestId('groups-claim')).toBeVisible({ timeout: 45_000 });
+    if (process.env.NEXT_PUBLIC_GROUP_REMOTE_TEXT === '1') {
+      const content = 'peer remote ' + Date.now();
+      await sibling.getByTestId('tab-text').fill(content);
+      await sibling.getByTestId('tab-send').click();
+      await expect(waiting.getByText(content, { exact: true })).toBeVisible({ timeout: 30_000 });
+    }
+    await sibling.getByTestId('groups-claim').click();
+    await expect(sibling.getByTestId('chat-input')).toBeEnabled({ timeout: 45_000 });
+    const after = 'peer takeover ' + Date.now();
+    await sibling.getByTestId('chat-input').fill(after);
+    await sibling.getByTestId('chat-send-btn').click();
+    await expect(waiting.getByText(after, { exact: true })).toBeVisible({ timeout: 30_000 });
   } finally {
     await admin.context.close();
     await invitee.context.close();

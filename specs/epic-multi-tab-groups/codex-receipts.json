@@ -1,0 +1,7 @@
+{
+  "pre_commit_review": {
+    "tree": "44566bfc69df715abbdcec6a34d7b96d1f915da3f9e00e228084144f8f9b2632",
+    "outcome": "fired_remediated",
+    "detail": "Sol reviewed handoff, mirror, mailbox and withdrawal changes. Independent Astra review prompted focused visibility checks for both cursor and end. Both verified the correction. Pilot remains gated. See evidence.md."
+  }
+}

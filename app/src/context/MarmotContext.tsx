@@ -1,3 +1,10 @@
+import { mirroredThread } from '@/src/lib/marmot/mirroredThread';
+import { markAsRead, recomputeUnread } from '@/src/lib/unreadStore';
+import { subscribeGroupCommits } from '@/src/lib/marmot/chatPersistence';
+import type { ExecuteText } from '@/src/lib/marmot/send/tabText';
+import { performGroupSendMessage } from '@/src/lib/marmot/send/groupText';
+import { subscribeOwnRowStatus } from '@/src/lib/pendingOwnSends';
+import { connectGroupTabs, holdGroupSession, mirrorGroups, trackedActions, type GroupTabs } from '@/src/lib/marmot/groupTabs';
 import { GROUP_DEVICE_RECOVERY_ENABLED } from '@/src/config/features';
 import { markMessagingStartup } from '@/src/lib/messagingStartup';
 import { beginRecovery, requestRecovery, approveRecovery, type RecoveryChallenge } from '@/src/lib/marmot/deviceRecovery';
@@ -104,6 +111,10 @@ interface MarmotContextValue {
   accountPubkey: string | null;
   ready: boolean;
   waitingForLease: boolean;
+  verifyGroupView?: NonNullable<GroupTabs>['verifyView'];
+  reportGroupRead?: NonNullable<GroupTabs>['reportRead'];
+  sendTabText?: NonNullable<GroupTabs>['sendText'];
+  requestGroupTransfer?: () => void;
   unsupported: boolean;
   unavailableReason: UnavailableReason | null;
   whenReady(): Promise<void>;
@@ -260,6 +271,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   // The same resolved account as state, so the account exposed to the UI follows the rule the overlay reads use.
   const [resolvedAccountState, setResolvedAccountState] = useState<string | null>(null);
   const closing = useRef(Promise.resolve());
+  const tabs = useRef<GroupTabs>(null);
   const activeLifecycle = useRef<AccountLifecycle | null>(null);
   const wipeIdentityKey = `${signerMode}:${pubkeyHex ?? ''}:${signerAccountPubkey ?? ''}`;
   const wipeIdentity = useRef(wipeIdentityKey);
@@ -397,6 +409,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
             source.membership.listLiveGroupIds().includes(id),
         });
         publishedSession = source;
+        tabs.current?.changed();
         setStatus('held');
         setSession(source);
         ownGate.resolve();
@@ -413,7 +426,12 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       void claimLegacy(claimOwner).catch(console.warn)
         .then(() => { if (live) return reloadOverlay(current.current ?? undefined); }).catch(console.warn);
     }
+    const resumeOverlay = () => {
+      if (!current.current && document.visibilityState === 'visible') refreshOverlay();
+    };
     window.addEventListener('focus', refreshOverlay);
+    window.addEventListener('pageshow', resumeOverlay);
+    window.document?.addEventListener('visibilitychange', resumeOverlay);
 
     let assembling: Session | null = null;
     let removeTestHook: (() => void) | undefined;
@@ -424,6 +442,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       return expiryDrain ?? Promise.resolve();
     };
     const lifecycle = startAccountLifecycle({
+      shouldYield: () => !!publishedSession && !explicitWipe.current && !relayChange.current && !!tabs.current?.shouldYield(),
       isCurrent: () => deviceResetGeneration === getDeviceResetGeneration(),
       async start(input) {
         await prior;
@@ -471,11 +490,75 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
           excludeChat: isInformativeAnnouncementContent,
           signal,
           guardApplicationPublications: true,
+          deferLease: () => !!tabs.current?.defer(),
           onAccountResolved(pubkey) {
             if (!live || signal.aborted) return;
             if (changes && relayChange.current === changes && changes.pubkey !== pubkey) {
               changes.complete(new Error('The group relay update belongs to another account'));
               relayChange.current = null;
+            }
+            if (!tabs.current || resolvedPubkey !== pubkey) {
+              tabs.current?.close();
+              tabs.current = connectGroupTabs(pubkey, deviceResetGeneration, () => {
+                bumpGroups();
+                refreshOverlay();
+              }, trackedActions<{send: ExecuteText}>({
+                async send(intent, bind) {
+                  const active = current.current;
+                  const { groupId } = intent;
+                  const eligible = () => live && !!active && current.current === active && active === publishedSession &&
+                    active.handle.pubkey === pubkey && active.handle.leaseHeld() && !explicitWipe.current &&
+                    !relayChange.current && !active.membership.isGroupFenced(groupId) &&
+                    active.membership.listLiveGroupIds().includes(groupId) && !deprecatedIds.current.has(groupId) &&
+                    deviceResetGeneration === getDeviceResetGeneration() && intent.expires > Date.now();
+                  if (!active || !eligible()) return 'refused' as const;
+                  const group = await active.handle.client.groups.get(groupId);
+                  const row = await loadGroup(groupId, pubkey);
+                  if (!group || !row || row.accountPubkey !== pubkey || row.createdAt !== intent.createdAt ||
+                      row.disbanded || isDeprecated(row) || !eligible() || !group.members().includes(pubkey)) return 'refused' as const;
+                  const result = await performGroupSendMessage(intent.content, {
+                    group, groupId, pubkey, sender: active.inbound.sender,
+                    onPrepared: async prepared => {
+                      await bind(prepared);
+                      if (!eligible()) throw new Error('Group session changed');
+                    },
+                  });
+                  if (live) bumpChat();
+                  const id = result.rumorId;
+                  if (!id || result.status !== 'committed') return 'unknown' as const;
+                  if (active.inbound.tracker.statusOf(groupId, id) === 'confirmed') return 'confirmed' as const;
+                  return new Promise<'confirmed' | 'unknown'>(resolve => {
+                    const timer = setTimeout(() => finish('unknown'), 10_000);
+                    const finish = (status: 'confirmed' | 'unknown') => {
+                      clearTimeout(timer);
+                      unsubscribe();
+                      resolve(status);
+                    };
+                    const unsubscribe = subscribeOwnRowStatus(pubkey, groupId, event => {
+                      if (event.id === id && event.status === 'confirmed') finish('confirmed');
+                    });
+                  });
+                },
+              }).send, id => {
+                if (dmOverlay.current.some(group => group.id === id)) bumpChat();
+              }, async (id, createdAt, messageId) => {
+                const active = current.current;
+                if (!active || !active.membership.listLiveGroupIds().includes(id)) return;
+                const { messages: displayed, cursor } = await mirroredThread(id);
+                const latest = displayed.at(-1);
+                if (latest && cursor === messageId && active === current.current && active.handle.leaseHeld() &&
+                    dmOverlay.current.some(group => group.id === id && group.createdAt === createdAt)) {
+                  markAsRead(id, Math.min(Date.now(), latest.createdAt), cursor);
+                  await recomputeUnread(id, pubkey);
+                }
+              }, (id, createdAt) => {
+                const active = current.current;
+                const row = dmOverlay.current.find(group => group.id === id && group.createdAt === createdAt);
+                return !!active && active === publishedSession && active.handle.leaseHeld() &&
+                  !!row && !row.disbanded && !row.unloadable && row.memberPubkeys.includes(pubkey) &&
+                  active.membership.listLiveGroupIds().includes(id) && !active.membership.isGroupFenced(id) &&
+                  active.membership.visibleGroups([row]).length === 1;
+              });
             }
             if (resolvedPubkey === pubkey) return;
             resolvedPubkey = pubkey;
@@ -668,6 +751,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
             ? 'Group relay update is waiting for the account lease'
             : 'Group relay update could not start'));
         }
+        tabs.current?.setOwner(result.state === 'held');
         setStatus(result.state);
         setUnavailableReason('reason' in result ? result.reason : null);
         if (result.state !== 'held' || !assembling) {
@@ -713,6 +797,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       scopeInviteExpiriesToOwner(null, []);
       resetJoinRequestCounts();
       window.removeEventListener('focus', refreshOverlay);
+      window.removeEventListener('pageshow', resumeOverlay);
+      window.document?.removeEventListener('visibilitychange', resumeOverlay);
       removeTestHook?.();
       changes?.complete(new Error('Group relay update was interrupted'));
       resolvedAccount.current = null;
@@ -721,6 +807,8 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       account.current = null;
       ownGate.resolve();
       ownDmGate.resolve();
+      tabs.current?.close();
+      tabs.current = null;
       activeLifecycle.current = null;
       closing.current = lifecycle.stop().catch(console.warn);
     };
@@ -783,6 +871,11 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     bumpContacts: notifyContactsChanged,
     refreshReactions: (id) => { void refreshReactionsFromStorage(id); },
   })), [notifyBlockedPeersChanged, notifyContactsChanged, notifyKnownPeersChanged]);
+
+  useEffect(() => {
+    if (!mirrorGroups || status !== 'held') return;
+    return subscribeGroupCommits(id => tabs.current?.chatChanged(id));
+  }, [status]);
 
   const liveSession = useCallback(() => {
     const value = current.current;
@@ -1015,6 +1108,10 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
       if (!result) return 'failed';
       if (result.status === 'blocked') return 'blocked';
       // The solo group's local purge must finish before the UI navigates away.
+      if (result.mode !== 'abandon') {
+        const release = holdGroupSession();
+        void result.settled.then(release, release);
+      }
       if (result.mode === 'abandon' && (await result.settled).status !== 'left') return 'failed';
       return 'accepted';
     },
@@ -1049,6 +1146,13 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     renameGroup: (groupId, name) => action(async (membership) => { await membership.rename(groupId, name); return { ok: true, changed: true }; }),
   }), [action, liveSession, requireSession]);
 
+  const guardedActions = useMemo(() => trackedActions<typeof membershipActions & Pick<MarmotContextValue,
+    'sendGroupNotice' | 'deleteDeprecatedGroup' | 'beginRecovery' | 'requestRecovery' | 'approveRecovery'>>({
+    ...membershipActions, sendGroupNotice, deleteDeprecatedGroup,
+    beginRecovery: GROUP_DEVICE_RECOVERY_ENABLED ? (id, member) => beginRecovery(requireSession().handle, id, member) : unavailable,
+    requestRecovery: GROUP_DEVICE_RECOVERY_ENABLED ? code => requestRecovery(requireSession().handle, code) : unavailable,
+    approveRecovery: GROUP_DEVICE_RECOVERY_ENABLED ? (challenge, response) => approveRecovery(requireSession().handle, challenge, response) : unavailable,
+  }), [membershipActions, sendGroupNotice, deleteDeprecatedGroup, requireSession]);
   const accountPubkey = accountOwnerOf({
     session: session?.handle.pubkey, resolved: resolvedAccountState,
     listOwner: listOwnerOf({ signerMode, pubkeyHex, signerAccountPubkey, signerAvailable }),
@@ -1057,19 +1161,20 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     accountPubkey,
     ready: status === 'held' && !!session?.handle.leaseHeld(),
     waitingForLease: status === 'waiting',
+    requestGroupTransfer: tabs.current?.request,
+    verifyGroupView: tabs.current?.verifyView,
+    reportGroupRead: tabs.current?.reportRead,
+    sendTabText: tabs.current?.sendText,
     unsupported: status === 'unsupported',
     unavailableReason,
-    whenReady, whenDmGroupsReady, getDmGroups, groups, activeGroups, pendingInvitations, getGroup, getLiveMemberPubkeys, sendGroupNotice,
+    whenReady, whenDmGroupsReady, getDmGroups, groups, activeGroups, pendingInvitations, getGroup, getLiveMemberPubkeys,
     getMemberProfiles: loadMemberProfiles, getPendingDirectInvites,
     groupSender: session?.inbound.sender ?? null,
     groupImages: session?.images ?? null,
-    isGroupDeprecated, deleteDeprecatedGroup,
+    isGroupDeprecated,
     profileVersion, chatVersion, groupDataVersion, pollVersion, reactionsVersion,
     pendingRequests, loadPendingRequestsForGroup, requestProfilesIfStale,
-    ...membershipActions,
-    beginRecovery: GROUP_DEVICE_RECOVERY_ENABLED ? (id, member) => beginRecovery(requireSession().handle, id, member) : unavailable,
-    requestRecovery: GROUP_DEVICE_RECOVERY_ENABLED ? code => requestRecovery(requireSession().handle, code) : unavailable,
-    approveRecovery: GROUP_DEVICE_RECOVERY_ENABLED ? (challenge, response) => approveRecovery(requireSession().handle, challenge, response) : unavailable,
+    ...guardedActions,
     rebuildForRelays, wipeLocalGroups,
     knownPeersRevision, notifyKnownPeersChanged, contactsRevision, notifyContactsChanged,
     blockedPeersRevision, notifyBlockedPeersChanged,
@@ -1077,10 +1182,10 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
   const ready = value.ready;
   const signals = useMemo<SessionSignals>(() => ({
     activeGroups, groups, ready, pendingInvitations, knownPeersRevision, blockedPeersRevision,
-    notifyContactsChanged, getDmGroups, whenDmGroupsReady, getLiveMemberPubkeys, sendGroupNotice,
+    notifyContactsChanged, getDmGroups, whenDmGroupsReady, getLiveMemberPubkeys, sendGroupNotice: guardedActions.sendGroupNotice,
   }), [
     activeGroups, groups, ready, pendingInvitations, knownPeersRevision, blockedPeersRevision,
-    notifyContactsChanged, getDmGroups, whenDmGroupsReady, getLiveMemberPubkeys, sendGroupNotice,
+    notifyContactsChanged, getDmGroups, whenDmGroupsReady, getLiveMemberPubkeys, guardedActions,
   ]);
   return (
     <MarmotContext.Provider value={value}>
