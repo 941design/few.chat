@@ -25,8 +25,7 @@
  * application via `resolvePendingSignalsForSlot`, TTL-expiry
  * materialization, the tombstone path in `chatPersistence.ts`} x any
  * arrival order (signal-before-target or target-before-signal): a
- * delete/tombstone signal targeting a non-`image` `StructuredContent`
- * message MUST be honored iff the sender is a current group admin, and an
+ * delete/tombstone targeting administrative history MUST be rejected for everyone, and an
  * edit signal whose target OR replacement content parses as a non-`image`
  * `StructuredContent` MUST be rejected — regardless of site or order.
  *
@@ -194,19 +193,22 @@ afterEach(() => {
 
 type SenderRole = 'admin' | 'non-admin';
 
-const DELETE_TABLE: Array<{ label: string; sender: SenderRole; expectHonored: boolean }> = [
-  { label: 'AC-IMMUT-4: non-admin sender against a group announcement', sender: 'non-admin', expectHonored: false },
-  { label: 'AC-IMMUT-5: admin sender against the same kind of group announcement', sender: 'admin', expectHonored: true },
+const callNotice = JSON.stringify({ type: 'call_notice', event: 'started', callId: 'c1', initiator: 'b'.repeat(64) });
+const DELETE_TABLE: Array<{ label: string; sender: SenderRole; content: string; expectHonored: boolean }> = [
+  { label: 'AC-IMMUT-4: non-admin sender against a group announcement', sender: 'non-admin', content: makeAnnouncementContent(), expectHonored: false },
+  { label: 'AC-IMMUT-5: admin sender against the same kind of group announcement', sender: 'admin', content: makeAnnouncementContent(), expectHonored: false },
+  { label: 'admin moderating a call notice', sender: 'admin', content: callNotice, expectHonored: true },
+  { label: 'non-admin deleting a call notice', sender: 'non-admin', content: callNotice, expectHonored: false },
 ];
 
 describe('AC-CROSS-2 — delete/tombstone verdict invariance across every apply site (group-thread announcement target)', () => {
   it.each(DELETE_TABLE)(
     '$label — DIRECT site (target-before-signal, the only order this site supports)',
-    async ({ sender, expectHonored }) => {
+    async ({ sender, content, expectHonored }) => {
       registerAdmins([ADMIN_PUBKEY]);
       const senderPubkey = sender === 'admin' ? ADMIN_PUBKEY : NON_ADMIN_PUBKEY;
       const targetId = `cc-direct-${sender}`;
-      const original = makeOriginal(GROUP_THREAD.groupId, { id: targetId, content: makeAnnouncementContent() });
+      const original = makeOriginal(GROUP_THREAD.groupId, { id: targetId, content });
       await appendMessage(GROUP_THREAD.groupId, original);
 
       const result = await applyDeleteEditSignal(
@@ -222,7 +224,7 @@ describe('AC-CROSS-2 — delete/tombstone verdict invariance across every apply 
 
   it.each(DELETE_TABLE)(
     '$label — BUFFERED site (signal-before-target: signal arrives first, buffered, THEN the announcement target arrives)',
-    async ({ sender, expectHonored }) => {
+    async ({ sender, content, expectHonored }) => {
       registerAdmins([ADMIN_PUBKEY]);
       const senderPubkey = sender === 'admin' ? ADMIN_PUBKEY : NON_ADMIN_PUBKEY;
       const targetId = `cc-buffered-${sender}`;
@@ -233,7 +235,7 @@ describe('AC-CROSS-2 — delete/tombstone verdict invariance across every apply 
       );
       expect(pendingResult.kind).toBe('pending'); // genuinely buffered — no known row yet
 
-      await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: targetId, content: makeAnnouncementContent() }));
+      await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: targetId, content }));
       const resolved = await resolvePendingSignalsForSlot(GROUP_THREAD, targetId, AUTHOR);
 
       expect(resolved.kind).toBe(expectHonored ? 'delete' : 'noop');
@@ -244,7 +246,7 @@ describe('AC-CROSS-2 — delete/tombstone verdict invariance across every apply 
 
   it.each(DELETE_TABLE)(
     '$label — TTL-EXPIRY site (signal-before-target, buffered signal outlives PENDING_SIGNAL_TTL_MS as a content-free marker BEFORE the target ever arrives)',
-    async ({ sender, expectHonored }) => {
+    async ({ sender, content, expectHonored }) => {
       const senderPubkey = sender === 'admin' ? ADMIN_PUBKEY : NON_ADMIN_PUBKEY;
       const targetId = `cc-ttl-${sender}`;
 
@@ -261,7 +263,7 @@ describe('AC-CROSS-2 — delete/tombstone verdict invariance across every apply 
       // NOW register admins and let the announcement target arrive — the
       // gate fires HERE, at the point the target finally materializes.
       registerAdmins([ADMIN_PUBKEY]);
-      await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: targetId, content: makeAnnouncementContent() }));
+      await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: targetId, content }));
       const resolved = await resolvePendingSignalsForSlot(GROUP_THREAD, targetId, AUTHOR);
 
       expect(resolved.kind).toBe(expectHonored ? 'delete' : 'noop');
@@ -272,10 +274,10 @@ describe('AC-CROSS-2 — delete/tombstone verdict invariance across every apply 
 
   it.each(DELETE_TABLE)(
     '$label — TOMBSTONE site (chatPersistence.ts tombstoneMessage, target-before-signal — the only order this site can ever see)',
-    async ({ sender, expectHonored }) => {
+    async ({ sender, content, expectHonored }) => {
       const senderPubkey = sender === 'admin' ? ADMIN_PUBKEY : NON_ADMIN_PUBKEY;
       const targetId = `cc-tombstone-${sender}`;
-      const row = makeOriginal(GROUP_THREAD.groupId, { id: targetId, content: makeAnnouncementContent() });
+      const row = makeOriginal(GROUP_THREAD.groupId, { id: targetId, content });
       await appendMessage(GROUP_THREAD.groupId, row);
 
       const applied = await tombstoneMessage(GROUP_THREAD.groupId, targetId, 100, {
@@ -312,7 +314,7 @@ describe('AC-CROSS-2 — delete/tombstone verdict invariance across every apply 
     expect(Object.values(verdicts)).toEqual([false, false, false]);
   });
 
-  it('CROSS-SITE CONSISTENCY: for the identical (admin, group announcement) fact pattern, every applicable site agrees — honored everywhere', async () => {
+  it('CROSS-SITE CONSISTENCY: for the identical (admin, group announcement) fact pattern, every applicable site agrees — rejected everywhere', async () => {
     registerAdmins([ADMIN_PUBKEY]);
     const verdicts: Record<string, boolean> = {};
 
@@ -329,7 +331,7 @@ describe('AC-CROSS-2 — delete/tombstone verdict invariance across every apply 
       adminPubkeysHex: [ADMIN_PUBKEY],
     });
 
-    expect(Object.values(verdicts)).toEqual([true, true, true]);
+    expect(Object.values(verdicts)).toEqual([false, false, false]);
   });
 
   it('structural: signal-before-target with no known row routes to the BUFFERED site rather than being silently dropped (direct site cannot see this order)', async () => {
@@ -601,7 +603,7 @@ describe('AC-CROSS-2 — DM-thread announcement-shaped message: own-author verdi
 describe('AC-CROSS-2 — fail-closed admin resolution: an admin carve-out can only ever be GRANTED by an affirmatively-resolved admin list, never by absence/failure', () => {
   it('DIRECT site: no provider registered at all (null) -> delete against an announcement is rejected even for a pubkey that WOULD be admin if a provider existed', async () => {
     registerGroupAdminsProvider(null);
-    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-unregistered', content: makeAnnouncementContent() }));
+    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-unregistered', content: callNotice }));
 
     const result = await applyDeleteEditSignal(GROUP_THREAD, makeDeleteRumor({ pubkey: ADMIN_PUBKEY, tags: [['e', 'cc-failclosed-unregistered'], ['k', '9']] }));
 
@@ -610,7 +612,7 @@ describe('AC-CROSS-2 — fail-closed admin resolution: an admin carve-out can on
 
   it('DIRECT site: provider registered but resolves an EMPTY admin set for this group -> rejected', async () => {
     registerGroupAdminsProvider(async () => []);
-    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-empty', content: makeAnnouncementContent() }));
+    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-empty', content: callNotice }));
 
     const result = await applyDeleteEditSignal(GROUP_THREAD, makeDeleteRumor({ pubkey: ADMIN_PUBKEY, tags: [['e', 'cc-failclosed-empty'], ['k', '9']] }));
 
@@ -621,7 +623,7 @@ describe('AC-CROSS-2 — fail-closed admin resolution: an admin carve-out can on
     registerGroupAdminsProvider(async () => {
       throw new Error('admin lookup backend unavailable');
     });
-    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-throwing', content: makeAnnouncementContent() }));
+    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-throwing', content: callNotice }));
 
     const result = await applyDeleteEditSignal(GROUP_THREAD, makeDeleteRumor({ pubkey: ADMIN_PUBKEY, tags: [['e', 'cc-failclosed-throwing'], ['k', '9']] }));
 
@@ -635,14 +637,14 @@ describe('AC-CROSS-2 — fail-closed admin resolution: an admin carve-out can on
     const pendingResult = await applyDeleteEditSignal(GROUP_THREAD, makeDeleteRumor({ pubkey: ADMIN_PUBKEY, tags: [['e', 'cc-failclosed-buffered'], ['k', '9']] }));
     expect(pendingResult.kind).toBe('pending');
 
-    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-buffered', content: makeAnnouncementContent() }));
+    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-buffered', content: callNotice }));
     const resolved = await resolvePendingSignalsForSlot(GROUP_THREAD, 'cc-failclosed-buffered', AUTHOR);
 
     expect(resolved.kind).toBe('noop');
   });
 
   it('TOMBSTONE site: an empty adminPubkeysHex array (the caller\'s own fail-closed resolution) rejects even the row\'s own author acting as sender, when the target is an announcement', async () => {
-    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-tombstone', content: makeAnnouncementContent(), senderPubkey: AUTHOR }));
+    await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'cc-failclosed-tombstone', content: callNotice, senderPubkey: AUTHOR }));
 
     const applied = await tombstoneMessage(GROUP_THREAD.groupId, 'cc-failclosed-tombstone', 100, {
       senderPubkeyHex: AUTHOR, // the announcement's own author — irrelevant for a group announcement

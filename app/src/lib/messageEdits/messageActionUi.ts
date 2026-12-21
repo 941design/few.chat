@@ -24,7 +24,7 @@
 import type { ChatMessage } from '@/src/lib/marmot/chatPersistence';
 import { filterVisibleMessages } from '@/src/lib/marmot/chatPersistence';
 import { parseStructured } from '@/src/lib/marmot/parseStructured';
-import { isInformativeAnnouncementContent } from '@/src/lib/marmot/announcementFamily';
+import { isAdministrativeHistory, isInformativeAnnouncementContent } from '@/src/lib/marmot/announcementFamily';
 
 /**
  * S7 (epic-group-invite-lifecycle): true iff `message.content` parses (via
@@ -70,10 +70,7 @@ export function isInformativeAnnouncement(message: ChatMessage): boolean {
  * all on a GROUP announcement — even one they authored themselves (this
  * closes a pre-existing gap: before this predicate existed, an own
  * announcement was actions-visible via the bare authorship check below).
- * An admin viewer gets the action affordance on any group announcement
- * regardless of who authored it, but this is a moderation-only Delete:
- * `canEditMessage` already returns `false` for any structured message, so
- * Edit stays suppressed for everyone, admin included. `image` messages are
+ * Only poll and call notices allow admin deletion. Image messages are
  * NOT part of the family — they keep the ordinary own-message authorship
  * rule below, for every viewer.
  *
@@ -99,7 +96,7 @@ export function canShowMessageActions(
 ): boolean {
   if (!allowMessageActions) return false;
   if (message.uploading) return false;
-  if (isGroupContext && isInformativeAnnouncement(message)) return isCurrentUserAdmin;
+  if (isGroupContext && isInformativeAnnouncement(message)) return isCurrentUserAdmin && !isAdministrativeHistory(message.content);
   return message.senderPubkey.toLowerCase() === currentUserPubkey.toLowerCase();
 }
 

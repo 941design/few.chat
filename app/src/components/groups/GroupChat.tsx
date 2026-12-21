@@ -13,7 +13,7 @@ type GroupChatProps = {
   /**
    * S7 (epic-group-invite-lifecycle): whether the current viewer is a group
    * admin. Passed straight through to `ChatBox` so it can grant a
-   * moderation-only Delete on informative announcements. Optional —
+   * moderation-only Delete on poll and call notices. Optional —
    * defaults to `false` via ChatBox when omitted.
    */
   isCurrentUserAdmin?: boolean;

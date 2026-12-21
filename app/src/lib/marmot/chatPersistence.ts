@@ -16,7 +16,7 @@ import { parseDirectPayload, directConversationId } from '@/src/lib/directMessag
 import type { RoledAttachments } from '@/src/lib/media/imageMessage';
 import * as walledGarden from '@/src/lib/walledGarden';
 import { clearDirectMessageContact, moveReadCursor } from '@/src/lib/unreadStore';
-import { isInformativeAnnouncementContent } from '@/src/lib/marmot/announcementFamily';
+import { isAdministrativeHistory, isInformativeAnnouncementContent } from '@/src/lib/marmot/announcementFamily';
 import { postStoreChanged } from '@/src/lib/crossTab';
 import { forgetDmSendsForPeer, listDmSends } from '@/src/lib/dmInterruptedSend';
 
@@ -861,6 +861,11 @@ export function updateMessageInPlace(
   const next = prev.then(async () => {
     const existing = (await get<ChatMessage[]>(key)) ?? [];
     if (options?.cancelled?.()) return;
+    if (!groupId.startsWith('dm:')) {
+      const target = existing.find((row) => row.id === id);
+      if (target && isAdministrativeHistory(target.content)) return;
+      if (patch.content && isAdministrativeHistory(patch.content)) return;
+    }
     const updatedRows = mergePatchCore(existing, id, patch, options);
     if (updatedRows === null) return;
     await set(key, updatedRows);
@@ -970,7 +975,8 @@ interface TombstoneAuthorization {
  * storage truth (via the shared `isInformativeAnnouncementContent`
  * predicate — the SAME family definition S7's UI gate and S8's
  * `messageEdits/api.ts` gate both consume, never re-implemented here) and,
- * if so, applies the tombstone ONLY when `authorization.senderPubkeyHex` is
+ * administrative group history always rejects tombstones, even without authorization.
+ * Poll and call notices accept moderation ONLY when `authorization.senderPubkeyHex` is
  * present (case-insensitively) in `authorization.adminPubkeysHex`
  * (AC-IMMUT-4/5). For an ordinary (non-announcement) target, `authorization`
  * is not consulted — the caller's own own-message-authorship check is the
@@ -1006,8 +1012,9 @@ export function tombstoneMessage(
     const existing = (await get<ChatMessage[]>(key)) ?? [];
     if (options?.cancelled?.()) return false;
 
+    const target = existing.find((m) => m.id === id);
+    if (!groupId.startsWith('dm:') && target && isAdministrativeHistory(target.content)) return false;
     if (authorization) {
-      const target = existing.find((m) => m.id === id);
       if (target && isInformativeAnnouncementContent(target.content)) {
         const senderIsAdmin = authorization.adminPubkeysHex.some(
           (a) => typeof a === 'string' && a.toLowerCase() === authorization.senderPubkeyHex.toLowerCase(),

@@ -40,7 +40,7 @@ vi.mock('idb-keyval', () => ({
 
 // ── Module imports (after mock is set up) ─────────────────────────────────
 
-const { appendMessage, loadMessages, tombstoneMessage } = await import('@/src/lib/marmot/chatPersistence');
+const { appendMessage, loadMessages, tombstoneMessage, updateMessageInPlace } = await import('@/src/lib/marmot/chatPersistence');
 const { isInformativeAnnouncementContent } = await import('@/src/lib/marmot/announcementFamily');
 
 type ChatMessageFixture = import('@/src/lib/marmot/chatPersistence').ChatMessage;
@@ -112,25 +112,30 @@ describe('S8 — AC-IMMUT-4: tombstoneMessage rejects a non-admin delete/tombsto
   });
 });
 
-describe('S8 — AC-IMMUT-5: tombstoneMessage honors an admin delete/tombstone against an announcement row', () => {
-  it('an admin sender against an announcement target is applied — returns true, row tombstoned', async () => {
-    const row = makeMsg({ id: 'announce-3', content: makeAnnouncementContent() });
+describe('administrative history is immutable at the queued write boundary', () => {
+  it.each([
+    { type: 'member_admitted', pubkey: 'a'.repeat(64) },
+    { type: 'leave_intent', pubkey: 'a'.repeat(64) },
+    { type: 'group_renamed', name: 'New' },
+    { type: 'invite_cancelled', pubkey: 'a'.repeat(64), by: 'b'.repeat(64) },
+    ...['invited', 'accepted', 'declined'].map(event => ({ type: 'invite_lifecycle', event, pubkey: 'a'.repeat(64) })),
+  ])('rejects edits and deletes of %j', async (notice) => {
+    const row = makeMsg({ id: 'history', content: JSON.stringify(notice) });
     await appendMessage(GROUP_ID, row);
-
-    const applied = await tombstoneMessage(GROUP_ID, 'announce-3', 100, {
-      senderPubkeyHex: ADMIN_PUBKEY,
-      adminPubkeysHex: [ADMIN_PUBKEY],
-    });
-
-    expect(applied).toBe(true);
-    const { messages } = await loadMessages(GROUP_ID);
-    const applied_row = messages.find((m) => m.id === 'announce-3');
-    expect(applied_row?.tombstoned).toBe(true);
-    expect(applied_row?.rev).toBe(100);
+    expect(await tombstoneMessage(GROUP_ID, row.id, 100)).toBe(false);
+    expect(await tombstoneMessage(GROUP_ID, row.id, 101, {
+      senderPubkeyHex: ADMIN_PUBKEY, adminPubkeysHex: [ADMIN_PUBKEY],
+    })).toBe(false);
+    await updateMessageInPlace(GROUP_ID, row.id, { content: 'changed', edited: true, rev: 102 });
+    expect((await loadMessages(GROUP_ID)).messages).toEqual([row]);
   });
+});
+
+describe('call notice moderation', () => {
+  const callNotice = JSON.stringify({ type: 'call_notice', event: 'started', callId: 'c1', initiator: 'b'.repeat(64) });
 
   it('admin check is case-insensitive (matches S7/S6 lowercased-compare convention)', async () => {
-    const row = makeMsg({ id: 'announce-4', content: makeAnnouncementContent() });
+    const row = makeMsg({ id: 'announce-4', content: callNotice });
     await appendMessage(GROUP_ID, row);
 
     const applied = await tombstoneMessage(GROUP_ID, 'announce-4', 100, {
@@ -144,8 +149,8 @@ describe('S8 — AC-IMMUT-5: tombstoneMessage honors an admin delete/tombstone a
   });
 
   it('admin vs non-admin exercised in the SAME suite with DIFFERENT sender identities against equivalent targets', async () => {
-    const rowA = makeMsg({ id: 'boundary-admin', content: makeAnnouncementContent() });
-    const rowB = makeMsg({ id: 'boundary-nonadmin', content: makeAnnouncementContent() });
+    const rowA = makeMsg({ id: 'boundary-admin', content: callNotice });
+    const rowB = makeMsg({ id: 'boundary-nonadmin', content: callNotice });
     await appendMessage(GROUP_ID, rowA);
     await appendMessage(GROUP_ID, rowB);
 
@@ -223,13 +228,9 @@ describe('S8 — read-check-write runs atomically inside the same per-key queue 
       tombstoneMessage(GROUP_ID, 'concurrent-1', 200, { senderPubkeyHex: ADMIN_PUBKEY, adminPubkeysHex: [ADMIN_PUBKEY] }),
     ]);
 
-    // Queued in call order: the non-admin call runs (and is rejected)
-    // first, then the admin call runs (and is applied) — both against a
-    // consistent read of storage, never a torn/racing view.
     expect(nonAdminResult).toBe(false);
-    expect(adminResult).toBe(true);
+    expect(adminResult).toBe(false);
     const { messages } = await loadMessages(GROUP_ID);
-    expect(messages.find((m) => m.id === 'concurrent-1')?.tombstoned).toBe(true);
-    expect(messages.find((m) => m.id === 'concurrent-1')?.rev).toBe(200);
+    expect(messages).toEqual([row]);
   });
 });

@@ -150,8 +150,7 @@ type ChatBoxProps = {
    * admin. Threaded from the group page's `adminPubkeys` single source of
    * truth (`pages/groups.tsx`'s `isAdmin`) via `GroupChat`. Defaults to
    * `false` — the DM/ContactChat surface has no admin concept and never
-   * passes this. Used to grant a moderation-only Delete on informative
-   * announcements (AC-IMMUT-3); never grants Edit.
+   * passes this. Used to grant Delete on poll and call notices only.
    */
   isCurrentUserAdmin?: boolean;
   /**

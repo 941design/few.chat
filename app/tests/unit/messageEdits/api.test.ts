@@ -1759,7 +1759,7 @@ describe('S8 — CRITICAL: the receive-side gate imports/reuses S7\'s SAME famil
   );
 });
 
-describe('S8 — AC-IMMUT-4/5 direct site (applyDeleteEditSignal, known row): admin carve-out for a delete/tombstone against an announcement', () => {
+describe('S8 — AC-IMMUT-4/5 direct site (applyDeleteEditSignal, known row): administrative history rejects deletion', () => {
   it('AC-IMMUT-4: a non-admin delete targeting a KNOWN announcement is dropped — stored content/state byte-for-byte unchanged', async () => {
     registerAdmins([ADMIN_PUBKEY]);
     const original = makeOriginal(GROUP_THREAD.groupId, {
@@ -1779,7 +1779,7 @@ describe('S8 — AC-IMMUT-4/5 direct site (applyDeleteEditSignal, known row): ad
     expect(messages.find((m) => m.id === 'immut-direct-1')).toEqual(original);
   });
 
-  it('AC-IMMUT-5: an ADMIN delete targeting the SAME kind of known announcement is honored', async () => {
+  it('AC-IMMUT-5: an ADMIN delete targeting the known admission is rejected', async () => {
     registerAdmins([ADMIN_PUBKEY]);
     await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, {
       id: 'immut-direct-2',
@@ -1792,9 +1792,9 @@ describe('S8 — AC-IMMUT-4/5 direct site (applyDeleteEditSignal, known row): ad
       makeDeleteRumor({ pubkey: ADMIN_PUBKEY, tags: [['e', 'immut-direct-2'], ['k', '9']] }),
     );
 
-    expect(result).toEqual({ thread: GROUP_THREAD, slotId: 'immut-direct-2', kind: 'delete' });
+    expect(result).toEqual({ thread: GROUP_THREAD, slotId: 'immut-direct-2', kind: 'discarded' });
     const { messages } = await loadMessages(GROUP_THREAD.groupId);
-    expect(messages.find((m) => m.id === 'immut-direct-2')?.tombstoned).toBe(true);
+    expect(messages.find((m) => m.id === 'immut-direct-2')?.tombstoned).toBeFalsy();
   });
 
   it('regression: an ORDINARY (non-announcement) message delete/edit by its own author still works unaffected by the announcement gate', async () => {
@@ -1911,7 +1911,7 @@ describe('S8 — AC-IMMUT-4/5/6/7 at the BUFFERED apply site (resolvePendingSign
     expect(messages.find((m) => m.id === 'buf-immut-1')?.tombstoned).toBeFalsy();
   });
 
-  it('AC-IMMUT-5 buffered: an ADMIN delete buffered before an announcement target arrives IS honored once the target materializes', async () => {
+  it('AC-IMMUT-5 buffered: an ADMIN delete buffered before an announcement target arrives is rejected once the target materializes', async () => {
     registerAdmins([ADMIN_PUBKEY]);
     const pendingResult = await applyDeleteEditSignal(
       GROUP_THREAD,
@@ -1922,9 +1922,10 @@ describe('S8 — AC-IMMUT-4/5/6/7 at the BUFFERED apply site (resolvePendingSign
     await appendMessage(GROUP_THREAD.groupId, makeOriginal(GROUP_THREAD.groupId, { id: 'buf-immut-2', content: makeAnnouncementContent(), senderPubkey: AUTHOR }));
     const resolved = await resolvePendingSignalsForSlot(GROUP_THREAD, 'buf-immut-2', AUTHOR);
 
-    expect(resolved.kind).toBe('delete');
+    expect(resolved.kind).toBe('noop');
     const { messages } = await loadMessages(GROUP_THREAD.groupId);
-    expect(messages.find((m) => m.id === 'buf-immut-2')?.tombstoned).toBe(true);
+    expect(messages.find((m) => m.id === 'buf-immut-2')).toMatchObject({ content: makeAnnouncementContent() });
+    expect(messages.find((m) => m.id === 'buf-immut-2')?.tombstoned).toBeFalsy();
   });
 
   it('AC-IMMUT-6 buffered: an edit buffered before an announcement target arrives (ADMIN sender) resolves to noop — no admin carve-out for edit at the buffered site either', async () => {
@@ -2028,7 +2029,7 @@ describe('S8 — AC-IMMUT-4/5/6/7 at the TTL-expiry / cap-eviction apply site (p
 
   it.each([
     { label: 'AC-IMMUT-4: non-admin sender', sender: NON_ADMIN_PUBKEY, expectTombstoned: false },
-    { label: 'AC-IMMUT-5: admin sender', sender: ADMIN_PUBKEY, expectTombstoned: true },
+    { label: 'AC-IMMUT-5: admin sender', sender: ADMIN_PUBKEY, expectTombstoned: false },
   ])(
     'cap-eviction known-row branch (persistExpiredEntryEffect\'s knownRow path) — $label',
     async ({ sender, expectTombstoned }) => {

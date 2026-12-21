@@ -26,13 +26,7 @@ these informative messages cannot be edited or deleted by anyone.*
 
 ## Constrained by ADRs
 
-- **ADR-006** (group-member-attested authorization for MLS application-message
-  mutations): the inner rumor `pubkey`/`senderPubkey` for group messages is
-  self-asserted, not bound to an MLS leaf credential. The DD-5 admin carve-out
-  (honour an admin-authored delete against an announcement) is authorized on that
-  self-asserted value and inherits ADR-006's accepted residual — a modified client
-  can assert an admin's pubkey. This spec does **not** add cryptographic per-message
-  binding (DD-3, Non-Goals).
+- Administrative history is immutable regardless of sender identity or admin status.
 - **ADR-010** (universal admin-only eviction via the shared MLS Remove / cancel-invite
   path): the decline-triggered Remove (DD-4/DD-7) reuses `cancelPendingInvitationImpl`,
   which is ADR-010's admin-eviction path. A is an admin by virtue of having sent the
@@ -53,7 +47,7 @@ these informative messages cannot be edited or deleted by anyone.*
   gift-wrap subscription/send infrastructure in `welcomeSubscription.ts`.
 - **`epic-feature-request-message-edit-and-delete`** — the immutability work (DD-5,
   DD-11) tightens the edit/delete apply sites introduced there, adding the
-  announcement-family + admin-carve-out gate; it does not change edit/delete for
+  announcement policy; it does not change edit/delete for
   ordinary (non-announcement) messages.
 
 ## Solution
@@ -90,15 +84,9 @@ outcome is an event A can observe:
   leave a phantom member-list row. A decline is therefore *a cancellation triggered
   by B* rather than by A.
 
-These informative messages are **immutable for ordinary members**: the UI never
-offers edit or delete on them to a non-admin, and — critically — every member's
-client **rejects any edit or delete signal targeting one unless the signal's sender
-is a group admin**. Group admins retain a moderation delete so a forged or abusive
-informative message can be removed; ordinary members can never rewrite or erase
-them. The rendered author is always resolved from the rumor-dispatcher's attributed
-sender (`senderPubkey`, self-asserted per ADR-006 — see `## Constrained by ADRs`),
-so a forged announcement is visibly attributed to whoever posted it, not to the
-subject it names.
+Invitation, admission, departure and rename notices are **immutable for everyone**.
+The app suppresses edit and delete controls and rejects those operations on
+send, receipt and storage. Poll and call notices retain admin deletion.
 
 ### Design Decisions
 
@@ -119,8 +107,7 @@ subject it names.
 
 - **DD-3 — A authors all three; one uniform trust model.** Every lifecycle
   message is posted by A over the group's MLS channel, so in the normal flow
-  `senderPubkey` is A (the rumor-dispatcher's attributed sender — self-asserted per
-  ADR-006, not an MLS-bound leaf credential) and the *subject* (invitee B) is always
+  `senderPubkey` is A (the authenticated sender) and the *subject* (invitee B) is always
   carried in the payload `pubkey` field. This is the deliberate, product-owner-chosen model:
   the inviter narrates the lifecycle of the invitation it sent. It is possible
   because the direct-invite flow admits B at invite time (`inviteByKeyPackageEvent`
@@ -129,14 +116,8 @@ subject it names.
   are both events A observes and records — there is no second admission handshake
   that would force acceptance to be self-announced by B. Because A is the sole
   *intended* author, there is no cross-author attribution asymmetry in the normal
-  flow. Note this does NOT make the payload unforgeable: any current member with a
-  modified client can emit an `invite_lifecycle` (or any announcement) payload —
-  the inner rumor `pubkey` is not MLS-identity-bound. That residual is handled by
-  (a) rendering the author from the protocol-verified `senderPubkey` so a forgery is
-  visibly attributed to its poster, and (b) the admin moderation delete (DD-5). The
-  decline DM's origin is separately gated by DD-4. The product owner explicitly chose
-  **not** to add heavier cryptographic per-message binding of the decline to B's
-  identity at the group-message layer.
+  flow. Validate the authenticated sender and applicable roster conditions
+  before accepting a notice. A stored announcement cannot be moderated away.
 
 - **DD-4 — The decline DM must originate from the actual invitee, validated
   against live tree membership (not a fragile IDB marker).** A accepts a decline
@@ -149,21 +130,11 @@ subject it names.
   band (see DD-10) and must not be the sole gate, or a genuine decline could be
   silently dropped.
 
-- **DD-5 — Immutability enforced on both the UI and the receive path, with an
-  admin-moderation carve-out.** Hiding the buttons is necessary but not sufficient
-  ("rejected by other group members" requires receive-side enforcement). Both
-  layers target the **informative-announcement family** — every `StructuredContent`
-  variant *except* `image` (image messages are ordinary user content and remain
-  deletable). For ordinary members, both Edit and Delete are suppressed in the UI
-  and any edit/delete signal targeting an announcement is rejected on receipt. For
-  **group admins**, a moderation Delete remains available and an admin-authored
-  delete/tombstone targeting an announcement is honored on receipt (the sender's
-  admin status is checked against group state). This closes a pre-existing latent
-  gap: today the Delete affordance is ungated by content type (`ChatBox.tsx:816-826`),
-  so a self-authored announcement still shows a Delete button. NOTE: this is a
-  user-visible capability change for *existing* announcement types (polls,
-  call-notices, etc.) — ordinary members lose the ability to delete their own
-  announcements; only admins can.
+- **DD-5 — Administrative history is immutable.** Treat `invite_lifecycle`,
+  `invite_cancelled`, `leave_intent`, `member_admitted` and `group_renamed`
+  as administrative history. Neither ownership nor admin status grants a
+  mutation. Only polls and call notices allow admin deletion. Image messages
+  retain ordinary ownership rules.
 
 - **DD-6 — Strict, fail-closed payload validation.** The new `parseStructured`
   branch requires `event` ∈ the enum AND a canonical 64-char lowercase-hex
@@ -218,7 +189,7 @@ subject it names.
   rejected when the replacement content parses as a non-image structured message;
   (b) edit/delete signals that arrive before their target are buffered and applied on
   target arrival (`resolvePendingSignalsForSlot`, TTL-expiry materialization) — the
-  announcement check (and the admin carve-out) must live at every apply site,
+  announcement check must live at every apply site,
   including the deferred/pending resolution paths, not only the direct known-row
   branch.
 
@@ -246,11 +217,8 @@ subject it names.
   `groupId` gap above), not a pre-existing field.
 - Rendering the three events as inline informative chat announcements, author
   resolved from `senderPubkey`, text from i18n (en + de) keyed on the enum.
-- Immutability with admin carve-out: UI suppression of edit/delete for the
-  announcement family for non-admins; an admin moderation delete; receive-side
-  rejection of non-admin edit/delete signals targeting announcements (including
-  edit-into-announcement and buffered-signal paths, DD-11).
-- Unit tests for parsing, the immutability predicates (incl. admin carve-out and
+- Apply DD-5 and DD-11 on send, receipt and deferred resolution.
+- Unit tests for parsing, the immutability predicates (including admin and
   replacement-content), the decline-identity/tree-membership gate, and the
   accepted-sender gate; an e2e groups spec (see S5 scope note).
 
@@ -361,23 +329,10 @@ following the `leftGroup` precedent.
 
 ### Immutability
 
-- **UI suppression (with admin carve-out)** — introduce a predicate "is an
-  informative announcement" = `parseStructured(content)` is non-null AND its
-  `type !== 'image'`. At the `canShowMessageActions` chokepoint
-  (`messageActionUi.ts:44-51`) / its call site (`ChatBox.tsx:628`): for a non-admin
-  viewer, suppress both Edit and Delete on such messages; for an admin viewer, show a
-  Delete (moderation) but never an Edit. `image` stays fully deletable for its author.
-  Edit is never offered on any announcement (already true via `canEditMessage`).
-- **Receive-side rejection (with admin carve-out and bypass coverage)** — at every
-  edit/delete apply site — `deleteEditHandler` / `applyDeleteEditSignal`, the
-  tombstone application in `chatPersistence.ts`, AND the deferred/buffered resolution
-  paths (`resolvePendingSignalsForSlot`, TTL-expiry materialization; DD-11) — drop
-  the signal when the **target** message is an informative announcement UNLESS the
-  signal's MLS `senderPubkey` is a current group admin. Additionally reject an
-  edit whose **replacement content** parses as a non-image structured message,
-  regardless of the target (prevents fabricating an immutable announcement in place
-  of a plain message; DD-11). This makes immutability hold against a UI-bypassing
-  client while preserving admin moderation.
+Apply DD-5 before showing controls or making optimistic changes. Check the
+same policy for known rows, deferred signals, expiry, replay and queued
+storage writes. Reject edits that would create an announcement (DD-11).
+Existing deleted rows are not restored by this change.
 
 ## Privacy Invariant Compliance
 
@@ -396,13 +351,12 @@ following the `leftGroup` precedent.
 - **S3** — decline DM channel: group-id surfacing + B send (auth-gated) + A
   receive/relay with MLS **Remove** of B + DD-4 tree-membership gate + DD-7 crash-safe
   ordering + DD-10 epoch-safe deferral + unit tests.
-- **S4** — immutability: UI suppression predicate with admin carve-out +
+- **S4** — immutability: role-independent administrative history protection +
   receive-side rejection at all apply sites incl. replacement-content and buffered
-  paths + admin-sender exception + unit tests.
+  paths + unit tests.
 - **S5** — e2e groups spec (`groups-*.spec.ts`, relay bucket): drive invite→invited,
   accept→accepted, and invite→decline→declined→B-removed through the app UI in two
-  browser contexts; assert edit/delete affordance **absence** for a non-admin and
-  **presence** of the admin moderation delete. Receive-side rejection and forgery
+  browser contexts; assert edit/delete affordance **absence** for members and admins. Receive-side rejection and forgery
   handling are **unit-test territory** (the publish-through-the-app rule means the app
   cannot itself emit a UI-bypassing edit/delete against an announcement, and
   hand-signing MLS group messages in the test process is forbidden) — S5 asserts only
@@ -431,9 +385,8 @@ following the `leftGroup` precedent.
 - **Re-invite after decline** is a fresh invite: B was removed from the tree, so a
   new `inviteByKeyPackageEvent` against a fresh KeyPackage re-adds B and emits a new
   `invited`. No special handling.
-- **Forged announcements are removable only by admins.** A malicious member can post
-  a forged (but correctly self-attributed) lifecycle/announcement message; per DD-5
-  it is immutable to ordinary members and removable only by a group admin.
+- **Corrections** require a follow-up message. Sender and roster checks at
+  receipt do not establish that every underlying event took place.
 - **`declined` group announcement is best-effort.** Like `invited` (S2) and
   `accepted` (S3), the `declined` post is fire-and-forget: if it throws (e.g. relay
   unreachable) after the Remove has already committed, the Remove and the pending-

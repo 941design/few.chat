@@ -13,22 +13,9 @@
  *
  * ─── S8 (DD-11): the announcement-immutability gate + admin carve-out ─────
  *
- * Every apply site — the direct known-row branch below, the buffered
- * `resolveKnownRowAgainstStores` path, and the TTL-expiry
- * `persistExpiredEntryEffect` path (both its known-row and no-known-row
- * branches) — consults the SAME two decision functions:
- * `authorizeDeleteAgainstTarget` (AC-IMMUT-4/5: a delete/tombstone against a
- * GROUP-thread announcement is honored iff the signal's sender is a current
- * admin; against an ordinary message, the pre-existing own-author rule is
- * unchanged) and `isEditAuthorizedByAnnouncementGate` (AC-IMMUT-6/7: an edit
- * is rejected outright when EITHER the target's current content OR the
- * edit's own replacement content is a GROUP-thread announcement, admin or
- * not — edit never gets the delete's admin carve-out). "GROUP-thread" scoping
- * mirrors S7's `isGroupContext` UI carve-out (`messageActionUi.ts`): a DM
- * thread has no admin concept and no shared announcement history, so a DM's
- * own informative-announcement-shaped message (e.g. `call_notice`) keeps its
- * pre-S8 own-author-deletable/editable behavior unchanged — this gate never
- * fires for a `dm:`-prefixed threadKey (`isGroupThreadKey`).
+ * Administrative history has no eligible deleters. Only poll and call notices
+ * allow admin deletion. Edits cannot target or create group announcements.
+ * Ordinary messages and DMs retain their own-author rules.
  *
  * Admin lookup is a REGISTERED PROVIDER (`registerGroupAdminsProvider`), not
  * a threaded function parameter, because `applyDeleteEditSignal` /
@@ -158,7 +145,7 @@ import {
   type MessagePatch,
 } from '@/src/lib/marmot/chatPersistence';
 import { DELETE_EDIT_RUMOR_KIND, hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
-import { isInformativeAnnouncementContent } from '@/src/lib/marmot/announcementFamily';
+import { isAdministrativeHistory, isInformativeAnnouncementContent } from '@/src/lib/marmot/announcementFamily';
 import type { AuthenticatedSender } from '@/src/lib/marmot/handlers/types';
 import type { RecomputeSignal } from '@/src/lib/marmot/handlers/types';
 
@@ -683,12 +670,13 @@ export async function isRegisteredGroupAdmin(groupId: string, pubkeyHex: string)
 }
 
 /**
- * AC-IMMUT-4/5: authorizes a delete/tombstone signal against its target's
- * CURRENT content. For a GROUP-thread informative announcement, ordinary
- * authorship is irrelevant — only current-admin sourcing authorizes it. For
- * anything else (ordinary message, or any DM-thread message regardless of
- * shape), the pre-existing own-author rule applies unchanged.
+ * Resolve the eligible moderators once per target, including buffered signals.
+ * Administrative entries never depend on the current roster.
  */
+async function announcementModerators(threadKey: string, content: string): Promise<string[]> {
+  return isAdministrativeHistory(content) ? [] : groupAdminsFor(threadKey);
+}
+
 async function authorizeDeleteAgainstTarget(
   threadKey: string,
   targetContent: string,
@@ -698,7 +686,7 @@ async function authorizeDeleteAgainstTarget(
   if (!isAnnouncementInThread(threadKey, targetContent)) {
     return { authorized: pubkeysMatch(senderPubkeyHex, targetAuthorPubkeyHex), adminPubkeysHex: [] };
   }
-  const adminPubkeysHex = await groupAdminsFor(threadKey);
+  const adminPubkeysHex = await announcementModerators(threadKey, targetContent);
   return { authorized: isAdminPubkey(adminPubkeysHex, senderPubkeyHex), adminPubkeysHex };
 }
 
@@ -912,14 +900,7 @@ async function applyToKnownSlotCore(
     // decided by this function's caller before `incoming` was built, so this
     // should always agree; the boolean return closes the gap for any future
     // caller that got that decision wrong.
-    // S8 DM carve-out: `tombstoneMessage`'s own re-check has no notion of
-    // "group vs DM" — it only sees raw content + an admin list — so
-    // `authorization` is supplied ONLY for a group thread. A DM message
-    // that happens to be announcement-SHAPED content (e.g. a DM
-    // `call_notice`) must keep its pre-S8 own-author-only behavior
-    // (S7's `isGroupContext` precedent); passing an authorization object
-    // for a DM thread would incorrectly re-apply the group-only
-    // announcement gate inside `tombstoneMessage`.
+    // Only group poll and call moderation needs the admin snapshot.
     const applied = isGroupThreadKey(threadKey)
       ? await tombstoneMessage(
           threadKey,
@@ -1025,7 +1006,7 @@ async function resolveKnownRowAgainstStores(
   const marker = await findMarker(threadKey, row.id);
 
   const targetIsAnnouncement = isAnnouncementInThread(threadKey, row.content);
-  const adminPubkeysHex = targetIsAnnouncement ? await groupAdminsFor(threadKey) : [];
+  const adminPubkeysHex = targetIsAnnouncement ? await announcementModerators(threadKey, row.content) : [];
 
   function isDeleteEntryAuthorized(entryAuthorPubkeyHex: string): boolean {
     if (targetIsAnnouncement) return isAdminPubkey(adminPubkeysHex, entryAuthorPubkeyHex);
@@ -1154,33 +1135,13 @@ async function resolveKnownRowAgainstStores(
  */
 async function persistExpiredEntryEffect(entry: PendingSignal, knownRow: ChatMessage | undefined): Promise<void> {
   if (knownRow) {
-    // S8 (DD-11, AC-IMMUT-4/5/6): the pre-S8 bare `pubkeysMatch` gate is
-    // replaced with the same announcement-aware authorization every other
-    // apply site uses — a delete/marker entry against a GROUP-thread
-    // announcement is authorized by current-admin sourcing, never by
-    // ordinary own-authorship; an edit entry is NEVER authorized against
-    // such a row, admin or not.
-    const targetIsAnnouncement = isAnnouncementInThread(entry.threadKey, knownRow.content);
-    let authorized: boolean;
-    let adminPubkeysHex: string[] = [];
-    if (targetIsAnnouncement) {
-      if (entry.kind === 'edit') {
-        authorized = false; // AC-IMMUT-6 — no admin carve-out for edit
-      } else {
-        adminPubkeysHex = await groupAdminsFor(entry.threadKey);
-        authorized = isAdminPubkey(adminPubkeysHex, entry.authorPubkeyHex);
-      }
-    } else {
-      authorized = pubkeysMatch(entry.authorPubkeyHex, knownRow.senderPubkey);
-    }
+    const { authorized, adminPubkeysHex } = entry.kind === 'edit'
+      ? { authorized: pubkeysMatch(entry.authorPubkeyHex, knownRow.senderPubkey)
+          && isEditAuthorizedByAnnouncementGate(entry.threadKey, knownRow.content, entry.content), adminPubkeysHex: [] }
+      : await authorizeDeleteAgainstTarget(entry.threadKey, knownRow.content, entry.authorPubkeyHex, knownRow.senderPubkey);
 
     if (authorized) {
       if (entry.kind === 'edit') {
-        // AC-IMMUT-7: reject when the REPLACEMENT content itself is an
-        // announcement, regardless of the (here, non-announcement) target.
-        if (isAnnouncementInThread(entry.threadKey, entry.content)) {
-          return;
-        }
         const existingMarker = await findMarker(entry.threadKey, entry.targetId);
         if (existingMarker && existingMarker.rev >= entry.rev) {
           // A same/higher-rev marker already outranks this edit — leave it
@@ -1517,10 +1478,6 @@ async function foldClassifiedSignal(
     }
     if (!touches(knownRow.id)) return { thread, slotId: knownRow.id, kind: 'noop' as const };
 
-    // S8 (AC-IMMUT-4/5): for a GROUP-thread announcement, own-authorship
-    // is irrelevant — only current-admin sourcing authorizes the
-    // delete/tombstone; an ordinary message keeps the pre-S8 own-author
-    // rule (`authorizeDeleteAgainstTarget` folds both branches together).
     const { authorized, adminPubkeysHex } = await authorizeDeleteAgainstTarget(
       threadKey,
       knownRow.content,
@@ -1698,8 +1655,8 @@ export function deleteEditSlotIds(rumor: InboundDeleteEditRumor): string[] {
  * shadow nor be shadowed by the real one).
  *
  * Accepted residuals (documented, not fixed):
- *  - Live-state gates are re-evaluated at recompute time: the admin carve-out for deleting a group
- *    announcement (AC-IMMUT-4/5, AC-HIST-11) reads the CURRENT roster (`groupAdminsFor`), failing closed
+ *  - Live-state gates are re-evaluated at recompute time: the admin carve-out for deleting a poll or
+ *    call notice (AC-IMMUT-4/5, AC-HIST-11) reads the CURRENT roster (`groupAdminsFor`), failing closed
  *    (no provider / a throwing one: no admin), so a delete by someone no longer an admin is not re-applied.
  *  - State without a history row is not part of the fold and is reset with the slot: a signal applied
  *    locally and not yet echoed through the sink (an own optimistic edit/delete), and pending entries that

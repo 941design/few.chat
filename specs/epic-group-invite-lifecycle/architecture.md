@@ -21,8 +21,8 @@ injected `sendAnnouncement` callback — never emitted from inside the domain mo
 | accept-producer | emit `accepted` on B's genuine own-join (DD-9) | `app/src/lib/marmot/profileHandler.ts` + `registerHandlers.ts` (send injection) | the pending→joined transition detector |
 | decline-b | B-side: send gift-wrapped decline DM (auth-gated) | `app/src/lib/marmot/welcomeSubscription.ts` (`declinePendingInvitation`), `app/src/lib/pendingInvitations.ts` | new stored `groupId`, `authenticated` |
 | decline-a | A-side: receive decline DM, defer, tree-gate, Remove B, post `declined` | `app/src/lib/marmot/welcomeSubscription.ts` (gift-wrap dispatch), `app/src/lib/marmot/cancelInvitationImpl.ts` (reuse Remove) | INVITE_DECLINE_KIND branch, seen-set ordering |
-| immutability-ui | suppress delete on announcements for non-admins; admin moderation delete | `app/src/lib/messageEdits/messageActionUi.ts` + `ChatBox.tsx` call site | the "is informative announcement" predicate |
-| immutability-receive | reject non-admin edit/delete signals targeting announcements at every apply site | `app/src/lib/messageEdits/api.ts` (`applyDeleteEditSignal`, buffered/pending paths), `app/src/lib/marmot/chatPersistence.ts` (tombstone) | the receive-side gate + admin exception |
+| immutability-ui | hide administrative edit and delete for everyone | `app/src/lib/messageEdits/messageActionUi.ts` + `ChatBox.tsx` call site | the "is informative announcement" predicate |
+| immutability-receive | reject administrative edits and deletes at every apply site | `app/src/lib/messageEdits/api.ts` (`applyDeleteEditSignal`, buffered/pending paths), `app/src/lib/marmot/chatPersistence.ts` (tombstone) | the shared administrative history policy |
 
 ## Boundary Rules
 
@@ -69,9 +69,8 @@ injected `sendAnnouncement` callback — never emitted from inside the domain mo
   gift wrap carrying only `{ groupId, pubkey }` — no nickname/avatar/profile
   metadata. Ephemeral sender key. Group announcements travel only over the group's
   MLS-encrypted channel. No public kind-0, no unaddressed audience.
-- **ADR-006:** group inner-rumor `senderPubkey` is member-attested, not
-  MLS-identity-bound. The admin carve-out authorizes on that self-asserted value —
-  do not claim cryptographic enforcement. No new per-message binding (Non-Goal).
+- Administrative history is immutable regardless of authenticated sender or role.
+  Resolve admin membership for poll and call moderation only.
 - **ADR-010:** the decline-Remove reuses the universal admin-only eviction path; A
   is an admin by virtue of having invited.
 - **Strict guard for the new variant** — must use `/^[0-9a-f]{64}$/`, following
@@ -112,7 +111,7 @@ must hold across orderings, interleavings, redelivery, and crash-recovery.**
     (`app/src/lib/messageEdits/api.ts`), the tombstone path
     (`app/src/lib/marmot/chatPersistence.ts`).
   - Whole-flow guarantees:
-    1. **The announcement-immutability gate (and its admin carve-out) holds at
+    1. **The announcement-immutability gate holds at
        EVERY apply site** — the direct known-row branch, the buffered
        `insertOrCollapsePending` resolution (`resolvePendingSignalsForSlot`), and
        the TTL-expiry materialization. A signal that arrives before its target

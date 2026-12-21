@@ -14,7 +14,7 @@
 //                   announcement appears.
 //   AC-IMMUT-1    — a non-admin viewer sees no Edit/Delete on an
 //                   `invite_lifecycle` announcement.
-//   AC-IMMUT-3    — an admin viewer sees a moderation Delete (never Edit) on
+//   AC-IMMUT-3    — an admin viewer sees neither Delete nor Edit on
 //                   the SAME announcement.
 //
 // Deliberately named `groups-invite-lifecycle-announcements.spec.ts` — NOT
@@ -279,43 +279,13 @@ test.describe.serial('Group invite lifecycle announcements — invited/accepted/
     await expect(row.locator('[data-testid^="action-delete-"]')).toHaveCount(0);
   });
 
-  test('AC-IMMUT-3: admin viewer A sees the moderation Delete (but NOT Edit) on the SAME "invited" announcement', async () => {
+  test('AC-IMMUT-3: admin viewer A sees neither Delete nor Edit on the SAME "invited" announcement', async () => {
     const row = pageA.locator('[data-testid^="msg-"]').filter({ hasText: INVITED_PHRASE }).first();
     await expect(row).toBeVisible({ timeout: 30_000 });
     await row.hover();
 
-    // Delete-present AND Edit-absent are both required — a test only
-    // checking Delete-present could pass even if Edit were erroneously also
-    // shown (canEditMessage already returns false for any structured
-    // message, so this also regression-guards that invariant).
-    await expect(row.locator('[data-testid^="action-delete-"]')).toHaveCount(1);
+    await expect(row.locator('[data-testid^="action-delete-"]')).toHaveCount(0);
     await expect(row.locator('[data-testid^="action-edit-"]')).toHaveCount(0);
   });
 
-  // -------------------------------------------------------------------
-  // Optional functional confirmation: the admin's moderation Delete
-  // affordance actually works end-to-end (the S8 send-side carve-out makes
-  // this functional now) — not required by AC-IMMUT-3 itself (which is an
-  // affordance-presence assertion), but a cheap additional confirmation
-  // given the row and admin context are already in hand.
-  // -------------------------------------------------------------------
-  test('bonus: A\'s moderation Delete actually removes the "invited" announcement', async () => {
-    // Scope to B's specific "invited" row by its own msg-{id} testid, not to
-    // "any row whose text contains INVITED_PHRASE" — by this point in the
-    // spec, C's own (never-touched) "invited" announcement from the decline
-    // scenario ALSO matches that phrase, so a broad post-delete recount would
-    // never reach 0 and would falsely look like a stuck delete.
-    const row = pageA.locator('[data-testid^="msg-"]').filter({ hasText: INVITED_PHRASE }).first();
-    await expect(row).toBeVisible({ timeout: 30_000 });
-    const msgTestId = await row.getAttribute('data-testid');
-    const msgId = msgTestId?.replace('msg-', '') ?? '';
-    expect(msgId).toBeTruthy();
-
-    await row.hover();
-    await pageA.getByTestId(`action-delete-${msgId}`).click();
-    await expect(pageA.getByTestId(`action-delete-confirm-row-${msgId}`)).toBeVisible({ timeout: 5_000 });
-    await pageA.getByTestId(`action-delete-confirm-${msgId}`).click();
-
-    await expect(pageA.locator(`[data-testid="msg-${msgId}"]`)).toHaveCount(0, { timeout: 30_000 });
-  });
 });

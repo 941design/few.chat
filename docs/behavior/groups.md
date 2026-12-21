@@ -761,6 +761,20 @@ another member's identity or authority. Where a system announcement names an act
 the app checks the claim against the authenticated sender and the group's current
 membership or admin rules before applying it.
 
+### Administrative history
+
+Nobody can edit or delete a group notice about an invitation, acceptance,
+decline, cancellation, admission, departure or rename. This includes the
+person who posted it and every group admin. A later change, such as a second
+rename, leaves the earlier notice in place. To correct a mistake, post a
+follow-up message.
+
+Updated clients ignore edits and deletions of these entries, even if a delete
+arrives before the notice. This change does not recover previously deleted
+entries or guarantee that every event was delivered. Normal local history
+clearing and group removal still apply. Admins can still delete poll and call
+notices. Ordinary messages, images and direct conversations keep their existing rules.
+
 ---
 
 ## 11. The central trade-off

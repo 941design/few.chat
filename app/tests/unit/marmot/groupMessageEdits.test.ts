@@ -398,7 +398,7 @@ describe('AC-ATTR-6(c) (group): sender.pubkey (dispatcher-resolved), not rumor.p
 // third-hop inheritance explicitly. ──────────────────────────────────────────
 
 describe('AC-EDIT-7 (S4): edit/delete authorization on authenticated sender + admin-delete carve-out', () => {
-  const ANNOUNCEMENT_CONTENT = JSON.stringify({ type: 'member_admitted', pubkey: 'b'.repeat(64) });
+  const ANNOUNCEMENT_CONTENT = JSON.stringify({ type: 'call_notice', event: 'started', callId: 'c1', initiator: 'b'.repeat(64) });
 
   it('(a) own-author DELETE: sender.pubkey === target stored senderPubkey — applied', async () => {
     await appendMessage(GROUP_ID, makeGroupTarget({ id: 'edit7-own-del', senderPubkey: alicePubHex, content: 'ordinary message' }));
@@ -481,7 +481,7 @@ describe('AC-EDIT-7 (S4): edit/delete authorization on authenticated sender + ad
     expect(messages.find((m) => m.id === 'edit7-cross-edit')?.edited).toBeFalsy();
   });
 
-  it('(c) ADMIN deletes another member\'s ANNOUNCEMENT via the receive-side authenticated sender — applied via GroupAdminsProvider, keyed on sender.pubkey NOT rumor.pubkey (VQ-S4-004(c), VQ-S4-005 tombstone-inheritance evidence #1)', async () => {
+  it('(c) ADMIN deletes another member\'s CALL NOTICE via the receive-side authenticated sender — applied via GroupAdminsProvider, keyed on sender.pubkey NOT rumor.pubkey (VQ-S4-004(c), VQ-S4-005 tombstone-inheritance evidence #1)', async () => {
     registerGroupAdminsProvider(async (groupId: string) => (groupId === GROUP_ID ? [alicePubHex] : []));
     await appendMessage(GROUP_ID, makeGroupTarget({ id: 'edit7-admin-del', senderPubkey: malloryPubHex, content: ANNOUNCEMENT_CONTENT }));
     // rumor.pubkey is mallory's OWN signature (the peer's announcement, forwarded
@@ -858,9 +858,9 @@ describe('ChatStoreContext group delete/edit producers', () => {
   // ── S8 (epic-group-invite-lifecycle): admin moderation-delete carve-out ──
 
   describe('S8: admin moderation-delete carve-out (completes AC-IMMUT-3 functional loop with the receive-side AC-IMMUT-5 gate)', () => {
-    const ANNOUNCEMENT_CONTENT = JSON.stringify({ type: 'member_admitted', pubkey: 'b'.repeat(64) });
+    const ANNOUNCEMENT_CONTENT = JSON.stringify({ type: 'call_notice', event: 'started', callId: 'c1', initiator: 'b'.repeat(64) });
 
-    it('an ADMIN can construct+send a delete of a PEER\'s informative-announcement message — sent rumor is signed with the ADMIN\'s own key', async () => {
+    it('an ADMIN can construct+send a delete of a PEER\'s call notice — sent rumor is signed with the ADMIN\'s own key', async () => {
       // The peer (mallory, in this fixture's naming) authored the
       // announcement; alice (the caller here) is a group admin moderating it.
       // The receive-side gate (applyDeleteEditSignal, invoked internally by
@@ -930,28 +930,29 @@ describe('ChatStoreContext group delete/edit producers', () => {
       expect(messages.find((m) => m.id === target.id)?.tombstoned).toBeFalsy();
     });
 
-    it('regression: own-message delete of an announcement the caller BOTH authored AND administers still works via the ordinary own-author path (isCurrentUserAdmin omitted entirely, mirroring every pre-S8 call site)', async () => {
-      // AC-IMMUT-4/5 gates an announcement delete strictly on current-admin
-      // sourcing — NOT on authorship — so this scenario (alice both authored
-      // the announcement AND is a registered admin) still requires the
-      // receive-side admin provider to recognize her, exactly like the
-      // moderation-delete case above; it is not a separate "own-message"
-      // exemption for announcements.
-      registerGroupAdminsProvider(async (groupId: string) => (groupId === GROUP_ID ? [alicePubHex] : []));
-      const target = makeGroupTarget({ id: 'admin-mod-4', content: ANNOUNCEMENT_CONTENT, senderPubkey: alicePubHex });
-      await appendMessage(GROUP_ID, target);
-
+    it('does not publish an edit that converts an ordinary message into administrative history', async () => {
+      const target = makeGroupTarget({ id: 'plain', content: 'hello', senderPubkey: alicePubHex });
       const harness = makeHarness([target]);
       const group = { send: vi.fn(async () => {}) };
+      const replacement = JSON.stringify({ type: 'group_renamed', name: 'New' });
+      await performGroupEditMessage(target.id, replacement, makeDeps(harness, target.id, group));
+      expect(group.send).not.toHaveBeenCalled();
+      expect(harness.getView()).toEqual([target]);
+    });
 
-      // isCurrentUserAdmin omitted entirely — mirrors every pre-S8 call site;
-      // isOwnMessage alone is enough to pass performGroupDeleteMessage's send
-      // guard (no isAdminModerationDelete branch needed here).
-      await performGroupDeleteMessage('admin-mod-4', makeDeps(harness, 'admin-mod-4', group));
-
-      expect(harness.getView().find((m) => m.id === target.id)).toBeUndefined();
-      const { messages } = await loadMessages(GROUP_ID);
-      expect(messages.find((m) => m.id === target.id)?.tombstoned).toBe(true);
+    it.each([true, false])('admin cannot edit or delete an admission (own=%s)', async (own) => {
+      const senderPubkey = own ? alicePubHex : malloryPubHex;
+      const content = JSON.stringify({ type: 'member_admitted', pubkey: 'b'.repeat(64) });
+      const target = makeGroupTarget({ id: 'immutable', content, senderPubkey });
+      await appendMessage(GROUP_ID, target);
+      const harness = makeHarness([target]);
+      const group = { send: vi.fn(async () => {}) };
+      const deps = { ...makeDeps(harness, target.id, group), isCurrentUserAdmin: true };
+      await performGroupDeleteMessage(target.id, deps);
+      await performGroupEditMessage(target.id, 'changed', deps);
+      expect(group.send).not.toHaveBeenCalled();
+      expect(harness.getView()).toEqual([target]);
+      expect((await loadMessages(GROUP_ID)).messages).toEqual([target]);
     });
   });
 

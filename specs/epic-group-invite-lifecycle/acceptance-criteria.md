@@ -35,7 +35,7 @@
 - **DECLINE** — the B→A gift-wrapped decline DM channel and A's receive-side
   handling (authenticate, defer, Remove, post, mark-seen).
 - **IMMUT** — immutability of informative announcements, both UI suppression
-  and receive-side rejection, including the admin carve-out.
+  and receive-side rejection, including admins.
 
 ## Parsing, Guard & Author Resolution (S1)
 
@@ -189,9 +189,11 @@ announcement family (`invite_lifecycle`, `member_admitted`, `leave_intent`,
 by that viewer MUST remain deletable — the announcement-family suppression
 in AC-IMMUT-1 does not extend to `image`.
 
-**AC-IMMUT-3** — For a group-admin viewer, a Delete affordance (moderation
-delete) MUST be shown on an informative-announcement-family message, but Edit
-MUST NOT be shown — the admin carve-out grants delete only, never edit.
+**AC-IMMUT-3** — No viewer, including an admin or the author, may edit or
+delete administrative history (`invite_lifecycle`, `invite_cancelled`,
+`member_admitted`, `leave_intent`, `group_renamed`). The UI must hide both
+actions and the send handlers must reject both before changing the local
+view or publishing. Only poll and call notices permit admin deletion.
 
 ## Immutability — Receive-Side Rejection (S4)
 
@@ -201,10 +203,9 @@ NOT a current group admin, MUST be rejected at `applyDeleteEditSignal` and at
 the tombstone-application path in `chatPersistence.ts` — the target
 message's stored content and state MUST remain unchanged.
 
-**AC-IMMUT-5** — A delete or tombstone signal targeting a non-`image`
-`StructuredContent` message, whose signal sender IS a current group admin,
-MUST be honored (applied) at `applyDeleteEditSignal` and at the
-tombstone-application path.
+**AC-IMMUT-5** — Reject admin deletes and tombstones targeting administrative
+history at every apply site, including storage without authorization metadata.
+An authenticated current admin may still delete poll and call notices.
 
 **AC-IMMUT-6** — An edit signal targeting a message that parses as a
 non-`image` `StructuredContent` MUST be rejected at every apply site
@@ -252,9 +253,8 @@ application in `applyDeleteEditSignal`, the buffered-signal application via
 `resolvePendingSignalsForSlot`, TTL-expiry materialization, the tombstone
 path in `chatPersistence.ts`} × any arrival order between an edit/delete
 signal and its target message (signal-before-target or
-target-before-signal): a delete/tombstone signal targeting a non-`image`
-`StructuredContent` message MUST be honored if and only if the signal's
-sender is a current group admin at evaluation time, and an edit signal whose
+target-before-signal), reject all deletes of administrative history. For
+polls and calls, honor deletion only for a current admin. An edit whose
 target message OR whose replacement content parses as a non-`image`
 `StructuredContent` MUST be rejected — never applied — regardless of which
 apply site resolves it or in which order signal and target arrived.

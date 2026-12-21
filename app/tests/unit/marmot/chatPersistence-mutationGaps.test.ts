@@ -249,7 +249,8 @@ describe('tombstoneMessage — return value and write contract', () => {
   });
 
   it('malformed (non-string) admin entries are skipped, not fatal', async () => {
-    seed('t5', [makeMsg('ann', { content: ANNOUNCEMENT })]);
+    const callNotice = JSON.stringify({ type: 'call_notice', event: 'started', callId: 'c1', initiator: 'b'.repeat(64) });
+    seed('t5', [makeMsg('ann', { content: callNotice })]);
     const ok = await tombstoneMessage('t5', 'ann', 3, {
       senderPubkeyHex: ADMIN,
       adminPubkeysHex: [null as unknown as string, 42 as unknown as string, ADMIN],

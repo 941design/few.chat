@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Group invitation, admission, departure and rename notices can no longer be edited or deleted by anyone, including admins. Poll and call moderation is unchanged.
+
 - Returning group members can recover missing MLS commits from another upgraded member over a shared configured relay. A peer must still hold the original signed events and the member's starting state. Each peer retains up to five commit transitions. A peer more than five commits ahead cannot supply the missing history on its own.
 - Groups created before the Marmot alpha.8 upgrade keep their Legacy profile. Admins now manage device membership in those groups. Upgrade all members' devices together because older clients apply different membership rules. New and recreated groups use the Current profile with account-device management (`0x800d`) enabled. Members can enroll their own devices using compatible clients. Joining or creating one makes downgrading unsafe.
 

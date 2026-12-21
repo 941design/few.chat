@@ -38,6 +38,7 @@ const OTHER = 'ccdd'.repeat(16);
 // minimally-valid payload for that variant's parseStructured guard.
 const ANNOUNCEMENT_FAMILY: Array<{ name: string; content: string }> = [
   { name: 'invite_lifecycle', content: JSON.stringify({ type: 'invite_lifecycle', event: 'invited', pubkey: OTHER }) },
+  { name: 'group_renamed', content: JSON.stringify({ type: 'group_renamed', name: 'New' }) },
   { name: 'member_admitted', content: JSON.stringify({ type: 'member_admitted', pubkey: OTHER }) },
   { name: 'leave_intent', content: JSON.stringify({ type: 'leave_intent', pubkey: OTHER }) },
   { name: 'invite_cancelled', content: JSON.stringify({ type: 'invite_cancelled', pubkey: OTHER, by: OTHER }) },
@@ -94,7 +95,7 @@ describe('canShowMessageActions', () => {
   // behind that flag so it no longer fires for DM threads (see the DM-context
   // describe block below).
 
-  describe.each(ANNOUNCEMENT_FAMILY)('for a $name announcement (group context)', ({ content }) => {
+  describe.each(ANNOUNCEMENT_FAMILY)('for a $name announcement (group context)', ({ name, content }) => {
     it('gate-remediation (finding 1): DD-5 closes the pre-existing gap — a non-admin viewer loses Delete even on their OWN announcement (previously true via bare own-message authorship, before this predicate existed)', () => {
       const ownAnnouncement = makeMsg({ senderPubkey: SELF, content });
       expect(canShowMessageActions(ownAnnouncement, SELF, true, false, true)).toBe(false);
@@ -105,15 +106,12 @@ describe('canShowMessageActions', () => {
       expect(canShowMessageActions(peerAnnouncement, SELF, true, false, true)).toBe(false);
     });
 
-    it('AC-IMMUT-3: admin viewer sees the moderation Delete affordance regardless of who authored it', () => {
-      const peerAnnouncement = makeMsg({ senderPubkey: OTHER, content });
-      expect(canShowMessageActions(peerAnnouncement, SELF, true, true, true)).toBe(true);
-    });
-
-    it('AC-IMMUT-3: admin carve-out is Delete-only — canEditMessage stays false even for the admin viewer', () => {
-      const peerAnnouncement = makeMsg({ senderPubkey: OTHER, content });
-      expect(canShowMessageActions(peerAnnouncement, SELF, true, true, true)).toBe(true);
-      expect(canEditMessage(peerAnnouncement)).toBe(false);
+    it('admins can only delete poll and call notices, regardless of authorship', () => {
+      for (const senderPubkey of [SELF, OTHER]) {
+        const message = makeMsg({ senderPubkey, content });
+        expect(canShowMessageActions(message, SELF, true, true, true)).toBe(['poll_open', 'poll_close', 'call_notice'].includes(name));
+        expect(canEditMessage(message)).toBe(false);
+      }
     });
 
     it('isCurrentUserAdmin defaults to false when omitted (no accidental moderation-delete grant)', () => {
