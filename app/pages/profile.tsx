@@ -749,7 +749,7 @@ export default function ProfilePage() {
             <AvatarDisplay avatar={avatar} displayName={displayName} size="80px" />
             <VStack align="start" spacing={1} minW={0}>
               <HStack spacing={2} align="center" flexWrap="wrap" maxW="full">
-                <Heading as="h1" size="lg" overflowWrap="anywhere">
+                <Heading as="h1" size="xl" overflowWrap="anywhere">
                   {displayName}
                 </Heading>
                 {isBlocked && (

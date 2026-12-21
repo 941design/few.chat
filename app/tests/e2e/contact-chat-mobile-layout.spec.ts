@@ -29,6 +29,15 @@ async function expectDesktopChatToFillWindow(page: Page) {
   const thread = page.getByTestId(/^(contact|group)-detail-page$/);
   await expect(thread).toHaveCSS('width', '800px');
   expect((await thread.boundingBox())!.x).toBeCloseTo((1280 - 800) / 2, 0);
+  await expect(thread.locator('a[href="/contacts/"], a[href="/groups/"]')).toHaveCount(0);
+  const heading = thread.getByRole('heading', { level: 1 });
+  const headerTop = (await heading.boundingBox())!.y;
+  for (const width of [992, 991, 900, 768, 767, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(heading).toHaveCSS('font-size', '30px');
+    expect((await heading.boundingBox())!.y).toBeCloseTo(headerTop, 0);
+    if (width >= 900) await expect(thread).toHaveCSS('width', '800px');
+  }
   await expect(composer).toBeInViewport({ ratio: 1 });
   const initialHeight = (await history.boundingBox())!.height;
   await page.setViewportSize({ width: 1280, height: 1100 });

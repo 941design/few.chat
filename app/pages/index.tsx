@@ -61,7 +61,7 @@ function HomePage() {
       <Box position="relative" overflow="hidden" borderRadius="2xl" px={{ base: 4, md: 8 }}>
         <HeroAccents />
         <VStack spacing={8} py={16} position="relative" zIndex={1}>
-          <Heading as="h1" size="2xl" textAlign="center">
+          <Heading as="h1" size="xl" textAlign="center">
             {copy.home.title}
           </Heading>
           <VStack spacing={3} maxW="600px" data-testid="home-subheading">

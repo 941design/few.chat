@@ -517,8 +517,8 @@ export default function Layout({ children }: LayoutProps) {
       <Container
         ref={mainRef}
         maxW="container.xl"
-        pt={isChat ? { base: 'var(--chat-spacing, 1rem)', lg: 8 } : 8}
-        pb={isChat ? { base: 0, lg: 8 } : 8}
+        pt={isChat ? 'var(--chat-spacing, 1rem)' : 8}
+        pb={isChat ? 0 : 8}
         as="main"
         flex="1"
         {...(contentPanelStyle ? undefined : surfaceStyle)}
@@ -551,7 +551,7 @@ export default function Layout({ children }: LayoutProps) {
           {...contentPanelStyle}
           {...(contentPanelStyle ? surfaceStyle : undefined)}
           w="full"
-          maxW={{ lg: '800px' }}
+          maxW="800px"
           mx="auto"
           display={isChat ? 'flex' : undefined}
           flexDirection="column"

@@ -116,7 +116,7 @@ export default function ThemePreviewPage() {
       <VStack align="stretch" spacing={12} py={8} maxW="1100px" mx="auto">
         {/* ---- Theme switcher (the very first element) --------------- */}
         <Box>
-          <Heading as="h1" size="lg" mb={1}>
+          <Heading as="h1" size="xl" mb={1}>
             Theme preview
           </Heading>
           <Text color="textMuted" fontSize="sm" mb={4}>
@@ -165,7 +165,7 @@ export default function ThemePreviewPage() {
 
           <VStack position="relative" spacing={8} maxW="680px" mx="auto" textAlign="center">
             <VStack spacing={5}>
-              <Heading as="h1" size="2xl">
+              <Heading as="h1" size="xl">
                 {copy.home.title}
               </Heading>
               <VStack spacing={3}>

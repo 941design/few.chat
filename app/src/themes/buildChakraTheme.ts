@@ -93,7 +93,17 @@ export type ThemeOverride = {
   components: Record<
     'Button' | 'Tabs' | 'Progress' | 'Badge' | 'Tag' | 'Checkbox' | 'Radio',
     { defaultProps: Record<string, unknown> }
-  >;
+  > & { Heading: typeof headingStyles };
+};
+
+// Keep heading metrics stable as the viewport crosses Chakra's md breakpoint.
+const headingStyles = {
+  defaultProps: { size: 'xl' },
+  sizes: {
+    lg: { fontSize: '2xl', lineHeight: 1.33 },
+    xl: { fontSize: '3xl', lineHeight: 1.33 },
+    '2xl': { fontSize: '4xl', lineHeight: 1.2 },
+  },
 };
 
 /**
@@ -176,6 +186,7 @@ export function buildThemeOverride(manifest: ThemeManifest): ThemeOverride {
     },
     config: CONFIG,
     components: {
+      Heading: headingStyles,
       Button: { defaultProps: { colorScheme: colors.buttonColorScheme } },
       Tabs: { defaultProps: { colorScheme: 'brand' } },
       Progress: { defaultProps: { colorScheme: 'brand' } },

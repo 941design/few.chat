@@ -765,11 +765,6 @@ function GroupDetailView({ id }: { id: string }) {
         </Head>
         <Flex data-testid="group-detail-page" direction="column" flex="1 0 auto">
           <GroupDeliveryWarning key={group.id} group={group} />
-          <NextLink href="/groups" passHref legacyBehavior>
-            <Button as="a" variant="ghost" size="sm" mb={2} alignSelf="start" display={{ base: 'none', lg: 'inline-flex' }}>
-              ← {copy.groups.navLabel}
-            </Button>
-          </NextLink>
           <Flex align="center" justify="space-between" gap={3} flexShrink={0}>
             <Heading as="h1" size="xl" noOfLines={1} minW={0}>
               <NextLink href={groupSettingsHref(group.id)}>{group.name}</NextLink>

@@ -225,7 +225,7 @@ test.describe.serial('groups-dispatch-isolation', () => {
     sharedMessageId = await getMessageIdByText(pageA, uniqueText);
 
     await expect.poll(() => pageA.evaluate(() => (window as any).__heldOwnRumor), { timeout: 30_000 }).toBe(sharedMessageId);
-    await pageA.getByTestId('group-detail-page').getByRole('link', { name: /Groups/i }).click();
+    await pageA.getByRole('navigation').getByRole('link', { name: 'Groups' }).click();
     await expect(pageA.getByTestId('groups-list')).toBeVisible();
     const ownBaseline = await badgeCount(pageA, 'groups-nav-badge');
     await pageA.evaluate(() => {

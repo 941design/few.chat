@@ -428,14 +428,7 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
         <title>{`${displayName} - ${copy.contacts.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Flex data-testid="contact-detail-page" direction="column" flex="1 0 auto">
-        {/* Back-link is desktop-only: on mobile the always-present bottom tab
-            bar carries the Contacts destination, so this row is redundant. */}
-        <NextLink href="/contacts" passHref legacyBehavior>
-          <Button as="a" variant="ghost" size="sm" mb={2} alignSelf="start" display={{ base: 'none', lg: 'inline-flex' }}>
-            ← {copy.contacts.backToContacts}
-          </Button>
-        </NextLink>
-        <Flex align={{ base: 'start', md: 'center' }} justify="space-between" gap={3} wrap="wrap" flexShrink={0}>
+        <Flex align="center" justify="space-between" gap={3} wrap="wrap" flexShrink={0}>
           <HStack spacing={3} align="center" minW={0}>
             {/* Contact's avatar image at the top of the DM thread — mirrors the
                 round avatar treatment used in the contacts list (ProfileSummary):

@@ -51,7 +51,7 @@ describe('themes/buildChakraTheme: buildThemeOverride', () => {
       ['colors', 'semanticTokens', 'fonts', 'fontSizes', 'radii', 'borderWidths', 'styles', 'config', 'components'].sort(),
     );
     expect(Object.keys(override.components).sort()).toEqual(
-      ['Button', 'Tabs', 'Progress', 'Badge', 'Tag', 'Checkbox', 'Radio'].sort(),
+      ['Heading', 'Button', 'Tabs', 'Progress', 'Badge', 'Tag', 'Checkbox', 'Radio'].sort(),
     );
     for (const component of Object.values(override.components)) {
       expect(component).toHaveProperty('defaultProps');
