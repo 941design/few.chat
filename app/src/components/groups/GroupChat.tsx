@@ -75,7 +75,7 @@ export default function GroupChat({ initialDraft, threadId, pubkey, profileMap, 
   return (
     <ChatBox
       initialDraft={initialDraft}
-      fillMobileViewport={!readOnly}
+      fillViewport={!readOnly}
       threadId={threadId ?? ''}
       pubkey={pubkey}
       profileMap={profileMap}

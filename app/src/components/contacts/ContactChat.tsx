@@ -1403,7 +1403,7 @@ export default function ContactChat({
       // (which is group-only — arch §3 rule 3). AC-55.
       reactionsByMessageId={reactionsByMessageId}
       composerPlaceholder={composerPlaceholder}
-      fillMobileViewport={!isFeedback}
+      fillViewport={!isFeedback}
       allowImageAttachments={!isFeedback}
       // S6: DM half of the MessageActionHandlers seam (built by S4 above).
       handleDeleteMessage={handleDeleteMessage}

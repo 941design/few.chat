@@ -197,8 +197,8 @@ export default function Layout({ children }: LayoutProps) {
     // viewport even when the page content is short (sticky-footer pattern).
     <Box
       ref={layoutRef}
-      minH={isChat ? { base: 0, lg: '100vh' } : '100vh'}
-      h={isChat ? { base: 'var(--chat-viewport, 100dvh)', lg: 'auto' } : undefined}
+      minH={isChat ? 0 : '100vh'}
+      h={isChat ? 'var(--chat-viewport, 100dvh)' : undefined}
       position={isChat ? { base: 'fixed', lg: 'static' } : undefined}
       top={isChat ? 'var(--chat-top, 0px)' : undefined}
       insetInline={isChat ? 0 : undefined}
@@ -523,13 +523,13 @@ export default function Layout({ children }: LayoutProps) {
         flex="1"
         {...(contentPanelStyle ? undefined : surfaceStyle)}
         minH={0}
-        overflowY={isChat ? { base: 'auto', lg: 'visible' } : undefined}
+        overflowY={isChat ? 'auto' : undefined}
         // Size chat panels relative to the space left by the actual header and tabs.
         // The chat column starts at its end, so overflow scrolls up to the
         // contact details without pushing the composer below the viewport.
         overflowWrap="anywhere"
         sx={{
-          containerType: isChat ? { base: 'size', lg: 'normal' } : undefined,
+          containerType: isChat ? 'size' : undefined,
           // Text actions need room for translated labels to wrap. Keep square
           // icon buttons and the navigation's touch targets independent.
           '@media (max-width: 30em)': {
@@ -543,14 +543,14 @@ export default function Layout({ children }: LayoutProps) {
             },
           },
         }}
-        display={isChat ? { base: 'flex', lg: 'block' } : undefined}
+        display={isChat ? 'flex' : undefined}
         flexDirection="column-reverse"
       >
         <Box
           data-testid={contentPanelStyle ? 'content-panel' : undefined}
           {...contentPanelStyle}
           {...(contentPanelStyle ? surfaceStyle : undefined)}
-          display={isChat ? { base: 'flex', lg: 'block' } : undefined}
+          display={isChat ? 'flex' : undefined}
           flexDirection="column"
           flex="1 0 auto"
         >

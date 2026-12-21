@@ -170,8 +170,8 @@ type ChatBoxProps = {
    * rendered. The caller also omits the reaction, edit/delete and retry handlers; the action layer refuses them too.
    */
   readOnly?: boolean;
-  /** Fill the conversation area in the mobile thread. */
-  fillMobileViewport?: boolean;
+  /** Fill the conversation area in the open thread. */
+  fillViewport?: boolean;
 };
 
 type MessageListProps = {
@@ -254,7 +254,7 @@ export default function ChatBox({
   isCurrentUserAdmin = false,
   isGroupContext = false,
   readOnly = false,
-  fillMobileViewport = false,
+  fillViewport = false,
 }: ChatBoxProps) {
   // Attachments are being deprecated: ATTACHMENTS_ENABLED turns off every
   // compose-an-attachment entry point (button, drop, paste) on every surface.
@@ -309,7 +309,6 @@ export default function ChatBox({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const historySizeRef = useRef<{ width: number; height: number } | null>(null);
-  const adaptiveHistory = fillMobileViewport || (isGroupContext && !readOnly);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isNearBottomRef = useRef(true);
   const isPinnedToBottomRef = useRef(true);
@@ -395,7 +394,7 @@ export default function ChatBox({
 
   useEffect(() => {
     const history = scrollRef.current;
-    if (!adaptiveHistory || !history || typeof ResizeObserver === 'undefined') return;
+    if (!fillViewport || !history || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       historySizeRef.current = { width: history.clientWidth, height: history.clientHeight };
       if (isPinnedToBottomRef.current) history.scrollTop = history.scrollHeight;
@@ -405,14 +404,14 @@ export default function ChatBox({
       observer.disconnect();
       historySizeRef.current = null;
     };
-  }, [adaptiveHistory]);
+  }, [fillViewport]);
 
   useEffect(() => {
     const composer = textareaRef.current;
-    if (adaptiveHistory && isMobile && composer && composer === document.activeElement) {
+    if (fillViewport && isMobile && composer && composer === document.activeElement) {
       composer.scrollIntoView({ block: 'nearest' });
     }
-  }, [adaptiveHistory, isMobile, inputValue, editingMessage]);
+  }, [fillViewport, isMobile, inputValue, editingMessage]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
@@ -821,11 +820,10 @@ export default function ChatBox({
   return (
     <Flex
       direction="column"
-      // A DM fills the column after its details. Groups share the page with
-      // polls. Both can grow past the available height for a tall edit form.
-      h={adaptiveHistory ? { base: fillMobileViewport ? 'auto' : 'min(400px, 100cqh)', lg: '400px' } : '400px'}
-      flex={fillMobileViewport ? { base: '1 0 min(15rem, 100cqh)', lg: 'initial' } : undefined}
-      minH={adaptiveHistory ? { base: 'min-content', lg: 0 } : undefined}
+      // Grow below the thread details, keeping room for the composer in short windows.
+      h={fillViewport ? 'auto' : '400px'}
+      flex={fillViewport ? '1 0 min(15rem, 100cqh)' : undefined}
+      minH={fillViewport ? 'min-content' : undefined}
       borderWidth="1px"
       borderColor="borderSubtle"
       borderRadius="md"
@@ -839,10 +837,10 @@ export default function ChatBox({
         overflowY="auto"
         px={4}
         py="var(--chat-spacing, 0.75rem)"
-        sx={adaptiveHistory ? {
+        sx={fillViewport ? {
           // Only the composer contributes its intrinsic height to the panel.
-          contain: { base: 'size', lg: 'none' },
-          maskImage: fillMobileViewport ? { base: 'linear-gradient(transparent, black 6px)', lg: 'none' } : undefined,
+          contain: 'size',
+          maskImage: { base: 'linear-gradient(transparent, black 6px)', lg: 'none' },
         } : undefined}
         aria-busy={loading}
         data-testid="chat-scroll-container"
@@ -1227,13 +1225,13 @@ export default function ChatBox({
             rows={1}
             minW={0}
             minH="36px"
-            maxH={adaptiveHistory ? {
+            maxH={fillViewport ? {
               base: 'clamp(36px, 35cqh, 128px)',
               lg: '128px',
             } : '128px'}
             resize="none"
             overflowY="auto"
-            fontSize={adaptiveHistory ? { base: 'max(16px, 1rem)', lg: 'sm' } : 'sm'}
+            fontSize={fillViewport ? { base: 'max(16px, 1rem)', lg: 'sm' } : 'sm'}
             bg="white"
             _dark={{ bg: 'gray.800' }}
             borderColor="borderSubtle"

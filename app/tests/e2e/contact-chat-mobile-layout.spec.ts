@@ -16,6 +16,29 @@ const resizeVisibleViewport = (page: Page, height: number, offsetTop = 0) =>
     viewport.dispatchEvent(new Event('scroll'));
   }, { height, offsetTop });
 
+async function expectDesktopChatToFillWindow(page: Page) {
+  const history = page.getByTestId('chat-scroll-container');
+  const composer = page.getByTestId('chat-input');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // Wait for the visual viewport resize handler before measuring the baseline.
+  await expect.poll(async () => {
+    const main = (await page.getByRole('main').boundingBox())!;
+    return main.y + main.height;
+  }).toBeCloseTo(900, 0);
+  await expect(history).toHaveCSS('mask-image', 'none');
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  const initialHeight = (await history.boundingBox())!.height;
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  await expect.poll(async () => (await history.boundingBox())!.height - initialHeight).toBeCloseTo(200, 0);
+  await expect.poll(async () => {
+    const input = (await composer.boundingBox())!;
+    return 1100 - input.y - input.height;
+  }).toBeLessThanOrEqual(64);
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  await expect(history).toBeInViewport({ ratio: 0.99 });
+}
+
 test('mobile contact chat reclaims the bottom navigation space while typing', async ({ browser }) => {
   await computeTestKeypairs({ perTest: true });
   const { context, page } = await bootIdentity(browser, USER_A, 'Mobile Chat');
@@ -121,9 +144,7 @@ test('mobile contact chat reclaims the bottom navigation space while typing', as
     await expect.poll(composerBounds).toEqual({ inputFits: true, sendFits: true, viewportBottom: 200 });
     await expect(composer).toHaveValue(draft);
 
-    await page.setViewportSize({ width: 1024, height: 839 });
-    await expect(history).toHaveCSS('mask-image', 'none');
-    await expect(history.locator('..')).toHaveCSS('height', '400px');
+    await expectDesktopChatToFillWindow(page);
 
     await page.setViewportSize({ width: 412, height: 839 });
     await page.goto('/feedback');
@@ -139,12 +160,13 @@ test('mobile group chat keeps navigation until the keyboard opens and restores i
   await computeTestKeypairs({ perTest: true });
   const { context, page } = await newIdentityPage(browser, USER_A, 'Group admin');
   try {
-    await page.setViewportSize({ width: 412, height: 839 });
     await page.goto('/groups');
     await createGroup(page, 'Keyboard');
     await page.getByText('Keyboard', { exact: true }).click();
     const composer = page.getByTestId('chat-input');
     const navigation = page.getByTestId('mobile-bottom-nav');
+    await expectDesktopChatToFillWindow(page);
+    await page.setViewportSize({ width: 412, height: 839 });
     await composer.fill('Still typing');
     await resizeVisibleViewport(page, 790);
     await expect(navigation).toBeVisible();

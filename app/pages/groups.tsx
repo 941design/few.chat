@@ -763,10 +763,10 @@ function GroupDetailView({ id }: { id: string }) {
         <Head>
           <title>{`${group.name} - ${copy.groups.pageTitle} - ${copy.appName}`}</title>
         </Head>
-        <Flex data-testid="group-detail-page" direction="column" display={{ base: 'flex', lg: 'block' }} flex="1 0 auto">
+        <Flex data-testid="group-detail-page" direction="column" flex="1 0 auto">
           <GroupDeliveryWarning key={group.id} group={group} />
           <NextLink href="/groups" passHref legacyBehavior>
-            <Button as="a" variant="ghost" size="sm" mb={2} display={{ base: 'none', lg: 'inline-flex' }}>
+            <Button as="a" variant="ghost" size="sm" mb={2} alignSelf="start" display={{ base: 'none', lg: 'inline-flex' }}>
               ← {copy.groups.navLabel}
             </Button>
           </NextLink>
