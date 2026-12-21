@@ -6,6 +6,7 @@ import { tabTextPrefix } from './send/tabText';
  * in the default idb-keyval store.
  */
 
+import { HistoryPrefetch } from '../historyPrefetch';
 import { DM_HEALED_MARKER_KEY } from '@/src/lib/deviceLocalKeys';
 import { fencedSetItem, isDeviceWipeFenced } from '@/src/lib/deviceWipeLock';
 import { parseStructured } from './parseStructured';
@@ -135,9 +136,35 @@ const MESSAGE_KEY_PREFIX = 'few:messages:';
 /** Per-thread count of completed writes to its stored message array (this tab only). */
 const messageRevisions = new Map<string, number>();
 
+// Read raw rows only. DM self-healing produces one-shot refetch IDs for ContactChat.
+const snapshots = new HistoryPrefetch<ChatMessage[] | undefined>();
+let snapshotOwner: string | undefined;
+
+export function invalidatePrefetchedMessages(id?: string) {
+  snapshots.invalidate(id);
+}
+
+export function prefetchMessages(owner: string, ids: string[]) {
+  if (owner !== snapshotOwner) snapshots.invalidate();
+  snapshotOwner = owner;
+  // Keep the IDB queue short so an opening thread can jump ahead of the list.
+  let next = 0;
+  let stopped = false;
+  async function worker() {
+    while (!stopped && owner === snapshotOwner && next < Math.min(ids.length, 64)) {
+      const id = ids[next++];
+      await snapshots.warm(id, () => get<ChatMessage[]>(storageKey(id)));
+    }
+  }
+  void worker();
+  void worker();
+  return () => { stopped = true; };
+}
+
 function bumpRevisionOfKey(key: string): void {
   if (!key.startsWith(MESSAGE_KEY_PREFIX)) return;
   const id = key.slice(MESSAGE_KEY_PREFIX.length);
+  snapshots.invalidate(id);
   messageRevisions.set(id, (messageRevisions.get(id) ?? 0) + 1);
 }
 
@@ -374,15 +401,18 @@ function enqueueSelfHealRewrite(
  *   - Drops orphaned optimistic images authored by the local user.
  *   - Runs once per thread per device (per-thread healed marker).
  *
- * For group threads: behaves as before (direct read from IDB).
+ * Only initial view reads opt into an account-scoped snapshot. Reconciliation always reads IDB.
  *
  * @returns messages — the (possibly healed) message array.
  * @returns refetchIds — DM threads only; ids of rows with non-canonical ids.
  */
 export async function loadMessages(
   groupId: string,
+  openingOwner?: string,
 ): Promise<{ messages: ChatMessage[]; refetchIds: string[] }> {
-  const stored = await get<ChatMessage[]>(storageKey(groupId));
+  const read = () => get<ChatMessage[]>(storageKey(groupId));
+  const stored = openingOwner && openingOwner === snapshotOwner && !isDeviceWipeFenced()
+    ? await snapshots.open(groupId, read) : await read();
   const messages = stored ?? [];
 
   // Group threads: no self-heal

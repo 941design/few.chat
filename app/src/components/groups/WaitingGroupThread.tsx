@@ -24,6 +24,7 @@ export default function WaitingGroupThread({ group, draft }: { group: Group; dra
   const { verifyGroupView, reportGroupRead, sendTabText, accountPubkey, chatVersion, groupDataVersion } = useMarmot();
   const [generation] = useState(getDeviceResetGeneration);
   const [snapshot, setSnapshot] = useState<{ key: string; cursor?: string; messages: ChatMessage[] }>();
+  const initialRead = React.useRef(true);
   const [retrying, setRetrying] = useState(false);
   const [resumeVersion, setResumeVersion] = useState(0);
   const key = `${accountPubkey ?? ''}:${group.id}:${group.createdAt}:${groupDataVersion}:${resumeVersion}`;
@@ -50,8 +51,12 @@ export default function WaitingGroupThread({ group, draft }: { group: Group; dra
     let current = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
     if (authorized && verifyGroupView) {
-      void mirroredThread(group.id).then(async ({ cursor, messages }) => {
+      // Only the first authorized read can use the list snapshot. A resume,
+      // lease check retry or cross-tab update always reads current storage.
+      const owner = initialRead.current && !resumeVersion ? accountPubkey : undefined;
+      void mirroredThread(group.id, owner).then(async ({ cursor, messages }) => {
         if (!current) return;
+        initialRead.current = false;
         const row = await loadGroup(group.id, accountPubkey);
         if (!current) return;
         const allowed = await verifyGroupView(group.id, group.createdAt);

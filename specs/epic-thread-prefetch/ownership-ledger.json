@@ -1,0 +1,46 @@
+{
+  "epic": "thread-prefetch",
+  "concepts": [
+    {
+      "id": "history",
+      "name": "Speculative reads cannot mutate chat state",
+      "owning_module": "history",
+      "type": "invariant"
+    }
+  ],
+  "stories": [
+    {
+      "story_id": "S1",
+      "surfaces_touched": [
+        "app/src/lib/dmHistory.ts",
+        "app/src/lib/historyPrefetch.ts",
+        "app/tests/unit/threadPrefetch.test.ts",
+        "app/pages/contacts.tsx",
+        "app/pages/groups.tsx",
+        "app/src/components/contacts/ContactChat.tsx",
+        "app/src/components/groups/WaitingGroupThread.tsx",
+        "app/src/context/ChatStoreContext.tsx",
+        "app/src/context/MarmotContext.tsx",
+        "app/src/lib/directMessageNotifications.ts",
+        "app/src/lib/marmot/chatPersistence.ts",
+        "app/src/lib/marmot/mirroredThread.ts",
+        "app/tests/e2e/dm-historical-recovery.spec.ts",
+        "app/tests/e2e/local-list-startup.spec.ts"
+      ],
+      "findings": [
+        {
+          "category": "contract_mismatch",
+          "description": "Mirrored history now shares the first authorized read while keeping subsequent reads fresh.",
+          "resolved": true,
+          "resolved_at": "2026-12-21T11:49:40.369992+00:00"
+        },
+        {
+          "category": "contract_mismatch",
+          "description": "Only the current mount consumes the initial read flag during Strict Mode replay.",
+          "resolved": true,
+          "resolved_at": "2026-12-21T11:49:40.369992+00:00"
+        }
+      ]
+    }
+  ]
+}

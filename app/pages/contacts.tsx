@@ -21,6 +21,10 @@ import {
 import ThemeIcon from '@/src/components/ThemeIcon';
 import UserCard, { ConfirmButton } from '@/src/components/UserCard';
 import UnreadCountBadge from '@/src/components/UnreadCountBadge';
+import { prefetchMessages } from '@/src/lib/marmot/chatPersistence';
+import { directConversationId } from '@/src/lib/directMessages';
+import { prefetchDmHistory } from '@/src/lib/dmHistory';
+import { useInboxRevision } from '@/src/lib/ndkClient';
 import ContactChat from '@/src/components/contacts/ContactChat';
 import { clearedBannerRoute, navigationInFlightAfter, type NavigationEvent } from '@/src/components/contacts/addedBanner';
 import ShareContactCard from '@/src/components/contacts/ShareContactCard';
@@ -44,7 +48,8 @@ import type { UserProfile } from '@/src/types';
 function ContactListView() {
   const copy = useCopy();
   const router = useRouter();
-  const { pubkeyHex, hydrated } = useNostrIdentity();
+  const inboxRevision = useInboxRevision();
+  const { pubkeyHex, privateKeyHex, hydrated } = useNostrIdentity();
   // `contactsRevision` (context) bumps whenever an arriving event changes a
   // contact's list membership or profile (epic: contacts-live-updates), so the
   // list re-derives live without a reload. Aliased to avoid colliding with the
@@ -74,6 +79,14 @@ function ContactListView() {
     [hydrated, pubkeyHex, rememberedGroups, contactsRevision, contactsSignal],
   );
   const visibleContacts = useMemo(() => allContacts.filter((contact) => !contact.isArchived), [allContacts]);
+  useEffect(() => {
+    if (!pubkeyHex) return;
+    const peers = visibleContacts.filter(contact => !contact.isPendingConfirmation).map(contact => contact.pubkeyHex);
+    const stopLocal = prefetchMessages(pubkeyHex, peers.map(directConversationId));
+    const stopRelay = peers.length && privateKeyHex && globalThis.isSecureContext
+      ? prefetchDmHistory(privateKeyHex, pubkeyHex) : undefined;
+    return () => { stopLocal(); stopRelay?.(); };
+  }, [visibleContacts, pubkeyHex, privateKeyHex, inboxRevision]);
   const contacts = showHidden ? allContacts : visibleContacts;
   const hiddenCount = allContacts.length - visibleContacts.length;
   const hasAnyContacts = allContacts.length > 0;

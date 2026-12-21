@@ -1,6 +1,6 @@
 import { mirroredThread } from '@/src/lib/marmot/mirroredThread';
 import { markAsRead, recomputeUnread } from '@/src/lib/unreadStore';
-import { subscribeGroupCommits } from '@/src/lib/marmot/chatPersistence';
+import { invalidatePrefetchedMessages, subscribeGroupCommits } from '@/src/lib/marmot/chatPersistence';
 import type { ExecuteText } from '@/src/lib/marmot/send/tabText';
 import { performGroupSendMessage } from '@/src/lib/marmot/send/groupText';
 import { subscribeOwnRowStatus } from '@/src/lib/pendingOwnSends';
@@ -540,6 +540,7 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
                   });
                 },
               }).send, id => {
+                invalidatePrefetchedMessages(id);
                 if (dmOverlay.current.some(group => group.id === id)) bumpChat();
               }, async (id, createdAt, messageId) => {
                 const active = current.current;
@@ -865,12 +866,17 @@ export function MarmotProvider({ children }: { children: ReactNode }) {
     return () => { currentSweep = false; };
   }, [session, groups, notifyKnownPeersChanged]);
 
-  useEffect(() => subscribeStoreChanged((message) => applyStoreChanged(message, {
-    bumpBlockedPeers: notifyBlockedPeersChanged,
-    bumpKnownPeers: notifyKnownPeersChanged,
-    bumpContacts: notifyContactsChanged,
-    refreshReactions: (id) => { void refreshReactionsFromStorage(id); },
-  })), [notifyBlockedPeersChanged, notifyContactsChanged, notifyKnownPeersChanged]);
+  useEffect(() => () => invalidatePrefetchedMessages(), [wipeIdentityKey]);
+
+  useEffect(() => subscribeStoreChanged((message) => {
+    if (message.store === 'chat') invalidatePrefetchedMessages(message.id);
+    applyStoreChanged(message, {
+      bumpBlockedPeers: notifyBlockedPeersChanged,
+      bumpKnownPeers: notifyKnownPeersChanged,
+      bumpContacts: notifyContactsChanged,
+      refreshReactions: (id) => { void refreshReactionsFromStorage(id); },
+    });
+  }), [notifyBlockedPeersChanged, notifyContactsChanged, notifyKnownPeersChanged]);
 
   useEffect(() => {
     if (!mirrorGroups || status !== 'held') return;

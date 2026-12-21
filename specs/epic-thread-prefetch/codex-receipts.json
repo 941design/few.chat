@@ -1,0 +1,12 @@
+{
+  "e2e": {
+    "tree": "69b94d48060e5e731a92f756ea7d71dd2fa1452fc44d2c46d4e704365c34f2bf",
+    "outcome": "fired_remediated",
+    "detail": "Seven focused Chromium tests passed against isolated strfry. Default public relay run timed out waiting for account readiness."
+  },
+  "pre_commit_review": {
+    "tree": "d749bbf7b00e94472fde50a86e3cdb766e37b4e0ed73e6517dbe804950c5c822",
+    "outcome": "fired_remediated",
+    "detail": "gpt-6.2-sol and gpt-6.3-astra checked the changes. Mirror reuse, Strict Mode, cache lifetime and incoming wrap invalidation addressed. Remaining constraints in S1-history/result.json."
+  }
+}

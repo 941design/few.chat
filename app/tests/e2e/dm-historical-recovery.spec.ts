@@ -201,8 +201,7 @@ test.describe.serial('DM historical recovery — AC-13', () => {
     // 7. Re-open the chat to verify dedup — run-tagged message count must not double.
     const seededCountBefore = seededTexts.length;
     await alicePage.goto('/contacts');
-    await alicePage.waitForTimeout(500);
-    await alicePage.goto(`/contacts?id=${bobPub}`);
+    await alicePage.getByTestId('contact-card-' + bobPub).click();
     // Wait for the run-tagged messages to re-appear
     await alicePage.waitForFunction(
       (tag) => {

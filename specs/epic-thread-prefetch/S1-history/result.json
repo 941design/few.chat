@@ -1,0 +1,50 @@
+{
+  "story_id": "S1",
+  "status": "done",
+  "remediation_rounds": 2,
+  "files_created": [
+    "app/src/lib/dmHistory.ts",
+    "app/src/lib/historyPrefetch.ts",
+    "app/tests/unit/threadPrefetch.test.ts"
+  ],
+  "files_modified": [
+    "app/pages/contacts.tsx",
+    "app/pages/groups.tsx",
+    "app/src/components/contacts/ContactChat.tsx",
+    "app/src/components/groups/WaitingGroupThread.tsx",
+    "app/src/context/ChatStoreContext.tsx",
+    "app/src/context/MarmotContext.tsx",
+    "app/src/lib/directMessageNotifications.ts",
+    "app/src/lib/marmot/chatPersistence.ts",
+    "app/src/lib/marmot/mirroredThread.ts",
+    "app/tests/e2e/dm-historical-recovery.spec.ts",
+    "app/tests/e2e/local-list-startup.spec.ts"
+  ],
+  "modules_touched": [
+    "history"
+  ],
+  "tests_added": {
+    "unit": 3
+  },
+  "retrospective": {
+    "skipped": true,
+    "reason": "routine"
+  },
+  "evidence": [
+    "The original 399 tests plus three new cases passed. Expanding the selection to directMessageNotifications yielded 502 passing tests across 18 files.",
+    "npm run test:unit -- chatPersistence contactChat messagingStartup threadPrefetch directMessageNotifications",
+    "tsc --noEmit --incremental false passed.",
+    "Playwright with installed Chromium passed local-list-startup (3), dm-historical-recovery (2) and groups-multi-tab (2). The relay suite used isolated strfry and Blossom containers.",
+    "The default public-relay run timed out at the post-release 20-second account readiness assertion after the preselection read passed. Rechecked using NEXT_PUBLIC_RELAYS=ws://localhost:7777. The initial browser path was unavailable. Used the installed Chromium and seeded the known-peer record so startup admission retained the test contact."
+  ],
+  "test_counts": {
+    "baseline": 399,
+    "final": 402
+  },
+  "review": [
+    "gpt-6.2-sol prompted coverage for waiting tabs and Strict Mode replay. Both changes were reviewed.",
+    "gpt-6.3-astra identified stale ordered history and timer retention. Incoming gift wraps invalidate the cached query. Invalidation clears timers. Each list prefetch covers up to 64 threads.",
+    "The final gpt-6.3-astra review raised a possible overlap between successive lists. The two-worker limit is per list. Already issued IndexedDB reads finish after navigation and identical reads are shared. A global queue would make a new list wait on unrelated work.",
+    "Historical notification replay can trigger an extra gift-wrap fetch. This keeps reaction ordering current."
+  ]
+}

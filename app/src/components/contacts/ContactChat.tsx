@@ -27,6 +27,7 @@ import { loadKnownPeers } from '@/src/lib/knownPeers';
 import { createLogger } from '@/src/lib/logger';
 import { appendMessage, filterVisibleMessages, loadMessages, removeMessages, type ChatMessage } from '@/src/lib/marmot/chatPersistence';
 import { describeRelayFailure, type RelayFailure } from '@/src/lib/relayFailure';
+import { fetchDmHistory } from '@/src/lib/dmHistory';
 import { connectInboxNdk, connectNdk, fetchEventsWithTimeout, useInboxRevision } from '@/src/lib/ndkClient';
 import {
   buildChatRumor,
@@ -534,7 +535,7 @@ export default function ContactChat({
       setLoading(true);
       setHistoryFailure(undefined);
       try {
-        const { messages: stored, refetchIds } = await loadMessages(threadId);
+        const { messages: stored, refetchIds } = await loadMessages(threadId, pubkeyHex);
         if (cancelled) return;
         for (const msg of stored) knownMessageIdsRef.current.add(msg.id);
         // S4 gate-remediation (finding 3a): filter tombstoned rows out of the very
@@ -684,14 +685,9 @@ export default function ContactChat({
         const ndk = await connectInboxNdk(privateKeyHex);
         if (cancelled) return;
 
-        // Fetch historical kind-4 messages (legacy inbound path — D9a)
-        // and kind-1059 gift wraps (new inbound path — G3 fix).
-        // Both fire in parallel; step 5 waits for both to settle.
-        const [incoming, outgoing, giftWrapHistorical] = await Promise.all([
-          fetchEventsWithTimeout(ndk, { kinds: [DIRECT_MESSAGE_KIND], '#p': [pubkeyHex], authors: [peerPubkeyHex], limit: 200 }, { groupable: false }),
-          fetchEventsWithTimeout(ndk, { kinds: [DIRECT_MESSAGE_KIND], '#p': [peerPubkeyHex], authors: [pubkeyHex], limit: 200 }, { groupable: false }),
-          fetchEventsWithTimeout(ndk, { kinds: [GIFT_WRAP_KIND], '#p': [pubkeyHex], limit: 500 }, { groupable: false }),
-        ]);
+        const [incoming, outgoing, giftWrapHistorical] = await fetchDmHistory(
+          ndk, pubkeyHex, peerPubkeyHex, historyAttempt > 0,
+        );
 
         if (cancelled) return;
         const failures = [incoming.failure, giftWrapHistorical.failure, outgoing.failure];

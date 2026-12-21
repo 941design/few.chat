@@ -59,6 +59,7 @@ import { deprecatedGroupView, inviteWaitingMember, loadWaitingNames, waitingList
 // Voice/video calls are gated behind the CALLS_ENABLED feature toggle.
 import { GroupCallToolbar } from '@/src/components/calls/CallToolbar';
 import { CALLS_ENABLED, GROUP_DEVICE_RECOVERY_ENABLED, MANAGE_LINKS_ENABLED, POLLS_ENABLED } from '@/src/config/features';
+import { prefetchMessages } from '@/src/lib/marmot/chatPersistence';
 import { ChatStoreProvider } from '@/src/context/ChatStoreContext';
 import { createPrivateKeySigner } from '@/src/lib/marmot/signerAdapter';
 import { PollStoreProvider } from '@/src/context/PollStoreContext';
@@ -1144,6 +1145,11 @@ export default function GroupsPage() {
   const showRequests = ready || waitingForLease;
   const starting = !showRequests && !unsupported && !unavailableReason;
   const historyOnly = !showRequests && !starting;
+  useEffect(() => {
+    if (!accountPubkey || id || inviteId || joinNonce) return;
+    const threads = historyOnly || (waitingForLease && !mirrorGroups) ? groups.filter(isDeprecated) : groups;
+    return prefetchMessages(accountPubkey, threads.map(group => group.id));
+  }, [accountPubkey, groups, historyOnly, id, inviteId, joinNonce, waitingForLease]);
   const listedGroups = historyOnly ? groups.filter(isDeprecated) : groups;
   const createDisclosure = useDisclosure();
 

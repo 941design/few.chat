@@ -1,0 +1,1 @@
+{"locations":["app/pages/groups.tsx","app/pages/contacts.tsx","app/src/lib/marmot/chatPersistence.ts","app/src/components/contacts/ContactChat.tsx"],"constraint":"DM self-heal can consume refetch IDs only once."}

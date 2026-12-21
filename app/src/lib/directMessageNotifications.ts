@@ -26,6 +26,7 @@ import {
   directConversationId,
   parseDirectPayload,
 } from '@/src/lib/directMessages';
+import { invalidateGiftHistory } from './dmHistory';
 import { openDmPlaneRumor } from '@/src/lib/dmPlaneRumor';
 import { hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
 import { resolvePendingSignalsForSlot } from '@/src/lib/messageEdits/api';
@@ -193,6 +194,7 @@ export function subscribeDirectMessageNotifications(params: NotificationRelays &
   const kind1059Handler = async (event: any) => {
     try {
       if (stopped || inactive()) return;
+      invalidateGiftHistory(inbox, ownPubkeyHex);
       // openDmPlaneRumor (unwrapAndOpen) wants a NostrEvent shape (created_at: number).
       // NDKEvent has created_at?: number; supply a fallback rather than narrow upstream.
       const rumor = await openDmPlaneRumor(

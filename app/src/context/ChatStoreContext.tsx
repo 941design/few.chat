@@ -527,9 +527,9 @@ export function seedGroupMessages(groupId: string | null, group: unknown, pubkey
  * are filtered. It depends on the group id ALONE, so a deprecated group (no live handle) shows its history
  * (AC-VIEW-1).
  */
-export async function loadGroupMessageUpdate(groupId: string | null): Promise<(prev: ChatMessage[]) => ChatMessage[]> {
+export async function loadGroupMessageUpdate(groupId: string | null, owner?: string): Promise<(prev: ChatMessage[]) => ChatMessage[]> {
   if (!groupId) return (prev) => prev;
-  const { messages: stored } = await loadMessages(groupId);
+  const { messages: stored } = await loadMessages(groupId, owner);
   return (prev) => reconcileMessagesWithStorage(prev, stored);
 }
 
@@ -695,7 +695,7 @@ export function ChatStoreProvider({
     loadedGroupIdRef.current = threadKey;
     setLoading(true);
 
-    loadGroupMessageUpdate(groupId)
+    loadGroupMessageUpdate(groupId, pubkey)
       .then((update) => {
         if (!active) return;
         // S5: reconcileMessagesWithStorage's filterVisibleMessages pass

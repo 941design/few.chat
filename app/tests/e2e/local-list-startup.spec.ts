@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { computeTestKeypairs, USER_A, USER_B, USER_C } from './helpers/auth-helpers';
+import { seedChatHistory } from './helpers/chat-history';
 import { newIdentityPage } from './helpers/contact-card';
 
 test.beforeAll(async () => { await computeTestKeypairs(); });
@@ -25,6 +26,7 @@ for (const route of ['groups', 'contacts', 'empty contacts']) {
           deletion.onerror = () => reject(deletion.error);
         };
       });
+      if (!empty) localStorage.setItem('lp_knownPeers_v1', JSON.stringify([peer]));
       if (!empty) localStorage.setItem('lp_contacts_v1', JSON.stringify({ [peer]: { pubkeyHex: peer } }));
       localStorage.setItem('lp_contactCache_v1', JSON.stringify({ [peer]: { nickname: 'Robin', updatedAt: '2026-01-01' } }));
       await new Promise<void>((resolve, reject) => {
@@ -45,12 +47,21 @@ for (const route of ['groups', 'contacts', 'empty contacts']) {
       });
     }, { owner: USER_A.pubkeyHex, peer: USER_B.pubkeyHex, other: USER_C.pubkeyHex, empty: route === 'empty contacts' });
 
+    if (route === 'contacts') await seedChatHistory(holder, 'dm:' + USER_B.pubkeyHex, USER_B.pubkeyHex);
+    if (route === 'groups') await page.addInitScript(() => {
+      const get = IDBObjectStore.prototype.get;
+      IDBObjectStore.prototype.get = function (key) {
+        if (key === 'few:messages:garden') performance.mark(key);
+        return get.call(this, key);
+      };
+    });
     await page.goto(route === 'groups' ? '/groups/' : '/contacts/');
     if (route === 'groups') {
       const card = page.getByTestId('group-card-garden');
       await expect(card).toContainText('garden club');
       await expect(page.getByTestId('group-card-foreign')).toHaveCount(0);
       await expect(page.getByTestId('create-group-btn')).toBeDisabled();
+      await expect.poll(() => page.evaluate(() => performance.getEntriesByName('few:messages:garden').length)).toBeGreaterThan(0);
       await card.click();
       await expect(page.getByTestId('group-detail-loading')).toBeVisible();
     } else if (route === 'empty contacts') {
@@ -74,7 +85,19 @@ for (const route of ['groups', 'contacts', 'empty contacts']) {
         await expect(page.getByTestId('contacts-empty-state')).toBeVisible({ timeout: 20000 });
       } else {
         await expect(page.getByTestId('contact-common-groups-' + USER_B.pubkeyHex)).toHaveCount(0, { timeout: 20000 });
-        await expect(page.getByTestId('contact-card-' + USER_B.pubkeyHex)).toContainText('Robin');
+        const card = page.getByTestId('contact-card-' + USER_B.pubkeyHex);
+        await expect(card).toContainText('Robin');
+        // A fresh history read is unavailable after navigation. The list's
+        // snapshot must still render without waiting on the network.
+        await page.evaluate(key => {
+          const get = IDBObjectStore.prototype.get;
+          IDBObjectStore.prototype.get = function (id) {
+            if (id === key) throw new Error('history unavailable');
+            return get.call(this, id);
+          };
+        }, 'few:messages:dm:' + USER_B.pubkeyHex);
+        await card.click();
+        await expect(page.getByText('Saved message 24', { exact: true })).toBeVisible();
       }
       await expect(page.getByTestId('contact-card-' + USER_C.pubkeyHex)).toHaveCount(0);
     }
