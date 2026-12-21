@@ -67,9 +67,9 @@ export const BackupDot = memo(function BackupDot({ placement }: { placement: key
 });
 
 const profileStyles = {
-  desktop: { minW: 0, maxW: '30vw' },
+  desktop: { display: 'var(--header-profile, none)', minW: 0, maxW: '30vw' },
   avatar: {
-    display: 'inline-flex',
+    display: 'var(--header-avatar, inline-flex)',
     alignItems: 'center',
     borderRadius: 'full',
     _focusVisible: { boxShadow: 'outline' },

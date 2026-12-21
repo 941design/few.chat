@@ -67,7 +67,7 @@ test('the header menu remains operable on every route at 400% equivalent zoom', 
 });
 
 test('enlarged text, a long nickname, and zoom across the desktop breakpoint', async ({ page }) => {
-  await page.setViewportSize({ width: 512, height: 320 });
+  await page.setViewportSize({ width: 415, height: 320 });
   await page.goto('/profile');
   const nickname = 'W'.repeat(32);
   await page.getByTestId('profile-nickname-input').fill(nickname);
@@ -86,13 +86,28 @@ test('enlarged text, a long nickname, and zoom across the desktop breakpoint', a
   await page.keyboard.press('Tab');
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
   await menu.click();
-  await page.setViewportSize({ width: 1024, height: 640 });
   const name = page.getByTestId('header-profile-chip').getByTestId('profile-display-name');
+  const avatar = page.getByTestId('mobile-header-profile-avatar');
+  const settings = page.getByTestId('header-settings-link');
+  for (const width of [416, 512, 639, 640, 800, 1024]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect(menu).toBeHidden();
+    await expect(page.getByTestId('mobile-nav')).toHaveCount(0);
+    await expect(page.getByTestId('header-info-link')).toBeVisible();
+    await expect(settings).toBeVisible();
+    await expect(name).toBeVisible({ visible: width >= 640 });
+    await expect(avatar).toBeVisible({ visible: width < 640 });
+    await expectReflow(page);
+  }
   await expect(name).toHaveText(nickname);
   await expect(name).toHaveCSS('text-overflow', 'ellipsis');
   await expect(page.getByTestId('mobile-nav')).toHaveCount(0);
-  await page.setViewportSize({ width: 320, height: 568 });
   await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  await expect(name).toBeHidden();
+  await expect(settings).toBeVisible();
+  await page.setViewportSize({ width: 640, height: 568 });
+  await expect(menu).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 568 });
   await expect(menu).toHaveAttribute('aria-expanded', 'false');
   await expectMenuAccess(page);
   await expectReflow(page);
@@ -148,6 +163,11 @@ test('phone pinch zoom restores the original navigation and viewport', async ({ 
   try {
     await page.goto('/');
     const menu = page.getByTestId('mobile-menu-btn');
+    await page.setViewportSize({ width: 768, height: 844 });
+    await expect(menu).toBeVisible();
+    await expect(page.getByTestId('mobile-bottom-nav')).toBeVisible();
+    await expect(page.getByTestId('header-settings-link')).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 844 });
     await expect(menu).toBeVisible();
     const session = await page.context().newCDPSession(page);
     for (const pageScaleFactor of [2, 3, 1]) {

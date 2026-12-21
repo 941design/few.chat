@@ -10,7 +10,6 @@ import {
   Container,
   useDisclosure,
   useTheme,
-  useBreakpointValue,
   Fade,
   IconButton,
 } from '@chakra-ui/react';
@@ -131,10 +130,17 @@ export default function Layout({ children }: LayoutProps) {
   const { isOpen, onToggle, onClose } = useDisclosure();
   const menuButton = useRef<HTMLButtonElement>(null);
   const { breakpoints } = useTheme();
-  const desktopNav = useBreakpointValue({ base: false, lg: true });
+  // The menu can disappear on resize or text zoom. Close its overlay too.
   useEffect(() => {
-    if (desktopNav) onClose();
-  }, [desktopNav, onClose]);
+    const button = menuButton.current;
+    if (!isOpen || !button) return;
+    const observer = new ResizeObserver(() => {
+      if (!button.getClientRects().length) onClose();
+    });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [isOpen, onClose]);
+  const touchNavigation = `(width < ${breakpoints.lg}) and (pointer: coarse) and (hover: none)`;
   const { navStyle, surfaceStyle, bannerDecorStyle, contentPanelStyle } = useThemeStyles();
   // Both conversation routes share a viewport shell and omit the imprint footer.
   const isChat = shouldHideImprintFooter(router.pathname, router.query.id);
@@ -200,9 +206,7 @@ export default function Layout({ children }: LayoutProps) {
       flexDirection="column"
       sx={{
         '--header-height': '4rem',
-        // Keep the compact header on all narrow screens. Only touch-first
-        // layouts move the scanner into a bottom bar.
-        [`@media (width < ${breakpoints.lg}) and (pointer: coarse) and (hover: none)`]: {
+        [`@media ${touchNavigation}`]: {
           '--bottom-nav-display': 'flex',
           '--inline-scan-display': 'none',
           // In chats the bar already occupies space in the flex column.
@@ -242,9 +246,25 @@ export default function Layout({ children }: LayoutProps) {
             dynamic-banner art on the header row only; when the mobile hamburger
             expands the <nav>, the banner no longer stretches down behind the
             menu (which then sits on the nav's own opaque surfaceBg). */}
-        <Box position="relative">
+        <Box position="relative" sx={{ containerType: 'inline-size' }}>
           <HeaderDecoration bannerDecorStyle={bannerDecorStyle} />
-        <Container maxW="container.xl" position="relative" zIndex={1} px="min(1rem, 4vw)">
+        <Container
+          maxW="container.xl" position="relative" zIndex={1} px="min(1rem, 4vw)"
+          sx={{
+            // Container em units track enlarged header text. Keep the compact
+            // controls on touch screens that already have bottom navigation.
+            [`@media not all and ${touchNavigation}`]: {
+              '@container (min-width: 26em)': {
+                '--header-links': 'flex',
+                '--header-menu': 'none',
+              },
+              '@container (min-width: 40em)': {
+                '--header-profile': 'block',
+                '--header-avatar': 'none',
+              },
+            },
+          }}
+        >
           <Flex minH="var(--header-height)" align="center" justify="space-between" gap={1}>
             <NextLink prefetch={false} href="/" passHref legacyBehavior>
               <Link _hover={{ textDecoration: 'none' }}>
@@ -271,57 +291,53 @@ export default function Layout({ children }: LayoutProps) {
               </Link>
             </NextLink>
 
-            {/* Desktop nav */}
-            <HStack spacing={2} minW={0} display={{ base: 'none', lg: 'flex' }}>
-              <HStack as="ul" flexShrink={0} spacing={2} listStyleType="none">
-                {navItems.map((item) => {
-                  const isActive = router.pathname === item.href;
-                  return (
-                    <Box as="li" key={item.href}>
-                      <NextLink prefetch={false} href={item.href} passHref legacyBehavior>
-                        <Link
-                          aria-label={item.label}
-                          {...headerIconChipStyle}
-                          color={isActive ? 'brand.500' : 'textMuted'}
-                          aria-current={isActive ? 'page' : undefined}
-                        >
-                          <ThemeIcon name={item.domain} size={20} aria-hidden />
-                          <NavigationBadge domain={item.domain} placement="desktop" />
-                        </Link>
-                      </NextLink>
-                    </Box>
-                  );
-                })}
+            <Flex gap={2} align="center" minW={0}>
+              <HStack spacing={2} display="var(--header-links, none)">
+                <HStack as="ul" flexShrink={0} spacing={2} listStyleType="none">
+                  {navItems.map((item) => {
+                    const isActive = router.pathname === item.href;
+                    return (
+                      <Box as="li" key={item.href}>
+                        <NextLink prefetch={false} href={item.href} passHref legacyBehavior>
+                          <Link
+                            aria-label={item.label}
+                            {...headerIconChipStyle}
+                            color={isActive ? 'brand.500' : 'textMuted'}
+                            aria-current={isActive ? 'page' : undefined}
+                          >
+                            <ThemeIcon name={item.domain} size={20} aria-hidden />
+                            <NavigationBadge domain={item.domain} placement="desktop" />
+                          </Link>
+                        </NextLink>
+                      </Box>
+                    );
+                  })}
+                </HStack>
+                <NextLink prefetch={false} href="/info" passHref legacyBehavior>
+                  <Link
+                    aria-label={copy.layout.nav.info}
+                    {...headerIconChipStyle}
+                    color={router.pathname === '/info' ? 'brand.500' : 'textMuted'}
+                    data-testid="header-info-link"
+                  >
+                    <ThemeIcon name="info" size={20} aria-hidden />
+                  </Link>
+                </NextLink>
+                <NextLink prefetch={false} href="/settings" passHref legacyBehavior>
+                  <Link
+                    aria-label={copy.layout.nav.settings}
+                    {...headerIconChipStyle}
+                    color={router.pathname === '/settings' ? 'brand.500' : 'textMuted'}
+                    data-testid="header-settings-link"
+                  >
+                    <ThemeIcon name="settings" size={20} aria-hidden />
+                    <BackupDot placement="desktop" />
+                  </Link>
+                </NextLink>
               </HStack>
-              <NextLink prefetch={false} href="/info" passHref legacyBehavior>
-                <Link
-                  aria-label={copy.layout.nav.info}
-                  {...headerIconChipStyle}
-                  color={router.pathname === '/info' ? 'brand.500' : 'textMuted'}
-                  data-testid="header-info-link"
-                >
-                  <ThemeIcon name="info" size={20} aria-hidden />
-                </Link>
-              </NextLink>
-              <NextLink prefetch={false} href="/settings" passHref legacyBehavior>
-                <Link
-                  aria-label={copy.layout.nav.settings}
-                  {...headerIconChipStyle}
-                  color={router.pathname === '/settings' ? 'brand.500' : 'textMuted'}
-                  data-testid="header-settings-link"
-                >
-                  <ThemeIcon name="settings" size={20} aria-hidden />
-                  <BackupDot placement="desktop" />
-                </Link>
-              </NextLink>
               <ProfileLink placement="desktop" />
-            </HStack>
-
-            {/* Mobile actions — avatar (leftmost) + hamburger (rightmost);
-                Info/Settings live in the dropdown. */}
-            <HStack spacing={1} flexShrink={0} display={{ base: 'flex', lg: 'none' }}>
               <ProfileLink placement="avatar" />
-              <Box position="relative">
+              <Box position="relative" display="var(--header-menu, block)">
                 <IconButton
                   ref={menuButton}
                   onClick={(event) => {
@@ -346,7 +362,7 @@ export default function Layout({ children }: LayoutProps) {
                 />
                 {!isOpen && <BackupDot placement="toggle" />}
               </Box>
-            </HStack>
+            </Flex>
           </Flex>
           </Container>
         </Box>
@@ -362,7 +378,6 @@ export default function Layout({ children }: LayoutProps) {
           top="100%"
           left={0}
           right={0}
-          display={{ base: 'block', lg: 'none' }}
           zIndex={1}
           // The absolute panel's containing block is the actual header row.
           // Let links scroll above the tabs, including when keyboard focus moves.
@@ -390,7 +405,6 @@ export default function Layout({ children }: LayoutProps) {
               listStyleType="none"
               spacing={0}
               pb={4}
-              display={{ base: 'flex', lg: 'none' }}
               id="mobile-menu"
               data-testid="mobile-nav"
             >
@@ -488,7 +502,6 @@ export default function Layout({ children }: LayoutProps) {
           leaves, matching the menu timing for a coordinated feel. */}
       <Fade in={isOpen} unmountOnExit transition={{ enter: { duration: 0.2 }, exit: { duration: 0.2 } }}>
         <Box
-          display={{ base: 'block', lg: 'none' }}
           position="fixed"
           inset={0}
           zIndex={11}
