@@ -8,6 +8,7 @@ import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
+import { openGroupChat } from './helpers/group-settings';
 import { inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
@@ -72,6 +73,7 @@ async function inviteAndJoin(
   await inviteContactViaPicker(inviterPage, inviteeNpub);
   await expect(inviterPage.getByTestId('invite-success')).toBeVisible({ timeout: 60_000 });
   await inviterPage.keyboard.press('Escape');
+  await openGroupChat(inviterPage);
 
   // Walled Garden v2: pull-only invitations — invitee must explicitly accept.
   await inviteePage.waitForTimeout(5_000);

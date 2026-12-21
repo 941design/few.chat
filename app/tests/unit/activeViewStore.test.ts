@@ -24,6 +24,15 @@ describe('activeViewStore', () => {
   });
 
   // ── AC-REG-2: default (no active view) ──────────────────────────────────────
+  it('keeps message reads separate from membership notifications for the same group', () => {
+    setActiveView({ domain: 'groupSettings', id: 'g1' });
+    expect(getActiveGroupId()).toBeNull();
+    expect(isActiveView('groupSettings', 'g1')).toBe(true);
+    setActiveView({ domain: 'group', id: 'g1' });
+    expect(isActiveView('groupSettings', 'g1')).toBe(false);
+    expect(getActiveGroupId()).toBe('g1');
+  });
+
   it('AC-REG-2: with no active view, isActiveView is false for every input', () => {
     expect(isActiveView('group', 'g1')).toBe(false);
     expect(isActiveView('dm', 'a'.repeat(64))).toBe(false);

@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -135,6 +136,7 @@ test.describe.serial('Profile update propagation — single group', () => {
     await openGroupDetail(pgA, GROUP_NAME);
 
     const bobPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Bobby');
   });
@@ -162,6 +164,7 @@ test.describe.serial('Profile update propagation — single group', () => {
     await openGroupDetail(pgB, GROUP_NAME);
 
     const alicePrefix = USER_A.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgB);
     await expect(pgB.getByTestId(`member-name-${alicePrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgB.getByTestId(`member-name-${alicePrefix}`)).toHaveText('Alicia');
   });
@@ -215,11 +218,13 @@ test.describe.serial('Profile update propagation — multi-group', () => {
 
     // Check first group
     await openGroupDetail(pgA, GROUP_1);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Robert');
 
     // Check second group
     await openGroupDetail(pgA, GROUP_2);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Robert');
   });
@@ -275,11 +280,13 @@ test.describe.serial('Profile update propagation — three members', () => {
 
     // A sees the update
     await openGroupDetail(pgA, GROUP_NAME);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Benjamin');
 
     // C sees the update
     await openGroupDetail(pgC, GROUP_NAME);
+    await openGroupSettings(pgC);
     await expect(pgC.getByTestId(`member-name-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgC.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Benjamin');
   });

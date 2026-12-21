@@ -12,6 +12,7 @@
 // "No reload" discipline: cross-client assertions use plain retrying
 // toBeVisible on the live-updating UI — never reload()+isVisible() polling.
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -124,6 +125,7 @@ test.describe.serial('Re-invite after removal — the evicted member adopts the 
   test('A removes C, then re-invites C', async () => {
     const cPrefix = USER_C.pubkeyHex.slice(0, 8);
     await openGroupDetail(pageA, GROUP_NAME);
+    await openGroupSettings(pageA);
     await removeMemberViaUI(pageA, USER_C.pubkeyHex);
     await expect(pageA.getByTestId(`member-item-${cPrefix}`)).toHaveCount(0, { timeout: 15_000 });
 

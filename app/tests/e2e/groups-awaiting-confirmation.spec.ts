@@ -31,6 +31,7 @@
 // card") is exercised against a genuine pre-existing group, not merely a
 // technically-non-fresh identity with nothing in its list.
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -85,6 +86,7 @@ async function openGroupDetail(page: Page, groupName: string): Promise<void> {
 /** Generate an invite link for an already-open group detail page and extract its nonce. */
 async function generateInviteLink(page: Page, groupName: string): Promise<{ url: string; nonce: string }> {
   await openGroupDetail(page, groupName);
+  await openGroupSettings(page);
   await page.getByTestId('invite-link-btn').click();
   await expect(page.getByTestId('generate-invite-link-modal')).toBeVisible();
 
@@ -372,6 +374,7 @@ test.describe.serial('Awaiting-confirmation invite-link flow (epic: invite-link-
     ).toBeVisible({ timeout: 60_000 });
     await waitForJoinRequestNotification(pageAdmin2);
     await openGroupDetail(pageAdmin2, G2_NAME);
+    await openGroupSettings(pageAdmin2);
     await expect(pageAdmin2.locator('[data-testid^="pending-request-row-"]').first()).toBeVisible({ timeout: 30_000 });
 
     await dismissErrorOverlay(pageAdmin2);
@@ -408,6 +411,7 @@ test.describe.serial('Awaiting-confirmation invite-link flow (epic: invite-link-
     ).toBeVisible({ timeout: 60_000 });
     await waitForJoinRequestNotification(pageAdmin1);
     await openGroupDetail(pageAdmin1, G1_NAME);
+    await openGroupSettings(pageAdmin1);
     await expect(pageAdmin1.locator('[data-testid^="pending-request-row-"]').first()).toBeVisible({ timeout: 30_000 });
 
     await dismissErrorOverlay(pageAdmin1);
@@ -521,6 +525,7 @@ test.describe.serial('Awaiting-confirmation invite-link flow (epic: invite-link-
     ).toBeVisible({ timeout: 60_000 });
     await waitForJoinRequestNotification(pageAdmin1);
     await openGroupDetail(pageAdmin1, G3_NAME);
+    await openGroupSettings(pageAdmin1);
     await expect(pageAdmin1.locator('[data-testid^="pending-request-row-"]').first()).toBeVisible({ timeout: 30_000 });
 
     await dismissErrorOverlay(pageAdmin1);

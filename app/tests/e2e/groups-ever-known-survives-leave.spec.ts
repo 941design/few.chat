@@ -18,6 +18,7 @@
  * Requires: make e2e-up (strfry relay at ws://localhost:7777).
  */
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -167,6 +168,7 @@ test.describe.serial('Ever-known peer survives group leave (AC-TEST-7)', () => {
     // Alice is the sole admin — promote Bob to admin first so the leave guard
     // allows the departure (isSoleAdmin returns false once Bob has admin role).
     const bobPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(alicePage);
     await alicePage.getByTestId(`make-admin-${bobPrefix}`).click();
     await alicePage.getByTestId(`make-admin-confirm-${bobPrefix}`).click();
     // Wait for the admin badge to appear on Bob's row before proceeding

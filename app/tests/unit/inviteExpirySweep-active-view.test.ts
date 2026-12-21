@@ -76,7 +76,7 @@ describe('inviteExpirySweep active-view suppression', () => {
   });
 
   it('INV-2: an expiry for the group that IS the active view does NOT ring the bell and is acknowledged', async () => {
-    vi.mocked(isActiveView).mockImplementation((domain: string, id: string) => domain === 'group' && id === GROUP);
+    vi.mocked(isActiveView).mockImplementation((domain: string, id: string) => domain === 'groupSettings' && id === GROUP);
     await saveInviteLink(makeLink());
     await runInviteExpirySweep(NOW);
     // No badge for the group currently on screen.
@@ -88,7 +88,7 @@ describe('inviteExpirySweep active-view suppression', () => {
   });
 
   it('INV-1: an expiry while a DIFFERENT group is the active view still rings the bell', async () => {
-    vi.mocked(isActiveView).mockImplementation((domain: string, id: string) => domain === 'group' && id === 'other-group');
+    vi.mocked(isActiveView).mockImplementation((domain: string, id: string) => domain === 'groupSettings' && id === 'other-group');
     await saveInviteLink(makeLink());
     await runInviteExpirySweep(NOW);
     expect(useUnreadCounts().inviteExpiries[GROUP]).toBe(1);

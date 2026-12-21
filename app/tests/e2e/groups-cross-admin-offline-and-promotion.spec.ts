@@ -8,6 +8,7 @@
 // Every peer acts through the app in its own browser context (AC-FLOW-7). "Offline" is a network-edge
 // switch on the peer's WebSocket (helpers/relay-gate.ts): it neither publishes nor signs anything.
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import {
@@ -86,6 +87,7 @@ test('AC-FLOW-3: a request sent before promotion becomes visible to the newly pr
 
     // The future admin is a plain member sitting on the open group view.
     await openGroupDetail(member.page, group);
+    await openGroupSettings(member.page);
     await expect(member.page.getByTestId(`admin-badge-${short(USER_B)}`)).toHaveCount(0);
 
     // The request is sent while it is still only a member (it cannot see requests).

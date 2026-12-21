@@ -24,6 +24,7 @@ import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { suppressErrorOverlay, dismissErrorOverlay } from './helpers/dismiss-error-overlay';
 import { readIdbRecord } from './helpers/idb-record';
+import { openGroupChat } from './helpers/group-settings';
 import { inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
 import { waitForHistoryDispatch } from './helpers/session-cutover';
 
@@ -168,6 +169,7 @@ test.describe.serial('groups-dispatch-isolation', () => {
     await inviteContactViaPicker(pageA, USER_B.npub);
     await expect(pageA.getByTestId('invite-success')).toBeVisible({ timeout: 60_000 });
     await pageA.locator('[data-testid="invite-member-modal-content"] button[aria-label="Close"]').click().catch(() => {});
+    await openGroupChat(pageA);
 
     // Walled Garden v2: pull-only invitations. Bob must explicitly accept the
     // pending invitation before the group appears in his list.

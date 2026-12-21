@@ -1,3 +1,4 @@
+import { openGroupSettings } from './group-settings';
 /**
  * Reusable MLS group setup helper for walled-garden tests.
  *
@@ -71,17 +72,11 @@ export async function seedContact(page: Page, npub: string): Promise<void> {
  * input, now that `InviteMemberModal` only exposes a contact picker
  * (a scrollable list of clickable rows, `invite-contact-list`).
  *
- * Precondition: `inviterPage` is currently ON the target group's detail page
- * (`group-detail-page` visible, i.e. at `/groups?id=<groupId>`), with the
- * invite modal NOT open yet — this helper opens it itself. `inviteeNpub` is
- * a bech32 npub (not hex).
- *
- * Steps: (1) seed the invitee as a contact via `seedContact` — this
- * navigates the page away to `/add` and on to `/contacts`; (2) navigate back
- * to the group-detail URL captured before step 1; (3) open
+ * Start in the target group's chat or settings with the modal closed.
+ * The helper opens settings and saves that URL before seeding the invitee
+ * via /add. It returns to settings, opens
  * `InviteMemberModal` and wait for the seeded contact's row to be attached
- * to `invite-contact-list` before interacting with it (never clicks into a
- * stale/empty picker); (4) click the row and click `invite-submit-btn`.
+ * to `invite-contact-list`, then selects the row and submits the invite.
  *
  * Deliberately does NOT assert the outcome (`invite-success` / `invite-
  * error`) — that stays the caller's responsibility, exactly as it already
@@ -89,7 +84,7 @@ export async function seedContact(page: Page, npub: string): Promise<void> {
  * `invite-error` assertion in the KeyPackage-less error case).
  */
 export async function inviteContactViaPicker(inviterPage: Page, inviteeNpub: string): Promise<void> {
-  await expect(inviterPage.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+  await openGroupSettings(inviterPage);
   const groupDetailUrl = inviterPage.url();
   const inviteeHex = npubToHex(inviteeNpub);
 
@@ -98,7 +93,7 @@ export async function inviteContactViaPicker(inviterPage: Page, inviteeNpub: str
   // Seeding navigated away from the group detail page — return to it and
   // re-open the invite modal.
   await inviterPage.goto(groupDetailUrl);
-  await expect(inviterPage.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+  await expect(inviterPage.getByTestId('group-settings-page')).toBeVisible({ timeout: 30_000 });
   await dismissErrorOverlay(inviterPage);
 
   await inviterPage.getByTestId('invite-member-btn').click();

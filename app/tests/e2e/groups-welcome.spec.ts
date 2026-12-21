@@ -50,6 +50,7 @@
  *    timing assumed — `rawPublish`'s own `ws.onerror`/10s-timeout fallback
  *    makes this deterministic either way, just possibly slower).
  */
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -125,6 +126,7 @@ async function openGroupDetail(page: Page, groupName: string): Promise<void> {
 /** Generate a real invite link through the app's own UI and return it. */
 async function generateInviteLink(page: Page, groupName: string): Promise<string> {
   await openGroupDetail(page, groupName);
+  await openGroupSettings(page);
   await page.getByTestId('invite-link-btn').click();
   await expect(page.getByTestId('generate-invite-link-modal')).toBeVisible();
   const urlElement = page.getByTestId('invite-link-url');
@@ -175,7 +177,7 @@ test.describe.serial('Group-invite welcome screen — first-time visitor', () =>
   test('Admin creates a group and generates a real invite link', async () => {
     await createGroup(pageAdmin, GROUP_NAME);
     inviteUrl = await generateInviteLink(pageAdmin, GROUP_NAME);
-    await expect(pageAdmin.getByTestId('group-detail-page')).toBeVisible();
+    await expect(pageAdmin.getByTestId('group-settings-page')).toBeVisible();
   });
 
   test('AC-GROUP-1/2/3, AC-PRIV-1/2: a fresh first-timer sees the blended welcome screen (not the bare join card) with the exact group name from the URL, gated on a name, and no public/kind-0 publish while merely rendering', async () => {
@@ -270,6 +272,7 @@ test.describe.serial('Group-invite welcome screen — first-time visitor', () =>
       .toBe(true);
 
     await openGroupDetail(pageAdmin, GROUP_NAME);
+    await openGroupSettings(pageAdmin);
     await expect(
       pageAdmin.locator('[data-testid^="pending-request-row-"]').filter({ hasText: INVITEE_NAME }),
     ).toBeVisible({ timeout: 30_000 });
@@ -532,6 +535,7 @@ test.describe('Group-invite welcome screen — fresh session, already-named firs
         )
         .toBe(true);
       await openGroupDetail(pageAdmin, GROUP_NAME);
+      await openGroupSettings(pageAdmin);
       await expect(
         pageAdmin.locator('[data-testid^="pending-request-row-"]').filter({ hasText: FIXED_NAME }),
       ).toBeVisible({ timeout: 30_000 });

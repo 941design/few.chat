@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -80,6 +81,7 @@ test.describe.serial('Contacts and direct chat', () => {
     await pageA.goto('/groups/');
     await pageA.locator('[data-testid^="group-card-"]', { hasText: 'Contacts Test Group' }).click();
     await expect(pageA.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+    await openGroupSettings(pageA);
     await expect(pageA.getByText('2 MEMBERS')).toBeVisible({ timeout: 30_000 });
     // Give Layout.tsx's useEffect time to flush rememberContactsFromGroups into
     // localStorage before we navigate away. The effect fires asynchronously after
@@ -98,6 +100,7 @@ test.describe.serial('Contacts and direct chat', () => {
     await pageA.locator('[data-testid^="group-card-"]', { hasText: 'Contacts Test Group' }).click();
     await expect(pageA.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
     const bobPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pageA);
     await pageA.getByTestId(`make-admin-${bobPrefix}`).click();
     await pageA.getByTestId(`make-admin-confirm-${bobPrefix}`).click();
     await expect(pageA.getByTestId(`admin-badge-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });

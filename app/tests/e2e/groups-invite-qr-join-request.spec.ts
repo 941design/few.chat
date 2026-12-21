@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { MANAGE_LINKS_ENABLED } from '../../src/config/features';
 import { test, expect } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
@@ -28,6 +29,7 @@ test('a request sent while the invite QR is displayed reaches the group admin', 
     await expect(hostPage.locator('[data-testid^="group-card-"]', { hasText: 'Mushroom Lovers' })).toBeVisible({ timeout: 30_000 });
     await hostPage.locator('[data-testid^="group-card-"]', { hasText: 'Mushroom Lovers' }).click();
     await expect(hostPage.getByTestId('group-detail-page')).toBeVisible();
+    await openGroupSettings(hostPage);
     await hostPage.getByTestId('invite-link-btn').click();
     const modal = hostPage.getByTestId('generate-invite-link-modal');
     await expect(modal).toBeVisible();

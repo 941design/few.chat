@@ -267,6 +267,7 @@ export type Copy = {
     manageLinksEmpty: string;
     membersHeading: string;
     chatHeading: string;
+    settings: string;
     groupNotFound: string;
     backToGroups: string;
     noMembersYet: string;
@@ -1088,6 +1089,7 @@ const copy: Record<LanguageCode, Copy> = {
       manageLinksEmpty: 'No invite links yet.',
       membersHeading: 'Members',
       chatHeading: 'Chat',
+      settings: 'Group settings',
       groupNotFound: 'Group not found.',
       backToGroups: 'Back to Groups',
       noMembersYet: 'No members yet.',
@@ -1785,6 +1787,7 @@ const copy: Record<LanguageCode, Copy> = {
       manageLinksEmpty: 'Noch keine Einladungslinks.',
       membersHeading: 'Mitglieder',
       chatHeading: 'Chat',
+      settings: 'Gruppeneinstellungen',
       groupNotFound: 'Gruppe nicht gefunden.',
       backToGroups: 'Zurück zu Gruppen',
       noMembersYet: 'Noch keine Mitglieder.',

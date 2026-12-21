@@ -10,6 +10,7 @@
 // browser contexts. The rename commit + notice are published by the app, never
 // hand-signed to the relay. The only raw-relay access is KeyPackage polling.
 
+import { openGroupSettings, openGroupChat } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -121,8 +122,37 @@ test.describe.serial('Group rename – admin renames, member sees the new name +
     await ctxB?.close();
   });
 
-  test('A creates a group; B publishes KeyPackages; A invites B; B joins as non-admin', async () => {
+  test('Card and chat gears open the same settings, separate from the mobile conversation', async () => {
     await createGroup(pageA, ORIGINAL_NAME);
+    const card = pageA.locator('[data-testid^="group-card-"]', { hasText: ORIGINAL_NAME });
+    await card.getByTestId('group-settings-btn').click();
+    await expect(pageA.getByTestId('group-settings-page')).toBeVisible();
+    const settingsUrl = pageA.url();
+    await pageA.setViewportSize({ width: 390, height: 844 });
+    await openGroupChat(pageA);
+    await expect(pageA.getByRole('heading', { name: 'Chat', exact: true })).toHaveCount(0);
+    const composer = pageA.getByTestId('chat-input');
+    await expect(composer).toBeInViewport({ ratio: 1 });
+    await composer.fill('Draft');
+    const controls = ['rename-group-btn', 'invite-member-btn', 'invite-link-btn', 'leave-group-btn', 'member-you-badge'];
+    for (const id of controls) await expect(pageA.getByTestId(id)).toHaveCount(0);
+    await openGroupSettings(pageA);
+    await expect(pageA).toHaveURL(settingsUrl);
+    await expect(composer).toHaveCount(0);
+    for (const id of controls) await expect(pageA.getByTestId(id)).toBeVisible();
+    await openGroupChat(pageA);
+    await expect(composer).toHaveValue('Draft');
+    await openGroupSettings(pageA);
+    await pageA.getByTestId('invite-member-btn').click();
+    await expect(pageA.getByTestId('invite-member-modal-content')).toBeVisible();
+    await pageA.goBack();
+    await expect(composer).toHaveValue('Draft');
+    await openGroupSettings(pageA);
+    await expect(pageA.getByTestId('invite-member-modal-content')).toHaveCount(0);
+    await pageA.setViewportSize({ width: 1280, height: 720 });
+  });
+
+  test('B publishes KeyPackages; A invites B; B joins as non-admin', async () => {
     await waitForKeyPackages(pageB, USER_B.pubkeyHex);
     await openGroupDetail(pageA, ORIGINAL_NAME);
     await inviteMember(pageA, USER_B.npub);
@@ -133,11 +163,13 @@ test.describe.serial('Group rename – admin renames, member sees the new name +
 
   test('AC-RENAME-1: non-admin B does NOT see the rename affordance', async () => {
     // B is a plain member — the pencil is admin-gated and must be absent.
+    await openGroupSettings(pageB);
     await expect(pageB.getByTestId('rename-group-btn')).not.toBeVisible();
   });
 
   test('AC-RENAME-2: admin A renames the group via the inline pencil', async () => {
     await openGroupDetail(pageA, ORIGINAL_NAME);
+    await openGroupSettings(pageA);
     // A is the creator/admin → pencil visible.
     const pencil = pageA.getByTestId('rename-group-btn');
     await expect(pencil).toBeVisible({ timeout: 30_000 });
@@ -151,7 +183,7 @@ test.describe.serial('Group rename – admin renames, member sees the new name +
     // The editor closes and A's header reflects the new name.
     await expect(pageA.getByTestId('rename-group-input')).not.toBeVisible({ timeout: 15_000 });
     await expect(
-      pageA.getByTestId('group-detail-page').getByRole('heading', { name: RENAMED_NAME }),
+      pageA.getByTestId('group-settings-page').getByRole('heading', { name: RENAMED_NAME }),
     ).toBeVisible({ timeout: 15_000 });
     // Allow the metadata commit + kind-9 notice to propagate through the relay.
     await pageA.waitForTimeout(5_000);

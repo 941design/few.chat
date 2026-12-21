@@ -170,7 +170,7 @@ type ChatBoxProps = {
    * rendered. The caller also omits the reaction, edit/delete and retry handlers; the action layer refuses them too.
    */
   readOnly?: boolean;
-  /** Fill the conversation area in the mobile contact thread. */
+  /** Fill the conversation area in the mobile thread. */
   fillMobileViewport?: boolean;
 };
 
@@ -292,6 +292,10 @@ export default function ChatBox({
   // The waiting composer hands its draft to this mounted thread once. Keep
   // the initial value through React's development remount of the effect.
   const importedDraft = useMemo(() => initialDraft?.current ?? '', [initialDraft]);
+  // The group route keeps this ref while the user visits settings.
+  useEffect(() => {
+    if (initialDraft && !editingMessage) initialDraft.current = inputValue;
+  }, [initialDraft, inputValue, editingMessage]);
   const hasDraft = !!(inputValue || attachedFile || editingMessage);
   useEffect(() => {
     if (isGroupContext && !readOnly && hasDraft) return holdGroupSession();
@@ -360,7 +364,6 @@ export default function ChatBox({
     setEditingMessage(null);
     setPendingDeleteId(null);
     setInputValue(importedDraft);
-    if (initialDraft) initialDraft.current = '';
     setMessageSendFailed(nextMessageSendFailed('cancelEdit'));
     removeAttachment();
     if (textareaRef.current) textareaRef.current.style.height = 'auto';

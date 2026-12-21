@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -68,6 +69,7 @@ test.describe.serial('Group member profiles — names instead of npubs', () => {
 
     // Verify own member entry shows nickname "Alice", not a truncated npub
     const ownPrefix = USER_A.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pageA);
     await expect(pageA.getByTestId(`member-name-${ownPrefix}`)).toBeVisible({ timeout: 10_000 });
     await expect(pageA.getByTestId(`member-name-${ownPrefix}`)).toHaveText('Alice');
   });
@@ -101,6 +103,7 @@ test.describe.serial('Group member profiles — names instead of npubs', () => {
 
     // Verify User B's member entry shows "Bob"
     const bobPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pageA);
     await expect(pageA.getByTestId(`member-name-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pageA.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Bob');
     await expect(pageA.getByTestId(`member-npub-${bobPrefix}`)).toHaveCount(0);
@@ -195,6 +198,7 @@ test.describe.serial('New member receives all existing member profiles', () => {
 
     // C should see Alice's profile
     const alicePrefix = USER_A.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgC);
     await expect(pgC.getByTestId(`member-name-${alicePrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgC.getByTestId(`member-name-${alicePrefix}`)).toHaveText('Alice');
 

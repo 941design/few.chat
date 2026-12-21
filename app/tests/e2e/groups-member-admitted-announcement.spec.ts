@@ -30,6 +30,7 @@
 //     requester-label.spec.ts use immediately after a relay-publishing
 //     action, which this spec mirrors for consistency).
 
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -91,6 +92,7 @@ async function openGroupDetail(page: Page, groupName: string): Promise<void> {
 }
 
 async function generateInviteLink(page: Page): Promise<string> {
+  await openGroupSettings(page);
   await page.getByTestId('invite-link-btn').click();
   await expect(page.getByTestId('generate-invite-link-modal')).toBeVisible();
   const urlElement = page.getByTestId('invite-link-url');
@@ -102,7 +104,7 @@ async function generateInviteLink(page: Page): Promise<string> {
   await page.waitForTimeout(1_000);
   await page.getByTestId('generate-invite-link-modal').locator('[aria-label="Close"]').click();
   await expect(page.getByTestId('generate-invite-link-modal')).not.toBeVisible({ timeout: 5_000 });
-  await expect(page.getByTestId('group-detail-page')).toBeVisible();
+  await expect(page.getByTestId('group-settings-page')).toBeVisible();
   return inviteUrl;
 }
 
@@ -182,6 +184,7 @@ test.describe.serial('Member-admitted chat announcement (join-request approval o
   });
 
   test('AC-RENDER-1/AC-RENDER-2: the announcement renders in A\'s own chat with admitter + member names', async () => {
+    await openGroupChat(pageA);
     const notice = pageA.getByTestId('member-admitted-announcement');
     await expect(notice).toBeVisible({ timeout: 30_000 });
     // A is both the admitter and already knows B's provisional name (seeded

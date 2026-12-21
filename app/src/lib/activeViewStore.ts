@@ -13,10 +13,9 @@
  * │   re-surface it).                                                         │
  * └─────────────────────────────────────────────────────────────────────────┘
  *
- * Granularity is PER-ENTITY (the viewed target), not per-route: viewing group
- * X suppresses the bell only for X's own messages, join requests and invite
- * expiries; an event for group Y — also a group — still rings. Viewing the DM
- * thread with peer A suppresses only A's messages; a DM from B still rings.
+ * A group chat suppresses its own message notifications. Group settings
+ * suppresses join requests and invite expiries for that group. A DM thread
+ * suppresses only messages from that peer.
  *
  * Every live bell increment site (chatHandler for group messages, the
  * MarmotContext join-request handler, directMessageNotifications for DMs, and
@@ -30,7 +29,7 @@
  * own predicates ahead of this one and are out of scope for these invariants.
  */
 
-export type ActiveViewDomain = 'group' | 'dm';
+export type ActiveViewDomain = 'group' | 'groupSettings' | 'dm';
 
 export interface ActiveView {
   domain: ActiveViewDomain;
@@ -71,7 +70,7 @@ export function isActiveView(domain: ActiveViewDomain, id: string): boolean {
 }
 
 /**
- * The active group id when a group detail view is open, else null. This is the
+ * The active group id when a group chat is open, else null. This is the
  * value the dispatcher's `DispatcherContext.getActiveGroupId` seam is wired to,
  * letting the boundary-pure `chatHandler` consult the registry without a direct
  * import. Returns null when a DM thread (or nothing) is the active view.

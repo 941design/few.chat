@@ -21,6 +21,7 @@
 // navigation. AC-SCEN-6 is the deliberate exception: it explicitly performs
 // a page.reload() to prove the marker is durable IDB state, not memory-only.
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -151,7 +152,7 @@ test.describe.serial('Direct invite lifecycle — modal path, reload persistence
 
   test('AC-SCEN-6: reloading the admin\'s page still renders Cancel Invite for the pending invitee', async () => {
     await pageA.reload();
-    await expect(pageA.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+    await expect(pageA.getByTestId('group-settings-page')).toBeVisible({ timeout: 30_000 });
     await dismissErrorOverlay(pageA);
 
     const bPrefix = USER_B.pubkeyHex.slice(0, 8);
@@ -205,6 +206,7 @@ test.describe.serial('Direct invite lifecycle — modal path, reload persistence
     await dismissErrorOverlay(pageA);
 
     const cPrefix = USER_C.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pageA);
     await expect(pageA.getByTestId(`member-item-${cPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pageA.getByTestId(`cancel-invite-${cPrefix}`)).toBeVisible({ timeout: 10_000 });
     await expect(pageA.getByTestId(`remove-member-${cPrefix}`)).not.toBeVisible();

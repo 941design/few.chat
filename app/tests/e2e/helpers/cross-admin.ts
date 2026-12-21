@@ -5,6 +5,7 @@
  * events. The relay is only READ here (queryRelayForEvents) or observed/delayed at the network edge by
  * a RelayGate; neither publishes anything.
  */
+import { openGroupChat, openGroupSettings } from './group-settings';
 import { expect, Browser, BrowserContext, Page } from '@playwright/test';
 import { MANAGE_LINKS_ENABLED } from '../../../src/config/features';
 import type { InviteLinkView } from '../../../src/lib/marmot/inviteLinkStorage';
@@ -76,6 +77,7 @@ export async function inviteAndJoin(inviter: Page, invitee: Page, user: User, gr
 /** `admin` grants admin to `target` (same readiness gate as groups-admin.spec.ts). */
 export async function promote(admin: Page, target: User, groupName: string): Promise<void> {
   await openGroupDetail(admin, groupName);
+  await openGroupSettings(admin);
   await expect(admin.getByTestId(`member-item-${short(target)}`)).toBeVisible({ timeout: 60_000 });
   await expect(admin.getByTestId(`member-pending-${short(target)}`)).not.toBeVisible({ timeout: 90_000 });
   await admin.getByTestId(`make-admin-${short(target)}`).click();
@@ -87,12 +89,14 @@ export async function promote(admin: Page, target: User, groupName: string): Pro
 /** The promoted admin's own view shows it as admin (commit has propagated). Navigates. */
 export async function expectSelfAdmin(page: Page, self: User, groupName: string): Promise<void> {
   await openGroupDetail(page, groupName);
+  await openGroupSettings(page);
   await expect(page.getByTestId('invite-member-btn')).toBeEnabled({ timeout: 60_000 });
   await expect(page.getByTestId(`admin-badge-${short(self)}`)).toBeVisible({ timeout: 30_000 });
 }
 
 export async function createInviteLink(admin: Page, groupName: string): Promise<URL> {
   await openGroupDetail(admin, groupName);
+  await openGroupSettings(admin);
   await admin.getByTestId('invite-link-btn').click();
   const modal = admin.getByTestId('generate-invite-link-modal');
   await expect(modal).toBeVisible();
@@ -123,7 +127,7 @@ export const requestRow = (admin: Page, requesterName: string) =>
   admin.locator('[data-testid^="pending-request-row-"]', { hasText: requesterName });
 
 async function onOpenDetail(admin: Page, groupName: string): Promise<boolean> {
-  return (await admin.getByTestId('group-detail-page').isVisible())
+  return (await admin.getByTestId('group-settings-page').isVisible())
     && (await admin.getByRole('heading', { name: groupName }).isVisible());
 }
 
@@ -131,6 +135,7 @@ async function onOpenDetail(admin: Page, groupName: string): Promise<boolean> {
 export async function expectRequestVisible(admin: Page, groupName: string, requesterName: string, timeout = 60_000): Promise<void> {
   // Stay on an already-open detail view: a full navigation restarts the inbox subscription.
   if (!(await onOpenDetail(admin, groupName))) await openGroupDetail(admin, groupName);
+  await openGroupSettings(admin);
   await expect(requestRow(admin, requesterName)).toBeVisible({ timeout });
 }
 
@@ -138,7 +143,7 @@ export async function expectRequestVisible(admin: Page, groupName: string, reque
 export async function expectSeesRequest(admin: Page, groupName: string, requesterName: string): Promise<void> {
   await expectRequestVisible(admin, groupName, requesterName);
   await admin.reload();
-  await expect(admin.getByTestId('group-detail-page')).toBeVisible({ timeout: 60_000 });
+  await expect(admin.getByTestId('group-settings-page')).toBeVisible({ timeout: 60_000 });
   await expect(requestRow(admin, requesterName)).toBeVisible({ timeout: 30_000 });
 }
 
@@ -162,6 +167,7 @@ export async function expectJoined(requester: Page, groupName: string): Promise<
 /** The member is listed (and no request row lingers) in the admin's view. */
 export async function expectAdmitted(admin: Page, groupName: string, member: User, memberName: string): Promise<void> {
   await openGroupDetail(admin, groupName);
+  await openGroupSettings(admin);
   await expect(admin.getByTestId(`member-item-${short(member)}`)).toBeVisible({ timeout: 60_000 });
   await expect(requestRow(admin, memberName)).toHaveCount(0, { timeout: 30_000 });
 }
@@ -169,6 +175,7 @@ export async function expectAdmitted(admin: Page, groupName: string, member: Use
 /** Remove `member` from the group (admin on the open detail view). */
 export async function removeMember(admin: Page, member: User, groupName: string): Promise<void> {
   if (!(await onOpenDetail(admin, groupName))) await openGroupDetail(admin, groupName);
+  await openGroupSettings(admin);
   await admin.getByTestId(`remove-member-${short(member)}`).click();
   const confirm = admin.getByTestId(`remove-member-confirm-${short(member)}`);
   await expect(confirm).toBeVisible({ timeout: 10_000 });
@@ -179,10 +186,12 @@ export async function removeMember(admin: Page, member: User, groupName: string)
 
 /** Send a chat message from the open group detail view and wait until a peer's view shows it. */
 export async function sendAndExpectReceived(sender: Page, receivers: Page[], text: string): Promise<void> {
+  await openGroupChat(sender);
   await expect(sender.getByTestId('chat-input')).toBeVisible({ timeout: 30_000 });
   await sender.getByTestId('chat-input').fill(text);
   await sender.getByTestId('chat-send-btn').click();
   for (const receiver of receivers) {
+    await openGroupChat(receiver);
     await expect(receiver.getByTestId('chat-scroll-container').getByText(text, { exact: true })).toBeVisible({ timeout: 60_000 });
   }
 }

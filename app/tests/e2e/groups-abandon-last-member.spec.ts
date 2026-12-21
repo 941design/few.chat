@@ -17,6 +17,7 @@
 // why this still needs the relay bucket, but nobody is invited, so one
 // browser context suffices.
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -89,6 +90,7 @@ test.describe.serial('Abandon last-member group', () => {
   // block and not the normal confirm.
   test('leave modal on a solo group renders the abandon state', async () => {
     await openGroupDetail(pgA, GROUP_NAME);
+    await openGroupSettings(pgA);
     await pgA.getByTestId('leave-group-btn').click();
     await expect(pgA.getByTestId('abandon-group-notice')).toBeVisible({ timeout: 15_000 });
     await expect(pgA.getByTestId('abandon-group-confirm-btn')).toBeVisible();

@@ -1,5 +1,6 @@
 /** Reload after the real sink has persisted, but before it dispatches, a chat and profile rumor. */
 
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -83,6 +84,7 @@ test.describe.serial('Reload right as a peer rumor arrives', () => {
     // Alice knows Bob (join profile) before the reload experiments start.
     const bobPrefix = USER_B.pubkeyHex.slice(0, 8);
     await expect(alicePage.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Bob', { timeout: 90_000 });
+    await openGroupChat(alicePage);
     // Let the join-time traffic (profiles, announcements) settle so the armed
     // waiter catches Bob's chat event, not a straggler.
     await alicePage.waitForTimeout(5_000);
@@ -117,6 +119,7 @@ test.describe.serial('Reload right as a peer rumor arrives', () => {
     await withHistorySweepOnly(alicePage, groupId!, () => waitForHistoryDispatch(alicePage, USER_A.pubkeyHex, groupId!, profileRumorId));
 
     await expect(alicePage.getByTestId('group-detail-page')).toBeVisible({ timeout: 60_000 });
+    await openGroupSettings(alicePage);
     await expect(alicePage.getByTestId(`member-name-${bobPrefix}`)).toHaveText(newName, { timeout: 90_000 });
   });
 });

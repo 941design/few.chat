@@ -16,6 +16,7 @@ import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { suppressErrorOverlay, dismissErrorOverlay } from './helpers/dismiss-error-overlay';
 import { queryRelayForEvents } from './helpers/relay-query';
+import { openGroupChat } from './helpers/group-settings';
 import { inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
@@ -133,6 +134,7 @@ test.describe.serial('Group Reactions — story-06', () => {
     await inviteContactViaPicker(pageA, USER_B.npub);
     await expect(pageA.getByTestId('invite-success')).toBeVisible({ timeout: 60_000 });
     await pageA.locator('[data-testid="invite-member-modal-content"] button[aria-label="Close"]').click().catch(() => {});
+    await openGroupChat(pageA);
 
     // Walled Garden v2 pull-only: Bob accepts the pending invitation.
     await pageB.waitForTimeout(5_000);

@@ -57,6 +57,7 @@
 //     appeared" — this distinguishes the three announcement types from each
 //     other and from any other chat content.
 
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -178,6 +179,7 @@ test.describe.serial('Group invite lifecycle announcements — invited/accepted/
     // convention only for a self-triggered action, never peer-observation.
     await pageA.waitForTimeout(3_000);
 
+    await openGroupChat(pageA);
     const invitedRow = pageA.getByTestId('invite-lifecycle-announcement').filter({ hasText: INVITED_PHRASE });
     await expect(invitedRow).toBeVisible({ timeout: 30_000 });
     // Exactly one invite_lifecycle announcement exists at this point (only
@@ -202,8 +204,10 @@ test.describe.serial('Group invite lifecycle announcements — invited/accepted/
     // A stays on the already-open group-detail page from the previous test —
     // no navigation, no reload — and observes the live updates.
     const bPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pageA);
     await expect(pageA.getByTestId(`member-item-${bPrefix}`)).toBeVisible({ timeout: 90_000 });
 
+    await openGroupChat(pageA);
     const acceptedRow = pageA.getByTestId('invite-lifecycle-announcement').filter({ hasText: ACCEPTED_PHRASE });
     await expect(acceptedRow).toBeVisible({ timeout: 90_000 });
 
@@ -253,6 +257,7 @@ test.describe.serial('Group invite lifecycle announcements — invited/accepted/
     // Both DD-7/DD-10 effects, asserted independently, both via retrying
     // checks against the live-updating UI (never a stale reload snapshot).
     await expect(pageA.getByTestId(`member-item-${cPrefix}`)).toHaveCount(0, { timeout: 90_000 });
+    await openGroupChat(pageA);
     const declinedRow = pageA.getByTestId('invite-lifecycle-announcement').filter({ hasText: DECLINED_PHRASE });
     await expect(declinedRow).toBeVisible({ timeout: 90_000 });
   });

@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { readFileSync } from 'node:fs';
 import { nip19 } from 'nostr-tools';
 import { devices, expect, test } from '@playwright/test';
@@ -22,6 +23,7 @@ test('a LAN phone joins a VM group and delivers a private message to its admin',
     await host.getByTestId('create-group-name-input').fill(name);
     await host.getByTestId('create-group-submit-btn').click();
     await host.getByRole('link', { name }).click();
+    await openGroupSettings(host);
     await host.getByRole('button', { name: 'Share Invite Link', exact: true }).click();
     const dialog = host.getByRole('dialog');
     const invitation = new URL((await dialog.getByRole('img').getAttribute('alt'))!);

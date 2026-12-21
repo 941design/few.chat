@@ -1,3 +1,4 @@
+import { openGroupSettings } from './group-settings';
 import { expect, test, type Page } from '@playwright/test';
 
 type Peer = { pubkeyHex: string };
@@ -6,6 +7,8 @@ type Peer = { pubkeyHex: string };
 export const recipientAvatarUrl = `//${new URL(process.env.BASE_URL || 'http://localhost:3100').host}/apple-touch-icon.png`;
 
 export async function recordSplitProfiles(sender: Page, control: Page, recipient: Peer, third: Peer, nickname: string) {
+  await openGroupSettings(control);
+  await openGroupSettings(sender);
   const prefix = recipient.pubkeyHex.slice(0, 8);
   for (const peer of [recipient, third]) {
     await expect(sender.getByTestId(`member-item-${peer.pubkeyHex.slice(0, 8)}`)).toBeVisible();
@@ -25,6 +28,8 @@ export async function expectRecoveredProfiles(
   sender: Page, control: Page, recipient: Peer, third: Peer, nickname: string,
   avatarUrl = recipientAvatarUrl, timeout = 60_000,
 ) {
+  await openGroupSettings(control);
+  await openGroupSettings(sender);
   // Check each independent symptom even when another one fails to converge.
   await Promise.all([
     test.step('the sender recognizes both accepted members after reconnecting', async () => {

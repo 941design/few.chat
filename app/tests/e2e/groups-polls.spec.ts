@@ -3,6 +3,7 @@ import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
+import { openGroupChat } from './helpers/group-settings';
 import { inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
 
 test.skip(!POLLS_ENABLED, 'Group surveys are disabled');
@@ -79,6 +80,7 @@ async function inviteAndJoin(
   await inviteContactViaPicker(inviterPage, inviteeNpub);
   await expect(inviterPage.getByTestId('invite-success')).toBeVisible({ timeout: 60_000 });
   await inviterPage.keyboard.press('Escape');
+  await openGroupChat(inviterPage);
 
   // Invitee receives Welcome as pending invitation and must explicitly accept.
   await inviteePage.waitForTimeout(5_000);

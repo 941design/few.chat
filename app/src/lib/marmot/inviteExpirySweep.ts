@@ -64,7 +64,7 @@ async function runSweep(now: number, belongsToSession: (groupId: string) => bool
         // must not ring the bell. Acknowledge it (in addition to the notified
         // stamp above) so initInviteExpiries' reload derivation stays clear.
         // Any other view rings the bell as before (INV-1).
-        if (isActiveView('group', link.groupId)) {
+        if (isActiveView('groupSettings', link.groupId)) {
           await markInviteLinkExpiryAcknowledged(link.nonce, (fresh) => belongsToSession(fresh.groupId) && allowed(fresh), account);
         } else {
           incrementInviteExpiry(link.groupId, link.ownerPubkey);

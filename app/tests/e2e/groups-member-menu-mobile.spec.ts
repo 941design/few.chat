@@ -20,6 +20,7 @@
 //
 // Relay bucket: named groups-* so run-e2e.mjs routes it to the relay bucket.
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -191,6 +192,7 @@ test.describe.serial('Group member actions menu — mobile vs desktop', () => {
     await pageB.goto('/groups/');
     await pageB.locator('[data-testid^="group-card-"]', { hasText: GROUP_NAME }).click();
     await expect(pageB.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+    await openGroupSettings(pageB);
     await expect(pageB.getByTestId(`member-item-${aPrefix}`)).toBeVisible({ timeout: 60_000 });
     await expect(pageB.getByTestId(`member-menu-${bPrefix}`)).toHaveCount(0);
     await pageB.getByTestId(`member-menu-${aPrefix}`).click();

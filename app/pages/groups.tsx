@@ -29,6 +29,7 @@ import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { useProfile } from '@/src/context/ProfileContext';
 import { readContactCache } from '@/src/lib/contactCache';
 import { buildMemberProfileMap } from '@/src/lib/marmot/memberProfileMap';
+import GroupSettingsButton, { groupSettingsHref } from '@/src/components/groups/GroupSettingsButton';
 import GroupCard from '@/src/components/groups/GroupCard';
 import DeviceRecovery from '@/src/components/groups/DeviceRecovery';
 import QrScanFab from '@/src/components/QrScanFab';
@@ -36,7 +37,6 @@ import CreateGroupModal from '@/src/components/groups/CreateGroupModal';
 import BackupReminderBanner from '@/src/components/groups/BackupReminderBanner';
 import OfflineBanner from '@/src/components/groups/OfflineBanner';
 import MemberList from '@/src/components/groups/MemberList';
-import ThemeIcon from '@/src/components/ThemeIcon';
 import InviteMemberModal from '@/src/components/groups/InviteMemberModal';
 import GenerateInviteLinkModal from '@/src/components/groups/GenerateInviteLinkModal';
 import ManageInviteLinksModal from '@/src/components/groups/ManageInviteLinksModal';
@@ -360,7 +360,7 @@ function GroupDetailView({ id }: { id: string }) {
   const inviteDisclosure = useDisclosure();
   const inviteLinkDisclosure = useDisclosure();
   const manageLinksDisclosure = useDisclosure();
-  const membersDisclosure = useDisclosure({ defaultIsOpen: true });
+  const settings = router.query.settings === '1' || (MANAGE_LINKS_ENABLED && router.query.manageLinks === '1');
   const pollDisclosure = useDisclosure();
   const group = groups.find((g) => g.id === id);
   const tabDraft = useMemo(() => ({ current: '' }), [id, accountPubkey, group?.createdAt]);
@@ -495,6 +495,22 @@ function GroupDetailView({ id }: { id: string }) {
   const [nameDraft, setNameDraft] = useState('');
   const [renaming, setRenaming] = useState(false);
 
+  // Back/Forward can switch panels while a dialog is open.
+  const { onClose: closeInvite } = inviteDisclosure;
+  const { onClose: closeLink } = inviteLinkDisclosure;
+  const { onClose: closeManageLinks } = manageLinksDisclosure;
+  const { onClose: closePoll } = pollDisclosure;
+  useEffect(() => {
+    if (settings) {
+      closePoll();
+    } else {
+      closeInvite();
+      closeLink();
+      closeManageLinks();
+      setEditingName(false);
+    }
+  }, [settings, closePoll, closeInvite, closeLink, closeManageLinks]);
+
   const startRename = useCallback(() => {
     if (!group) return;
     setNameDraft(group.name);
@@ -574,16 +590,18 @@ function GroupDetailView({ id }: { id: string }) {
       requestedOnEntryForRef.current = id;
       void requestProfilesIfStale(id);
     }
-    // Load open join requests for the inline approve/deny rows at the top of
-    // the member list (admin-only render; harmless empty read for non-admins).
-    void loadPendingRequestsForGroup(id);
-    // AC-LABEL-1: load the pending-direct-invite marker Set exactly ONCE per
-    // member-list load, alongside (not per-row inside) the profile fetch below.
-    void getPendingDirectInvites(id, group.memberPubkeys).then((markers) => {
-      if (!cancelled) setPendingInviteMarkers(markers);
-    }).catch(() => {
-      if (!cancelled) setPendingInviteMarkers(new Map());
-    });
+    if (settings) {
+      // Load open join requests for the inline approve/deny rows at the top of
+      // the member list (admin-only render; harmless empty read for non-admins).
+      void loadPendingRequestsForGroup(id);
+      // AC-LABEL-1: load the pending-direct-invite marker Set exactly ONCE per
+      // member-list load, alongside (not per-row inside) the profile fetch below.
+      void getPendingDirectInvites(id, group.memberPubkeys).then((markers) => {
+        if (!cancelled) setPendingInviteMarkers(markers);
+      }).catch(() => {
+        if (!cancelled) setPendingInviteMarkers(new Map());
+      });
+    }
     void getMemberProfiles(id).then((profiles) => {
       if (cancelled) return;
       const { map, confirmed } = buildMemberProfileMap({
@@ -593,10 +611,10 @@ function GroupDetailView({ id }: { id: string }) {
       setConfirmedPubkeys(confirmed);
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [ready, group, id, getMemberProfiles, getPendingDirectInvites, loadPendingRequestsForGroup, pubkeyHex, ownProfile, profileVersion, groupDataVersion, requestProfilesIfStale]);
+  }, [ready, settings, group, id, getMemberProfiles, getPendingDirectInvites, loadPendingRequestsForGroup, pubkeyHex, ownProfile, profileVersion, groupDataVersion, requestProfilesIfStale]);
 
   const recreatedFromId = group?.recreatedFrom;
-  const waitingKey = group ? waitingMembersOf(group).join(',') : '';
+  const waitingKey = settings && group ? waitingMembersOf(group).join(',') : '';
   useEffect(() => {
     if (!ready || !recreatedFromId || !waitingKey) { setWaitingNames({}); return; }
     let cancelled = false;
@@ -606,20 +624,14 @@ function GroupDetailView({ id }: { id: string }) {
     return () => { cancelled = true; };
   }, [ready, recreatedFromId, waitingKey, getMemberProfiles, profileVersion]);
 
-  // Register this group as the active view (epic: notification-domain-
-  // invariants, INV-2): while its detail is open, a chat message, join request
-  // or invite-link expiry for THIS group must not ring the bell — the increment
-  // sites consult the registry (via getActiveGroupId / isActiveView('group',id))
-  // and update the open view instead. Gated on the resolved group matching the
-  // route id so we never register a stale previous-route group during client
-  // nav. Cleared on unmount / navigation to the list so events for this group
-  // ring the bell again once it is no longer on screen (INV-1).
+  // Chat and settings surface different events. Only a visible conversation
+  // can acknowledge messages, and only settings shows live join requests.
   useEffect(() => {
     if (!ready || group?.id !== id || isDeprecated(group)) return;
     const update = () => {
       if (document.visibilityState === 'visible' && document.hasFocus()) {
-        setActiveView({ domain: 'group', id });
-        if (!group.disbanded && !group.fenced) markAsRead(id);
+        setActiveView({ domain: settings ? 'groupSettings' : 'group', id });
+        if (!settings && !group.disbanded && !group.fenced) markAsRead(id);
       } else clearActiveView();
     };
     update();
@@ -632,7 +644,7 @@ function GroupDetailView({ id }: { id: string }) {
       document.removeEventListener('visibilitychange', update);
       clearActiveView();
     };
-  }, [ready, group, id]);
+  }, [ready, group, id, settings]);
 
   // Deep-link: `?manageLinks=1` opens the manage-invite-links overlay once
   // this detail view has actually rendered (AC-DEEPLINK-1). The effect waits
@@ -656,6 +668,7 @@ function GroupDetailView({ id }: { id: string }) {
     if (!open) return;
     manageLinksDisclosure.onOpen();
     const nextQuery = { ...router.query };
+    nextQuery.settings = '1';
     delete nextQuery.manageLinks;
     void router.replace({ pathname: router.pathname, query: nextQuery }, undefined, { shallow: true });
   }, [manageLinksParam, ready, group, id, manageLinksDisclosure, router]);
@@ -691,7 +704,7 @@ function GroupDetailView({ id }: { id: string }) {
         {group && <Heading size="md">{group.name}</Heading>}
         <GroupsLeaseHeldAlert />
         {group && <GroupDeliveryWarning key={group.id} group={group} />}
-        {mirrorGroups && group && !group.disbanded && !group.fenced && !group.unloadable &&
+        {!settings && mirrorGroups && group && !group.disbanded && !group.fenced && !group.unloadable &&
           <WaitingGroupThread key={accountPubkey + group.id + group.createdAt} group={group} draft={tabDraft} />}
       </VStack>
     );
@@ -734,7 +747,7 @@ function GroupDetailView({ id }: { id: string }) {
     return <Alert status="warning" data-testid="group-fenced"><AlertIcon />{copy.groups.groupFenced(group.name)}</Alert>;
   }
 
-  const memberCount = group.memberPubkeys.length;
+
   // adminPubkeys is the single source of truth for both isAdmin and all child components.
   const mlsGroup = liveGroup?.group ?? null;
   const adminPubkeys = liveGroup?.adminPubkeys ?? [];
@@ -744,22 +757,97 @@ function GroupDetailView({ id }: { id: string }) {
       (pk: string) => pk.toLowerCase() === pubkeyHex.toLowerCase(),
     )
   );
+  if (!settings) {
+    return (
+      <>
+        <Head>
+          <title>{`${group.name} - ${copy.groups.pageTitle} - ${copy.appName}`}</title>
+        </Head>
+        <Flex data-testid="group-detail-page" direction="column" display={{ base: 'flex', lg: 'block' }} flex="1 0 auto">
+          <GroupDeliveryWarning key={group.id} group={group} />
+          <NextLink href="/groups" passHref legacyBehavior>
+            <Button as="a" variant="ghost" size="sm" mb={2} display={{ base: 'none', lg: 'inline-flex' }}>
+              ← {copy.groups.navLabel}
+            </Button>
+          </NextLink>
+          <Flex align="center" justify="space-between" gap={3} flexShrink={0}>
+            <Heading as="h1" size="xl" noOfLines={1} minW={0}>
+              <NextLink href={groupSettingsHref(group.id)}>{group.name}</NextLink>
+            </Heading>
+            <HStack spacing={2}>
+              {/* Voice/video call icons — rendered only while the call
+                  feature is enabled (CALLS_ENABLED); code retained when off. */}
+              {CALLS_ENABLED && pubkeyHex && (
+                <GroupCallToolbar
+                  groupId={group.id}
+                  memberPubkeys={group.memberPubkeys}
+                  ownPubkeyHex={pubkeyHex}
+                />
+              )}
+              {POLLS_ENABLED && (
+                <Button
+                  size="xs"
+                  onClick={pollDisclosure.onOpen}
+                  data-testid="create-poll-btn"
+                >
+                  {copy.polls.pollButton}
+                </Button>
+              )}
+              <GroupSettingsButton groupId={group.id} />
+            </HStack>
+          </Flex>
+          <Divider my="var(--chat-spacing, 1.5rem)" flexShrink={0} />
+          {mlsGroup && <PendingRotation key={pubkeyHex + group.id} group={mlsGroup} />}
+          <ChatStoreProvider
+            groupId={group.id}
+            group={mlsGroup}
+            pubkey={pubkeyHex ?? ''}
+            privateKeyHex={privateKeyHex}
+            signer={signer}
+            chatVersion={chatVersion}
+            reactionsVersion={reactionsVersion}
+            isCurrentUserAdmin={isAdmin}
+          >
+            <Flex flex="1 0 auto" gap={4} direction={{ base: 'column', md: 'row' }}>
+              <Flex flex={{ base: '1 0 auto', md: '1' }} minW={0} direction="column">
+                <GroupChat initialDraft={tabDraft} threadId={group.id} pubkey={pubkeyHex ?? ''} profileMap={profileMap} isCurrentUserAdmin={isAdmin} />
+              </Flex>
+              {POLLS_ENABLED && (
+                <PollStoreProvider
+                  groupId={group.id}
+                  group={mlsGroup}
+                  pubkey={pubkeyHex ?? ''}
+                  pollVersion={pollVersion}
+                >
+                  <Box w={{ base: '100%', md: '280px' }} flexShrink={0}>
+                    <PollPanel pubkey={pubkeyHex ?? ''} profileMap={profileMap} />
+                  </Box>
+                  <CreatePollModal isOpen={pollDisclosure.isOpen} onClose={pollDisclosure.onClose} />
+                </PollStoreProvider>
+              )}
+            </Flex>
+          </ChatStoreProvider>
+        </Flex>
+      </>
+    );
+  }
+
+  const memberCount = group.memberPubkeys.length;
   return (
     <>
       <Head>
-        <title>{`${group.name} - ${copy.groups.pageTitle} - ${copy.appName}`}</title>
+        <title>{`${group.name} - ${copy.groups.settings} - ${copy.appName}`}</title>
       </Head>
-      <Box data-testid="group-detail-page">
+      <Box data-testid="group-settings-page">
         <GroupDeliveryWarning key={group.id} group={group} />
+        <NextLink href={`/groups?id=${group.id}`} passHref legacyBehavior>
+          <Button as="a" variant="ghost" size="sm" mb={2} data-testid="group-back-to-chat">
+            ← {copy.groups.chatHeading}
+          </Button>
+        </NextLink>
+        <Text color="textMuted" mb={1}>{copy.groups.settings}</Text>
         <HStack mb={4} justify="space-between" flexWrap="wrap" gap={3}>
           <Box minW={0} maxW="full">
-            {/* Back-link is desktop-only: on mobile the always-present bottom
-                tab bar carries the Groups destination, so this row is redundant. */}
-            <NextLink href="/groups" passHref legacyBehavior>
-              <Button as="a" variant="ghost" size="sm" mb={2} display={{ base: 'none', lg: 'inline-flex' }}>
-                ← {copy.groups.navLabel}
-              </Button>
-            </NextLink>
             {editingName ? (
               <HStack spacing={2} align="center">
                 <Input
@@ -860,115 +948,33 @@ function GroupDetailView({ id }: { id: string }) {
 
         <Divider mb={6} />
 
-        <VStack spacing={6} align="stretch">
-          {mlsGroup && <PendingRotation key={pubkeyHex + group.id} group={mlsGroup} />}
-          {/* Members Section — a SINGLE list. Open join requests (admin-only)
-              render as inline approve/deny rows at the top; in-tree members
-              follow. The former standalone admission section is merged here. */}
-          <Box>
-            <Heading as="h2" size="md" mb={3}>
-              <Box as="span" display={{ base: 'none', md: 'inline' }}>{copy.groups.membersHeading}</Box>
-              <Button
-                type="button"
-                display={{ base: 'inline-flex', md: 'none' }}
-                w="full"
-                justifyContent="space-between"
-                variant="ghost"
-                fontSize="inherit"
-                aria-controls="group-members-panel"
-                aria-expanded={membersDisclosure.isOpen}
-                onClick={membersDisclosure.onToggle}
-              >
-                {copy.groups.membersHeading}
-                <ThemeIcon name="next" size={18} style={{ transform: membersDisclosure.isOpen ? 'rotate(90deg)' : undefined }} />
-              </Button>
-            </Heading>
-            <Box id="group-members-panel" display={{ base: membersDisclosure.isOpen ? 'block' : 'none', md: 'block' }}>
-              {/* AC-GATE-3: onCancelInvite/onRemoveMember are admin-only actions */}
-              <MemberList
-                key={`${pubkeyHex}:${group.id}`}
-                memberPubkeys={group.memberPubkeys}
-                ownPubkeyHex={pubkeyHex}
-                memberProfiles={profileMap}
-                confirmedPubkeys={confirmedPubkeys}
-                pendingInviteMarkers={new Set(pendingInviteMarkers.keys())}
-                onCancelInvite={isAdmin ? onCancelInvite : undefined}
-                onRemoveMember={isAdmin ? onRemoveMember : undefined}
-                adminPubkeys={adminPubkeys}
-                isCurrentUserAdmin={isAdmin}
-                onMakeAdmin={isAdmin ? handleMakeAdmin : undefined}
-                pendingRequests={isAdmin ? (pendingRequests[group.id] ?? []) : undefined}
-                onApproveRequest={isAdmin ? handleApproveRequest : undefined}
-                onDenyRequest={isAdmin ? handleDenyRequest : undefined}
-                approvingRequestId={approvingRequestId}
-                requestErrors={requestErrors}
-              />
-              {GROUP_DEVICE_RECOVERY_ENABLED && isAdmin && liveGroup?.recoverable.some(key => key !== pubkeyHex) && <DeviceRecovery key={pubkeyHex + group.id} admin={{
-                groupId: group.id,
-                members: liveGroup.recoverable.filter(key => key !== pubkeyHex)
-                  .map(key => ({ key, name: profileMap[key]?.nickname })),
-              }} />}
-              <WaitingMembersList group={group} isAdmin={isAdmin} profiles={waitingListProfiles(waitingNames, profileMap)} onInvite={handleInviteWaiting} />
-            </Box>
-          </Box>
-
-          {/* Chat + Polls Section */}
-          <Box>
-            <HStack mb={3} justify="space-between">
-              <Heading as="h2" size="md">
-                {copy.groups.chatHeading}
-              </Heading>
-              <HStack spacing={2}>
-                {/* Voice/video call icons — rendered only while the call
-                    feature is enabled (CALLS_ENABLED); code retained when off. */}
-                {CALLS_ENABLED && pubkeyHex && (
-                  <GroupCallToolbar
-                    groupId={group.id}
-                    memberPubkeys={group.memberPubkeys}
-                    ownPubkeyHex={pubkeyHex}
-                  />
-                )}
-                {POLLS_ENABLED && (
-                  <Button
-                    size="xs"
-                    onClick={pollDisclosure.onOpen}
-                    data-testid="create-poll-btn"
-                  >
-                    {copy.polls.pollButton}
-                  </Button>
-                )}
-              </HStack>
-            </HStack>
-            <ChatStoreProvider
-              groupId={group.id}
-              group={mlsGroup}
-              pubkey={pubkeyHex ?? ''}
-              privateKeyHex={privateKeyHex}
-              signer={signer}
-              chatVersion={chatVersion}
-              reactionsVersion={reactionsVersion}
-              isCurrentUserAdmin={isAdmin}
-            >
-              <Flex gap={4} direction={{ base: 'column', md: 'row' }}>
-                <Box flex="1" minW={0}>
-                  <GroupChat initialDraft={tabDraft} threadId={group.id} pubkey={pubkeyHex ?? ''} profileMap={profileMap} isCurrentUserAdmin={isAdmin} />
-                </Box>
-                {POLLS_ENABLED && (
-                  <PollStoreProvider
-                    groupId={group.id}
-                    group={mlsGroup}
-                    pubkey={pubkeyHex ?? ''}
-                    pollVersion={pollVersion}
-                  >
-                    <Box w={{ base: '100%', md: '280px' }} flexShrink={0}>
-                      <PollPanel pubkey={pubkeyHex ?? ''} profileMap={profileMap} />
-                    </Box>
-                    <CreatePollModal isOpen={pollDisclosure.isOpen} onClose={pollDisclosure.onClose} />
-                  </PollStoreProvider>
-                )}
-              </Flex>
-            </ChatStoreProvider>
-          </Box>
+        <Heading as="h2" size="md" mb={3}>{copy.groups.membersHeading}</Heading>
+        <VStack spacing={4} align="stretch">
+          {/* AC-GATE-3: onCancelInvite/onRemoveMember are admin-only actions */}
+          <MemberList
+            key={`${pubkeyHex}:${group.id}`}
+            memberPubkeys={group.memberPubkeys}
+            ownPubkeyHex={pubkeyHex}
+            memberProfiles={profileMap}
+            confirmedPubkeys={confirmedPubkeys}
+            pendingInviteMarkers={new Set(pendingInviteMarkers.keys())}
+            onCancelInvite={isAdmin ? onCancelInvite : undefined}
+            onRemoveMember={isAdmin ? onRemoveMember : undefined}
+            adminPubkeys={adminPubkeys}
+            isCurrentUserAdmin={isAdmin}
+            onMakeAdmin={isAdmin ? handleMakeAdmin : undefined}
+            pendingRequests={isAdmin ? (pendingRequests[group.id] ?? []) : undefined}
+            onApproveRequest={isAdmin ? handleApproveRequest : undefined}
+            onDenyRequest={isAdmin ? handleDenyRequest : undefined}
+            approvingRequestId={approvingRequestId}
+            requestErrors={requestErrors}
+          />
+          {GROUP_DEVICE_RECOVERY_ENABLED && isAdmin && liveGroup?.recoverable.some(key => key !== pubkeyHex) && <DeviceRecovery key={pubkeyHex + group.id} admin={{
+            groupId: group.id,
+            members: liveGroup.recoverable.filter(key => key !== pubkeyHex)
+              .map(key => ({ key, name: profileMap[key]?.nickname })),
+          }} />}
+          <WaitingMembersList group={group} isAdmin={isAdmin} profiles={waitingListProfiles(waitingNames, profileMap)} onInvite={handleInviteWaiting} />
         </VStack>
       </Box>
 

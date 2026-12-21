@@ -7,6 +7,7 @@
 //   AC-CPI-23: An InviteCancelledChatAnnouncement row appears in chat
 //   AC-CPI-24: A can still send a chat message (group not blocked)
 
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -113,6 +114,7 @@ test.describe.serial('Cancel pending invitation', () => {
     await dismissErrorOverlay(pgA);
 
     const bPkPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-pending-${bPkPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgA.getByTestId(`cancel-invite-${bPkPrefix}`)).toBeVisible({ timeout: 10_000 });
   });
@@ -137,11 +139,13 @@ test.describe.serial('Cancel pending invitation', () => {
     await pgA.locator(`[data-testid^="group-card-"]`, { hasText: GROUP_NAME }).click();
     await expect(pgA.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
     await dismissErrorOverlay(pgA);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-item-${bPkPrefix}`)).toHaveCount(0, { timeout: 15_000 });
   });
 
   // AC-CPI-23: Cancellation announcement appears in chat
   test('Cancellation announcement appears in group chat', async () => {
+    await openGroupChat(pgA);
     await expect(pgA.getByTestId('invite-cancelled-announcement')).toBeVisible({ timeout: 15_000 });
   });
 

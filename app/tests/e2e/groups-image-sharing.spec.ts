@@ -4,6 +4,7 @@ import path from 'node:path';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
+import { openGroupChat } from './helpers/group-settings';
 import { inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
@@ -84,6 +85,7 @@ test.describe.skip('Image Sharing', () => {
     await inviteContactViaPicker(pageA, USER_B.npub);
     await expect(pageA.getByTestId('invite-success')).toBeVisible({ timeout: 60_000 });
     await pageA.keyboard.press('Escape');
+    await openGroupChat(pageA);
   });
 
   test('User B joins group', async () => {

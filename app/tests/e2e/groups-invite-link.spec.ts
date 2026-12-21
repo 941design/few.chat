@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -77,6 +78,7 @@ test.describe.serial('Invite link flow — generate, join request, approve', () 
 
   test('User A generates an invite link', async () => {
     await openGroupDetail(pageA, GROUP_NAME);
+    await openGroupSettings(pageA);
     await pageA.getByTestId('invite-link-btn').click();
     await expect(pageA.getByTestId('generate-invite-link-modal')).toBeVisible();
 
@@ -156,6 +158,7 @@ test.describe.serial('Invite link flow — generate, join request, approve', () 
 
     // Open the group detail
     await openGroupDetail(pageA, GROUP_NAME);
+    await openGroupSettings(pageA);
 
     // Should see the inline join-request row at the top of the member list
     await expect(pageA.locator('[data-testid^="pending-request-row-"]').first()).toBeVisible({ timeout: 30_000 });
@@ -255,6 +258,7 @@ test.describe.serial('Invite link flow — nameless invitee gate, nickname trans
     await createGroup(pageAdmin, GROUP_NAME);
     await openGroupDetail(pageAdmin, GROUP_NAME);
 
+    await openGroupSettings(pageAdmin);
     await pageAdmin.getByTestId('invite-link-btn').click();
     await expect(pageAdmin.getByTestId('generate-invite-link-modal')).toBeVisible();
 
@@ -334,6 +338,7 @@ test.describe.serial('Invite link flow — nameless invitee gate, nickname trans
       .toBe(true);
 
     await openGroupDetail(pageAdmin, GROUP_NAME);
+    await openGroupSettings(pageAdmin);
 
     // The S2 payoff: the admin sees the requester's REAL name inside the inline
     // join-request row at the top of the member list, not merely a truncated npub.

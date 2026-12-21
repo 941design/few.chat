@@ -25,6 +25,7 @@
 //                    needs an offline admin + online non-admin observer (3-member fixture),
 //                    impossible in this 2-user setup. See the Scenario 3 header comment.
 
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -109,6 +110,7 @@ async function openGroupDetail(page: Page, groupName: string): Promise<void> {
   await dismissErrorOverlay(page);
   await page.locator(`[data-testid^="group-card-"]`, { hasText: groupName }).click();
   await expect(page.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+  await openGroupSettings(page);
 }
 
 /** Invite a user by npub from the group detail page. */
@@ -390,6 +392,7 @@ test.describe.serial('Scenario 3 – Pending-removal badge and leave liveness', 
 
   test('AC-PENDING-4 (lighter form): the A chat input is functional before B leaves', async () => {
     // Confirm chat input is reachable and not frozen while B is still a member
+    await openGroupChat(pageA);
     await expect(pageA.getByTestId('chat-input')).toBeVisible({ timeout: 15_000 });
     await expect(pageA.getByTestId('chat-input')).toBeEnabled();
   });

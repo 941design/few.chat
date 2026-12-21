@@ -32,6 +32,7 @@
 // an already-open page via live groupDataVersion bumps from
 // subscribeToGroupMessages — never page.reload().
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -84,6 +85,7 @@ async function openGroupDetail(page: Page, groupName: string): Promise<void> {
   await dismissErrorOverlay(page);
   await page.locator(`[data-testid^="group-card-"]`, { hasText: groupName }).click();
   await expect(page.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+  await openGroupSettings(page);
 }
 
 /** Invite by npub via the contact picker; waits for invite-success. */

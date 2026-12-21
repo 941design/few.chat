@@ -12,6 +12,7 @@
 // AC-EDGE-7: Admin-only no-op — verified by code inspection (architecture.json).
 //   This test covers the canonical case (USER_A is admin, USER_B is non-admin).
 
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -160,6 +161,7 @@ test.describe.serial('Out-of-band group leave (kind-13 leave intent)', () => {
     expect(groupId).toBeTruthy();
     // Confirm USER_B can see themselves in the member list (proves join succeeded).
     const bPkPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgB);
     await expect(pgB.getByTestId(`member-item-${bPkPrefix}`)).toBeVisible({ timeout: 30_000 });
   });
 
@@ -167,6 +169,7 @@ test.describe.serial('Out-of-band group leave (kind-13 leave intent)', () => {
   test('USER_A sees USER_B in the member list before the leave', async () => {
     await openGroupDetail(pgA, GROUP_NAME);
     const bPkPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-item-${bPkPrefix}`)).toBeVisible({ timeout: 30_000 });
     // Wait until Bob's profile has propagated to Alice (plain retrying assertion
     // on the live-updating member card, no reload polling). The leave-chat row
@@ -202,6 +205,7 @@ test.describe.serial('Out-of-band group leave (kind-13 leave intent)', () => {
         await new Promise<void>(() => {});
       };
     }, groupId);
+    await openGroupSettings(pgB);
     await pgB.getByTestId('leave-group-btn').click();
     await pgB.getByTestId('leave-group-confirm-btn').click();
     await expect.poll(() => pgB.evaluate(() => sessionStorage.getItem('s25-leave-paused')),
@@ -278,6 +282,7 @@ test.describe.serial('Out-of-band group leave (kind-13 leave intent)', () => {
   //   3. Purges local MLS + IDB state
   //   4. Navigates to /groups/
   test('USER_B clicks Leave Group and confirms', async () => {
+    await openGroupSettings(pgB);
     await pgB.getByTestId('leave-group-btn').click();
     // Confirm modal appears.
     await expect(pgB.getByTestId('leave-group-confirm-btn')).toBeVisible({ timeout: 10_000 });
@@ -316,6 +321,7 @@ test.describe.serial('Out-of-band group leave (kind-13 leave intent)', () => {
   // The kind-9 rumor USER_B sent is displayed as a LeaveChatAnnouncement row.
   // It must name the departed member ("Bob left the group") — never an npub.
   test('Leave-chat announcement names the departed member in USER_A chat (AC-MEMBERS-2)', async () => {
+    await openGroupChat(pgA);
     const announcement = pgA.getByTestId('leave-chat-announcement').first();
     await expect(announcement).toBeVisible({ timeout: 15_000 });
     await expect(announcement).toContainText('Bob left the group');

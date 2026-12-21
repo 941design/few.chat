@@ -34,6 +34,7 @@
 //     prefixed name would silently run in the no-relay fast bucket, where a
 //     relay-dependent spec can never pass.
 
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -182,6 +183,7 @@ test.describe.serial('Group announcement roster-gate is ingest-time, non-retroac
     const bPrefix = USER_B.pubkeyHex.slice(0, 8);
     await expect(pageA.getByTestId(`member-item-${bPrefix}`)).toBeVisible({ timeout: 90_000 });
 
+    await openGroupChat(pageA);
     const acceptedRowOnA = pageA.getByTestId('invite-lifecycle-announcement').filter({ hasText: ACCEPTED_PHRASE });
     await expect(acceptedRowOnA).toBeVisible({ timeout: 90_000 });
     await expect(pageA.getByTestId('invite-lifecycle-announcement').filter({ hasText: ACCEPTED_PHRASE })).toHaveCount(1);
@@ -208,6 +210,7 @@ test.describe.serial('Group announcement roster-gate is ingest-time, non-retroac
   // must NOT retroactively re-evaluate the earlier `accepted` announcement.
   // -------------------------------------------------------------------
   test('B leaves the group via her own live page', async () => {
+    await openGroupSettings(pageB);
     await pageB.getByTestId('leave-group-btn').click();
     await expect(pageB.getByTestId('leave-group-confirm-btn')).toBeVisible({ timeout: 10_000 });
     await pageB.getByTestId('leave-group-confirm-btn').click();
@@ -221,6 +224,7 @@ test.describe.serial('Group announcement roster-gate is ingest-time, non-retroac
     // poll with a generous timeout: leave-intent debounce + relay
     // propagation + auto-remove commit round-trip (mirrors
     // groups-leave-intent.spec.ts's AC-MEMBERS-2 poll).
+    await openGroupSettings(pageA);
     await expect
       .poll(
         async () => pageA.getByTestId(`member-item-${bPrefix}`).count(),
@@ -237,6 +241,7 @@ test.describe.serial('Group announcement roster-gate is ingest-time, non-retroac
   // against B's now-changed (post-leave) roster status.
   // -------------------------------------------------------------------
   test('AC-ANNOUNCE-3: the earlier "accepted" announcement remains visible in A\'s chat after B leaves — the ingest-time decision is never retroactively re-evaluated', async () => {
+    await openGroupChat(pageA);
     const acceptedRow = pageA.getByTestId('invite-lifecycle-announcement').filter({ hasText: ACCEPTED_PHRASE });
     await expect(acceptedRow).toBeVisible({ timeout: 15_000 });
     await expect(pageA.getByTestId('invite-lifecycle-announcement').filter({ hasText: ACCEPTED_PHRASE })).toHaveCount(1);

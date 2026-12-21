@@ -9,6 +9,7 @@
  * See specs/out-of-band-leave.md for the planned protocol-level solution.
  */
 
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { POLLS_ENABLED } from '../../src/config/features';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
@@ -89,6 +90,7 @@ async function inviteAndJoin(
   await inviteContactViaPicker(inviterPage, inviteeNpub);
   await expect(inviterPage.getByTestId('invite-success')).toBeVisible({ timeout: 60_000 });
   await inviterPage.keyboard.press('Escape');
+  await openGroupChat(inviterPage);
 
   // Invitee receives Welcome as pending invitation and must explicitly accept.
   await inviteePage.waitForTimeout(5_000);
@@ -137,6 +139,7 @@ test.describe.serial('Group works after soft-leave', () => {
 
   test('B soft-leaves the group (local purge only, no MLS proposal)', async () => {
     await openGroupDetail(pgB, GROUP_NAME);
+    await openGroupSettings(pgB);
     await pgB.getByTestId('leave-group-btn').click();
     await pgB.getByTestId('leave-group-confirm-btn').click();
 

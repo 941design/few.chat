@@ -466,7 +466,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
           await outcomes.seedUncounted(claimed);
           const visible = await outcomes.filterVisible(claimed);
           if (!canClaim()) return;
-          if (!isActiveView('group', id) && !deps.isGroupDeprecated?.(id)) {
+          if (!isActiveView('groupSettings', id) && !deps.isGroupDeprecated?.(id)) {
             for (const _ of visible) incrementJoinRequest(id);
           }
           deps.onJoinRequestsChanged(id);
@@ -623,7 +623,7 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     linkOf: (nonce) => sessionLinks.get(nonce),
     badge: {
       // The bell's guards: no ring for the open group view or a deprecated group.
-      increment: (groupId) => { if (sessionWritable() && !isActiveView('group', groupId) && !deps.isGroupDeprecated?.(groupId)) incrementJoinRequest(groupId); },
+      increment: (groupId) => { if (sessionWritable() && !isActiveView('groupSettings', groupId) && !deps.isGroupDeprecated?.(groupId)) incrementJoinRequest(groupId); },
       decrement: (groupId) => { if (sessionWritable()) decrementJoinRequest(groupId); },
     },
     isMember: (groupId, account) => { try { return live.get(groupId)?.members().some((m) => m.toLowerCase() === account) === true; } catch { return false; } },
@@ -787,13 +787,13 @@ export function createGroupSessionMembership(deps: GroupSessionMembershipDeps) {
     now: Date.now,
     onReceived: (request) => {
       if (disposed || !handle.leaseHeld()) return;
-      if (!isActiveView('group', request.groupId) && !deps.isGroupDeprecated?.(request.groupId)) incrementJoinRequest(request.groupId);
+      if (!isActiveView('groupSettings', request.groupId) && !deps.isGroupDeprecated?.(request.groupId)) incrementJoinRequest(request.groupId);
       deps.onJoinRequestsChanged(request.groupId);
     },
     // A rung row removed by a tombstone-rejected redelivery: the bell's counterpart (same guards as the bell).
     onRetracted: (request) => {
       if (disposed || !handle.leaseHeld()) return;
-      if (!isActiveView('group', request.groupId) && !deps.isGroupDeprecated?.(request.groupId)) decrementJoinRequest(request.groupId);
+      if (!isActiveView('groupSettings', request.groupId) && !deps.isGroupDeprecated?.(request.groupId)) decrementJoinRequest(request.groupId);
       deps.onJoinRequestsChanged(request.groupId);
     },
     onError: report,

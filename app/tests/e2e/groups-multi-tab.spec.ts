@@ -1,3 +1,4 @@
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { test, expect } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -126,6 +127,7 @@ test('an invite link opened in a waiting tab completes after the holder tab clos
     await createGroup(admin.page, name);
     await admin.page.locator('[data-testid^="group-card-"]', { hasText: name }).click();
     await expect(admin.page.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+    await openGroupSettings(admin.page);
     await admin.page.getByTestId('invite-link-btn').click();
     const inviteUrl = (await admin.page.getByTestId('invite-link-url').textContent()) ?? '';
     expect(inviteUrl).toContain('/groups/?join=');
@@ -159,6 +161,7 @@ test('an invite link opened in a waiting tab completes after the holder tab clos
     const joined = waiting.locator('[data-testid^="group-card-"]', { hasText: name });
     await expect(joined).toBeVisible({ timeout: 120_000 });
     await joined.click();
+    await openGroupChat(admin.page);
     const sibling = await admin.context.newPage();
     await sibling.goto(admin.page.url());
     await expect(sibling.getByTestId('groups-claim')).toBeVisible({ timeout: 45_000 });

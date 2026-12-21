@@ -9,6 +9,7 @@
 //
 // Every peer acts through the app in its own browser context (AC-FLOW-7).
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect } from '@playwright/test';
 import { USER_A, USER_B, USER_C, USER_D, computeTestKeypairs } from './helpers/auth-helpers';
 import {
@@ -83,7 +84,7 @@ test('AC-FLOW-4: a denial removes the row for all admins and the request does no
     await expect(later.page.getByTestId(liveRow)).toBeVisible({ timeout: 120_000 });
     await expect(later.page.getByTestId(deniedRow)).toHaveCount(0);
     await later.page.reload();
-    await expect(later.page.getByTestId('group-detail-page')).toBeVisible({ timeout: 60_000 });
+    await expect(later.page.getByTestId('group-settings-page')).toBeVisible({ timeout: 60_000 });
     await expect(later.page.getByTestId(liveRow)).toBeVisible({ timeout: 60_000 });
     await expect(later.page.getByTestId(deniedRow)).toHaveCount(0);
     expect(await rowTestId(later.page, 'Coralreefs')).toBe(liveRow);
@@ -122,6 +123,7 @@ test('AC-FLOW-8: an approved-then-removed requester is not a pending request for
     await approve(creator.page, 'Coralreefs');
     await expectJoined(approved.page, group);
     await openGroupDetail(creator.page, group);
+    await openGroupSettings(creator.page);
     await expect(creator.page.getByTestId(`member-item-${short(USER_C)}`)).toBeVisible({ timeout: 60_000 });
 
     // A second request on the same, still live link is left undecided.
@@ -142,7 +144,7 @@ test('AC-FLOW-8: an approved-then-removed requester is not a pending request for
     await expect(later.page.getByTestId(approvedRow)).toHaveCount(0);
     await expect(requestRow(later.page, 'Coralreefs')).toHaveCount(0);
     await later.page.reload();
-    await expect(later.page.getByTestId('group-detail-page')).toBeVisible({ timeout: 60_000 });
+    await expect(later.page.getByTestId('group-settings-page')).toBeVisible({ timeout: 60_000 });
     await expect(requestRow(later.page, 'Danaville')).toBeVisible({ timeout: 60_000 });
     await expect(later.page.getByTestId(approvedRow)).toHaveCount(0);
     await expect(requestRow(later.page, 'Coralreefs')).toHaveCount(0);

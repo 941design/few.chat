@@ -11,6 +11,7 @@
 // error, and messages flow in every direction (requester -> both admins, each admin -> the requester
 // and the other admin), which fails if any party is stranded on a different branch.
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import {
@@ -87,9 +88,10 @@ test('AC-FLOW-5: simultaneous approval by two admins converges on one branch, wi
     await expectJoined(requester.page, group);
     for (const admin of [adminA, adminB]) {
       await openGroupDetail(admin.page, group);
+      await openGroupSettings(admin.page);
       await expect(admin.page.getByTestId(`member-item-${short(USER_C)}`)).toHaveCount(1, { timeout: 90_000 });
       await expect(requestRow(admin.page, 'Coralreefs')).toHaveCount(0);
-      await expect(admin.page.getByTestId('group-detail-page').getByRole('alert')).toHaveCount(0);
+      await expect(admin.page.getByTestId('group-settings-page').getByRole('alert')).toHaveCount(0);
     }
 
     // ... and everyone is on the same branch: messages flow in every direction.

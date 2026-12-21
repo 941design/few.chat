@@ -7,6 +7,7 @@
  * Story: 07-e2e-coverage-six-scenarios
  */
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -187,6 +188,7 @@ test.describe.serial('Profile request discovery — six scenarios (AC-045/AC-046
     // A and B are online and should reply to C's request. Timeouts are generous
     // because under suite-accumulated relay load, Alice's MLS dispatcher can be
     // slow to drain the kind-445 backlog and respond to C's profile request.
+    await openGroupSettings(pgC);
     await expect(pgC.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Bob', { timeout: 60_000 });
     await expect(pgC.getByTestId(`member-name-${alicePrefix}`)).toHaveText('Alice', { timeout: 60_000 });
 
@@ -236,6 +238,7 @@ test.describe.serial('Profile request discovery — six scenarios (AC-045/AC-046
 
     // Navigate C to the group and verify B's profile arrives (B is online and replies)
     await openGroup(pgC, GROUP_NAME);
+    await openGroupSettings(pgC);
     await expect(pgC.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Bob', { timeout: 30_000 });
 
     // Verify memo was updated: lastRequestAt should be recent (sweep ran)
@@ -303,6 +306,7 @@ test.describe.serial('Profile request discovery — six scenarios (AC-045/AC-046
     // A (online, has B's signedEvent cached) sees the request and schedules a relay.
     // After 5–30s backoff, A sends B's cached signed profile to the group.
     // Timeout is max backoff (30s) + 30s network buffer.
+    await openGroupSettings(pgC);
     await expect(pgC.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Bob', {
       timeout: RELAY_BACKOFF_MAX_MS + 30_000,
     });

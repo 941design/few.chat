@@ -23,6 +23,7 @@
  *
  * Requires: make e2e-up (strfry relay at ws://localhost:7777).
  */
+import { openGroupSettings } from './helpers/group-settings';
 import { createHash } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
@@ -248,6 +249,7 @@ test.describe.serial('Legacy migration and group recreation with two profiles (A
     expect(newGroupId).not.toBe(ALPHA);
     await expect(alice.getByTestId('group-detail-page')).toBeVisible({ timeout: 60_000 });
     // c has no running client: not reachable, so waiting for an update (never invited automatically).
+    await openGroupSettings(alice);
     await expect(alice.getByTestId(`waiting-member-${CAROL}`)).toBeVisible({ timeout: 30_000 });
     await dismissErrorOverlay(alice);
 

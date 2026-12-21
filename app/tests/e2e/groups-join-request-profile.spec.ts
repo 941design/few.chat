@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -90,6 +91,7 @@ test.describe.serial('Join request approval shows the requester name, not an npu
     await createGroup(pageA, GROUP_NAME);
     await openGroupDetail(pageA, GROUP_NAME);
 
+    await openGroupSettings(pageA);
     await pageA.getByTestId('invite-link-btn').click();
     await expect(pageA.getByTestId('generate-invite-link-modal')).toBeVisible();
 
@@ -104,7 +106,7 @@ test.describe.serial('Join request approval shows the requester name, not an npu
 
     await pageA.getByTestId('generate-invite-link-modal').locator('[aria-label="Close"]').click();
     await expect(pageA.getByTestId('generate-invite-link-modal')).not.toBeVisible({ timeout: 5_000 });
-    await expect(pageA.getByTestId('group-detail-page')).toBeVisible();
+    await expect(pageA.getByTestId('group-settings-page')).toBeVisible();
   });
 
   test('User B (nickname "Invitee") opens the invite link and sends a join request', async () => {

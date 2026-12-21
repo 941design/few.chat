@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -113,6 +114,7 @@ test.describe.serial('Group Lifecycle', () => {
 
     // Soft-leave: purges local state only — no MLS Remove proposal is sent,
     // so the group is never blocked by unapplied proposals.
+    await openGroupSettings(pageB);
     await pageB.getByTestId('leave-group-btn').click();
     await pageB.getByTestId('leave-group-confirm-btn').click();
 

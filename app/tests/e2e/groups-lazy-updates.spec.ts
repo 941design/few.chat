@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { waitForHistoryDispatch } from './helpers/session-cutover';
@@ -126,6 +127,7 @@ test.describe.serial('Live group detail updates without navigation', () => {
 
   test('A creates group and sees 1 member', async () => {
     await createGroupAndOpen(pgA, GROUP_NAME);
+    await openGroupSettings(pgA);
     await expect(pgA.getByText('1 member')).toBeVisible({ timeout: 10_000 });
     // Wait for B to publish KeyPackages
     await pgB.waitForTimeout(5_000);

@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -154,6 +155,7 @@ test.describe.serial('Pending member indicator', () => {
 
     // B should appear in member list with Pending badge
     const bobPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-item-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgA.getByTestId(`member-pending-${bobPrefix}`)).toBeVisible({ timeout: 10_000 });
   });
@@ -172,6 +174,7 @@ test.describe.serial('Pending member indicator', () => {
     await openGroupDetail(pgA, GROUP_NAME);
 
     const bobPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Bob');
     // Pending badge should be gone
@@ -213,6 +216,7 @@ test.describe.serial('Live nickname update without navigation', () => {
 
     // Verify B currently shows as "Bob"
     const bobPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgA.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Bob');
 
@@ -284,6 +288,7 @@ test.describe.serial('Profile re-send uses current nickname after change', () =>
 
     // C should see "Alicia" (the current nickname), NOT "Alice" (the stale one)
     const alicePrefix = USER_A.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pgC);
     await expect(pgC.getByTestId(`member-name-${alicePrefix}`)).toBeVisible({ timeout: 30_000 });
     await expect(pgC.getByTestId(`member-name-${alicePrefix}`)).toHaveText('Alicia');
 

@@ -9,6 +9,7 @@ import { useCopy } from '@/src/context/LanguageContext';
 import { useVisibleNotificationCounts } from '@/src/lib/unreadStore';
 import UnreadCountBadge from '@/src/components/UnreadCountBadge';
 import ThumbnailCard from '@/src/components/ThumbnailCard';
+import GroupSettingsButton from './GroupSettingsButton';
 import GroupThumbnail from '@/src/components/groups/GroupThumbnail';
 import { groupCardTotal } from '@/src/lib/notificationCounts';
 import { BADGE_ACCENT } from '@/src/lib/badgeAccent';
@@ -41,6 +42,7 @@ export default function GroupCard({ group }: GroupCardProps) {
       href={`/groups?id=${group.id}`}
       cardTestId={`group-card-${group.id}`}
       opacity={deprecated ? 0.7 : undefined}
+      headerActions={!deprecated && !group.disbanded && !group.fenced && <GroupSettingsButton groupId={group.id} />}
       titleBadge={unreadCount > 0 ? (
         <UnreadCountBadge count={unreadCount} testId={`group-unread-badge-${group.id}`} />
       ) : undefined}

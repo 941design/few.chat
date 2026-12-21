@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect } from '@playwright/test';
 import { injectIdentity, USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -78,6 +79,7 @@ test.describe('Groups Error Cases', () => {
 
     await page.locator(`[data-testid^="group-card-"]`, { hasText: 'Disabled Contact Group' }).click();
     await expect(page.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+    await openGroupSettings(page);
     await page.getByTestId('invite-member-btn').click();
     await expect(page.getByTestId('invite-member-modal-content')).toBeVisible();
 

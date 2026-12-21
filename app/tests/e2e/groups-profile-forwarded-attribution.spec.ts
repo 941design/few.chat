@@ -58,6 +58,7 @@
  * precision e2e cannot offer, in profileHandler.test.ts's "AC-FWD-5" tests.
  */
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -224,6 +225,7 @@ test.describe.serial('Forwarded profile attribution (AC-FWD-4, epic: group-messa
     // "Carol" — and Bob's OWN row would separately need to still show "Bob"
     // (checked next), ruling out the profile having been written under BOTH
     // keys. ─────────────────────────────────────────────────────────────────
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-name-${carolPrefix}`)).toHaveText('Carol', {
       timeout: RELAY_BACKOFF_MAX_MS + 30_000,
     });
@@ -249,6 +251,7 @@ test.describe.serial('Forwarded profile attribution (AC-FWD-4, epic: group-messa
     ).toBeVisible({ timeout: 30_000 });
     await openGroup(pgA, GROUP_NAME);
 
+    await openGroupSettings(pgA);
     await expect(pgA.getByTestId(`member-name-${carolPrefix}`)).toHaveText('Carol', {
       timeout: RELAY_BACKOFF_MAX_MS + 30_000,
     });

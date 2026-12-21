@@ -143,8 +143,9 @@ export default function Layout({ children }: LayoutProps) {
   const touchNavigation = `(width < ${breakpoints.lg}) and (pointer: coarse) and (hover: none)`;
   const { navStyle, surfaceStyle, bannerDecorStyle, contentPanelStyle } = useThemeStyles();
   // Both conversation routes share a viewport shell and omit the imprint footer.
-  const isChat = shouldHideImprintFooter(router.pathname, router.query.id);
-  const isContactThread = router.pathname === '/contacts' && isChat;
+  const isGroupSettings = router.pathname === '/groups' && router.query.settings === '1';
+  const isChat = !isGroupSettings && shouldHideImprintFooter(router.pathname, router.query.id);
+
   const layoutRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -524,7 +525,7 @@ export default function Layout({ children }: LayoutProps) {
         minH={0}
         overflowY={isChat ? { base: 'auto', lg: 'visible' } : undefined}
         // Size chat panels relative to the space left by the actual header and tabs.
-        // The single DM column starts at its end, so overflow scrolls up to the
+        // The chat column starts at its end, so overflow scrolls up to the
         // contact details without pushing the composer below the viewport.
         overflowWrap="anywhere"
         sx={{
@@ -542,14 +543,14 @@ export default function Layout({ children }: LayoutProps) {
             },
           },
         }}
-        display={isContactThread ? { base: 'flex', lg: 'block' } : undefined}
+        display={isChat ? { base: 'flex', lg: 'block' } : undefined}
         flexDirection="column-reverse"
       >
         <Box
           data-testid={contentPanelStyle ? 'content-panel' : undefined}
           {...contentPanelStyle}
           {...(contentPanelStyle ? surfaceStyle : undefined)}
-          display={isContactThread ? { base: 'flex', lg: 'block' } : undefined}
+          display={isChat ? { base: 'flex', lg: 'block' } : undefined}
           flexDirection="column"
           flex="1 0 auto"
         >

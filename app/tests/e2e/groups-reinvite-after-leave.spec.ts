@@ -14,6 +14,7 @@
  * no raw WebSocket relay writes.
  */
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -93,6 +94,7 @@ test.describe.serial('Re-invite after leave', () => {
     await alicePage.goto('/groups/');
     await joinedCards(alicePage, GROUP_NAME).click();
     await expect(alicePage.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+    await openGroupSettings(alicePage);
     await expect(alicePage.getByTestId(`member-item-${USER_B.pubkeyHex.slice(0, 8)}`)).toBeVisible({
       timeout: 60_000,
     });
@@ -101,6 +103,7 @@ test.describe.serial('Re-invite after leave', () => {
     await joinedCards(bobPage, GROUP_NAME).click();
     await expect(bobPage.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
     await dismissErrorOverlay(bobPage);
+    await openGroupSettings(bobPage);
     await bobPage.getByTestId('leave-group-btn').click();
     await expect(bobPage.getByTestId('leave-group-confirm-btn')).toBeVisible({ timeout: 10_000 });
     await bobPage.getByTestId('leave-group-confirm-btn').click();
@@ -136,6 +139,7 @@ test.describe.serial('Re-invite after leave', () => {
     // Rejoined for real: the group opens and lists both members.
     await joinedCards(bobPage, GROUP_NAME).click();
     await expect(bobPage.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+    await openGroupSettings(bobPage);
     await expect(bobPage.getByTestId(`member-item-${USER_A.pubkeyHex.slice(0, 8)}`)).toBeVisible({
       timeout: 30_000,
     });

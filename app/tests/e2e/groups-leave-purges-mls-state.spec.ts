@@ -17,6 +17,7 @@
  * WebSocket relay writes.
  */
 
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -98,6 +99,7 @@ test.describe.serial('Leaving deletes the group\'s MLS state after the departure
     await alicePage.goto('/groups/');
     await joinedCards(alicePage, GROUP_NAME).click();
     await expect(alicePage.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+    await openGroupSettings(alicePage);
     await expect(alicePage.getByTestId(`member-item-${USER_B.pubkeyHex.slice(0, 8)}`)).toBeVisible({
       timeout: 60_000,
     });
@@ -106,6 +108,7 @@ test.describe.serial('Leaving deletes the group\'s MLS state after the departure
     await joinedCards(bobPage, GROUP_NAME).click();
     await expect(bobPage.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
     await dismissErrorOverlay(bobPage);
+    await openGroupSettings(bobPage);
     await bobPage.getByTestId('leave-group-btn').click();
     await expect(bobPage.getByTestId('leave-group-confirm-btn')).toBeVisible({ timeout: 10_000 });
     await bobPage.getByTestId('leave-group-confirm-btn').click();
@@ -116,10 +119,12 @@ test.describe.serial('Leaving deletes the group\'s MLS state after the departure
 
     // The announcement was encrypted with the keys being deleted: the peer
     // still receives and renders it.
+    await openGroupChat(alicePage);
     const announcement = alicePage.getByTestId('leave-chat-announcement');
     await expect(announcement).toBeVisible({ timeout: 60_000 });
     await expect(announcement).toContainText('Bob left the group');
 
+    await openGroupSettings(alicePage);
     await expect(alicePage.getByTestId(`member-item-${USER_B.pubkeyHex.slice(0, 8)}`)).toHaveCount(0, { timeout: 90_000 });
     await waitForLibraryGroupAbsent(bobPage, groupId);
     // The library drops the group inside leave(); the app purge runs after it and deletes the overlay row LAST (after the

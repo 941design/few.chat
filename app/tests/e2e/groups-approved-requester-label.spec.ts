@@ -49,6 +49,7 @@
 // rationale — it mirrors the one other documented raw-WebSocket exception
 // in this suite (helpers/forgedPairingAck.ts).
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -105,6 +106,7 @@ async function openGroupDetail(page: Page, groupName: string): Promise<void> {
 
 /** Generate a fresh invite link from the group detail page; returns the raw URL string. */
 async function generateInviteLink(page: Page): Promise<string> {
+  await openGroupSettings(page);
   await page.getByTestId('invite-link-btn').click();
   await expect(page.getByTestId('generate-invite-link-modal')).toBeVisible();
   const urlElement = page.getByTestId('invite-link-url');
@@ -116,12 +118,13 @@ async function generateInviteLink(page: Page): Promise<string> {
   await page.waitForTimeout(1_000);
   await page.getByTestId('generate-invite-link-modal').locator('[aria-label="Close"]').click();
   await expect(page.getByTestId('generate-invite-link-modal')).not.toBeVisible({ timeout: 5_000 });
-  await expect(page.getByTestId('group-detail-page')).toBeVisible();
+  await expect(page.getByTestId('group-settings-page')).toBeVisible();
   return inviteUrl;
 }
 
 /** Approve the first pending join request row visible on the admin's page. */
 async function approveFirstRequest(adminPage: Page): Promise<void> {
+  await openGroupSettings(adminPage);
   const requestRow = adminPage.locator('[data-testid^="pending-request-row-"]').first();
   await expect(requestRow).toBeVisible({ timeout: 60_000 });
   await adminPage.locator('[data-testid^="approve-request-"]').first().click();
@@ -186,6 +189,7 @@ test.describe.serial('AC-SCEN-1 — approved join-requester (with nickname) alwa
 
   test('(a) Immediately after approval, B\'s still-provisional row shows Remove Member, never Cancel Invite', async () => {
     const bPrefix = USER_B.pubkeyHex.slice(0, 8);
+    await openGroupSettings(pageA);
     await expect(pageA.getByTestId(`member-pending-${bPrefix}`)).toBeVisible({ timeout: 10_000 });
     await assertRemoveMemberNeverCancelInvite(pageA, bPrefix);
   });

@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -85,6 +86,7 @@ async function inviteMember(page: Page, npub: string): Promise<void> {
 
 /** Assert that a member's pubkey appears in the member list. */
 async function expectMemberVisible(page: Page, pubkeyHex: string): Promise<void> {
+  await openGroupSettings(page);
   const testId = `member-item-${pubkeyHex.slice(0, 8)}`;
   await expect(page.getByTestId(testId)).toBeVisible({ timeout: 30_000 });
 }
@@ -174,6 +176,7 @@ test.describe.serial('Group of 3 – hub invite (A invites B and C)', () => {
     ).toBeVisible({ timeout: 60_000 });
     await openGroupDetail(pageA, GROUP_NAME);
 
+    await openGroupSettings(pageA);
     const memberTestId = `member-item-${USER_B.pubkeyHex.slice(0, 8)}`;
     await expect(
       pageA.getByTestId(memberTestId).getByText('TestPlayerB'),

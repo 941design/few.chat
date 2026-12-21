@@ -10,6 +10,7 @@
 // Rule: all group/contact actions are driven through the app UI on a single
 // page — no raw WebSocket, no direct localStorage contact writes.
 
+import { openGroupSettings } from './helpers/group-settings';
 import { test, expect } from '@playwright/test';
 import { injectIdentity, USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
@@ -56,6 +57,7 @@ test.describe('Invite modal guidance state', () => {
 
     await page.locator(`[data-testid^="group-card-"]`, { hasText: 'Guidance State Group' }).click();
     await expect(page.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
+    await openGroupSettings(page);
     await page.getByTestId('invite-member-btn').click();
     await expect(page.getByTestId('invite-member-modal-content')).toBeVisible();
 

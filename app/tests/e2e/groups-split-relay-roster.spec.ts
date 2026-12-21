@@ -1,3 +1,4 @@
+import { openGroupSettings } from './helpers/group-settings';
 import { expect, test, type BrowserContext } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { createGroup, inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
@@ -90,6 +91,7 @@ for (const { title, split } of [
       await expect(sender.page.getByTestId('invite-success')).toBeVisible();
       await acceptInvitationAndWaitJoined(recipient.page, name);
       await recipient.page.getByRole('link', { name }).click();
+      await openGroupSettings(recipient.page);
       await expect(recipient.page.getByText('2 members', { exact: true })).toBeVisible();
       await recipient.page.goto('about:blank');
       const beforeThird = new Set(partition.archiveIds());
@@ -101,6 +103,7 @@ for (const { title, split } of [
       await acceptInvitationAndWaitJoined(control.page, name);
       await control.page.getByRole('link', { name }).click();
       const groupUrl = sender.page.url();
+      await openGroupSettings(control.page);
       await expect(sender.page.getByText('3 members', { exact: true })).toBeVisible();
       await expect(control.page.getByText('3 members', { exact: true })).toBeVisible();
 
@@ -116,6 +119,7 @@ for (const { title, split } of [
         partition.heal();
         for (const peer of [sender, control, recipient]) await peer.page.reload();
       }
+      await openGroupSettings(recipient.page);
       await expect.soft(recipient.page.getByTestId(`member-item-${USER_C.pubkeyHex.slice(0, 8)}`)).toBeVisible({ timeout: 30_000 });
       await expect.soft(recipient.page.getByText('3 members', { exact: true })).toBeVisible({ timeout: 3_000 });
       await expectRecoveredProfiles(sender.page, control.page, USER_B, USER_C, 'Recipient');
