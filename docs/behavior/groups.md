@@ -7,6 +7,17 @@ re-creation) — with the reasoning and failure modes the product deliberately a
 
 ---
 
+## Opening the group list
+
+While the account starts, Few shows the group names and member counts last
+saved for that account on this device. These can be out of date. Opening a
+saved card takes you to the group, where chat and management wait for the
+session to be ready. Read-only history remains available during startup.
+
+The list updates as the session reconciles membership. With no saved cards,
+Few shows a loading message until it can show groups, invitations, outstanding
+requests, an empty list or a startup problem.
+
 ## Public relay defaults and recovery
 
 Saved personal relay lists stay in place. Accounts without a saved list use Primal,

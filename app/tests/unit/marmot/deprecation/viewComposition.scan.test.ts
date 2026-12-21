@@ -58,11 +58,6 @@ describe('page and components', () => {
     expect(detail).toContain('{view.deleteOffered && <DeleteDeprecatedGroupButton groupId={group.id} />}');
   });
 
-  it('lists deprecated groups on their own while no client runs (unsupported, loading)', () => {
-    expect(page).toContain('ready || waitingForLease ? [] : groups.filter((group) => isDeprecated(group))');
-    expect(page).toContain('listedWithoutClient.map((group) => (');
-  });
-
   it('shows the read-only chat and poll history without composer, reactions or poll controls', () => {
     expect(detail).toContain('<GroupChat threadId={group.id} pubkey={accountPubkey ?? \'\'} profileMap={profileMap} readOnly />');
     expect(detail).toContain('<PollPanel pubkey={accountPubkey ?? \'\'} profileMap={profileMap} readOnly />');

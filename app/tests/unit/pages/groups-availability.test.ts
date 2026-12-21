@@ -180,6 +180,39 @@ it.each(['associated', 'legacy'] as const)('shows the joined group without a sta
 });
 
 describe('group startup status', () => {
+  it('keeps read-only history visible when startup fails and active cards become unavailable', () => {
+    marmot.waitingForLease = false;
+    const active = { id: 'garden', name: 'Garden club', createdAt: 1, relays: [], memberPubkeys: [own] };
+    marmot.groups = [active, { ...active, id: 'old', deprecated: { reason: 'legacy', at: 2 } }];
+    const starting = renderPage();
+    expect(starting).toContain('group-card-garden');
+    expect(starting).toContain('group-deprecated-badge-old');
+    marmot.unsupported = true;
+    const failed = renderPage();
+    expect(failed).not.toContain('group-card-garden');
+    expect(failed).toContain('group-deprecated-badge-old');
+  });
+
+  it('replaces loading with saved cards while requests and creation wait for readiness', () => {
+    marmot.waitingForLease = false;
+    expect(renderPage()).toContain(copy.groups.loading);
+    marmot.groups = [{ id: 'garden', name: 'Garden club', createdAt: 1, relays: [], memberPubkeys: [own, admin] }];
+    marmot.pendingInvitations = [invitation];
+    const html = renderPage();
+    expect(html).toContain('group-card-garden');
+    expect(html).toContain(copy.groups.memberCount(2));
+    expect(html).not.toContain(copy.groups.loading);
+    expect(html).not.toContain('groups-empty-state');
+    expect(html).not.toContain('pending-invitations-section');
+    expect(button(html, 'create-group-btn')).toContain('disabled');
+
+    marmot.groups = [];
+    marmot.ready = true;
+    const updated = renderPage();
+    expect(updated).not.toContain('group-card-garden');
+    expect(updated).toContain('pending-invitations-section');
+  });
+
   it.each([
     { route: 'list', params: {} },
     { route: 'detail', params: { id: 'garden' } },

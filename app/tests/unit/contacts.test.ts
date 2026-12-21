@@ -251,6 +251,16 @@ describe('pendingConfirmationSince normalization (AC-STRUCT-1, AC-STRUCT-2)', ()
     expect(contacts[pubkeyHex].pendingConfirmationSince).toBeNull();
   });
 
+  it('shares pending status across case variants even when the pending row is archived', () => {
+    localStorage.setItem(STORAGE_KEYS.contacts, JSON.stringify({
+      alice: {},
+      ALICE: { archivedAt: '2026-01-01', pendingConfirmationSince: '2025-12-01' },
+      bob: {},
+    }));
+    expect(listContacts(null).map((row) => [row.pubkeyHex, row.isPendingConfirmation]))
+      .toEqual([['alice', true], ['bob', false]]);
+  });
+
   it('listContacts derives isPendingConfirmation: false for a legacy (non-pending) entry (AC-STRUCT-2)', () => {
     rememberContact('legacy-peer', '2020-01-01T00:00:00.000Z');
 
@@ -541,8 +551,7 @@ describe('PendingConfirmationPrompt.tsx renders a Reject button alongside Confir
 // honor "blocked wins over pending" (spec.md Design Decision 9) ───────────
 // Before the fix, the list row rendered the pending badge + live "Confirm
 // contact" button independently of `isArchived`, reachable whenever
-// `showHidden` is toggled on (which lists blocked contacts too, via
-// `listContacts(pubkeyHex, { includeArchived: showHidden })`). Since
+// `showHidden` is toggled on (which lists blocked contacts too). Since
 // blocking IS this epic's decline mechanism (spec.md Non-Goals — there is
 // no separate "reject" action), a user who just declined a pending contact
 // by blocking them would see a working un-decline ("Confirm contact")

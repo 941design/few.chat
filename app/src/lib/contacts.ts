@@ -359,6 +359,10 @@ export function listContacts(
   const storedList = Object.values(stored);
   const cache = indexContactProfiles(readContactCacheSnapshot());
   const includeArchived = options?.includeArchived ?? false;
+  // Legacy case variants of the same peer share one pending status.
+  const pending = new Set(storedList
+    .filter((contact) => isPendingConfirmation(contact.pubkeyHex, [contact]))
+    .map((contact) => contact.pubkeyHex.toLowerCase()));
 
   return storedList
     .filter((contact) => {
@@ -375,7 +379,7 @@ export function listContacts(
         updatedAt: cached?.updatedAt ?? null,
         archivedAt: contact.archivedAt ?? null,
         isArchived: Boolean(contact.archivedAt),
-        isPendingConfirmation: isPendingConfirmation(contact.pubkeyHex, storedList),
+        isPendingConfirmation: pending.has(contact.pubkeyHex.toLowerCase()),
       };
     })
     .sort((a, b) => {

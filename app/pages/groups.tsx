@@ -1118,8 +1118,12 @@ export default function GroupsPage() {
   const { backedUp, isFreshIdentity, hydrated } = useNostrIdentity();
   const { records: storedOutboundRecords, loaded: outboundLoaded } = useOutboundJoinRequests();
   const outboundRecords = awaitingGroupRequests(storedOutboundRecords, activeGroups);
-  // Deprecated groups are history on this device: with no client (unsupported, still loading) they are listed on their own.
-  const listedWithoutClient = ready || waitingForLease ? [] : groups.filter((group) => isDeprecated(group));
+  // The account-scoped overlay arrives before the session. Only group cards
+  // can be previewed during startup. Invitations keep their existing gate.
+  const showRequests = ready || waitingForLease;
+  const starting = !showRequests && !unsupported && !unavailableReason;
+  const historyOnly = !showRequests && !starting;
+  const listedGroups = historyOnly ? groups.filter(isDeprecated) : groups;
   const createDisclosure = useDisclosure();
 
   // AC-DEEPLINK-3: `?id=<id>&manageLinks=1` targeting a groupId absent from
@@ -1251,7 +1255,7 @@ export default function GroupsPage() {
 
         {waitingForLease && <GroupsLeaseHeldAlert />}
 
-        {!ready && !unsupported && !unavailableReason && !waitingForLease && (
+        {starting && listedGroups.length === 0 && (
           <Box py={8} textAlign="center" color="textMuted">
             <Text>{copy.groups.loading}</Text>
           </Box>
@@ -1282,9 +1286,9 @@ export default function GroupsPage() {
           </Alert>
         )}
 
-        {(ready || waitingForLease) && (groups.length > 0 || outboundRecords.length > 0 || invitations.length > 0) && (
-          <VStack spacing={3} align="stretch" data-testid="groups-list">
-            {!unsupported && invitations.length > 0 && (
+        {(listedGroups.length > 0 || (showRequests && (outboundRecords.length > 0 || invitations.length > 0))) && (
+          <VStack spacing={3} align="stretch" data-testid={historyOnly ? 'groups-list-deprecated' : 'groups-list'}>
+            {showRequests && !unsupported && invitations.length > 0 && (
               <Box data-testid="pending-invitations-section">
                 {/* This testid is a deliberately retained stable readiness gate, NOT
                     a visible section anymore (AC-REMOVE-1: no heading text, no
@@ -1299,18 +1303,11 @@ export default function GroupsPage() {
                 </VStack>
               </Box>
             )}
-            {groups.map((group) => (
+            {listedGroups.map((group) => (
               <GroupCard key={group.id} group={group} />
             ))}
-            {outboundRecords.map((record) => (
+            {showRequests && outboundRecords.map((record) => (
               <OutboundJoinRequestCard key={`${record.accountPubkey ?? 'legacy'}:${record.nonce}`} record={record} />
-            ))}
-          </VStack>
-        )}
-        {listedWithoutClient.length > 0 && (
-          <VStack spacing={3} align="stretch" data-testid="groups-list-deprecated">
-            {listedWithoutClient.map((group) => (
-              <GroupCard key={group.id} group={group} />
             ))}
           </VStack>
         )}

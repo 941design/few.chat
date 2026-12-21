@@ -25,6 +25,19 @@ One invariant does hold at the network level: **your profile is never broadcast.
 name and avatar are shared only over encrypted, recipient-addressed channels — never
 posted publicly — throughout every flow below.
 
+### Opening Contacts
+
+Once Few has loaded your identity, it shows the contacts and profiles saved
+on this device while messaging starts. Blocked contacts stay hidden by default.
+Shared group names can appear as soon as the saved groups load and may change
+during synchronization.
+
+A saved group alone cannot add someone to the contact book during startup.
+Few waits for the session to be ready before importing group members. With
+no saved contacts, the page shows a loading message until that import finishes.
+If messaging is unavailable or another tab holds the account, Contacts can
+show the empty state without waiting for an import.
+
 ---
 
 ## 2. How a contact relationship begins

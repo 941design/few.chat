@@ -44,51 +44,46 @@ import type { UserProfile } from '@/src/types';
 function ContactListView() {
   const copy = useCopy();
   const router = useRouter();
-  const { pubkeyHex } = useNostrIdentity();
+  const { pubkeyHex, hydrated } = useNostrIdentity();
   // `contactsRevision` (context) bumps whenever an arriving event changes a
   // contact's list membership or profile (epic: contacts-live-updates), so the
   // list re-derives live without a reload. Aliased to avoid colliding with the
-  // page-local `contactsRevision` state below (which covers the group-change /
-  // manual-confirm bumps).
-  const { activeGroups: groups, ready, contactsRevision: contactsSignal } = useMarmot();
+  // page-local `contactsRevision` state for manual actions.
+  const {
+    activeGroups: groups, ready, waitingForLease, unsupported, unavailableReason, contactsRevision: contactsSignal,
+  } = useMarmot();
   const unreadSlices = useUnreadCounts();
   const [showHidden, setShowHidden] = useState(false);
-  // Revision counter forces a re-read of localStorage after rememberContactsFromGroups runs.
   const [contactsRevision, setContactsRevision] = useState(0);
+  const [rememberedGroups, setRememberedGroups] = useState<typeof groups | null>(null);
 
-  // Keep the contacts list in sync with current group membership.
-  // Layout.tsx also calls rememberContactsFromGroups, but its useEffect may not
-  // have fired yet when this component first renders (e.g. immediately after a
-  // group join). Calling it here ensures the contacts store is up-to-date before
-  // we derive the list, and the revision bump causes the memos to re-read.
+  // The page can render before AccountSession's effect. Re-read the book
+  // after importing members so an empty book never flashes between the two.
   useEffect(() => {
     if (!ready) return;
     rememberContactsFromGroups(groups, pubkeyHex);
-    setContactsRevision((r) => r + 1);
+    setRememberedGroups(groups);
   }, [groups, pubkeyHex, ready]);
 
-  const contacts = useMemo(
-    () => listContacts(pubkeyHex, { includeArchived: showHidden }).filter(
-      (contact) => !isMaintainerPubkey(contact.pubkeyHex),
-    ),
-    // contactsRevision ensures a re-read after rememberContactsFromGroups writes;
-    // contactsSignal (context) re-reads on arriving contact cards / profile updates.
+  // Read and sort the device contact book once per revision. Changing the
+  // hidden filter needs no storage access or profile decoding.
+  const allContacts = useMemo(
+    () => hydrated ? listContacts(pubkeyHex, { includeArchived: true })
+      .filter((contact) => !isMaintainerPubkey(contact.pubkeyHex)) : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pubkeyHex, showHidden, contactsRevision, contactsSignal],
+    [hydrated, pubkeyHex, rememberedGroups, contactsRevision, contactsSignal],
   );
-  const hiddenCount = useMemo(
-    () => listContacts(pubkeyHex, { includeArchived: true })
-      .filter((contact) => !isMaintainerPubkey(contact.pubkeyHex))
-      .filter((contact) => contact.isArchived).length,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pubkeyHex, contactsRevision, contactsSignal],
-  );
-  const hasAnyContacts = contacts.length > 0 || hiddenCount > 0;
+  const visibleContacts = useMemo(() => allContacts.filter((contact) => !contact.isArchived), [allContacts]);
+  const contacts = showHidden ? allContacts : visibleContacts;
+  const hiddenCount = allContacts.length - visibleContacts.length;
+  const hasAnyContacts = allContacts.length > 0;
+  const loadingContacts = !hydrated || (ready
+    ? rememberedGroups !== groups
+    : pubkeyHex && !waitingForLease && !unsupported && !unavailableReason);
 
   // Epic: pending-contact-confirmation, S2 (AC-UX-1). Confirms a pending
   // contact directly from the list row, then bumps the existing
-  // `contactsRevision` counter (already used to re-derive `listContacts`
-  // after `rememberContactsFromGroups`) so the badge/row re-renders in the
+  // `contactsRevision` counter so the badge/row re-renders in the
   // same session — no new revision counter needed here, unlike the detail
   // view's `ContactDetailView` below.
   //
@@ -133,7 +128,9 @@ function ContactListView() {
           <Divider mt={6} />
         </Box>
 
-        {!hasAnyContacts ? (
+        {!hasAnyContacts && loadingContacts ? (
+          <Text color="textMuted" role="status">{copy.groups.loading}</Text>
+        ) : !hasAnyContacts ? (
           <Alert
             status="info"
             borderRadius="md"
