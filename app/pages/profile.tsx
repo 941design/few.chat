@@ -740,10 +740,10 @@ export default function ProfilePage() {
         <title>{`${displayName} - ${copy.profile.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Box data-testid="profile-page">
-        <Button variant="ghost" size="sm" mb={4} onClick={() => router.back()}>
+        <Button variant="ghost" size="sm" mb={2} onClick={() => router.back()}>
           ← {copy.profile.backLabel}
         </Button>
-
+        <Text color="textMuted" mb={1}>{copy.profile.contactHeading}</Text>
         <VStack align="start" spacing={6}>
           <HStack spacing={4} align="center" maxW="full" opacity={isBlocked ? 0.6 : 1}>
             <AvatarDisplay avatar={avatar} displayName={displayName} size="80px" />

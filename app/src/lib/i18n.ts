@@ -549,6 +549,7 @@ export type Copy = {
     unarchiveAction: string;
     blockedNotice: string;
     viewProfile: string;
+    contactHeading: string;
     notFound: string;
     addToGroupLabel: string;
     addToGroupSelect: string;
@@ -1276,6 +1277,7 @@ const copy: Record<LanguageCode, Copy> = {
       unarchiveAction: 'Unblock contact',
       blockedNotice: "You've blocked this contact. Unblock them to send messages or add them to a group.",
       viewProfile: 'View profile',
+      contactHeading: 'Contact profile',
       notFound: 'Profile not found.',
       addToGroupLabel: 'Add to a group',
       addToGroupSelect: 'Choose a group',
@@ -1973,6 +1975,7 @@ const copy: Record<LanguageCode, Copy> = {
       unarchiveAction: 'Kontakt entsperren',
       blockedNotice: 'Du hast diesen Kontakt blockiert. Entsperre ihn, um Nachrichten zu senden oder ihn zu einer Gruppe hinzuzufügen.',
       viewProfile: 'Profil ansehen',
+      contactHeading: 'Kontaktprofil',
       notFound: 'Profil nicht gefunden.',
       addToGroupLabel: 'Zu einer Gruppe hinzufügen',
       addToGroupSelect: 'Gruppe auswählen',
