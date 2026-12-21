@@ -96,7 +96,7 @@ export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | '
     <>
       {placement !== 'tab' ? (
         <Button
-          display={{ base: 'none', lg: 'inline-flex' }}
+          display="var(--inline-scan-display, inline-flex)"
           variant="outline"
           colorScheme="brand"
           leftIcon={<ThemeIcon name="scan" size={18} aria-hidden />}

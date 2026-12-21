@@ -9,6 +9,7 @@ import {
   Text,
   Container,
   useDisclosure,
+  useTheme,
   useBreakpointValue,
   Fade,
   IconButton,
@@ -129,6 +130,7 @@ export default function Layout({ children }: LayoutProps) {
   const copy = useCopy();
   const { isOpen, onToggle, onClose } = useDisclosure();
   const menuButton = useRef<HTMLButtonElement>(null);
+  const { breakpoints } = useTheme();
   const desktopNav = useBreakpointValue({ base: false, lg: true });
   useEffect(() => {
     if (desktopNav) onClose();
@@ -186,11 +188,16 @@ export default function Layout({ children }: LayoutProps) {
       bg="appBg"
       display="flex"
       flexDirection="column"
-      // Open chats measure the tab bar as part of their viewport layout.
-      // Other mobile pages reserve space for the fixed tabs.
-      pb={isChat ? undefined : { base: 'calc(4rem + env(safe-area-inset-bottom))', lg: 0 }}
       sx={{
         '--header-height': '4rem',
+        // Keep the compact header on all narrow screens. Only touch-first
+        // layouts move the scanner into a bottom bar.
+        [`@media (width < ${breakpoints.lg}) and (pointer: coarse) and (hover: none)`]: {
+          '--bottom-nav-display': 'flex',
+          '--inline-scan-display': 'none',
+          // In chats the bar already occupies space in the flex column.
+          paddingBottom: isChat ? undefined : 'calc(4rem + env(safe-area-inset-bottom))',
+        },
         '@media (max-height: 25em)': {
           '--header-height': '48px',
           '--chat-spacing': '4px',
@@ -527,16 +534,10 @@ export default function Layout({ children }: LayoutProps) {
         </Box>
       </Container>
 
-      {/* Mobile bottom tab bar — the two primary domains (Contacts, Groups)
-          promoted to a native-feeling fixed bar. Mobile only (hidden at lg+,
-          where the desktop nav already carries them). Always shown and always
-          at the bottom of the visible app — the primary mobile navigation, present on
-          every page including open chats and scan-landing views. The header
-          hamburger still lists every destination, these two included. */}
       <Box
         as="nav"
         aria-label={copy.layout.mobileMenuLabel}
-        display={{ base: 'flex', lg: 'none' }}
+        display="var(--bottom-nav-display, none)"
         position={isChat ? 'relative' : 'fixed'}
         flexShrink={0}
         bottom={0}
@@ -580,11 +581,7 @@ export default function Layout({ children }: LayoutProps) {
                     </Link>
                   </NextLink>
                 </Box>
-                {/* Scanner tab, centered between the two domain tabs
-                    (Contacts | Scan | Groups). Rendered here inside the bar's
-                    list — NOT via navItems, so it never reaches the hamburger
-                    overlay (AC-FAB-3) — and gated by the enclosing bar's
-                    `lg:none` container (AC-FAB-1/4). */}
+                {/* Keep the scanner out of the header menu's navItems. */}
                 {index === 0 && <QrScanFab />}
                 </React.Fragment>
               );

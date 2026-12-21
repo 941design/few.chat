@@ -52,7 +52,7 @@ async function bootUserOnGroups(
   user: typeof USER_A,
   nickname: string,
 ): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext({ baseURL: BASE_URL });
+  const context = await browser.newContext({ baseURL: BASE_URL, hasTouch: true });
   await suppressErrorOverlay(context);
   await context.addInitScript(
     ({ privateKeyHex, pubkeyHex, seedHex, nickname }) => {

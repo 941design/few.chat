@@ -26,13 +26,14 @@ import { test, expect } from '@playwright/test';
  * error alert — i.e. not a broken/blank view.
  */
 test.describe('Mobile QR scanner FAB', () => {
-  test('renders at a mobile viewport and is absent at a desktop viewport', async ({ page }) => {
+  test.use({ hasTouch: true });
+
+  test('shows the scanner tab only below the desktop breakpoint on touch screens', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
     await expect(page.getByTestId('qr-scan-fab')).toBeVisible();
 
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto('/');
+    await page.setViewportSize({ width: 992, height: 800 });
     await expect(page.getByTestId('qr-scan-fab')).toBeHidden();
   });
 

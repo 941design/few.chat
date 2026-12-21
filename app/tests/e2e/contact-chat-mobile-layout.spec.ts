@@ -4,6 +4,8 @@ import { bootIdentity } from './helpers/contact-card';
 import { seedContact } from './helpers/group-setup';
 import { seedChatHistory } from './helpers/chat-history';
 
+test.use({ hasTouch: true });
+
 test('mobile contact chat uses the visible height above the bottom navigation', async ({ browser }) => {
   await computeTestKeypairs({ perTest: true });
   const { context, page } = await bootIdentity(browser, USER_A, 'Mobile Chat');

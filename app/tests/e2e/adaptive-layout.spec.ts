@@ -32,6 +32,17 @@ async function expectMenuAccess(page: Page) {
   await expect(settings).toBeHidden();
 }
 
+test('shrinking a desktop window keeps scanning inline and navigation in the header', async ({ page }) => {
+  await page.goto('/contacts');
+  const scan = page.getByRole('button', { name: 'Scan contact card', exact: true });
+  await expect(scan).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId('mobile-bottom-nav')).toBeHidden();
+  await expect(scan).toBeVisible();
+  await expectMenuAccess(page);
+  await expectReflow(page);
+});
+
 test('the header menu remains operable on every route at 400% equivalent zoom', async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 320, height: 200 });

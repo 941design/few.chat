@@ -118,7 +118,7 @@ test.describe('In-app scanner opens a real group invitation QR from a camera fee
       });
       let page: Page | undefined;
       try {
-        const context = await browser.newContext({ baseURL, locale, viewport: desktop ? { width: 1280, height: 800 } : { width: 390, height: 844 } });
+        const context = await browser.newContext({ baseURL, locale, hasTouch: !desktop, viewport: desktop ? { width: 1280, height: 800 } : { width: 390, height: 844 } });
         page = await context.newPage();
         await page.goto(path);
         if (path === '/groups/' && !desktop) {
@@ -188,6 +188,7 @@ for (const { blocked, uppercase, duplicate = false } of [
       });
       const context = await browser.newContext({
         baseURL: testInfo.project.use.baseURL,
+        hasTouch: true,
         viewport: { width: 412, height: 839 },
       });
       await suppressErrorOverlay(context);

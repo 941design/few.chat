@@ -96,7 +96,7 @@ export default function ShareContactCard({
   return (
     <>
       <Box>
-        <Flex gap={3}>
+        <Flex gap={3} wrap="wrap">
           {context === 'contacts' && <QrScanFab placement="contacts" />}
           <Button
             colorScheme="brand"
