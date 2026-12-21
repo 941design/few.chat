@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { normaliseNpubPayload, normaliseScanPayload, canUseCameraQrScanner, generateQrDataUrl } from '@/src/lib/qr';
+import { normaliseNpubPayload, normaliseScanPayload, canUseCameraQrScanner } from '@/src/lib/qr';
+import { generateQrDataUrl } from '@/src/lib/generateQrDataUrl';
 import { pubkeyToNpub } from '@/src/lib/nostrKeys';
 
 const toDataURL = vi.hoisted(() => vi.fn());

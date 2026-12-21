@@ -743,6 +743,8 @@ export type Copy = {
     fabAriaLabel: string;
     tabLabel: string;
     title: string;
+    loadFailed: string;
+    retry: string;
     startingCamera: string;
     permissionDenied: string;
     unavailable: string;
@@ -1457,6 +1459,8 @@ const copy: Record<LanguageCode, Copy> = {
       fabAriaLabel: 'Scan QR code',
       tabLabel: 'Scan',
       title: 'Scan QR Code',
+      loadFailed: 'Could not load the QR scanner.',
+      retry: 'Retry',
       startingCamera: 'Starting camera...',
       permissionDenied: 'Camera permission was denied.',
       unavailable: 'QR scanning is unavailable on this device or browser.',
@@ -2156,6 +2160,8 @@ const copy: Record<LanguageCode, Copy> = {
       fabAriaLabel: 'QR-Code scannen',
       tabLabel: 'Scannen',
       title: 'QR-Code scannen',
+      loadFailed: 'Der QR-Scanner konnte nicht geladen werden.',
+      retry: 'Erneut versuchen',
       startingCamera: 'Kamera wird gestartet...',
       permissionDenied: 'Kamerazugriff wurde verweigert.',
       unavailable: 'QR-Scan ist auf diesem Gerät oder Browser nicht verfügbar.',

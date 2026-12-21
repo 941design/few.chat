@@ -57,9 +57,14 @@ function mergeRawOverride(base: BoxProps, override: Record<string, unknown> | un
   return override ? { ...base, ...(override as BoxProps) } : base;
 }
 
-function navBannerDecor(bannerSvg: string): BannerDecor | null {
-  const svg = bannerSvg.replace(/\s+/g, ' ').trim();
-  if (!svg) return null;
+function navBannerDecor(banner: string): BannerDecor | null {
+  const source = banner.trim();
+  if (!source) return null;
+
+  // A CSS background fetches the selected fallback only when it is painted.
+  const image = /^\/theme-banners\/[a-z0-9-]+\.svg$/.test(source)
+    ? source
+    : `data:image/svg+xml,${encodeURIComponent(source.replace(/\s+/g, ' '))}`;
 
   return {
     boxProps: {
@@ -74,7 +79,7 @@ function navBannerDecor(bannerSvg: string): BannerDecor | null {
       opacity: 0.95,
     },
     style: {
-      backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`,
+      backgroundImage: `url("${image}")`,
       backgroundSize: '100% 100%',
       backgroundRepeat: 'no-repeat',
     },

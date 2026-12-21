@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert, AlertDescription, AlertIcon, Box, Code, HStack, Icon, IconButton, Image, Spinner, Text, VisuallyHidden,
 } from '@chakra-ui/react';
-import { generateQrDataUrl } from '@/src/lib/qr';
+import { generateQrDataUrl } from '@/src/lib/generateQrDataUrl';
 
 type QrCodeDisplayProps = {
   value: string;

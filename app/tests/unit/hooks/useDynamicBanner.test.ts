@@ -45,7 +45,7 @@ const TREATMENTS_TEST_PATH = path.resolve(TEST_FILE_DIR, '../themes/treatments.t
 
 const STYLE_TOKEN: StyleToken = { anchorHue: 200, scheme: 'triadic', saturation: 60, lightness: 50 };
 
-// spring is the only shipped theme and it DOES declare a
+// Spring declares a
 // `treatments.dynamic.banner`, so derive a static-only variant (its dynamic
 // declaration stripped) to exercise the no-dynamic path.
 const { dynamic: _springDynamic, ...AQUARELLE_TREATMENTS_STATIC } = APP_THEMES.spring.treatments;
@@ -91,7 +91,7 @@ describe('AC-STRUCT-5: computeThemeStyles()/useThemeStyles.ts remain untouched',
   it('computeThemeStyles still returns only the static bannerDecorStyle for a theme with no dynamic banner declared, unaffected by this story', () => {
     const result = computeThemeStyles(STATIC_ONLY);
     expect(result.bannerDecorStyle).not.toBeNull();
-    expect(result.bannerDecorStyle!.style.backgroundImage).toMatch(/^url\("data:image\/svg\+xml,/);
+    expect(result.bannerDecorStyle!.style.backgroundImage).toBe('url("/theme-banners/spring.svg")');
     // Six-field return shape (AC-UX-1/AC10 in useThemeStyles.test.ts) is unchanged —
     // no seventh field for dynamic state was added to computeThemeStyles's return.
     expect(Object.keys(result).sort()).toEqual(
@@ -161,7 +161,7 @@ describe("AC-UX-3a: generation failure (generatedSvg: null) keeps/reverts to the
     expect(result!.hasDynamicBanner).toBe(true);
     expect(result!.boxProps).toEqual(staticDecor.boxProps);
     expect(result!.style).toEqual(staticDecor.style);
-    expect(result!.style.backgroundImage).toMatch(/^url\("data:image\/svg\+xml,/);
+    expect(result!.style.backgroundImage).toBe('url("/theme-banners/spring.svg")');
   });
 
   // Real-gap closure (mutation gate, 2026-07-06): resolveDynamicBannerStyle's
@@ -326,41 +326,15 @@ describe('AC-PERF-2: banner generation runs off the main thread via a Worker whe
 // Test-only: no production file is touched by this story. See file header.
 // ===========================================================================
 
-describe('AC-UX-4: static fallback renders when JS/dynamic generation is unavailable (no-JS path shows the CORRECT static image)', () => {
-  // Compare against the authored manifest so a shared encoding mistake
-  // in the style helpers cannot make both sides of the assertion agree.
-  function expectedDataUriFromRawBanner(rawBannerSvg: string): string {
-    return `url("data:image/svg+xml,${encodeURIComponent(rawBannerSvg.replace(/\s+/g, ' ').trim())}")`;
-  }
-
-  it('the no-JS rendered image is the theme\'s OWN correct static banner — decoded straight from the manifest\'s raw treatments.banner field, independent of computeThemeStyles()\'s own derivation', () => {
-    const result = resolveDynamicBannerStyle(STATIC_ONLY, null);
-    expect(result!.style.backgroundImage).toBe(expectedDataUriFromRawBanner(STATIC_ONLY.treatments.banner));
+describe('AC-UX-4: static artwork when generation is unavailable', () => {
+  it.each(Object.values(APP_THEMES))('uses the fallback belonging to $id', (theme) => {
+    const result = resolveDynamicBannerStyle(theme, null);
+    expect(result!.style.backgroundImage).toBe(`url("/theme-banners/${theme.id}.svg")`);
   });
 
-  it('also holds pre-hydration for a theme that DOES declare treatments.dynamic.banner: before the effect has ever run (no-JS, or JS not yet executed), generatedSvg is null and the shown image is still that theme\'s correct static banner — never blank or broken', () => {
-    const def = withDynamicBanner();
-    const result = resolveDynamicBannerStyle(def, null);
-    expect(result!.style.backgroundImage).toBe(expectedDataUriFromRawBanner(def.treatments.banner));
-  });
-
-  it('the no-JS fallback resolves to the manifest\'s OWN static banner, not a shared/generic placeholder — proving the decode isn\'t coincidentally matching one fixture (spring vs a synthetic banner variant)', () => {
-    // With a single shipped theme, stand a synthetic second manifest (same
-    // theme, a different static banner) next to it to prove the decode tracks
-    // each manifest's own banner rather than echoing a shared constant.
-    const variant: AppThemeDefinition = {
-      ...APP_THEMES.spring,
-      treatments: {
-        ...APP_THEMES.spring.treatments,
-        banner: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 96"><rect fill="#abcdef" width="1" height="1"/></svg>',
-      },
-    };
-    const resultA = resolveDynamicBannerStyle(APP_THEMES.spring, null);
-    const resultB = resolveDynamicBannerStyle(variant, null);
-    expect(resultA!.style.backgroundImage).toBe(expectedDataUriFromRawBanner(APP_THEMES.spring.treatments.banner));
-    expect(resultB!.style.backgroundImage).toBe(expectedDataUriFromRawBanner(variant.treatments.banner));
-    // Sanity: this only proves something if the two banners actually differ.
-    expect(resultA!.style.backgroundImage).not.toBe(resultB!.style.backgroundImage);
+  it('still supports inline art in custom themes', () => {
+    const variant = { ...STATIC_ONLY, treatments: { ...STATIC_ONLY.treatments, banner: SVG_A } };
+    expect(resolveDynamicBannerStyle(variant, null)!.style.backgroundImage).toBe(expectedDataUri(SVG_A));
   });
 });
 

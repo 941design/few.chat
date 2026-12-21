@@ -64,6 +64,50 @@ test.describe('Mobile QR scanner FAB', () => {
     await expect(overlay.getByRole('link', { name: 'Groups' })).toBeVisible();
   });
 
+  test('loading Contacts leaves the camera scanner unloaded until the user opens it', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let requests = 0;
+    await page.route('**/_next/static/chunks/**/*.js*', async route => {
+      const response = await route.fetch();
+      if ((await response.text()).includes('npub-qr-video')) requests++;
+      await route.fulfill({ response });
+    });
+    await page.goto('/contacts/');
+    await expect(page.getByTestId('contacts-page')).toBeVisible();
+    expect(requests).toBe(0);
+    await page.getByTestId('qr-scan-fab').click();
+    await expect(page.getByTestId('npub-qr-video')).toBeVisible();
+    await page.unrouteAll({ behavior: 'wait' });
+    expect(requests).toBe(1);
+  });
+
+  test('downloads the scanner body on demand and retries a failed download', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let requests = 0;
+    // Identify the scanner by its own alert, independent of build-specific chunk IDs.
+    await page.route('**/_next/static/chunks/**/*.js*', async route => {
+      const response = await route.fetch();
+      if ((await response.text()).includes('qr-scan-unrecognised') && ++requests === 1) {
+        await route.abort();
+        return;
+      }
+      await route.fulfill({ response });
+    });
+    await page.goto('/');
+    const tab = page.getByTestId('qr-scan-fab');
+    await expect(tab).toBeVisible();
+    await expect.poll(() => page.evaluate(() => !!localStorage.getItem('lp_nostrIdentity_v1'))).toBe(true);
+    expect(requests).toBe(0);
+    await tab.click();
+    const modal = page.getByTestId('qr-scan-fab-modal');
+    await expect(modal.getByRole('alert')).toContainText('Could not load the QR scanner.');
+    await expect(modal.locator('video')).toHaveCount(0);
+    await modal.getByRole('button', { name: 'Retry' }).click();
+    await expect(modal.getByTestId('npub-qr-video')).toBeVisible();
+    await page.unrouteAll({ behavior: 'wait' });
+    expect(requests).toBe(2);
+  });
+
   test('tapping the FAB opens the scanner and it settles with no broken view', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
@@ -91,6 +135,7 @@ test.describe('Mobile QR scanner FAB', () => {
     // `npub-qr-scan-error` at that point instead. No fixed wait
     // (gate-remediation Finding 3 / this Finding C, per CLAUDE.md's
     // documented e2e anti-pattern).
+    await expect(page.getByTestId('npub-qr-video')).toBeVisible();
     await expect(page.getByTestId('npub-qr-starting-overlay')).toBeHidden();
     await expect(page.getByTestId('npub-qr-scan-error')).toHaveCount(0);
 

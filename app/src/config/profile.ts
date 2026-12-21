@@ -1,4 +1,4 @@
-import { MAX_NAME_BYTES, truncateUtf8 } from '@/src/lib/contactCard';
+import { MAX_NAME_BYTES, truncateUtf8 } from '@/src/lib/displayName';
 
 /**
  * Authoritative nickname cap: the contact-card format's 32-UTF-8-byte name
@@ -13,7 +13,7 @@ export const NICKNAME_MAX_BYTES = MAX_NAME_BYTES;
  * Cap a nickname to {@link NICKNAME_MAX_BYTES} UTF-8 bytes at save time,
  * cutting only on codepoint boundaries (a German umlaut counts as 2 bytes, an
  * emoji as 4 — never split mid-character). Delegates the byte counting and
- * truncation to `contactCard.truncateUtf8` (S1) — this is a thin profile-side
+ * truncation to `displayName.truncateUtf8` (S1) — this is a thin profile-side
  * adapter, NOT a second byte-cap implementation. `capped` reports whether the
  * input exceeded the limit so the UI can surface a translated notice.
  */

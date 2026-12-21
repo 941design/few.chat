@@ -27,6 +27,23 @@ This app is configured for static export via Next.js, so it does not use API rou
 - Shared-group members are persisted into a contacts list for direct messaging.
 - Contacts can be hidden or archived from that list. Hidden contacts stay in storage and can be revealed and unarchived later.
 
+## Loading artwork and the QR scanner
+
+The shared theme registry stores [fallback artwork paths](../docs/themes/authoring-guide.md#6-banner-and-asset-options).
+A successful dynamic header render should make no requests to `/theme-banners/`.
+
+The scan tab and inline scan buttons open a dialog immediately. Opening it loads
+`QrScanBody`, which handles the camera and resolves contact and invitation links.
+The dialog offers a retry if the download fails. The shared QR modal also
+loads the camera only in scan mode. QR image generation lives separately in
+`src/lib/generateQrDataUrl.ts`. Keep the profile name helpers
+in `src/lib/displayName.ts` so startup code can use them independently of the
+contact-card codec. Other features can still load shared dependencies separately.
+
+To check the request behavior, run the Playwright specs `banner-decor` and
+`mobile-qr-scanner-fab`. The `qr-scan-invite-camera` spec exercises decoding and
+navigation using a simulated camera.
+
 ## Measuring startup
 
 Run these commands from the repository root with Node.js, npm and Chrome or Chromium installed. Use `make playwright` for the project browser, or set `CHROME_PATH` to a browser executable.

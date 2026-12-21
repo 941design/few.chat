@@ -7,9 +7,9 @@ below was verified against the actual source (`schema.ts`, `contrast.ts`,
 earlier design draft. If anything here ever disagrees with the code, the code wins;
 please file a fix.
 
-A theme is **one self-contained folder** under `app/src/themes/<id>/` containing a
-single `manifest.ts` file. Adding a theme that composes existing treatments requires
-**no edits to any shared file** — you drop a folder, the build picks it up.
+Each theme has a manifest at `app/src/themes/<id>/manifest.ts`. Put its
+fallback artwork in `app/public/theme-banners/<id>.svg`. The build discovers
+the manifest automatically.
 
 ## Table of contents
 
@@ -40,7 +40,9 @@ app/src/themes/
   registry.generated.ts     # GENERATED — do not hand-edit
   index.ts                   # public API
   <your-theme-id>/
-    manifest.ts               # <- this is the only file you author
+    manifest.ts
+app/public/theme-banners/
+  <your-theme-id>.svg       # static fallback
 ```
 
 To add a theme:
@@ -51,7 +53,8 @@ To add a theme:
 3. **`id` MUST equal the folder name** (`calm/manifest.ts` exports `id: 'calm'`,
    `minecraft/manifest.ts` exports `id: 'minecraft'`, etc.) — the build's drift check
    fails if they diverge.
-4. Run the validation gate locally (§9) before committing.
+4. Add the fallback SVG and reference its public path (§6).
+5. Run the validation gate locally (§9) before committing.
 
 Nothing else needs to change unless the theme introduces a new font family (§5).
 The registry, the picker and the Chakra theme object are all derived automatically
@@ -146,7 +149,7 @@ See §3 for the full catalog.
 | `nav` | `ElevationName` | yes |
 | `surface` | `SurfacePatternName` | yes |
 | `iconSet` | `IconSetName` | yes |
-| `banner` | `string` (raw SVG markup) | yes |
+| `banner` | `string` (local SVG path or inline SVG markup) | yes |
 | `contentPanel` | `ContentPanelName` (`'panel'`) | no |
 | `overrides` | `{ card?; button?; nav?; surface?: Record<string, unknown> }` | no |
 
@@ -311,11 +314,17 @@ theme) for a future need to constrain a font's character subset.
 
 ## 6. Banner and asset options
 
-`treatments.banner` is a **raw inline SVG string** rendered as the theme's banner
-decoration (see the shipped manifests for worked examples — every one of `calm`,
-`playful`, `lego`, `minecraft`, `flower` embeds its own `<svg>...</svg>` literal
-here). There is no separate "asset" indirection — the manifest carries the SVG
-markup itself.
+`treatments.banner` supplies the static artwork. Save it as
+`app/public/theme-banners/<id>.svg` and set the manifest value to
+`/theme-banners/<id>.svg`. Use lowercase letters, digits and hyphens in the
+filename. For example, Lagoon uses `/theme-banners/lagoon.svg`. Check the
+SVG as a standalone image, including its XML namespace and viewBox.
+
+The browser requests this background only when it is displayed. A dynamic
+theme leaves the background empty during generation and uses the file if
+generation fails. Inline SVG markup remains supported for custom themes,
+but every inline banner adds bytes to the shared JavaScript bundle. The
+shipped theme tests require external files for catalog themes.
 
 `colors.backgroundImage` is an optional CSS `background-image` value (a gradient
 or repeating pattern string) applied to the app background. **It must stay

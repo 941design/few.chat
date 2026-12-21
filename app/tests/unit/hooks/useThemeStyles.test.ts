@@ -7,38 +7,16 @@
 // lookup path `useThemeStyles()` uses at runtime (`computeThemeStyles` takes
 // a real `AppThemeDefinition`, not a mock).
 //
-// spring is the only shipped theme: its per-surface treatments are all
-// `softDrop`/`none` (which resolve to empty BoxProps) and it declares no
-// content panel, so every surface style is `{}` and `contentPanelStyle` is
-// null. The banner-decor split contract and the manifest-content check below
-// carry the real weight of this suite.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { computeThemeStyles } from '@/src/hooks/useThemeStyles';
 import { APP_THEMES } from '@/src/lib/theme';
 import type { AppThemeName } from '@/src/lib/theme';
 
-// Treatment->BoxProps resolution is theme-agnostic given identical treatment
-// values — every theme (spring + the 7 themes.json watercolors) declares
-// softDrop/none and no content panel, so spring is a sufficient
-// representative. Per-new-theme schema validation lives in
-// themes-validation.test.ts.
+// Spring represents the surface treatments. Check every shipped fallback separately.
 const THEME_IDS: AppThemeName[] = ['spring'];
-
-// FROZEN expected per-surface BoxProps, hand-authored (never read back from
-// the treatments/* Records). spring uses softDrop/none everywhere, which
-// map to empty BoxProps, and declares no content panel.
-const FROZEN: Record<
-  AppThemeName,
-  {
-    card: Record<string, unknown>;
-    button: Record<string, unknown>;
-    nav: Record<string, unknown>;
-    surface: Record<string, unknown>;
-    contentPanel: Record<string, unknown> | null;
-  }
-> = {
-  spring: { card: {}, button: {}, nav: {}, surface: {}, contentPanel: null },
-};
+const BANNER_IDS = Object.keys(APP_THEMES) as AppThemeName[];
+const FROZEN = { card: {}, button: {}, nav: {}, surface: {}, contentPanel: null };
 
 describe('computeThemeStyles (AC-UX-1 / AC10): byte-identical per-theme BoxProps', () => {
   it.each(THEME_IDS)('%s: returns exactly the six ThemeStyles fields, no visualStyle/isFunTheme', (id) => {
@@ -52,15 +30,15 @@ describe('computeThemeStyles (AC-UX-1 / AC10): byte-identical per-theme BoxProps
 
   it.each(THEME_IDS)('%s: cardStyle/buttonStyle/navStyle/surfaceStyle match the FROZEN values', (id) => {
     const result = computeThemeStyles(APP_THEMES[id]);
-    expect(result.cardStyle).toEqual(FROZEN[id].card);
-    expect(result.buttonStyle).toEqual(FROZEN[id].button);
-    expect(result.navStyle).toEqual(FROZEN[id].nav);
-    expect(result.surfaceStyle).toEqual(FROZEN[id].surface);
+    expect(result.cardStyle).toEqual(FROZEN.card);
+    expect(result.buttonStyle).toEqual(FROZEN.button);
+    expect(result.navStyle).toEqual(FROZEN.nav);
+    expect(result.surfaceStyle).toEqual(FROZEN.surface);
   });
 
   it.each(THEME_IDS)('%s: contentPanelStyle matches the FROZEN value (null for the light spring theme)', (id) => {
     const result = computeThemeStyles(APP_THEMES[id]);
-    expect(result.contentPanelStyle).toEqual(FROZEN[id].contentPanel);
+    expect(result.contentPanelStyle).toEqual(FROZEN.contentPanel);
   });
 
   it('reflects treatments: a synthetic manifest with a raw card override changes the computed cardStyle', () => {
@@ -96,9 +74,9 @@ describe('computeThemeStyles (AC-UX-1 / AC10): byte-identical per-theme BoxProps
       expect(bannerDecorStyle!.boxProps).not.toHaveProperty('backgroundImage');
     });
 
-    it.each(THEME_IDS)('%s: style carries the data-URI backgroundImage, distinct top-level object from boxProps', (id) => {
+    it.each(BANNER_IDS)('%s: style carries the external backgroundImage, distinct top-level object from boxProps', (id) => {
       const { bannerDecorStyle } = computeThemeStyles(APP_THEMES[id]);
-      expect(bannerDecorStyle!.style.backgroundImage).toMatch(/^url\("data:image\/svg\+xml,/);
+      expect(bannerDecorStyle!.style.backgroundImage).toBe(`url("/theme-banners/${id}.svg")`);
       expect(bannerDecorStyle!.style.backgroundSize).toBe('100% 100%');
       expect(bannerDecorStyle!.style.backgroundRepeat).toBe('no-repeat');
       // Split contract: boxProps and style are two separate top-level keys,
@@ -109,14 +87,12 @@ describe('computeThemeStyles (AC-UX-1 / AC10): byte-identical per-theme BoxProps
       expect((bannerDecorStyle!.boxProps as Record<string, unknown>).style).toBeUndefined();
     });
 
-    it.each(THEME_IDS)('%s: the encoded banner content reproduces this theme\'s manifest banner SVG, proving it reflects the real manifest', (id) => {
-      const { bannerDecorStyle } = computeThemeStyles(APP_THEMES[id]);
-      const decoded = decodeURIComponent(bannerDecorStyle!.style.backgroundImage as string);
-      const collapsedManifestBanner = APP_THEMES[id].treatments.banner.replace(/\s+/g, ' ').trim();
-      // A distinctive slice of the manifest's own banner must appear in the
-      // decoded data URI — not re-deriving the SUT's encoding, checking the
-      // banner content matches the manifest it came from.
-      expect(decoded).toContain(collapsedManifestBanner.slice(0, 80));
+    it.each(BANNER_IDS)('%s: ships the referenced SVG outside the registry', (id) => {
+      const asset = APP_THEMES[id].treatments.banner;
+      expect(asset).toBe(`/theme-banners/${id}.svg`);
+      const svg = readFileSync(new URL(`../../../public${asset}`, import.meta.url), 'utf8');
+      expect(svg).toMatch(/^<svg .*viewBox="0 0 420 96"/);
+      expect(svg.trim()).toMatch(/<\/svg>$/);
     });
   });
 });

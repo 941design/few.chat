@@ -1,26 +1,5 @@
 import { test, expect, type Locator } from '@playwright/test';
-import { manifest as springManifest } from '../../src/themes/spring/manifest';
-
 const THEMES = ['spring'] as const;
-
-// Mirrors useDynamicBanner.ts's private encodeSvgDataUri / useThemeStyles.ts's
-// navBannerDecor transform byte-for-byte (whitespace-collapse + trim, then
-// encodeURIComponent) so these tests can compute the EXACT CSS
-// `backgroundImage` value a real browser renders for spring's frozen
-// static fallback SVG (`treatments.banner` in
-// app/src/themes/spring/manifest.ts), and reliably tell "still on the
-// static fallback" apart from "swapped to a freshly-generated SVG". A
-// substring/filter-id marker was rejected: the real generator draws its
-// filter-id suffix from a uniform [0, 9999) range, so over enough CI runs a
-// genuinely fresh dynamic render could coincidentally reproduce any single
-// numeric marker — an exact match against the full known static value has no
-// such collision risk.
-function encodeSvgDataUri(svg: string): string {
-  const collapsed = svg.replace(/\s+/g, ' ').trim();
-  return `url("data:image/svg+xml,${encodeURIComponent(collapsed)}")`;
-}
-
-const AQUARELLE_STATIC_BANNER_BG = encodeSvgDataUri(springManifest.treatments.banner);
 
 async function readBannerBackgroundImage(decor: Locator): Promise<string> {
   return decor.evaluate((el) => getComputedStyle(el).backgroundImage);
@@ -31,7 +10,7 @@ async function readBannerBackgroundImage(decor: Locator): Promise<string> {
 async function waitForDynamicBannerSwap(decor: Locator): Promise<void> {
   await expect.poll(async () => {
     const background = await readBannerBackgroundImage(decor);
-    return background.includes('data:image/svg+xml') && background !== AQUARELLE_STATIC_BANNER_BG;
+    return background.includes('data:image/svg+xml');
   }, { timeout: 15_000 }).toBe(true);
 }
 
@@ -58,6 +37,45 @@ async function waitForBannerToSettle(decor: Locator): Promise<string> {
   return previous as string;
 }
 
+test('only the selected fallback downloads when the banner worker fails', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('lp_settings_v1', JSON.stringify({ theme: 'lagoon', language: 'en' }));
+    window.Worker = new Proxy(window.Worker, {
+      construct(Worker, args) {
+        const worker = Reflect.construct(Worker, args);
+        if (args[1]?.name === 'few-banner') {
+          worker.postMessage = () => worker.dispatchEvent(new MessageEvent('message', { data: { ok: false } }));
+        }
+        return worker;
+      },
+    });
+  });
+  const requests: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/theme-banners/')) requests.push(path);
+  });
+  const fallback = page.waitForResponse('**/theme-banners/lagoon.svg');
+  await page.goto('/');
+  expect((await fallback).ok()).toBe(true);
+  await expect(page.getByTestId('nav-banner-decor')).toHaveCSS('background-image', /theme-banners\/lagoon\.svg/);
+  expect(requests).toEqual(['/theme-banners/lagoon.svg']);
+});
+
+test('decoration element is present on default theme', async ({ page }) => {
+  const fallbacks: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('/theme-banners/')) fallbacks.push(request.url());
+  });
+  await page.goto('/');
+
+  const decor = page.getByTestId('nav-banner-decor');
+  await expect(decor).toBeVisible();
+
+  await waitForDynamicBannerSwap(decor);
+  expect(fallbacks).toEqual([]);
+});
+
 test.describe('Nav banner decoration', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
@@ -66,16 +84,6 @@ test.describe('Nav banner decoration', () => {
         .filter((k) => k.startsWith('lp_'))
         .forEach((k) => localStorage.removeItem(k));
     });
-  });
-
-  test('decoration element is present on default theme', async ({ page }) => {
-    await page.goto('/');
-
-    const decor = page.getByTestId('nav-banner-decor');
-    await expect(decor).toBeVisible();
-
-    // Should have an SVG data-URI background-image
-    await expect.poll(() => readBannerBackgroundImage(decor)).toContain('data:image/svg+xml');
   });
 
   test('banner artwork follows the header when narrowing and widening without reload', async ({ page }) => {
@@ -124,7 +132,7 @@ test.describe('Nav banner decoration', () => {
     const navBox = await nav.boundingBox();
     expect(navBox).not.toBeNull();
 
-    // spring (the default, and only, theme) declares a dynamic banner, so
+    // Spring (the default theme) declares a dynamic banner, so
     // the decoration is the FULL-HEADER background layer (Layout's dynamic-
     // banner override), not the small corner box the removed static themes
     // used. It therefore spans the nav width — but it must be a purely
@@ -176,14 +184,12 @@ test.describe('Nav banner decoration', () => {
     await waitForDynamicBannerSwap(decor);
     const firstLoadBg = await readBannerBackgroundImage(decor);
     expect(firstLoadBg).toContain('data:image/svg+xml');
-    expect(firstLoadBg).not.toBe(AQUARELLE_STATIC_BANNER_BG);
 
     await page.goto('/');
     await expect(decor).toBeVisible();
     await waitForDynamicBannerSwap(decor);
     const secondLoadBg = await readBannerBackgroundImage(decor);
     expect(secondLoadBg).toContain('data:image/svg+xml');
-    expect(secondLoadBg).not.toBe(AQUARELLE_STATIC_BANNER_BG);
 
     // Non-determinism (AC-UX-1/AC-UX-6): two loads must produce visibly different
     // generated banners, not the same frozen static fallback served twice.

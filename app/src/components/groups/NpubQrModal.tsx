@@ -1,8 +1,11 @@
 import React from 'react';
 import { Modal, ModalBody, ModalContent, ModalHeader, ModalOverlay, Text, VStack } from '@chakra-ui/react';
-import NpubQrScanner from '@/src/components/groups/NpubQrScanner';
+import dynamic from 'next/dynamic';
+import ScannerLoading from '@/src/components/ScannerLoading';
 import QrCodeDisplay from '@/src/components/QrCodeDisplay';
 import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseButton';
+
+const NpubQrScanner = dynamic(() => import('./NpubQrScanner'), { ssr: false, loading: ScannerLoading });
 
 /**
  * S5 (epic: contact-pairing-code, AC-UI-1) — the validity-hint render gate.
@@ -121,7 +124,7 @@ export default function NpubQrModal({
                 </Text>
               )}
             </VStack>
-          ) : (
+          ) : isOpen && (
             <NpubQrScanner
               invalidPayloadMessage={invalidPayloadMessage ?? qrErrorMessage}
               permissionDeniedMessage={permissionDeniedMessage ?? qrErrorMessage}
