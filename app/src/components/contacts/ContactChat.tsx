@@ -56,6 +56,7 @@ import type { Reaction } from '@/src/lib/reactions/types';
 import { useDirectReactions } from '@/src/hooks/useDirectReactions';
 import {
   applyDeleteEditSignal,
+  loadReconciledDm,
   resolvePendingSignalsForSlot,
   type ChangeResult,
   type InboundDeleteEditRumor,
@@ -479,7 +480,7 @@ export default function ContactChat({
   useEffect(() => {
     let cancelled = false;
     const unsubscribe = subscribeStoreChangedFor('chat', threadId, () => {
-      loadMessages(threadId)
+      loadReconciledDm(threadId)
         .then(({ messages: stored }) => {
           if (cancelled) return;
           for (const msg of stored) knownMessageIdsRef.current.add(msg.id);
@@ -509,7 +510,7 @@ export default function ContactChat({
       const gone = new Set(persisted ? replacedIds : [...replacedIds, id]);
       if (gone.size > 0) setMessages((prev) => prev.filter((msg) => !gone.has(msg.id)));
       if (!persisted) return;
-      loadMessages(threadId)
+      loadReconciledDm(threadId)
         .then(({ messages: stored }) => {
           if (cancelled) return;
           for (const msg of stored) knownMessageIdsRef.current.add(msg.id);
@@ -538,7 +539,10 @@ export default function ContactChat({
       setLoadedThread(undefined);
       setHistoryFailure(undefined);
       try {
-        const { messages: stored, refetchIds } = await loadMessages(threadId, pubkeyHex);
+        // A failed local reconciliation must not publish unchecked rows or
+        // prevent the relay history and live subscriptions from starting.
+        const snapshot = await loadReconciledDm(threadId, pubkeyHex).catch(() => null);
+        const { messages: stored, refetchIds } = snapshot ?? { messages: [], refetchIds: [] };
         if (cancelled) return;
         for (const msg of stored) knownMessageIdsRef.current.add(msg.id);
         // S4 gate-remediation (finding 3a): filter tombstoned rows out of the very
@@ -550,48 +554,6 @@ export default function ContactChat({
         const pending = pendingOwnSendsFor(pubkeyHex, threadId);
         for (const { id, message } of pending) if (message) knownMessageIdsRef.current.add(id);
         setMessages((prev) => seedThreadMessages(prev, stored, threadId, pending));
-
-        // S4 ledger obligation: the pending-buffer/delete-marker TTL sweep
-        // (messageEdits/api.ts) is lazy — it only runs when applyDeleteEditSignal or
-        // resolvePendingSignalsForSlot is next called for this thread. Without an
-        // explicit trigger, a pending delete whose target never arrives could sit
-        // past its TTL without materializing into a durable marker until some
-        // unrelated future signal happens to touch this thread. Trigger a sweep on
-        // thread-open by calling resolvePendingSignalsForSlot with a sentinel id that
-        // can never match a real row (a real row id is always a 64-char hex rumor id,
-        // never empty) — it resolves to a no-op for that id but still runs the
-        // general thread sweep as a side effect. Fire-and-forget relative to init():
-        // this is bookkeeping hygiene, not on the critical path for first render.
-        //
-        // S4 gate-remediation (finding 3b): the sweep can itself tombstone a durably
-        // present row (self-heal materializing an expired pending/marker), but the
-        // stale un-tombstoned React copy would otherwise stay visible for the rest of
-        // the session since nothing else re-reads storage afterward. Await the sweep,
-        // then re-read storage once and merge it into state (never a blind replace —
-        // an in-flight optimistic send not yet persisted must survive), filtering
-        // tombstoned rows on the way out.
-        void (async () => {
-          try {
-            await resolvePendingSignalsForSlot(dmThread, '', '');
-          } catch {
-            // Sweep bookkeeping failure — non-fatal, nothing to reconcile.
-            return;
-          }
-          if (cancelled) return;
-          try {
-            const { messages: freshAfterSweep } = await loadMessages(threadId);
-            if (cancelled) return;
-            for (const msg of freshAfterSweep) knownMessageIdsRef.current.add(msg.id);
-            setMessages((prev) => {
-              const byId = new Map(prev.map((m) => [m.id, m] as const));
-              for (const m of freshAfterSweep) byId.set(m.id, m);
-              const merged = filterVisibleMessages(Array.from(byId.values())).sort((a, b) => a.createdAt - b.createdAt);
-              return overlayPendingSends(merged, threadId, pendingOwnSendsFor(pubkeyHex, threadId));
-            });
-          } catch {
-            // Best-effort reconciliation — a read failure here leaves state as-is.
-          }
-        })();
 
         // Story-04 (§3.4): coordinate refetch for non-canonical message ids.
         // loadMessages returns the malformed ids; we attempt a relay refetch
@@ -700,7 +662,8 @@ export default function ContactChat({
         for (const f of failures) {
           if (f?.issue === 'unavailable') console.warn('[dm-history] relay did not confirm the history query', f.relay ?? '');
         }
-        setHistoryFailure(failures.find(f => f?.issue === 'serviceUrl') ?? failures.find(f => f && f.issue !== 'unavailable'));
+        setHistoryFailure(failures.find(f => f?.issue === 'serviceUrl') ?? failures.find(f => f && f.issue !== 'unavailable')
+          ?? (snapshot ? undefined : { issue: 'incomplete' }));
 
         // Historical admission needs the same roster snapshot as live traffic.
         await Promise.race([

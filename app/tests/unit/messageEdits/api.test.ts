@@ -872,6 +872,25 @@ describe('AC-ORDER-4 — materialize-on-expiry', () => {
     expect(messages.find((m) => m.id === 'expiring-delete-slot')?.tombstoned).toBe(true);
   });
 
+  it('applies an expired edit if the real original wins the placeholder append', async () => {
+    const id = 'racing-original';
+    const key = 'few:messages:' + DM_THREAD_GROUP_ID;
+    await applyDeleteEditSignal(DM_THREAD, makeEditRumor({
+      tags: [['e', id, '', 'edit'], ['rev', String(BASE_TIME_SECONDS)]],
+    }));
+    vi.advanceTimersByTime(PENDING_SIGNAL_TTL_MS + 1);
+    // Simulate the other tab committing immediately after the sweep read.
+    const { get } = await import('idb-keyval');
+    vi.mocked(get).mockImplementationOnce(async readKey => {
+      expect(readKey).toBe(key);
+      idbStore.set(key, [makeOriginal(DM_THREAD_GROUP_ID, { id })]);
+      return [];
+    });
+    await applyDeleteEditSignal(DM_THREAD, sweepTrigger());
+    const { messages } = await loadMessages(DM_THREAD_GROUP_ID);
+    expect(messages).toMatchObject([{ id, content: 'edited text', edited: true }]);
+  });
+
   it('a pending edit-marked replacement whose original never arrives materializes under its slot id, WITHOUT the edited marker', async () => {
     await applyDeleteEditSignal(
       GROUP_THREAD,

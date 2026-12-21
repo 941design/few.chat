@@ -105,9 +105,15 @@ if (isGroups) {
 const port = await getFreePort();
 const baseUrl = `http://127.0.0.1:${port}`;
 
-// An explicit empty value preserves the public defaults in fast settings tests
-// even when Next loads the interactive .env.development file.
-const serverEnv = { ...process.env, NEXT_PUBLIC_RELAYS: process.env.NEXT_PUBLIC_RELAYS ?? "" };
+// Even local UI flows open an account. Keep startup independent of public
+// relays and give settings tests two defaults to remove and reset.
+const serverEnv = { ...process.env };
+const fastRelays = [];
+if (!isGroups && !serverEnv.NEXT_PUBLIC_RELAYS?.split(",").some(url => url.trim())) {
+  const { FakeRelay } = await import("@941design/nostr-events/transport/contract/conformance");
+  fastRelays.push(new FakeRelay(), new FakeRelay());
+  serverEnv.NEXT_PUBLIC_RELAYS = (await Promise.all(fastRelays.map(r => r.start()))).join(",");
+}
 if (isGroups) {
   serverEnv.NEXT_PUBLIC_RELAYS = `ws://localhost:${RELAY_PORT}`;
   serverEnv.NEXT_PUBLIC_BLOSSOM_BASE_URL = blossomOrigin;
@@ -128,6 +134,7 @@ devServer.stdout.on("data", (c) => { process.stdout.write(c); reloadDetector.fee
 devServer.stderr.on("data", (c) => { process.stderr.write(c); reloadDetector.feed(c); });
 
 function stopServer() {
+  for (const relay of fastRelays) void relay.stop();
   blossomProxy?.close();
   if (devServer.exitCode === null) {
     try {
@@ -187,6 +194,7 @@ try {
     stdio: "inherit",
     env: {
       ...process.env,
+      NEXT_PUBLIC_RELAYS: serverEnv.NEXT_PUBLIC_RELAYS,
       BASE_URL: baseUrl,
       E2E_GROUPS: process.env.E2E_GROUPS || "",
       E2E_BLOSSOM_HOST: blossomOrigin ? blossomHost : "",

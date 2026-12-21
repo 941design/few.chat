@@ -8,12 +8,13 @@
  * AC-16: kind-1059 event whose rumor has kind===14, pubkey!==own, created_at>lastRead
  *        → rememberContact + incrementDirectMessage exactly once.
  * AC-17: kind-1059 event whose unwrap throws → no side effects, no unhandled rejection.
- * AC-18: kind-1059 event whose rumor has kind!==14 → no side effects.
+ * AC-18: kind-1059 event whose rumor has kind!==14 → no unread notification.
  * AC-19: kind-1059 event re-delivered with different outer id but same inner rumor id
  *        → incrementDirectMessage called exactly once (seenRumorIds dedup).
  * AC-21: unit test file exists and covers AC-15 through AC-19.
  */
 
+import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APP_INBOX_KINDS, RESERVED_KINDS } from '@/src/lib/marmot/kinds';
 
@@ -128,7 +129,7 @@ vi.mock('@/src/lib/logger', () => {
 });
 
 const { unwrapAndOpen } = await import('@/src/lib/directMessages');
-const { incrementDirectMessage, incrementPendingContact } = await import('@/src/lib/unreadStore');
+const { getDirectMessageLastReadAt, incrementDirectMessage, incrementPendingContact } = await import('@/src/lib/unreadStore');
 const { rememberContact, isPendingConfirmation } = await import('@/src/lib/contacts');
 
 // ── Import SUT after mocks ─────────────────────────────────────────────────────
@@ -189,6 +190,43 @@ describe('subscribeDirectMessageNotifications', () => {
     );
     expect(kind1059Sub).toBeDefined();
     expect(kind1059Sub!.filter).toMatchObject({ kinds: [1059], '#p': [OWN_PUB] });
+  });
+
+  it.each([
+    ['delete', true], ['delete', false], ['edit', true], ['edit', false],
+  ] as const)('retains the reconciled %s in a closed thread (signal first: %s)', async (action, signalFirst) => {
+    const { buildDeleteRumor, buildEditReplacementRumor } = await import('@/src/lib/messageEdits/rumor');
+    const { directConversationId } = await import('@/src/lib/directMessages');
+    const { loadMessages } = await import('@/src/lib/marmot/chatPersistence');
+    const id = crypto.randomUUID().replaceAll('-', '').repeat(2);
+    const now = Math.floor(Date.now() / 1000);
+    const peerSecret = '12'.repeat(32);
+    const signal = action === 'delete' ? buildDeleteRumor(id, [], 14, now, peerSecret)
+      : buildEditReplacementRumor(id, now - 1, 'corrected', 14, now, peerSecret);
+    const original = {
+      id, kind: 14, pubkey: signal.pubkey, tags: [['p', OWN_PUB]], created_at: now - 1,
+      content: JSON.stringify({ type: 'text', text: 'original' }),
+    };
+    const ndk = makeFakeNdk();
+    const stop = subscribeDirectMessageNotifications({
+      ndk: ndk as never, ownPubkeyHex: OWN_PUB, privateKeyHex: OWN_PRIV, isAllowedSender: allowAll,
+    });
+    try {
+      const sub = ndk.subs.find(s => JSON.stringify(s.filter).includes('[1059]'))!;
+      for (const rumor of signalFirst ? [signal, original] : [original, signal]) {
+        if (!signalFirst && rumor === signal) vi.mocked(getDirectMessageLastReadAt).mockReturnValue(now * 1000);
+        vi.mocked(unwrapAndOpen).mockResolvedValueOnce(rumor);
+        await emitEvent(sub, { id: crypto.randomUUID(), kind: 1059 });
+      }
+      const { messages } = await loadMessages(directConversationId(signal.pubkey));
+      expect(messages.find(m => m.id === id)).toMatchObject(
+        action === 'delete' ? { tombstoned: true } : { content: 'corrected', edited: true },
+      );
+      expect(incrementDirectMessage).toHaveBeenCalledOnce();
+    } finally {
+      vi.mocked(getDirectMessageLastReadAt).mockReturnValue(0);
+      stop();
+    }
   });
 
   it('handles a gift-wrapped DM without requesting a publisher', async () => {

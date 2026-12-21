@@ -45,6 +45,7 @@ export interface Peer {
   history: ReturnType<typeof createMemoryHistoryBackend>;
   pubkey: string;
   inviter: ReturnType<typeof createContextSendingInviter>;
+  contextSends: Promise<string>[];
   view: PendingInvitationView;
   store: InviteContextStore;
   actions: InvitationActions;
@@ -115,7 +116,7 @@ export async function startPeer(secretHex: string, defaults: string[]): Promise<
   const discards: Peer['discards'] = [];
   let disposeBinding = () => {};
   const peer: Peer = {
-    input, account, history, pubkey, store, blocked, sends, errors, discards,
+    input, account, history, pubkey, store, blocked, sends, errors, discards, contextSends: [],
     view: undefined!, actions: undefined!, inviter: undefined!,
     cards: () => buildInvitationCardViewModels(view.pending(), store.snapshot(), LABEL, Date.now()).map((m) => m.displayName),
     disposeViews() {
@@ -137,7 +138,11 @@ export async function startPeer(secretHex: string, defaults: string[]): Promise<
         now: () => Date.now(),
         onError: (e) => void errors.push(e),
       });
-      peer.inviter = createContextSendingInviter({ inviter: createKeyPackageInviter({ lookup, queue: createGroupOpQueue({ syncTimeoutMs: 20_000 }) }), sender });
+      peer.inviter = createContextSendingInviter({
+        inviter: createKeyPackageInviter({ lookup, queue: createGroupOpQueue({ syncTimeoutMs: 20_000 }) }),
+        sender,
+        onContextSend: send => { peer.contextSends.push(send); },
+      });
 
       const invitations = current.handle.client.invitations;
       view = createPendingInvitationView({
@@ -193,5 +198,8 @@ export async function inviteWithContext(from: Peer, to: Peer, name: string) {
   from.account.attachGroup(group);
   const res = await from.inviter.inviteByPubkey(group as never, to.pubkey);
   if ('error' in res) throw new Error(`invite failed: ${JSON.stringify(res)}`);
+  // The Welcome commits before the independent name send completes. Observe
+  // that publication before starting the receiver check or changing relays.
+  expect(await Promise.all(from.contextSends.splice(0))).toEqual(['sent']);
   return { group, res };
 }

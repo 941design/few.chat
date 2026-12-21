@@ -138,8 +138,9 @@ export const INVALID_DEVICE_WIPE = 'invalid-checkpoint';
 export const DEVICE_WIPE_STARTED_EVENT = 'few:device-wipe-started';
 export { DEVICE_WIPE_KEY };
 
+export const GROUP_TAB_PREFIX = '["few-groups-v1",';
 export const DEVICE_WIPE_LOCAL_PREFIXES: readonly string[] = [BACKUP_STATUS_PREFIX, INTERRUPTED_TEXT_PREFIX,
-  DM_SEND_PREFIX, LEGACY_DISCOVERY_PREFIX, FOREIGN_INBOX_RELAY_LIST_PREFIX, KEY_PACKAGE_COVERAGE_PREFIX];
+  DM_SEND_PREFIX, LEGACY_DISCOVERY_PREFIX, FOREIGN_INBOX_RELAY_LIST_PREFIX, KEY_PACKAGE_COVERAGE_PREFIX, GROUP_TAB_PREFIX];
 
 // Wipe scope: this device (every account in this browser profile), not one
 // account's sign-out. What is enforced: every localStorage write call under

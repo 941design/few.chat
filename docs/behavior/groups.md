@@ -58,6 +58,10 @@ waiting tab offers no way to take access over itself. See [Contacts & direct mes
 for the separate DM behaviour. Deprecated groups (§9) are listed read-only in every tab;
 only the active tab can delete or recreate one.
 
+When cross-tab text sending is enabled, the active tab claims each request once.
+If local storage fails during a handoff, Few keeps an uncertain result distinct
+from a confirmed send. Checking the result never sends the text again.
+
 ## Receiving messages after reopening
 
 The app keeps accepted group events on this device before applying them to chat, polls,

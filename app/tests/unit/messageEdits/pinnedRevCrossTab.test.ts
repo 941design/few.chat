@@ -81,6 +81,66 @@ beforeEach(async () => {
   await tabA.idb.clear(); // a clean origin per test (shared default store)
 });
 
+it('invalidates a warmed original before another tab commits a deletion, even without slot metadata', async () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  });
+  try {
+    const thread = 'dm:' + AUTHOR;
+    const row = { groupId: thread, senderPubkey: AUTHOR, createdAt: Date.now(), content: 'first', id: 'fa'.repeat(32) };
+    await tabA.chat.appendMessage(thread, row);
+    tabA.chat.prefetchMessages('me', [thread]);
+    await Promise.resolve();
+    expect((await tabA.edits.loadReconciledDm(thread, 'me')).messages).toEqual([row]);
+    await tabB.chat.tombstoneMessage(thread, row.id, nowS());
+    expect((await tabA.edits.loadReconciledDm(thread, 'me')).messages[0].tombstoned).toBe(true);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each(['Web Locks', 'IndexedDB'])('a simultaneous append and deletion in separate tabs both survive with %s', async mode => {
+  const thread = 'dm:' + AUTHOR;
+  const row = { groupId: thread, senderPubkey: AUTHOR, createdAt: Date.now(), content: 'first', id: 'first' };
+  await tabA.chat.appendMessage(thread, row);
+  const tails = new Map<string, Promise<unknown>>();
+  const locks = {
+    request(name: string, run: () => Promise<unknown>) {
+      const result = (tails.get(name) ?? Promise.resolve()).then(run);
+      tails.set(name, result.catch(() => {}));
+      return result;
+    },
+  };
+  vi.stubGlobal('navigator', mode === 'Web Locks' ? { locks } : {});
+  vi.stubGlobal('window', {});
+  try {
+    await Promise.all([
+      tabA.chat.tombstoneMessage(thread, row.id, nowS()),
+      tabB.chat.appendMessage(thread, { ...row, id: 'second', content: 'second' }),
+    ]);
+    const stored = await tabA.chat.loadMessages(thread);
+    expect(stored.messages).toMatchObject([{ id: 'first', tombstoned: true }, { id: 'second', content: 'second' }]);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('preserves both pending deletes across tabs without Web Locks, including during row reconciliation', async () => {
+  vi.stubGlobal('navigator', {});
+  vi.stubGlobal('window', {});
+  try {
+    const thread = { kind: 'dm' as const, peerPubkeyHex: AUTHOR };
+    const key = 'dm:' + AUTHOR;
+    const ids = ['aa'.repeat(32), 'bb'.repeat(32)];
+    await Promise.all([tabA, tabB].map((tab, i) => tab.edits.applyDeleteEditSignal(thread,
+      tab.rumors.buildDeleteRumor(ids[i], [], 14, nowS(), PRIV))));
+    for (const id of ids) {
+      await tabB.chat.appendMessage(key, { id, groupId: key, senderPubkey: AUTHOR, createdAt: Date.now(), content: 'original' });
+    }
+    const result = await tabA.edits.loadReconciledDm(key);
+    expect(result.messages.map(row => row.tombstoned)).toEqual([true, true]);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 describe('pin inserts in two tabs at once', () => {
   it('both tabs\' pins survive (20 concurrent pairs)', async () => {
     const pairs = Array.from({ length: 10 }, (_, n) => [2 * n, 2 * n + 1] as const);

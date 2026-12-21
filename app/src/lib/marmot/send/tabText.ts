@@ -1,17 +1,38 @@
-import { del, delMany, get, getMany, keys, set, update } from 'idb-keyval';
+import { createStore, del, delMany, get, getMany, keys, set } from 'idb-keyval';
 import { isDeviceWipeFenced } from '../../deviceWipeLock';
 import type { Group } from '@/src/types';
 
 export const remoteTextEnabled = process.env.NEXT_PUBLIC_GROUP_REMOTE_TEXT === '1';
 export const tabTextPrefix = 'few:tab-text:';
 const lifetime = 10_000;
-export type TextOutcome = 'confirmed' | 'refused' | 'unknown';
+type TextOutcome = 'confirmed' | 'refused' | 'unknown';
 type Request = {
   groupId: string; createdAt: number; session: string; expires: number;
   content?: string; rumorId?: string; operationRef?: string; outcome?: TextOutcome; published?: boolean;
 };
 export type ExecuteText = (intent: Request & { content: string },
   bind: (prepared: { rumorId: string; operationRef?: string }) => Promise<void>) => Promise<TextOutcome>;
+
+// Same database as the default idb-keyval helpers. Observe the transaction
+// before reading so even an abort before the first result settles the caller.
+let mailboxStore: ReturnType<typeof createStore> | undefined;
+function modifyRequest(key: string, change: (row: Request | undefined) => Request): Promise<void> {
+  mailboxStore ??= createStore('keyval-store', 'keyval');
+  return mailboxStore('readwrite', store => new Promise<void>((resolve, reject) => {
+    const tx = store.transaction;
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Text request transaction aborted'));
+    const read = store.get(key);
+    read.onsuccess = () => {
+      try {
+        store.put(change(read.result), key);
+      } catch (error) {
+        reject(error);
+        tx.abort();
+      }
+    };
+  }));
+}
 
 const retention = 86_400_000;
 async function expired(account: string, before: number) {
@@ -29,7 +50,7 @@ export async function clearTabTexts(account: string, before = Infinity) {
   const rows = await getMany<Request>(ids);
   await Promise.all(ids.map(async (key, i) => {
     if (!rows[i]?.content || rows[i].expires + retention < before) return;
-    await update<Request>(key, row => {
+    await modifyRequest(key, row => {
       if (!row?.content || row.expires > Date.now()) throw new Error('Already claimed');
       return { ...row, content: undefined, outcome: 'unknown' };
     }).catch(() => {});
@@ -72,7 +93,7 @@ export async function reconcileTabTexts(account: string, groupId: string,
     if (!row?.rumorId || !row.operationRef || row.groupId !== groupId || row.outcome === 'confirmed') return;
     if ('echo' in evidence ? row.rumorId !== evidence.echo : !evidence.confirmed.has(row.operationRef)) return;
     const persisted = await stored(groupId, row.rumorId, account);
-    await update<Request>(key, current => {
+    await modifyRequest(key, current => {
       if (!current || current.operationRef !== row.operationRef) throw new Error('Request removed');
       return { ...current, published: true, outcome: persisted ? 'confirmed' : current.outcome };
     });
@@ -89,7 +110,7 @@ export function textMailbox(account: string, valid: () => boolean, post: (messag
     const row = await get<Request>(key);
     if (!row?.content || row.session !== session || !valid()) return;
 
-    await update<Request>(key, current => {
+    await modifyRequest(key, current => {
       if (!current || current.session !== session || current.content !== row.content || current.expires <= Date.now()
           || !valid()) throw new Error('Inactive text request');
 
@@ -101,7 +122,7 @@ export function textMailbox(account: string, valid: () => boolean, post: (messag
     try {
       if (!valid() || row.expires <= Date.now()) return;
       outcome = await execute({ ...row, content: row.content }, async ({ rumorId, operationRef }) => {
-        await update<Request>(key, current => {
+        await modifyRequest(key, current => {
           if (!current || current.session !== session || current.rumorId || !operationRef || !valid()
               || current.expires <= Date.now()) throw new Error('Cannot bind the text request');
           return { ...current, rumorId, operationRef };
@@ -110,7 +131,7 @@ export function textMailbox(account: string, valid: () => boolean, post: (messag
       });
     } catch { outcome = bound ? 'unknown' : 'refused'; }
     finally {
-      await update<Request>(key, current => {
+      await modifyRequest(key, current => {
         if (!current || current.session !== session || !valid()) throw new Error('Request expired');
         return current.outcome === 'confirmed' ? current : { ...current, outcome };
       });

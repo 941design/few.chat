@@ -131,11 +131,11 @@ describe('groups.tsx — InvitationCard wiring', () => {
   });
 
   it('renders invitation cards BEFORE joined-group cards inside the list block (AC-CARD-2, pinned at top)', () => {
-    const listBlockStart = GROUPS_PAGE_SOURCE.indexOf('data-testid="groups-list"');
+    const listBlockStart = GROUPS_PAGE_SOURCE.indexOf("'groups-list'");
     expect(listBlockStart).toBeGreaterThan(-1);
     const listBlockSource = GROUPS_PAGE_SOURCE.slice(listBlockStart);
     const invitationsSectionIdx = listBlockSource.indexOf('pending-invitations-section');
-    const groupsMapIdx = listBlockSource.indexOf('groups.map((group) => (');
+    const groupsMapIdx = listBlockSource.indexOf('listedGroups.map((group) => (');
     expect(invitationsSectionIdx).toBeGreaterThan(-1);
     expect(groupsMapIdx).toBeGreaterThan(-1);
     expect(invitationsSectionIdx).toBeLessThan(groupsMapIdx);

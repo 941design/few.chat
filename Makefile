@@ -125,9 +125,9 @@ test-e2e: ensure-playwright ## Run all Playwright E2E tests (with relay)
 	cd $(APP_DIR) && E2E_GROUPS=1 node scripts/run-e2e.mjs
 
 ## Run fast Playwright E2E tests (without relay)
-test-e2e-fast: ensure-playwright ## Run the non-relay Playwright bucket for development
+test-e2e-fast: ensure-playwright ## Run the fast Playwright bucket with in-process relays (no Docker)
 	@case " $(MAKECMDGOALS) " in *" test "*|*test-e2e-all*) : ;; *) \
-	  printf '\033[33m⚠ Partial e2e run (non-relay tests only).\n  Definitive gate: make test-e2e-all (or make test)\033[0m\n' ;; esac
+	  printf '\033[33m⚠ Partial e2e run (fast tests only).\n  Definitive gate: make test-e2e-all (or make test)\033[0m\n' ;; esac
 	cd $(APP_DIR) && node scripts/run-e2e.mjs
 
 ## E2E groups infrastructure

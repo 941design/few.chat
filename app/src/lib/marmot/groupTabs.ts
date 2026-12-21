@@ -1,6 +1,6 @@
 import { clearTabTexts, remoteTextEnabled, textMailbox, type ExecuteText } from './send/tabText';
-import { isDeviceWipeFenced } from '../deviceWipeLock';
-import { getDeviceResetGeneration } from '../storage';
+import { fencedSetItem, isDeviceWipeFenced } from '../deviceWipeLock';
+import { GROUP_TAB_PREFIX, getDeviceResetGeneration } from '../storage';
 
 export const mirrorGroups = process.env.NEXT_PUBLIC_GROUP_MIRROR !== '0';
 const transfer = process.env.NEXT_PUBLIC_GROUP_TRANSFER !== '0';
@@ -26,7 +26,8 @@ export function connectGroupTabs(account: string, generation: string | null, ref
   chatChanged: (id: string) => void = refresh,
   read?: (id: string, createdAt: number, messageId: string) => Promise<void>,
   canView: (id: string, createdAt: number) => boolean = () => false) {
-  const scope = JSON.stringify(['few-groups-v1', account, generation]);
+  // Preserve the JSON tuple used by tabs already open during an upgrade.
+  const scope = GROUP_TAB_PREFIX + JSON.stringify([account, generation]).slice(1);
   let channel: BroadcastChannel;
   try {
     if (typeof window === 'undefined') return null;
@@ -75,7 +76,7 @@ export function connectGroupTabs(account: string, generation: string | null, ref
       if (allowed) {
         grants.set(data.nonce, JSON.stringify([data.id, data.createdAt]));
         if (grants.size > 64) grants.delete(grants.keys().next().value!);
-        try { localStorage.setItem(grantsKey, JSON.stringify(Object.fromEntries(grants))); } catch { return; }
+        try { if (!fencedSetItem(grantsKey, JSON.stringify(Object.fromEntries(grants)))) return; } catch { return; }
       }
       post({ type: 'checked', nonce: data.nonce, allowed });
     }
@@ -150,9 +151,8 @@ export function connectGroupTabs(account: string, generation: string | null, ref
       if (!session || !candidate || busy || expires <= Date.now() || !valid()) return false;
       // A third tab may already be queued on the SDK lock. Publish a bounded
       // preference before release, and check it again after acquisition.
-      try { localStorage.setItem(scope, JSON.stringify({ id: candidate, until: Date.now() + ttl })); }
+      try { return fencedSetItem(scope, JSON.stringify({ id: candidate, until: Date.now() + ttl })); }
       catch { return false; }
-      return true;
     },
     defer() {
       const target = transfer && ticket();

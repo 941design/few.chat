@@ -28,8 +28,8 @@ import {
 } from '@/src/lib/directMessages';
 import { invalidateGiftHistory } from './dmHistory';
 import { openDmPlaneRumor } from '@/src/lib/dmPlaneRumor';
-import { hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
-import { resolvePendingSignalsForSlot } from '@/src/lib/messageEdits/api';
+import { DELETE_EDIT_RUMOR_KIND, hasEditMarkerTag } from '@/src/lib/messageEdits/rumor';
+import { applyDeleteEditSignal, resolvePendingSignalsForSlot } from '@/src/lib/messageEdits/api';
 import { appendMessage } from '@/src/lib/marmot/chatPersistence';
 import { createLogger } from '@/src/lib/logger';
 import {
@@ -43,7 +43,7 @@ import { isActiveView } from '@/src/lib/activeViewStore';
 import { announcePairedProfile, handleAuthenticatedPairingAck, PAIRING_ACK_KIND } from '@/src/lib/pairing/pairingAck';
 import { notifyStoreChangedLocally } from '@/src/lib/crossTab';
 import { isDeviceWipeFenced } from '@/src/lib/deviceWipeLock';
-import { DEVICE_WIPE_STARTED_EVENT } from '@/src/lib/storage';
+import { DEVICE_WIPE_STARTED_EVENT, getDeviceResetGeneration } from '@/src/lib/storage';
 
 const logger = createLogger('dm');
 
@@ -73,11 +73,12 @@ async function retainInboundDm(
     createdAt: meta.createdAtMs,
     ...(parsed.attachments ? { attachments: parsed.attachments } : {}),
   };
-  await appendMessage(threadId, message, signal);
+  const inserted = await appendMessage(threadId, message, signal);
   if (signal?.aborted || isDeviceWipeFenced()) return null;
-  if (isActiveView('dm', peer)) {
+  // A delete or edit can arrive before its original even in a closed thread.
+  if (inserted || isActiveView('dm', peer)) {
     await resolvePendingSignalsForSlot({ kind: 'dm', peerPubkeyHex: peer }, meta.id, peer);
-    if (!signal?.aborted && !isDeviceWipeFenced()) notifyStoreChangedLocally('chat', threadId);
+    if (!signal?.aborted && !isDeviceWipeFenced() && isActiveView('dm', peer)) notifyStoreChangedLocally('chat', threadId);
   }
   return { id: meta.id, createdAtMs: meta.createdAtMs };
 }
@@ -122,6 +123,7 @@ export function subscribeDirectMessageNotifications(params: NotificationRelays &
   const ownLower = ownPubkeyHex.toLowerCase();
   // Stopping NDK subscriptions cannot cancel an already-running async handler.
   let stopped = false;
+  const generation = getDeviceResetGeneration();
   const inactive = () => params.accountSignal?.aborted || isDeviceWipeFenced();
 
   // kind-4 dedup key: event id (the outer event is the DM itself)
@@ -228,9 +230,7 @@ export function subscribeDirectMessageNotifications(params: NotificationRelays &
         return;
       }
 
-      // Only kind-14 (NIP-17 chat messages) bump the DM bell.
-      // kind-7 reactions, kind-444 welcomes, kind-21059 join requests — silently skip.
-      if (rumor.kind !== CHAT_MESSAGE_KIND || hasEditMarkerTag(rumor.tags)) return;
+      if (rumor.kind !== CHAT_MESSAGE_KIND && rumor.kind !== DELETE_EDIT_RUMOR_KIND) return;
 
       const peer = rumor.pubkey.toLowerCase();
       if (peer === ownLower) return;
@@ -240,6 +240,18 @@ export function subscribeDirectMessageNotifications(params: NotificationRelays &
       // re-delivery of the same rumor id must not be falsely deduped.
       if (!isAllowedSender(peer)) {
         logger.info('dm:walled-garden-drop', { pubkey: peer.slice(0, 8), kind: 1059 });
+        return;
+      }
+
+      // Edits can carry the original timestamp. Apply them and deletions
+      // before the unread cutoff, without creating a message or ringing the bell.
+      if (rumor.kind === DELETE_EDIT_RUMOR_KIND || hasEditMarkerTag(rumor.tags)) {
+        const result = await applyDeleteEditSignal({ kind: 'dm', peerPubkeyHex: peer }, rumor, undefined, {
+          cancelled: () => inactive() || getDeviceResetGeneration() !== generation || !isAllowedSender(peer),
+        });
+        if (!inactive() && isActiveView('dm', peer) && (result.kind === 'delete' || result.kind === 'edit')) {
+          notifyStoreChangedLocally('chat', directConversationId(peer));
+        }
         return;
       }
 

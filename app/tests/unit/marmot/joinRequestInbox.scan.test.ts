@@ -2,7 +2,7 @@
 /**
  * Structural checks of S12 (source scans over app/src, comments stripped):
  *
- *  AC-AUTO-2   auto-accept has exactly one mechanism: no `keyPackages.offer` and no `expectWelcome` call exists in app/src.
+ *  AC-AUTO-2   auto-accept has exactly one mechanism: only explicit device recovery can offer a package. No path calls expectWelcome.
  *  AC-INBOX-2  kind 21063 is neither sent nor handled anywhere in app/src: it appears only as the retired-kind registry
  *              entry (kinds.ts).
  *  AC-JOIN-1   the inbox join-request path uses `sendInboxRumor` / `registerInboxHandler(21059)` and not a raw WebSocket publish.
@@ -35,9 +35,13 @@ describe('AC-AUTO-2: one auto-accept mechanism', () => {
   it('scans a non-trivial source tree', () => {
     expect(files.length).toBeGreaterThan(100);
   });
-  it('no keyPackages.offer and no expectWelcome in app/src', () => {
-    const offenders = files.filter((f) => /\bkeyPackages\s*\.\s*offer\b|\bexpectWelcome\b/.test(code(f))).map(rel);
-    expect(offenders).toEqual([]);
+  it('allows only the explicit device replacement offer and no expectWelcome calls', () => {
+    const offers = files.flatMap(file =>
+      [...code(file).matchAll(/\bkeyPackages\s*\.\s*offer\b/g)].map(() => rel(file)));
+    expect(offers).toEqual(['lib/marmot/deviceRecovery.ts']);
+    const recovery = code(join(MARMOT, 'deviceRecovery.ts')).match(/function requestRecovery\b[\s\S]*?^\}/m);
+    expect(recovery?.[0]).toMatch(/session\.client\.keyPackages\.offer\(/);
+    expect(files.filter(file => /\bexpectWelcome\b/.test(code(file))).map(rel)).toEqual([]);
   });
 });
 

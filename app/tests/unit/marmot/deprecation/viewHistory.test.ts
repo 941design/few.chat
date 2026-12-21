@@ -37,7 +37,7 @@ describe('history of a group without a live handle (AC-VIEW-1)', () => {
 
   it('the provider effect no longer gates the read on the handle', () => {
     const source = read('src/context/ChatStoreContext.tsx');
-    expect(source).toContain('loadGroupMessageUpdate(groupId)');
+    expect(source).toContain('loadGroupMessageUpdate(groupId, pubkey,');
     expect(source).not.toMatch(/if \(!groupId \|\| !group\) \{\s*setMessages\(\[\]\)/);
   });
 });
@@ -83,7 +83,7 @@ describe('activeGroups', () => {
 describe('page and chat store guards', () => {
   it('the active-view and manage-links effects skip a deprecated group', () => {
     const page = read('pages/groups.tsx');
-    expect(page).toContain("group?.id !== id || isDeprecated(group)) return;\n    setActiveView");
+    expect(page).toMatch(/group\?\.id !== id \|\| isDeprecated\(group\)\) return;\s*const update = \(\) => \{\s*if \(document\.visibilityState === 'visible' && document\.hasFocus\(\)\) \{\s*setActiveView/);
     expect(page).toContain('groupResolved: ready && !!group && !isDeprecated(group),');
     expect(page).toContain("group?.id !== id || isDeprecated(group)) return;\n    void markInviteExpiriesRead");
   });

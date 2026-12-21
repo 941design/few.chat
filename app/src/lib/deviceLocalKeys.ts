@@ -14,6 +14,8 @@
 export const UNREAD_LAST_READ_KEY = 'lp_unreadLastRead_v1';
 /** Per-DM-peer read markers (keys are peer pubkeys). */
 export const UNREAD_LAST_READ_DM_KEY = 'lp_unreadLastReadDM_v1';
+/** Random validity token shared by short-lived DM history snapshots. */
+export const DM_SNAPSHOT_KEY = 'lp_dmSnapshot_v1';
 /** DM self-heal bookkeeping (thread ids). */
 export const DM_HEALED_MARKER_KEY = 'lp_dmHealed_v1';
 /** TURN server configuration; may hold credentials. */
@@ -25,6 +27,7 @@ export const DEVICE_LOCAL_KEYS = [
   UNREAD_LAST_READ_KEY,
   UNREAD_LAST_READ_DM_KEY,
   DM_HEALED_MARKER_KEY,
+  DM_SNAPSHOT_KEY,
   TURN_CONFIG_KEY,
   CALL_ICE_OVERRIDE_KEY,
 ] as const;

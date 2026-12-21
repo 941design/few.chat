@@ -99,6 +99,9 @@ has changed or saving was stopped, and the new identity is backed up normally. O
 actually been handed to the relays it cannot be recalled. Other tabs and devices are not
 coordinated.
 
+A device wipe also removes group handoff tickets and temporary viewing approvals for
+all accounts in this browser profile, including entries left behind by closed tabs.
+
 **Messages arriving during a wipe are discarded.** From the moment device cleanup begins until
 the page reloads, this tab ignores incoming direct messages, the contact they would add and
 their read marks, and stops listening for new direct messages. Settings, contact,

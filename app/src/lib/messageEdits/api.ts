@@ -126,6 +126,7 @@
  * resolve call above.
  */
 
+import { withIndexedDbLock } from '../indexedDbLock';
 import { settleCleanup } from '@/src/lib/settleCleanup';
 import {
   PENDING_SIGNAL_CAP, PENDING_SIGNAL_TTL_MS, PRESSURE_KEY, discardPressureForThreads, evictOldestIfOverCap,
@@ -321,6 +322,9 @@ async function readArray<T>(key: string): Promise<T[]> {
   return stored ?? [];
 }
 
+// Reconciliation never consumes the opening view's one-shot legacy repair IDs.
+const readStored = (threadKey: string) => loadMessages(threadKey, undefined, 'raw');
+
 /**
  * Pending-signal-buffer-specific cap eviction. Identical "keep newest
  * PENDING_SIGNAL_CAP" policy to `evictOldestIfOverCap`, EXCEPT: an entry
@@ -345,7 +349,7 @@ async function evictOldestPendingIfOverCap(entries: PendingSignal[]): Promise<Pe
 
   for (const entry of toEvict) {
     if (now - entry.receivedAt < PENDING_SIGNAL_TTL_MS) continue; // unexpired — dropped bare, cap doing its job
-    const { messages } = await loadMessages(entry.threadKey);
+    const { messages } = await readStored(entry.threadKey);
     const knownRow = messages.find((m) => m.id === entry.targetId);
     await persistExpiredEntryEffect(entry, knownRow);
   }
@@ -1226,7 +1230,7 @@ async function persistExpiredEntryEffect(entry: PendingSignal, knownRow: ChatMes
     return;
   }
 
-  await appendMessage(entry.threadKey, {
+  const inserted = await appendMessage(entry.threadKey, {
     id: entry.targetId,
     content: entry.content,
     senderPubkey: entry.authorPubkeyHex,
@@ -1236,6 +1240,13 @@ async function persistExpiredEntryEffect(entry: PendingSignal, knownRow: ChatMes
     rev: entry.rev,
     materializedFromEdit: true,
   });
+  if (!inserted) {
+    // An original can win the append after the sweep took its snapshot.
+    // Reconcile against its actual author before consuming the queued edit.
+    const winner = (await readStored(entry.threadKey)).messages.find(row => row.id === entry.targetId);
+    if (!winner) throw new Error('Edit target unavailable during expiry');
+    return persistExpiredEntryEffect(entry, winner);
+  }
   await writeSlotMeta(entry.threadKey, entry.targetId, {
     lastRumorId: entry.rumorId,
     lastRev: entry.rev,
@@ -1311,9 +1322,10 @@ async function persistExpiredEntryEffect(entry: PendingSignal, knownRow: ChatMes
  * already-resolved slot. `applyDeleteEditSignal` passes no `skipTargetId` —
  * it has no specific slot of its own to protect at sweep time.
  */
-async function sweepExpiredForThreadKeyLocked(threadKey: string, skipTargetId?: string): Promise<void> {
+async function sweepExpiredForThreadKeyLocked(threadKey: string, skipTargetId?: string, snapshot?: ChatMessage[]) {
   const now = Date.now();
-  const { messages } = await loadMessages(threadKey);
+  const messages = snapshot ?? (await readStored(threadKey)).messages;
+  let changed = false;
 
   // ── Phase 1: marker-aware self-heal for known rows ────────────────────
   const pendingForThread = (await readPendingAll()).filter(
@@ -1336,6 +1348,7 @@ async function sweepExpiredForThreadKeyLocked(threadKey: string, skipTargetId?: 
     ]);
     if (stillPending.length === 0 && !stillMarked) continue; // already consumed as a rumor-id sibling earlier in this loop
     await resolveKnownRowAgainstStores(threadKey, knownRow, knownRow.senderPubkey);
+    changed = true;
   }
 
   // ── Phase 2: materialize-on-expiry for targets with no known row ──────
@@ -1356,7 +1369,9 @@ async function sweepExpiredForThreadKeyLocked(threadKey: string, skipTargetId?: 
     await recordRelease({ kind: 'expire', threadKey, rumorId: entry.rumorId, author: entry.authorPubkeyHex });
     await persistExpiredEntryEffect(entry, undefined);
     await removePendingByRumorId(entry.rumorId, entry.authorPubkeyHex);
+    changed = true;
   }
+  return changed;
 }
 
 // ─── Single global serialization queue ───────────────────────────────────
@@ -1380,10 +1395,29 @@ function serialize<T>(task: () => Promise<T>): Promise<T> {
     if (typeof navigator !== 'undefined' && navigator.locks) {
       return await navigator.locks.request('few-message-edits', task);
     }
+    // The fold can acquire a DM row lock, so this must use a distinct store.
+    if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+      return withIndexedDbLock('few-message-edits-lock', task);
+    }
     return await task();
   });
   globalQueue = run.catch(() => {});
   return run;
+}
+
+/**
+ * Reconcile the exact snapshot a DM view will render, including refreshes from
+ * another tab. An original can be persisted before its pending signal is folded.
+ * A later append belongs to the next refresh and has not passed this sweep.
+ */
+export function loadReconciledDm(threadKey: string, openingOwner?: string) {
+  return serialize(async () => {
+    const snapshot = await (openingOwner ? loadMessages(threadKey, openingOwner) : readStored(threadKey));
+    if (!await sweepExpiredForThreadKeyLocked(threadKey, undefined, snapshot.messages)) return snapshot;
+    const ids = new Set(snapshot.messages.map(row => row.id));
+    const { messages } = await readStored(threadKey);
+    return { messages: messages.filter(row => ids.has(row.id) || row.materializedFromEdit), refetchIds: snapshot.refetchIds };
+  });
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────
@@ -1532,6 +1566,8 @@ async function foldClassifiedSignal(
 
 /** Options of the live dispatch. */
 export interface ApplyDeleteEditOptions {
+  /** Recheck account lifetime after waiting for another tab to finish. */
+  cancelled?: () => boolean;
   carrierEventId?: string;
   /**
    * The history row's persisted first-append time (ms): THE clock of the dispatch, the very one `recomputeSlot` folds
@@ -1564,6 +1600,7 @@ export function applyDeleteEditSignal(
   options?: ApplyDeleteEditOptions,
 ): Promise<ChangeResult> {
   return serialize(async () => {
+    if (options?.cancelled?.()) return { thread, slotId: null, kind: 'discarded' as const };
     const senderPubkey = authorOf(thread, sender, rumor);
     const threadKey = groupIdFor(thread);
 
@@ -1592,12 +1629,13 @@ export function applyDeleteEditSignal(
       {
         thread,
         threadKey,
-        readRows: async () => (await loadMessages(threadKey)).messages,
+        readRows: async () => (await readStored(threadKey)).messages,
         // The base a recompute resets to is kept for EVERY group-thread write (sink-delivered and own optimistic: the
         // optimistic write mutates the row before its echo, so only it can capture the true original); never for a DM.
         captureOriginal: thread.kind === 'group',
         bufferedAtMs: Date.now(),
         carrierEventId: options?.carrierEventId,
+        cancelled: options?.cancelled,
       },
       rumor,
       senderPubkey,
@@ -1690,7 +1728,7 @@ export function recomputeSlot(
     // release that base originally caused.
     const currentBaseIds = record && !options?.withdrawnRumorIds?.length &&
       record.events.some((event) => event.kind === 'release' && event.threadKey === threadKey && slots.has(event.targetId))
-      ? new Set((await loadMessages(threadKey)).messages.map((m) => m.id)) : undefined;
+      ? new Set((await readStored(threadKey)).messages.map((m) => m.id)) : undefined;
     const surviving = record?.events.filter((event) => {
       if (event.kind === 'release' && event.threadKey === threadKey && slots.has(event.targetId) &&
         ((currentBaseIds && !currentBaseIds.has(event.targetId)) ||
@@ -1778,7 +1816,7 @@ export function recomputeSlot(
     for (const entry of projection.released) {
       if (cancelled?.()) return;
       if (!resets.get(entry.threadKey)?.has(entry.targetId) && original.released.some((e) => matches(e, entry))) continue;
-      const { messages } = await loadMessages(entry.threadKey);
+      const { messages } = await readStored(entry.threadKey);
       if (cancelled?.()) return;
       const base = messages.find((row) => row.id === entry.targetId);
       if (base) await persistExpiredEntryEffect(entry, base);
@@ -1896,7 +1934,7 @@ export function resolvePendingSignalsForSlot(
   return serialize(async () => {
     const threadKey = groupIdFor(thread);
 
-    const { messages } = await loadMessages(threadKey);
+    const { messages } = await readStored(threadKey);
     const row = messages.find((m) => m.id === slotId);
     if (!row) {
       // No row for this slot yet — nothing of its own to resolve. Still run

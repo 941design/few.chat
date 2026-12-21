@@ -147,11 +147,9 @@ describe('groups.tsx — OutboundJoinRequestCard wiring', () => {
     expect(emptyStateBlock?.[0]).toMatch(/outboundLoaded/);
   });
 
-  it('the list-render condition includes outboundRecords.length > 0 alongside groups.length > 0', () => {
-    const listMatch = GROUPS_PAGE_SOURCE.match(
-      /\(ready \|\| waitingForLease\) && \(groups\.length > 0[^)]*\)/,
-    );
-    expect(listMatch).not.toBeNull();
-    expect(listMatch?.[0]).toMatch(/outboundRecords\.length > 0/);
+  it('shows pending requests even with no joined groups once the account is ready or waiting for the lease', () => {
+    expect(GROUPS_PAGE_CODE).toMatch(/const showRequests = ready \|\| waitingForLease/);
+    expect(GROUPS_PAGE_CODE).toMatch(/listedGroups\.length > 0 \|\| \(showRequests && \(outboundRecords\.length > 0 \|\| invitations\.length > 0\)\)/);
+    expect(GROUPS_PAGE_CODE).toContain('showRequests && outboundRecords.map(');
   });
 });

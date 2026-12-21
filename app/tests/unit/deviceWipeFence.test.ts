@@ -186,6 +186,25 @@ describe('inbound DM during a device wipe', () => {
     expect(idb.size).toBe(0);
   });
 
+  it('drops an edit queued behind another tab when the device resets before the lock is granted', async () => {
+    const ndk = fakeNdk();
+    subscribe(ndk);
+    const wrap = ndk.subs.find(s => s.filter.kinds[0] === 1059)!;
+    openDmPlaneRumor.mockResolvedValueOnce({
+      ...dm, kind: 14, tags: [['e', message.id, '', 'edit'], ['rev', String(dm.created_at)]],
+    });
+    const request = vi.fn(async (_key: string, run: () => Promise<unknown>) => {
+      store.lp_deviceResetGeneration_v1 = 'next';
+      return run();
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+    try {
+      await Promise.all(wrap.handlers.map(h => h({ id: 'wrap' })));
+      expect(request).toHaveBeenCalledWith('few-message-edits', expect.any(Function));
+      expect(idb.size).toBe(0);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('drops a gift-wrapped DM whose unwrap resolves after the wipe started', async () => {
     const ndk = fakeNdk();
     const changed = vi.fn();

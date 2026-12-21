@@ -170,6 +170,8 @@ test('mobile contact chat reclaims the bottom navigation space while typing', as
 
 test('mobile group chat keeps navigation until the keyboard opens and restores it on dismissal', async ({ browser }) => {
   await computeTestKeypairs({ perTest: true });
+  // Group creation alone can use 30 seconds before the viewport checks begin.
+  test.setTimeout(60_000);
   const { context, page } = await newIdentityPage(browser, USER_A, 'Group admin');
   try {
     await page.goto('/groups');

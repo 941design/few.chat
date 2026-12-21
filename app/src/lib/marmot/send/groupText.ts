@@ -7,7 +7,7 @@ import { assertGroupNotDeprecated, type DeprecatedGroupPredicate } from '@/src/l
 import { registerPendingOwnSend } from '@/src/lib/pendingOwnSends';
 
 type Prepared = ReturnType<GroupRumorSender['prepare']>;
-export interface GroupTextDeps {
+interface GroupTextDeps {
   group: MarmotGroup;
   sender: GroupRumorSender;
   groupId: string;
@@ -16,7 +16,7 @@ export interface GroupTextDeps {
   isGroupDeprecated?: DeprecatedGroupPredicate;
   onPrepared?: (prepared: { rumorId: string; operationRef: Prepared['operationRef'] }) => Promise<void>;
 }
-export type GroupTextResult = { status: 'committed' | 'unknown' | 'failed' | 'empty'; rumorId?: string };
+type GroupTextResult = { status: 'committed' | 'unknown' | 'failed' | 'empty'; rumorId?: string };
 
 export async function performGroupSendMessage(content: string, deps: GroupTextDeps): Promise<GroupTextResult> {
   const { group, sender, groupId, pubkey, setMessages } = deps;

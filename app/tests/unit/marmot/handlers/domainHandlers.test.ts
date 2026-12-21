@@ -224,11 +224,14 @@ describe('AC-HIST-11: gates read the live group handle', () => {
   });
 
   describe('admin-only delete of an announcement (provider backed by the live group.admins)', () => {
-    it('only a live admin can delete an announcement row; the provider follows the live accessor', async () => {
+    it.each([
+      ['call notice', JSON.stringify({ type: 'call_notice', event: 'ended', callId: 'call', initiator: BOB }), true],
+      ['immutable rename', renamed, false],
+    ] as const)('checks the live admin and the notice type for a %s', async (_, content, deletable) => {
       const app = make();
       edits.registerGroupAdminsProvider(createGroupAdminsProvider(app.groupOf));
       app.live.admins = [BOB];
-      await app.sink.append(app.entry({ eventId: 'e1', account: BOB, content: renamed }));
+      await app.sink.append(app.entry({ eventId: 'e1', account: BOB, content }));
       const del = (eventId: string, account: string) =>
         app.entry({ eventId, kind: 5, account, content: '', tags: [['e', 'rumor-e1']], at: 1_700_000_000 + Number(eventId.slice(1)) });
       await app.sink.append(del('e2', MALLORY)); // not an admin
@@ -238,7 +241,7 @@ describe('AC-HIST-11: gates read the live group handle', () => {
       expect((await app.messages())[0].tombstoned).toBeFalsy();
       app.live.held = true;
       await app.sink.append(del('e4', BOB)); // a live admin
-      expect((await app.messages())[0].tombstoned).toBe(true);
+      expect(Boolean((await app.messages())[0].tombstoned)).toBe(deletable);
     });
   });
 });

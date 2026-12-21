@@ -353,7 +353,10 @@ describe('resetAllData', () => {
     await expect(resetAllData()).resolves.toBeUndefined();
   });
 
-  it('erases read markers, DM heal bookkeeping and call (TURN/ICE) config for the whole device', async () => {
+  it('erases group tab coordination, read markers, DM heal bookkeeping and call (TURN/ICE) config for the whole device', async () => {
+    store['["few-groups-v1","alice",null]'] = 'ticket';
+    store['["few-groups-v1","bob","previous"]:views'] = 'approvals';
+    store['lp_dmSnapshot_v1'] = 'warm';
     store['lp_unreadLastRead_v1'] = '{"group-1":1}';
     store['lp_unreadLastReadDM_v1'] = '{"peer-pubkey":1}';
     store['lp_dmHealed_v1'] = '["thread"]';

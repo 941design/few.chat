@@ -44,7 +44,7 @@ export function browserPeerStatus(account: string, groups: ReadonlyArray<Pick<Gr
 export function browserDmRecoveryDeps(account: string, privateKeyHex: string, groups: ReadonlyArray<Pick<Group, 'memberPubkeys'>> = []): DmRecoveryDeps {
   return {
     account,
-    isStored: async (threadId, id) => (await loadMessages(threadId)).messages.some((m) => m.id === id),
+    isStored: async (threadId, id) => (await loadMessages(threadId, undefined, 'raw')).messages.some((m) => m.id === id),
     publish: async (rumor, peerPubkeyHex) => {
       const ndk = await connectNdk(privateKeyHex);
       await publishPrebuiltRumor({ ndk, privateKeyHex, peerPubkeyHex, rumor });

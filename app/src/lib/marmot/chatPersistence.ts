@@ -6,8 +6,9 @@ import { tabTextPrefix } from './send/tabText';
  * in the default idb-keyval store.
  */
 
+import { withIndexedDbLock } from '../indexedDbLock';
 import { HistoryPrefetch } from '../historyPrefetch';
-import { DM_HEALED_MARKER_KEY } from '@/src/lib/deviceLocalKeys';
+import { DM_HEALED_MARKER_KEY, DM_SNAPSHOT_KEY } from '@/src/lib/deviceLocalKeys';
 import { fencedSetItem, isDeviceWipeFenced } from '@/src/lib/deviceWipeLock';
 import { parseStructured } from './parseStructured';
 import { settleCleanup } from '@/src/lib/settleCleanup';
@@ -137,7 +138,30 @@ const MESSAGE_KEY_PREFIX = 'few:messages:';
 const messageRevisions = new Map<string, number>();
 
 // Read raw rows only. DM self-healing produces one-shot refetch IDs for ContactChat.
-const snapshots = new HistoryPrefetch<ChatMessage[] | undefined>();
+type Snapshot = { rows: ChatMessage[] | undefined; token?: string };
+const snapshots = new HistoryPrefetch<Snapshot>();
+
+// BroadcastChannel invalidation can arrive after a sibling opens a thread.
+// Issue a shared, content-free token under the same row lock as writers.
+// Revoking it before a write can only discard a cache hit if the write fails.
+function snapshotToken(create = false): string | undefined {
+  try {
+    const current = localStorage.getItem(DM_SNAPSHOT_KEY);
+    if (current) return current;
+    if (create) {
+      const token = crypto.randomUUID();
+      if (fencedSetItem(DM_SNAPSHOT_KEY, token)) return token;
+    }
+  } catch { /* Without shared storage, read the current thread directly. */ }
+}
+
+function invalidateDmSnapshots(key: string) {
+  if (!key.startsWith('few:messages:dm:')) return;
+  // Browsers without shared storage cannot warm a DM snapshot. If a
+  // token is readable, require its revocation before changing the rows.
+  if (snapshotToken()) localStorage.removeItem(DM_SNAPSHOT_KEY);
+}
+
 let snapshotOwner: string | undefined;
 
 export function invalidatePrefetchedMessages(id?: string) {
@@ -153,7 +177,15 @@ export function prefetchMessages(owner: string, ids: string[]) {
   async function worker() {
     while (!stopped && owner === snapshotOwner && next < Math.min(ids.length, 64)) {
       const id = ids[next++];
-      await snapshots.warm(id, () => get<ChatMessage[]>(storageKey(id)));
+      const read = async (): Promise<Snapshot> => ({ rows: await get<ChatMessage[]>(storageKey(id)) });
+      if (id.startsWith('dm:')) {
+        await snapshots.warm(id, () => serialised(id, async () => {
+          const token = snapshotToken(true);
+          return { ...await read(), token };
+        }), snapshot => !!snapshot.token);
+      } else {
+        await snapshots.warm(id, read);
+      }
     }
   }
   void worker();
@@ -184,18 +216,25 @@ async function set(key: string, value: unknown): Promise<boolean> {
   // A write that starts after a device wipe began would land after its store was
   // cleared. Only `set` is fenced: the wipe's own clears go through del/delMany.
   if (isDeviceWipeFenced()) return false;
+  invalidateDmSnapshots(key);
   await idbSet(key, value);
   bumpRevisionOfKey(key);
   return true;
 }
 
 async function del(key: string): Promise<void> {
+  invalidateDmSnapshots(key);
   await idbDel(key);
   bumpRevisionOfKey(key);
 }
 
 async function delMany(deleted: string[]): Promise<void> {
+  const dm = deleted.find(key => key.startsWith('few:messages:dm:'));
+  if (dm) invalidateDmSnapshots(dm);
   await idbDelMany(deleted);
+  // Bulk cleanup does not hold each thread lock. A tab may have warmed
+  // another snapshot while the delete transaction was queued.
+  if (dm) invalidateDmSnapshots(dm);
   for (const key of deleted) bumpRevisionOfKey(key);
 }
 
@@ -371,8 +410,7 @@ function enqueueSelfHealRewrite(
   threadId: string,
   ownPubkeyHex: string,
 ): Promise<void> {
-  const prev = appendQueues.get(key) ?? Promise.resolve();
-  const next = prev.then(async () => {
+  return serialised(threadId, async () => {
     const freshest = (await get<ChatMessage[]>(key)) ?? [];
     const { messages: reHealed, needsRewrite: stillNeedsRewrite } = selfHealMessages(
       threadId,
@@ -383,12 +421,6 @@ function enqueueSelfHealRewrite(
       await set(key, reHealed);
     }
   });
-  const settled = next.catch(() => {});
-  appendQueues.set(key, settled);
-  settled.then(() => {
-    if (appendQueues.get(key) === settled) appendQueues.delete(key);
-  });
-  return next;
 }
 
 /**
@@ -409,14 +441,15 @@ function enqueueSelfHealRewrite(
 export async function loadMessages(
   groupId: string,
   openingOwner?: string,
+  mode: 'repair' | 'raw' = 'repair',
 ): Promise<{ messages: ChatMessage[]; refetchIds: string[] }> {
   const read = () => get<ChatMessage[]>(storageKey(groupId));
-  const stored = openingOwner && openingOwner === snapshotOwner && !isDeviceWipeFenced()
-    ? await snapshots.open(groupId, read) : await read();
-  const messages = stored ?? [];
+  const snapshot = openingOwner && openingOwner === snapshotOwner && !isDeviceWipeFenced()
+    ? await snapshots.open(groupId, async () => ({ rows: await read() })) : { rows: await read() };
+  const messages = (snapshot.token && snapshot.token !== snapshotToken() ? await read() : snapshot.rows) ?? [];
 
-  // Group threads: no self-heal
-  if (!groupId.startsWith('dm:')) {
+  // Background reads must leave the one-shot recovery IDs for the opening view.
+  if (mode === 'raw' || !groupId.startsWith('dm:')) {
     return { messages, refetchIds: [] };
   }
 
@@ -565,7 +598,17 @@ async function insertIfAbsentLocked(groupId: string, message: ChatMessage, decli
 function serialised<T>(groupId: string, task: () => Promise<T>): Promise<T> {
   const key = storageKey(groupId);
   const prev = appendQueues.get(key) ?? Promise.resolve();
-  const next = prev.then(task);
+  // Each write replaces a whole thread. Without a shared lock a second tab
+  // appending a message can overwrite an edit or resurrect a deleted row.
+  // Never acquire the edit lock here: reconciliation already holds it.
+  const next = prev.then(async () => {
+    if (!groupId.startsWith('dm:')) return task();
+    if (globalThis.navigator?.locks) return await navigator.locks.request(key, task);
+    if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+      return withIndexedDbLock('few-dm-writes-lock', task);
+    }
+    return task();
+  });
   const settled: Promise<void> = next.then(() => {}, () => {});
   appendQueues.set(key, settled);
   settled.then(() => {
@@ -857,8 +900,7 @@ export function updateMessageInPlace(
   options?: { captureOriginal?: boolean; cancelled?: () => boolean },
 ): Promise<void> {
   const key = storageKey(groupId);
-  const prev = appendQueues.get(key) ?? Promise.resolve();
-  const next = prev.then(async () => {
+  return serialised(groupId, async () => {
     const existing = (await get<ChatMessage[]>(key)) ?? [];
     if (options?.cancelled?.()) return;
     if (!groupId.startsWith('dm:')) {
@@ -871,12 +913,6 @@ export function updateMessageInPlace(
     await set(key, updatedRows);
     notifyThread(groupId);
   });
-  const settled = next.catch(() => {});
-  appendQueues.set(key, settled);
-  settled.then(() => {
-    if (appendQueues.get(key) === settled) appendQueues.delete(key);
-  });
-  return next;
 }
 
 /**
@@ -1007,8 +1043,7 @@ export function tombstoneMessage(
   }
 
   const key = storageKey(groupId);
-  const prev = appendQueues.get(key) ?? Promise.resolve();
-  const next = prev.then(async (): Promise<boolean> => {
+  return serialised(groupId, async () => {
     const existing = (await get<ChatMessage[]>(key)) ?? [];
     if (options?.cancelled?.()) return false;
 
@@ -1033,15 +1068,6 @@ export function tombstoneMessage(
     notifyThread(groupId);
     return true;
   });
-  const settled = next.then(
-    () => {},
-    () => {},
-  );
-  appendQueues.set(key, settled);
-  settled.then(() => {
-    if (appendQueues.get(key) === settled) appendQueues.delete(key);
-  });
-  return next;
 }
 
 /**
@@ -1072,8 +1098,7 @@ export function removeMessages(groupId: string, ids: readonly string[], cancelle
   if (ids.length === 0) return Promise.resolve(0);
   const key = storageKey(groupId);
   const dropSet = new Set(ids);
-  const prev = appendQueues.get(key) ?? Promise.resolve();
-  const next = prev.then(async (): Promise<number> => {
+  return serialised(groupId, async () => {
     const existing = (await get<ChatMessage[]>(key)) ?? [];
     if (cancelled?.()) return 0;
     const filtered = existing.filter((m) => !dropSet.has(m.id));
@@ -1083,31 +1108,15 @@ export function removeMessages(groupId: string, ids: readonly string[], cancelle
     notifyThread(groupId);
     return existing.length - filtered.length;
   });
-  const settled = next.then(() => {}, () => {});
-  appendQueues.set(key, settled);
-  settled.then(() => {
-    if (appendQueues.get(key) === settled) appendQueues.delete(key);
-  });
-  return next;
 }
 
 /** Remove all persisted messages for a group (e.g. on group leave). */
 export function clearMessages(groupId: string): Promise<void> {
   const key = storageKey(groupId);
-  const prev = appendQueues.get(key) ?? Promise.resolve();
-  const next = prev.then(async () => {
+  const next = serialised(groupId, async () => {
     const existed = (await get(key)) !== undefined;
     await del(key);
     if (existed) notifyThread(groupId);
-  });
-  const settled = next.then(
-    () => {},
-    () => {},
-  );
-  appendQueues.set(key, settled);
-  // Release only our own slot — a write queued behind us owns the slot now.
-  settled.then(() => {
-    if (appendQueues.get(key) === settled) appendQueues.delete(key);
   });
   // Edit/delete epic hygiene (S3 round-2 remediation finding 5): prune
   // messageEdits/api.ts's own pending-signal / delete-marker / slot-meta aux

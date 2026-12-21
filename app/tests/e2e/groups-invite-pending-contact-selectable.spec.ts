@@ -27,6 +27,7 @@ import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
+import { openGroupSettings } from './helpers/group-settings';
 import { createGroup, inviteContactViaPicker, seedContact } from './helpers/group-setup';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
@@ -141,6 +142,7 @@ test.describe.serial('Group invite picker', () => {
       const name = 'Multiple invitees';
       await createGroup(pageA, name);
       await pageA.locator('[data-testid^="group-card-"]', { hasText: name }).click();
+      await openGroupSettings(pageA);
       await pageA.getByTestId('invite-member-btn').click();
       const row = (key: string) => pageA.getByTestId(`invite-contact-row-${key}`);
       const bobRow = row(USER_B.pubkeyHex);

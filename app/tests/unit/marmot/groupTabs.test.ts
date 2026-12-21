@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { get, keys } from 'idb-keyval';
+import { get, keys, set } from 'idb-keyval';
 import { connectGroupTabs, holdGroupSession, trackedActions } from '@/src/lib/marmot/groupTabs';
 import { clearTabTexts, uncertainTexts, reconcileTabTexts, textMailbox, type ExecuteText } from '@/src/lib/marmot/send/tabText';
 import type { Group } from '@/src/types';
@@ -103,6 +103,39 @@ it.each(['confirmed', 'interrupted'] as const)('claims a duplicated notification
   }
   await clearTabTexts('alice');
   expect(await keys()).toEqual([]);
+});
+
+it('rejects a mailbox update aborted before the read and leaves the request available for reconciliation', async () => {
+  const key = 'few:tab-text:alice:' + Date.now() + ':test';
+  const row = { groupId: group.id, operationRef: 'ref', rumorId: 'message', outcome: 'unknown' };
+  await set(key, row);
+  const original = IDBObjectStore.prototype.get;
+  const read = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, id) {
+    const request = original.call(this, id);
+    if (id === key && this.transaction.mode === 'readwrite') this.transaction.abort();
+    return request;
+  });
+  const reconcile = () => reconcileTabTexts('alice', group.id, { echo: 'message' }, async () => true);
+  try {
+    await expect(reconcile()).rejects.toThrow('transaction aborted');
+    expect(await get(key)).toEqual(row);
+  } finally {
+    read.mockRestore();
+  }
+  await reconcile();
+  expect(await get(key)).toMatchObject({ outcome: 'confirmed' });
+  await clearTabTexts('alice');
+});
+
+it('does not publish a queued handoff after a device reset', () => {
+  const owner = connect(), follower = connect();
+  owner.setOwner(true);
+  follower.request!();
+  localStorage.setItem('lp_deviceResetGeneration_v1', 'changed');
+  expect(owner.shouldYield()).toBe(false);
+  expect(localStorage.getItem('["few-groups-v1","alice",null]')).toBeNull();
+  owner.close();
+  follower.close();
 });
 
 it('requires a current owner approval and rechecks the device generation', async () => {

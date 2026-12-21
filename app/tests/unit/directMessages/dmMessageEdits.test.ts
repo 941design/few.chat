@@ -91,7 +91,7 @@ const {
 } = await import('@/src/lib/directMessages');
 const { appendMessage, loadMessages } = await import('@/src/lib/marmot/chatPersistence');
 const { reconcileMessagesWithStorage } = await import('@/src/context/ChatStoreContext');
-const { applyDeleteEditSignal, resolvePendingSignalsForSlot } = await import('@/src/lib/messageEdits/api');
+const { applyDeleteEditSignal, loadReconciledDm, resolvePendingSignalsForSlot } = await import('@/src/lib/messageEdits/api');
 const { buildDeleteRumor, buildEditReplacementRumor, DELETE_EDIT_RUMOR_KIND } = await import('@/src/lib/messageEdits/rumor');
 const { NDKEvent } = await import('@nostr-dev-kit/ndk');
 // S4 gate-remediation (round-4, findings 1/5): pure functions extracted from
@@ -431,6 +431,31 @@ describe('inbound dispatch routing (re-derived predicate, mirrors ContactChat.ts
 // ── AC-ORDER-1: unknown-target retention (not silent discard) ────────────
 
 describe('inbound kind-5 for an unknown target is retained, not discarded (AC-ORDER-1)', () => {
+  it('a refresh between append and resolution hides a pending deletion and preserves legacy recovery for open', async () => {
+    const thread = directConversationId(bobPubHex);
+    const id = 'ab'.repeat(32);
+    const now = Math.floor(Date.now() / 1000);
+    const local = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => local.get(key) ?? null,
+      setItem: (key: string, value: string) => local.set(key, value),
+      removeItem: (key: string) => local.delete(key),
+    });
+    try {
+      const row = { groupId: thread, senderPubkey: bobPubHex, createdAt: now * 1000, content: 'original' };
+      await appendMessage(thread, { ...row, id: 'legacy' });
+      await applyDeleteEditSignal({ kind: 'dm', peerPubkeyHex: bobPubHex },
+        buildDeleteRumor(id, [], CHAT_MESSAGE_KIND, now, bobPrivHex));
+      await appendMessage(thread, { ...row, id });
+
+      const refresh = await loadReconciledDm(thread);
+      expect(refresh.messages.find(m => m.id === id)?.tombstoned).toBe(true);
+      const opening = await loadReconciledDm(thread, alicePubHex);
+      expect(opening.refetchIds).toEqual(['legacy']);
+      expect(opening.messages.find(m => m.id === id)?.tombstoned).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('a real gift-wrapped delete for a never-seen message id is buffered as pending', async () => {
     const threadKey = directConversationId(bobPubHex);
     const nowSeconds = Math.floor(Date.now() / 1000);

@@ -295,7 +295,7 @@ test.describe('Group delivery across sessions', () => {
       await sender.getByTestId('chat-send-btn').click();
       await expect(unread).toHaveText('1');
       await expect(nav).toHaveText('1');
-      await card.getByRole('link').click();
+      await card.getByRole('link', { name: GROUP_NAME }).click();
       await expect(recipient.getByTestId('chat-scroll-container').getByText(message, { exact: true })).toBeVisible();
       await expect(nav).toHaveCount(0);
     }
@@ -347,7 +347,7 @@ test.describe('Group delivery across sessions', () => {
       expect.soft(pgB.getByTestId('groups-nav-badge')).toHaveText('1', deliveryTimeout),
       expect.soft(card.getByTestId(`group-unread-badge-${groupId}`)).toHaveText('1', deliveryTimeout),
     ]);
-    await card.getByRole('link').click();
+    await card.getByRole('link', { name: GROUP_NAME }).click();
     const received = pgB.getByTestId('chat-scroll-container').getByText(message, { exact: true });
     await expect(received).toBeVisible(deliveryTimeout);
     await pgB.reload();

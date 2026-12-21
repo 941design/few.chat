@@ -1,4 +1,4 @@
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { mirroredThread } from '@/src/lib/marmot/mirroredThread';
 import { get } from 'idb-keyval';
 import { loadMessages, prefetchMessages, clearMessages } from '@/src/lib/marmot/chatPersistence';
@@ -8,10 +8,18 @@ import { connectInboxNdk, fetchEventsWithTimeout, type FetchResult } from '@/src
 vi.mock('idb-keyval', () => ({ get: vi.fn(), del: vi.fn(), set: vi.fn(), keys: vi.fn(async () => []) }));
 vi.mock('@/src/lib/ndkClient', () => ({ connectInboxNdk: vi.fn(), fetchEventsWithTimeout: vi.fn() }));
 
+afterEach(() => vi.unstubAllGlobals());
+
 it('reads group and DM rows before opening, preserving the DM repair request', async () => {
+  const tokens = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => tokens.get(key) ?? null,
+    setItem: (key: string, value: string) => tokens.set(key, value),
+    removeItem: (key: string) => tokens.delete(key),
+  });
   const read = vi.mocked(get).mockResolvedValue([{ id: 'legacy', content: 'hello' }]);
   prefetchMessages('alice', ['garden', 'dm:bob']);
-  await Promise.resolve();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   expect(read.mock.calls).toEqual([['few:messages:garden'], ['few:messages:dm:bob']]);
   expect((await mirroredThread('garden', 'alice')).cursor).toBe('legacy');
   expect((await loadMessages('dm:bob', 'alice')).refetchIds).toEqual(['legacy']);

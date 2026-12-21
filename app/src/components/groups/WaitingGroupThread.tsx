@@ -142,7 +142,7 @@ export default function WaitingGroupThread({ group, draft }: { group: Group; dra
 // Keep unresolved attempts visible when this page becomes the owner, or the
 // user returns after losing the original reply. Dismissal never retries a send.
 export function GroupDeliveryWarning({ group }: { group: Group }) {
-  const { groups: copy } = useCopy();
+  const { groups: copy, layout } = useCopy();
   const [unresolved, setUnresolved] = useState<string[]>([]);
   useEffect(() => {
     const owner = group.accountPubkey;
@@ -160,7 +160,7 @@ export function GroupDeliveryWarning({ group }: { group: Group }) {
   }, [group.id, group.createdAt, group.accountPubkey]);
   return unresolved.length ? <Alert status="warning">
     {copy.tabUnknown}
-    <CloseButton ml="auto" onClick={() => {
+    <CloseButton aria-label={layout.closeDialogLabel} ml="auto" onClick={() => {
       void delMany(unresolved).then(() => setUnresolved([])).catch(() => {});
     }} />
   </Alert> : null;

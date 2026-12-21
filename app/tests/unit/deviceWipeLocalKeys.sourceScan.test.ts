@@ -21,7 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { STORAGE_KEYS } from '@/src/types';
 import * as deviceLocalKeys from '@/src/lib/deviceLocalKeys';
-import { DEVICE_WIPE_LOCAL_PREFIXES } from '@/src/lib/storage';
+import { DEVICE_WIPE_LOCAL_PREFIXES, GROUP_TAB_PREFIX } from '@/src/lib/storage';
 import { DEVICE_WIPE_KEY, RESET_GENERATION_KEY } from '@/src/lib/deviceWipeLock';
 import { BACKUP_STATUS_PREFIX } from '@/src/lib/backup/status';
 import { INTERRUPTED_TEXT_PREFIX } from '@/src/lib/marmot/send/interruptedText';
@@ -33,7 +33,7 @@ const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../sr
 
 /** Wiped prefix constants, by name. Must cover DEVICE_WIPE_LOCAL_PREFIXES exactly. */
 const PREFIX_CONSTANTS: Record<string, string> = {
-  BACKUP_STATUS_PREFIX, INTERRUPTED_TEXT_PREFIX, DM_SEND_PREFIX, LEGACY_DISCOVERY_PREFIX,
+  BACKUP_STATUS_PREFIX, INTERRUPTED_TEXT_PREFIX, DM_SEND_PREFIX, LEGACY_DISCOVERY_PREFIX, GROUP_TAB_PREFIX,
   FOREIGN_INBOX_RELAY_LIST_PREFIX, KEY_PACKAGE_COVERAGE_PREFIX,
 };
 
@@ -60,6 +60,8 @@ const ALLOWLIST: Allowed[] = [
   { file: 'lib/backup/localState.ts', arg: /^key\b/, generic: true, reason: 'writeBackupLocalState helper; its callers are scanned' },
   { file: 'lib/knownPeers.ts', arg: /^KNOWN_PEERS_KEY\b/, via: /const KNOWN_PEERS_KEY = 'lp_knownPeers_v1'/, reason: 'local alias of STORAGE_KEYS.knownPeers (value asserted below)' },
   { file: 'lib/knownPeers.ts', arg: /^KNOWN_PEERS_MIGRATED_KEY\b/, via: /const KNOWN_PEERS_MIGRATED_KEY = 'lp_knownPeersMigrated_v2'/, reason: 'local alias of STORAGE_KEYS.knownPeersMigrated (value asserted below)' },
+  { file: 'lib/marmot/groupTabs.ts', arg: /^scope$/, via: /const scope = GROUP_TAB_PREFIX \+/, reason: 'account handoff ticket' },
+  { file: 'lib/marmot/groupTabs.ts', arg: /^grantsKey$/, via: /const scope = GROUP_TAB_PREFIX \+[\s\S]*const grantsKey = scope \+/, reason: 'view approvals under the same account scope' },
   { file: 'lib/dmInterruptedSend.ts', arg: /^prefix\(/, via: /const prefix = .*\$\{DM_SEND_PREFIX\}/, reason: 'builder over the wiped DM_SEND_PREFIX' },
   { file: 'lib/marmot/send/interruptedText.ts', arg: /^prefix\(/, via: /const prefix = .*\$\{INTERRUPTED_TEXT_PREFIX\}/, reason: 'builder over the wiped INTERRUPTED_TEXT_PREFIX' },
   { file: 'lib/marmot/client/keyPackageCoverage.ts', arg: /^coverageStorageKey\(/, via: /return KEY_PACKAGE_COVERAGE_PREFIX \+/, reason: 'builder over the wiped KEY_PACKAGE_COVERAGE_PREFIX' },

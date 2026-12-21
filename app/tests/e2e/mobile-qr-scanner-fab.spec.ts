@@ -84,14 +84,11 @@ test.describe('Mobile QR scanner FAB', () => {
   test('downloads the scanner body on demand and retries a failed download', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     let requests = 0;
-    // Identify the scanner by its own alert, independent of build-specific chunk IDs.
-    await page.route('**/_next/static/chunks/**/*.js*', async route => {
-      const response = await route.fetch();
-      if ((await response.text()).includes('qr-scan-unrecognised') && ++requests === 1) {
-        await route.abort();
-        return;
-      }
-      await route.fulfill({ response });
+    // next dev names the async chunk after the component. Intercept only
+    // this download so unrelated prefetches can finish or cancel normally.
+    await page.route(/\/_next\/static\/chunks\/[^/]*QrScanBody[^/]*\.js(?:\?.*)?$/, async route => {
+      if (++requests === 1) await route.abort();
+      else await route.continue();
     });
     await page.goto('/');
     const tab = page.getByTestId('qr-scan-fab');

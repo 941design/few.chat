@@ -102,6 +102,11 @@ each edit or delete carries a **revision stamp** (a wall-clock time), and the ru
 
 ## 6. Out-of-order and late signals
 
+Few processes incoming direct-message edits and deletions even while the conversation
+is closed. Opening the conversation applies locally held changes before showing cached
+messages, without waiting for a relay. An offline device can still show the last version
+it received until the deletion or edit reaches it.
+
 An edit or delete can arrive **before** the message it applies to. Unlike a reaction to an
 unknown message (which is dropped), an edit or delete is **held** and applied once its target
 arrives — dropping it would break the feature's promise.
