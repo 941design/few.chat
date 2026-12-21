@@ -32,6 +32,18 @@ async function expectMenuAccess(page: Page) {
   await expect(settings).toBeHidden();
 }
 
+test('desktop pages center their content and preserve narrower reading widths', async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const [route, width] of [['contacts', 800], ['groups', 800], ['settings', 800], ['info', 640], ['imprint', 640]] as const) {
+    await page.goto('/' + route);
+    const content = page.getByTestId(route + '-page');
+    await expect(content).toHaveCSS('width', `${width}px`, { timeout: 20_000 });
+    expect((await content.boundingBox())!.x).toBeCloseTo((1440 - width) / 2, 0);
+    await expectReflow(page);
+  }
+});
+
 test('shrinking a desktop window keeps scanning inline and navigation in the header', async ({ page }) => {
   await page.goto('/contacts');
   const scan = page.getByRole('button', { name: 'Scan contact card', exact: true });

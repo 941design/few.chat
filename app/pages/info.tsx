@@ -19,7 +19,7 @@ export default function InfoPage() {
       <Head>
         <title>{`${t.pageTitle} - ${copy.appName}`}</title>
       </Head>
-      <Box data-testid="info-page" maxW="640px">
+      <Box data-testid="info-page" maxW="640px" mx="auto">
         <NextLink href="/" passHref legacyBehavior>
           <Button as="a" variant="ghost" size="sm" mb={2}>
             ←
