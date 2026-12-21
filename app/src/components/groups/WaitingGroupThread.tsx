@@ -1,3 +1,4 @@
+import { snapshotGroupUnread } from '@/src/lib/unreadStore';
 import { Alert, CloseButton, Button, HStack, Textarea, Text, useToast } from '@chakra-ui/react';
 import { delMany } from 'idb-keyval';
 import { remoteTextEnabled, uncertainTexts } from '@/src/lib/marmot/send/tabText';
@@ -23,7 +24,8 @@ export default function WaitingGroupThread({ group, draft }: { group: Group; dra
   const viewport = React.useRef<HTMLDivElement>(null);
   const { verifyGroupView, reportGroupRead, sendTabText, accountPubkey, chatVersion, groupDataVersion } = useMarmot();
   const [generation] = useState(getDeviceResetGeneration);
-  const [snapshot, setSnapshot] = useState<{ key: string; cursor?: string; messages: ChatMessage[] }>();
+  const unreadRows = React.useMemo(() => snapshotGroupUnread(group.id, accountPubkey ?? ''), [group.id, accountPubkey]);
+  const [snapshot, setSnapshot] = useState<{ unread: Set<string>; key: string; cursor?: string; messages: ChatMessage[] }>();
   const initialRead = React.useRef(true);
   const [retrying, setRetrying] = useState(false);
   const [resumeVersion, setResumeVersion] = useState(0);
@@ -54,7 +56,7 @@ export default function WaitingGroupThread({ group, draft }: { group: Group; dra
       // Only the first authorized read can use the list snapshot. A resume,
       // lease check retry or cross-tab update always reads current storage.
       const owner = initialRead.current && !resumeVersion ? accountPubkey : undefined;
-      void mirroredThread(group.id, owner).then(async ({ cursor, messages }) => {
+      void mirroredThread(group.id, owner).then(async ({ cursor, messages, stored }) => {
         if (!current) return;
         initialRead.current = false;
         const row = await loadGroup(group.id, accountPubkey);
@@ -73,11 +75,11 @@ export default function WaitingGroupThread({ group, draft }: { group: Group; dra
           if (current) setSnapshot(undefined);
           return;
         }
-        setSnapshot({ key, cursor, messages });
+        setSnapshot(previous => ({ key, cursor, messages, unread: previous?.unread ?? new Set(unreadRows(stored).map(row => row.id)) }));
       }).catch(() => { if (current) setSnapshot(undefined); });
     }
     return () => { current = false; clearTimeout(retry); };
-  }, [authorized, key, verifyGroupView, accountPubkey, generation, group.id, group.createdAt, chatVersion, groupDataVersion, resumeVersion]);
+  }, [unreadRows, authorized, key, verifyGroupView, accountPubkey, generation, group.id, group.createdAt, chatVersion, groupDataVersion, resumeVersion]);
 
   useEffect(() => {
     if (!authorized || snapshot?.key !== key || !reportGroupRead || typeof IntersectionObserver === 'undefined') return;
@@ -122,7 +124,7 @@ export default function WaitingGroupThread({ group, draft }: { group: Group; dra
   }
   return <>
     <div ref={viewport}><ChatBox threadId={group.id} pubkey={accountPubkey} profileMap={{}}
-    messages={snapshot.messages} loading={false}
+    openingUnread={snapshot.unread} messages={snapshot.messages} loading={false}
     sendMessage={noAction} sendImageMessage={noAction} handleDeleteMessage={noAction} handleEditMessage={noAction}
     reactionsByMessageId={noReactions} allowMessageActions={false} allowPollMessages isGroupContext readOnly /></div>
     {sendTabText && <HStack>

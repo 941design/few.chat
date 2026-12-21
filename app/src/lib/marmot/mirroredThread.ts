@@ -7,5 +7,5 @@ export async function mirroredThread(groupId: string, openingOwner?: string) {
     .filter(message => !isHiddenPollMessage(message.content));
   // Capture append order before sorting the displayed rows by sender time.
   const cursor = rows.at(-1)?.id;
-  return { cursor, messages: rows.sort((a, b) => a.createdAt - b.createdAt) };
+  return { cursor, stored: messages, messages: rows.sort((a, b) => a.createdAt - b.createdAt) };
 }

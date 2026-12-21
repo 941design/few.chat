@@ -87,6 +87,8 @@ type ChatBoxProps = {
   threadId: string;
   pubkey: string;
   messages: ChatMessage[];
+  openingLastRead?: number;
+  openingUnread?: ReadonlySet<string>;
   loading: boolean;
   historyError?: string;
   onRetryHistory?: () => void;
@@ -225,7 +227,7 @@ class ChatMessageList extends React.Component<MessageListProps, unknown, Reactio
   }
 
   render() {
-    return <VStack ref={this.contentRef} spacing={0} align="stretch">{this.props.children}</VStack>;
+    return <VStack ref={this.contentRef} minH="var(--opening-history-height, auto)" spacing={0} align="stretch">{this.props.children}</VStack>;
   }
 }
 
@@ -236,6 +238,8 @@ export default function ChatBox({
   initialDraft,
   pubkey,
   messages,
+  openingLastRead,
+  openingUnread,
   loading,
   historyError,
   onRetryHistory,
@@ -313,7 +317,15 @@ export default function ChatBox({
   const isNearBottomRef = useRef(true);
   const isPinnedToBottomRef = useRef(true);
   const prevMsgCountRef = useRef(visibleMessages.length);
-  const initializedRef = useRef(false);
+  // Freeze the divider once history settles. Later deliveries use the live badge.
+  const opening = useMemo(() => ({ threadId, own: pubkey.toLowerCase() }), [threadId, pubkey]);
+  const markerRef = useRef<HTMLDivElement>(null);
+  const [boundary, setBoundary] = useState<{ opening: typeof opening; id?: string }>();
+  const initialized = boundary?.opening === opening;
+  const unreadId = initialized ? boundary.id : visibleMessages.find(row =>
+    isGroupContext ? openingUnread?.has(row.id) :
+      openingLastRead !== undefined && row.createdAt > openingLastRead && row.senderPubkey.toLowerCase() !== opening.own
+  )?.id;
   const prevPreviewUrl = useRef<string | null>(null);
   // Handle for the emoji picker so the keyboard shortcut can toggle it.
   const emojiPickerRef = useRef<EmojiComposerPickerHandle>({ toggle: () => {} });
@@ -368,20 +380,45 @@ export default function ChatBox({
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
   }, [threadId, removeAttachment, initialDraft, importedDraft]);
 
-  useEffect(() => {
-    if (!loading) {
-      initializedRef.current = true;
-      if (scrollRef.current) {
-        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-      }
+  // With only a few unread rows, allow the list to extend below them until
+  // the next delivery. Otherwise the browser clamps the divider to the bottom.
+  const lastId = visibleMessages.at(-1)?.id;
+  React.useLayoutEffect(() => {
+    const viewport = scrollRef.current;
+    return () => { viewport?.style.removeProperty('--opening-history-height'); };
+  }, [opening, lastId, unreadId]);
+
+  React.useLayoutEffect(() => {
+    const viewport = scrollRef.current;
+    if (!viewport || initialized) return;
+    if (loading && !visibleMessages.length) return;
+    const marker = markerRef.current;
+    if (marker) {
+      const top = marker.getBoundingClientRect().top;
+      const previous = marker.previousElementSibling;
+      // Leave context without letting a tall image push the divider offscreen.
+      const context = previous ? Math.min(top - previous.getBoundingClientRect().top, viewport.clientHeight / 3) : 0;
+      const target = Math.max(0, viewport.scrollTop + top - viewport.getBoundingClientRect().top - context - 8);
+      viewport.style.setProperty('--opening-history-height', `calc(100% + ${target}px)`);
+      viewport.scrollTop = target;
+    } else {
+      viewport.scrollTop = viewport.scrollHeight;
     }
-  }, [loading]);
+    const distance = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    isPinnedToBottomRef.current = distance <= 1;
+    isNearBottomRef.current = distance <= SCROLL_NEAR_BOTTOM_PX;
+    prevMsgCountRef.current = visibleMessages.length;
+    setShowBadge(false);
+    if (!loading) {
+      setBoundary({ opening, id: unreadId });
+    }
+  }, [initialized, opening, loading, unreadId, lastId, visibleMessages.length]);
 
   useEffect(() => {
     const newCount = visibleMessages.length;
     const hasNew = newCount > prevMsgCountRef.current;
     prevMsgCountRef.current = newCount;
-    if (!hasNew || !initializedRef.current) return;
+    if (!hasNew || !initialized) return;
     const el = scrollRef.current;
     if (!el) return;
     if (isNearBottomRef.current) {
@@ -390,7 +427,7 @@ export default function ChatBox({
     } else {
       setShowBadge(true);
     }
-  }, [visibleMessages]);
+  }, [visibleMessages, initialized]);
 
   useEffect(() => {
     const history = scrollRef.current;
@@ -867,7 +904,7 @@ export default function ChatBox({
           >
             {visibleMessages.map((msg, i) => {
               const prev = visibleMessages[i - 1];
-              const showAvatar = prev?.senderPubkey.toLowerCase() !== msg.senderPubkey.toLowerCase();
+              const showAvatar = msg.id === unreadId || prev?.senderPubkey.toLowerCase() !== msg.senderPubkey.toLowerCase();
               const showHeader = showAvatar || Math.abs(msg.createdAt - prev.createdAt) > HEADER_WINDOW_MS;
               const edited = shouldShowEditedMarker(msg);
               // Gate-remediation (S6, finding 8): case-insensitive compare, matching
@@ -885,8 +922,17 @@ export default function ChatBox({
               const aggregates = reactionsByMessageId.get(msg.id) ?? [];
 
               return (
+                <React.Fragment key={msg.id}>
+                {msg.id === unreadId && (
+                  <Flex ref={markerRef} data-testid="unread-marker" role="separator"
+                    aria-label={copy.groups.chatUnreadMessages} align="center" gap={3} mt={3}
+                    color="brand.500" fontSize="xs" fontWeight="semibold">
+                    <Box flex="1" borderTop="1px solid currentColor" />
+                    {copy.groups.chatUnreadMessages}
+                    <Box flex="1" borderTop="1px solid currentColor" />
+                  </Flex>
+                )}
                 <Flex
-                  key={msg.id}
                   data-testid={`msg-${msg.id}`}
                   gap={2}
                   mt={showHeader ? 3 : '2px'}
@@ -1087,6 +1133,7 @@ export default function ChatBox({
                     )}
                   </Flex>
                 </Flex>
+                </React.Fragment>
               );
             })}
           </ChatMessageList>

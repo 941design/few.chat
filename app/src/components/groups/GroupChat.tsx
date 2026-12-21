@@ -22,7 +22,7 @@ type GroupChatProps = {
 };
 
 export default function GroupChat({ initialDraft, threadId, pubkey, profileMap, isCurrentUserAdmin, readOnly }: GroupChatProps) {
-  const { messages, rowStatuses, retryMessage, sendMessage, sendImageMessage, sendReaction, loading, handleDeleteMessage, handleEditMessage } = useChatStore();
+  const { messages, openingUnread, rowStatuses, retryMessage, sendMessage, sendImageMessage, sendReaction, loading, handleDeleteMessage, handleEditMessage } = useChatStore();
 
   const visibleMessages = React.useMemo(
     () => messages.filter((message) => !isHiddenPollMessage(message.content)),
@@ -82,6 +82,7 @@ export default function GroupChat({ initialDraft, threadId, pubkey, profileMap, 
       messages={visibleMessages}
       rowStatuses={rowStatuses}
       retryMessage={readOnly ? undefined : retryMessage}
+      openingUnread={readOnly ? undefined : openingUnread}
       loading={loading}
       sendMessage={sendMessage}
       sendImageMessage={sendImageMessage}

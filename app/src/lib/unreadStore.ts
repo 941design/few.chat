@@ -459,6 +459,23 @@ export async function initUnreadCounts(groupIds: string[], ownPubkey: string) {
   await reconcileInit('counts', groupIds, countStoredUnread(ownPubkey));
 }
 
+type UnreadRow = { id: string; createdAt: number; senderPubkey: string; content: string };
+
+/** Capture before the page acknowledges the chat. Resolve cursors in storage order, before display sorting. */
+export function snapshotGroupUnread(groupId: string, ownPubkey: string) {
+  const marks = loadLastReadTimestamps();
+  const lastRead = marks[groupId] ?? 0;
+  const prefix = 'through:' + groupId + ':';
+  const cursor = Object.keys(marks).find(key => key.startsWith(prefix))?.slice(prefix.length);
+  const own = ownPubkey.toLowerCase();
+  return <T extends UnreadRow>(messages: readonly T[]) => {
+    const boundary = cursor === undefined ? -1 : messages.findIndex(row => row.id === cursor);
+    return messages.filter((row, index) =>
+      (cursor === undefined ? row.createdAt > lastRead : index > boundary) &&
+      String(row.senderPubkey ?? '').toLowerCase() !== own && !isHiddenPollMessage(row.content));
+  };
+}
+
 /**
  * The unread count of one group as persisted: stored rows newer than the
  * group's last-read mark and not authored by the local account. The ONE
@@ -467,27 +484,17 @@ export async function initUnreadCounts(groupIds: string[], ownPubkey: string) {
  * Reads the stored rows and last-read mark at call time.
  */
 function countStoredUnread(ownPubkey: string): (groupId: string) => Promise<number> {
-  const own = ownPubkey.toLowerCase();
   return async (groupId) => {
-    const marks = loadLastReadTimestamps();
-    const lastRead = marks[groupId] ?? 0;
-    const prefix = 'through:' + groupId + ':';
+    const unreadRows = snapshotGroupUnread(groupId, ownPubkey);
     // A failed storage read must not clear the badge: keep the current count.
     let readFailed = false;
     try {
       const { get } = await import('idb-keyval');
-      const messages: Array<{ id: string; createdAt: number; senderPubkey: string; content: string }> | undefined = await get(
+      const messages: UnreadRow[] | undefined = await get(
         `few:messages:${groupId}`,
       );
       if (messages && messages.length > 0) {
-        let count = 0;
-        const hasCursor = Object.keys(marks).some(key => key.startsWith(prefix));
-        const boundary = hasCursor ? messages.findIndex(row => marks[prefix + row.id] === lastRead) : -1;
-        for (const [index, m] of messages.entries()) {
-          const unread = hasCursor ? index > boundary : m.createdAt > lastRead;
-          if (unread && String(m.senderPubkey ?? '').toLowerCase() !== own && !isHiddenPollMessage(m.content)) count++;
-        }
-        return count;
+        return unreadRows(messages).length;
       }
     } catch {
       // Non-fatal — group messages may not exist yet

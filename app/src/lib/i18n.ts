@@ -348,6 +348,7 @@ export type Copy = {
     chatEmpty: string;
     chatPlaceholder: string;
     chatSend: string;
+    chatUnreadMessages: string;
     chatNewMessages: string;
     chatJustNow: string;
     chatMinutesAgo: (minutes: number) => string;
@@ -1164,6 +1165,7 @@ const copy: Record<LanguageCode, Copy> = {
       chatEmpty: 'No messages yet. Say hello!',
       chatPlaceholder: 'Type a message...',
       chatSend: 'Send message',
+      chatUnreadMessages: 'Unread messages',
       chatNewMessages: 'New messages',
       chatJustNow: 'just now',
       chatMinutesAgo: (minutes: number) => `${minutes}m ago`,
@@ -1862,6 +1864,7 @@ const copy: Record<LanguageCode, Copy> = {
       chatEmpty: 'Noch keine Nachrichten. Sag Hallo!',
       chatPlaceholder: 'Nachricht eingeben...',
       chatSend: 'Nachricht senden',
+      chatUnreadMessages: 'Ungelesene Nachrichten',
       chatNewMessages: 'Neue Nachrichten',
       chatJustNow: 'gerade eben',
       chatMinutesAgo: (minutes: number) => `vor ${minutes} Min.`,

@@ -49,7 +49,7 @@ import { persistOwnSend, retryBrowserDmSend } from '@/src/lib/dmSendRecoveryRunt
 import { forgetDmSend, rememberDmSend } from '@/src/lib/dmInterruptedSend';
 import { openDmPlaneRumor } from '@/src/lib/dmPlaneRumor';
 import type { ChatMediaAttachment } from '@/src/lib/media/imageMessage';
-import { markDirectMessagesRead } from '@/src/lib/unreadStore';
+import { getDirectMessageLastReadAt, markDirectMessagesRead } from '@/src/lib/unreadStore';
 import { setActiveView, clearActiveView } from '@/src/lib/activeViewStore';
 import { applyOptimistic, prepareOwnReaction, rollbackOptimistic, applyInboundRumor } from '@/src/lib/reactions/api';
 import type { Reaction } from '@/src/lib/reactions/types';
@@ -346,7 +346,10 @@ export default function ContactChat({
   useEffect(() => { blockedPeersRef.current = loadBlockedPeers(); }, [blockedPeersRevision]);
   const threadId = useMemo(() => directConversationId(peerPubkeyHex), [peerPubkeyHex]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loading, setLoading] = useState(true);
+  // The mount effect acknowledges this peer before the async history arrives.
+  const openingLastRead = useMemo(() => getDirectMessageLastReadAt(peerPubkeyHex), [peerPubkeyHex]);
+  const [loadedThread, setLoadedThread] = useState<string>();
+  const loading = loadedThread !== threadId;
   const [historyFailure, setHistoryFailure] = useState<RelayFailure>();
   const [historyAttempt, setHistoryAttempt] = useState(0);
   // Story-07: DM reactions read side (S2). Map<messageId, ReactionAggregate[]>.
@@ -362,7 +365,7 @@ export default function ContactChat({
     if (!onPeerMessageVisible) return;
     const { entry, reset } = peerReplyEntryForThread(peerReplyRef.current, threadId);
     peerReplyRef.current = entry;
-    if (reset) return; // `loading` is stale (previous thread) in this render
+    if (reset) return;
     const peer = peerPubkeyHex.toLowerCase();
     const peerMessageIds = visibleMessages
       .filter((message) => !message.tombstoned && message.senderPubkey.toLowerCase() === peer)
@@ -532,7 +535,7 @@ export default function ContactChat({
     let giftWrapSub: any = null;
 
     async function init() {
-      setLoading(true);
+      setLoadedThread(undefined);
       setHistoryFailure(undefined);
       try {
         const { messages: stored, refetchIds } = await loadMessages(threadId, pubkeyHex);
@@ -1011,7 +1014,7 @@ export default function ContactChat({
           setMessages((prev) => seedThreadMessages(prev, [], threadId, pending));
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setLoadedThread(threadId);
       }
     }
 
@@ -1386,6 +1389,7 @@ export default function ContactChat({
       pubkey={pubkeyHex}
       profileMap={profileMap}
       messages={visibleMessages}
+      openingLastRead={openingLastRead}
       loading={loading}
       historyError={historyFailure && describeRelayFailure(copy, historyFailure)}
       onRetryHistory={() => setHistoryAttempt(n => n + 1)}

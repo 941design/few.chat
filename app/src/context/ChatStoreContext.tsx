@@ -1,3 +1,4 @@
+import { snapshotGroupUnread } from '@/src/lib/unreadStore';
 import { performGroupSendMessage } from '@/src/lib/marmot/send/groupText';
 import { trackedActions } from '@/src/lib/marmot/groupTabs';
 /**
@@ -500,13 +501,15 @@ export function seedGroupMessages(groupId: string | null, group: unknown, pubkey
  * are filtered. It depends on the group id ALONE, so a deprecated group (no live handle) shows its history
  * (AC-VIEW-1).
  */
-export async function loadGroupMessageUpdate(groupId: string | null, owner?: string): Promise<(prev: ChatMessage[]) => ChatMessage[]> {
+export async function loadGroupMessageUpdate(groupId: string | null, owner?: string, onStored?: (rows: ChatMessage[]) => void): Promise<(prev: ChatMessage[]) => ChatMessage[]> {
   if (!groupId) return (prev) => prev;
   const { messages: stored } = await loadMessages(groupId, owner);
+  onStored?.(stored);
   return (prev) => reconcileMessagesWithStorage(prev, stored);
 }
 
 interface ChatStoreContextValue {
+  openingUnread?: ReadonlySet<string>;
   messages: ChatMessage[];
   rowStatuses: Map<string, 'sending' | 'failed' | 'confirmed'>;
   retryMessage: (id: string) => Promise<void>;
@@ -585,6 +588,8 @@ export function ChatStoreProvider({
     await groupSender.retry(group, id);
   }, [groupId, group, groupSender, isGroupDeprecated]);
   const [loading, setLoading] = useState(false);
+  const unreadRows = React.useMemo(() => snapshotGroupUnread(groupId ?? '', pubkey ?? ''), [groupId, pubkey]);
+  const [opening, setOpening] = useState<{ unreadRows: typeof unreadRows; ids: Set<string> }>();
   // Story-06: aggregated reactions per message id. Updated by the subscribeReactions listener.
   const [reactionsByMessageId, setReactionsByMessageId] = useState<Map<string, ReactionAggregate[]>>(new Map());
   // Ref to the current messages so the reactions subscription can read them
@@ -661,7 +666,11 @@ export function ChatStoreProvider({
     loadedGroupIdRef.current = threadKey;
     setLoading(true);
 
-    loadGroupMessageUpdate(groupId, pubkey)
+    loadGroupMessageUpdate(groupId, pubkey, (rows) => {
+      if (!active) return;
+      setOpening(previous => previous?.unreadRows === unreadRows ? previous :
+        { unreadRows, ids: new Set(unreadRows(rows).map(row => row.id)) });
+    })
       .then((update) => {
         if (!active) return;
         // S5: reconcileMessagesWithStorage's filterVisibleMessages pass
@@ -716,7 +725,7 @@ export function ChatStoreProvider({
     return () => {
       active = false;
     };
-  }, [groupId, group, pubkey]);
+  }, [groupId, group, pubkey, unreadRows]);
 
   // Re-read from IDB when MarmotContext persists a new chat message, or when
   // the S5 kind-5 handler / chatHandler's edit-marked-kind-9 branch reuses
@@ -870,7 +879,8 @@ export function ChatStoreProvider({
         rowStatuses,
         ...actions,
         reactionsByMessageId,
-        loading,
+        openingUnread: opening?.unreadRows === unreadRows ? opening.ids : undefined,
+        loading: loading || (!!groupId && loadedGroupIdRef.current !== `${pubkey ?? ''}:${groupId}`),
       }}
     >
       {children}
