@@ -184,7 +184,7 @@ export function resolveWorkerMessageOutcome(response: BannerWorkerResponse): str
  * wrapper carrying NO independent decision branches of its own — all
  * decisions happen in resolveDynamicBannerStyle above (Boundary Rule 7).
  *
- * On mount, and whenever `definition` changes identity (theme change —
+ * On mount, resize, and whenever `definition` changes identity (theme change —
  * `APP_THEMES[id]` entries are referentially stable per theme, so this does
  * NOT re-fire on unrelated re-renders), if `treatments.dynamic?.banner` is
  * present: generation now runs OFF the synchronous effect body (S5,
@@ -218,21 +218,15 @@ export function useDynamicBanner(
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    // Reset first: a fresh definition/mount must never keep a stale
-    // generatedSvg from a previous definition around while the new
-    // attempt is in flight (AC-UX-3a's "no broken/blank banner" story
-    // also covers a theme change that removes the dynamic declaration).
+    // Clear old theme art, but keep the current image during a resize.
     setGeneratedSvg(null);
     setFailed(false);
+  }, [definition]);
 
+  useEffect(() => {
     const dynamicBanner = definition.treatments.dynamic?.banner;
     if (!dynamicBanner) return;
 
-    // Wait for the header box's measured size before generating, so the SVG is
-    // drawn at exactly the box size (1:1) instead of an image stretched to fit.
-    // Layout.tsx measures the box on mount and re-renders with the size,
-    // re-firing this effect. Until then the banner is blank (pending). Measured
-    // once per load — a later window resize does not regenerate (by design).
     if (!(bannerSize && bannerSize.width > 0 && bannerSize.height > 0)) return;
 
     const params: BannerGenerationParams = {
@@ -242,7 +236,7 @@ export function useDynamicBanner(
     };
 
     // `cancelled` guards against a stale worker/fallback result from a
-    // superseded effect run (theme change, unmount) ever clobbering newer
+    // superseded effect run (resize, theme change, unmount) ever clobbering newer
     // state — set on cleanup, checked before every setGeneratedSvg call from
     // an async callback.
     let cancelled = false;
@@ -253,8 +247,8 @@ export function useDynamicBanner(
       // `null` here means a genuine generation failure (worker `ok:false` or a
       // fallback throw) — mark failed so the static fallback shows. A non-null
       // string is the generated art.
-      if (svg === null) setFailed(true);
-      else setGeneratedSvg(svg);
+      setFailed(svg === null);
+      setGeneratedSvg(svg);
     };
 
     try {

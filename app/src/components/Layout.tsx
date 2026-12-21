@@ -1,5 +1,5 @@
 import { BackupDot, NavigationBadge, ProfileLink } from './NavigationIndicators';
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Box,
   Flex,
@@ -17,7 +17,7 @@ import NextLink from 'next/link';
 import { useRouter } from 'next/router';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useThemeStyles, type ThemeStyles } from '@/src/hooks/useThemeStyles';
-import { useDynamicBanner } from '@/src/hooks/useDynamicBanner';
+import { useDynamicBanner, type BannerSize } from '@/src/hooks/useDynamicBanner';
 import { useAppTheme, useThemeReady } from '@/src/hooks/useMoodTheme';
 import ThemeIcon from '@/src/components/ThemeIcon';
 import { headerIconChipStyle } from '@/src/components/headerIconChip';
@@ -51,29 +51,45 @@ type LayoutProps = {
 const HeaderDecoration = React.memo(function HeaderDecoration({ bannerDecorStyle }: Pick<ThemeStyles, 'bannerDecorStyle'>) {
   const { activeThemeDefinition } = useAppTheme();
   const hydrated = useThemeReady();
-  // Measure the banner box's rendered size the moment it mounts, so the dynamic
-  // banner SVG is generated at exactly that size (1:1) rather than an image
-  // stretched to fit. For the dynamic-banner theme the box covers the WHOLE
-  // header (see the full-cover override below), so this is the header's size.
-  // A ref callback (not a mount effect) is used so the measure fires when the
-  // box actually appears — i.e. AFTER `hydrated` gates it in below.
-  // Regenerate-on-load only: a later window resize is intentionally NOT
-  // remeasured (the banner then stretches until the next load).
-  const [bannerSize, setBannerSize] = useState<{ width: number; height: number } | undefined>(undefined);
-  const measureBanner = useCallback((el: HTMLDivElement | null) => {
-    if (el) {
-      const r = el.getBoundingClientRect();
-      setBannerSize({ width: Math.round(r.width), height: Math.round(r.height) });
-    }
-  }, []);
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const [bannerSize, setBannerSize] = useState<BannerSize>();
   const dynamicBanner = useDynamicBanner(activeThemeDefinition, bannerSize);
   const activeBanner = dynamicBanner ?? bannerDecorStyle;
+  const observeBanner = hydrated && dynamicBanner?.hasDynamicBanner;
+
+  useEffect(() => {
+    const el = bannerRef.current;
+    if (!observeBanner || !el) return;
+
+    // Measure immediately after hydration, then wait for resizing to settle
+    // so dragging the window doesn't start a worker for every frame.
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      const width = Math.round(rect.width);
+      const height = Math.round(rect.height);
+      setBannerSize(prev => prev?.width === width && prev.height === height ? prev : { width, height });
+    };
+    measure();
+    let timer: number | undefined;
+    const scheduleMeasure = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 150);
+    };
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null;
+    if (observer) observer.observe(el);
+    else window.addEventListener('resize', scheduleMeasure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', scheduleMeasure);
+      window.clearTimeout(timer);
+    };
+  }, [observeBanner]);
 
   // Wait for the saved theme so a returning visitor never sees the default art.
   if (!hydrated || !activeBanner) return null;
   return (
     <Box
-      ref={measureBanner}
+      ref={bannerRef}
       data-testid="nav-banner-decor"
       {...activeBanner.boxProps}
       {...(dynamicBanner?.hasDynamicBanner
@@ -98,7 +114,12 @@ const HeaderDecoration = React.memo(function HeaderDecoration({ bannerDecorStyle
             sx: { mixBlendMode: 'multiply' },
           }
         : {})}
-      style={{ transition: 'background-image 0.3s ease-in-out', ...activeBanner.style }}
+      style={{
+        transition: 'background-image 0.3s ease-in-out',
+        ...activeBanner.style,
+        // Keep the previous artwork full-bleed until the new SVG arrives.
+        ...(dynamicBanner?.hasDynamicBanner && { backgroundSize: 'cover', backgroundPosition: 'center' }),
+      }}
     />
   );
 });

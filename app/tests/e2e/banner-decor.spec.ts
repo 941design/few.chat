@@ -78,6 +78,23 @@ test.describe('Nav banner decoration', () => {
     await expect.poll(() => readBannerBackgroundImage(decor)).toContain('data:image/svg+xml');
   });
 
+  test('banner artwork follows the header when narrowing and widening without reload', async ({ page }) => {
+    const decor = page.getByTestId('nav-banner-decor');
+    await expect(decor).toBeVisible();
+
+    for (const width of [1280, 390, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const box = await decor.boundingBox();
+      expect(box?.width).toBe(width);
+      await expect.poll(async () => {
+        const background = await readBannerBackgroundImage(decor);
+        // During the CSS transition Chromium can report a cross-fade of two URLs.
+        if (!background.startsWith('url(')) return null;
+        return decodeURIComponent(background).match(/viewBox="([^"]+)"/)?.[1];
+      }, { timeout: 15_000 }).toBe(`0 0 ${width} ${Math.round(box!.height)}`);
+    }
+  });
+
   test('decoration is positioned top-left and non-interactive', async ({ page }) => {
     await page.goto('/');
 
