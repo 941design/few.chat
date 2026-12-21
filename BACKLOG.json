@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "updated_at": "2026-12-20T15:58:20Z",
+  "updated_at": "2026-12-21T17:12:07Z",
   "epics": [
     {
       "path": "specs/epic-cancel-pending-invitations/",
@@ -679,6 +679,45 @@
       "behavior": "The site links app icons but has no web app manifest or guided install flow. On iOS and iPadOS, Home Screen apps can start with separate local storage. Cookie transfer does not carry over IndexedDB or localStorage (https://webkit.org/blog/14787/webkit-features-in-safari-17-2/). Restoring a Nostr identity alone cannot guarantee MLS group access or complete message history. See docs/behavior/backup-and-recovery.md and design-group-device-recovery.",
       "approach": "Add a standalone manifest using the existing icons. Compare a Settings-only action with a dismissible onboarding offer before identity creation. Keep browser use available. Trigger the native prompt on a tap when beforeinstallprompt is available. Otherwise guide iOS users through Share → Add to Home Screen → Open as Web App where available, or Mac Safari users through Add to Dock. Hide prompts in standalone mode. For existing accounts, explain storage isolation before install and offer continued browser use until a verified transfer or recovery path exists. Avoid silently creating a replacement identity. Treat offline caching, badges and notifications separately. Installation cannot keep relay connections alive during suspension.",
       "success_signal": "On iPhone, Android and desktop, test dismissal, retry and standalone launch. Existing users can verify identity, group messaging and history separately or safely resume the original session."
+    },
+    {
+      "slug": "reduce-full-size-avatar-transfers",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/src/components/AvatarThumbnail.tsx"
+      },
+      "text": "Serve smaller full-size catalog avatars",
+      "created_at": "2026-12-21",
+      "motivation": "High-density screens can select a much larger original for a small avatar.",
+      "behavior": "Three production 512 px PNGs transferred 151–233 KB each. The 144 px WebP thumbnails transferred 4–6 KB.",
+      "approach": "Compare 512 px WebP and AVIF variants. Preserve responsive thumbnails, PNG fallback and replacement by ID.",
+      "success_signal": "Verify smaller full-size transfers at comparable visual quality, thumbnail selection at low density and fallback on a missing variant."
+    },
+    {
+      "slug": "optimize-large-favicon",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "app/public/favicon-512x512.png"
+      },
+      "text": "Reduce the 512 px favicon transfer size",
+      "created_at": "2026-12-21",
+      "motivation": "Browsers selecting this icon download more bytes than the compressed shared app bundle.",
+      "behavior": "The deployed PNG transfers 434,515 bytes.",
+      "approach": "Optimize the source PNG or regenerate it with a smaller palette while preserving transparency and dimensions.",
+      "success_signal": "Compare deployed bytes before and after and visually check the icon at native and reduced sizes."
+    },
+    {
+      "slug": "cache-fingerprinted-javascript-immutably",
+      "scope": "quizzl",
+      "anchor": {
+        "path": "wrangler.toml"
+      },
+      "text": "Cache content-hashed JavaScript for one year",
+      "created_at": "2026-12-21",
+      "motivation": "Repeat visits can reuse unchanged bundles across releases.",
+      "behavior": "Production chunk responses specify max-age=14400 and must-revalidate.",
+      "approach": "Set public, max-age=31536000, immutable for content-hashed chunks only. Keep HTML, version checks and replaceable assets on their existing policies.",
+      "success_signal": "Verify deployed headers, cache reuse on repeat visits and fresh chunk URLs after a code change."
     }
   ],
   "archive": [
