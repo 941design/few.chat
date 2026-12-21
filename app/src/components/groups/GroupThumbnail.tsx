@@ -1,13 +1,14 @@
 import React from 'react';
 import { Flex } from '@chakra-ui/react';
 import ThemeIcon from '@/src/components/ThemeIcon';
+import { CARD_THUMBNAIL_SIZE } from '@/src/components/ThumbnailCard';
 
 export default function GroupThumbnail() {
   return (
     <Flex
       align="center"
       justify="center"
-      boxSize={16}
+      boxSize={CARD_THUMBNAIL_SIZE}
       flexShrink={0}
       borderWidth="1px"
       borderColor="borderSubtle"
@@ -16,7 +17,7 @@ export default function GroupThumbnail() {
       color="textMuted"
       data-testid="group-thumbnail"
     >
-      <ThemeIcon name="groups" size={28} />
+      <ThemeIcon name="groups" size={33} />
     </Flex>
   );
 }

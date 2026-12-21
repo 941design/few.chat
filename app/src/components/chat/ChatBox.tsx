@@ -52,13 +52,14 @@ import MemberAdmittedChatAnnouncement from '@/src/components/groups/MemberAdmitt
 import InviteLifecycleChatAnnouncement, {
   resolveInviteLifecycleSubjectDisplay,
 } from '@/src/components/groups/InviteLifecycleChatAnnouncement';
+import AvatarThumbnail from '@/src/components/AvatarThumbnail';
 import ImageAttachmentButton from '@/src/components/groups/ImageAttachmentButton';
 import ImageMessageBubble from '@/src/components/groups/ImageMessageBubble';
 import { ATTACHMENTS_ENABLED } from '@/src/config/features';
 
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
 const SCROLL_NEAR_BOTTOM_PX = 100;
-const CHAT_AVATAR_SIZE = '42px';
+const CHAT_AVATAR_SIZE = '63px';
 
 const AVATAR_COLORS = [
   'purple.500',
@@ -905,14 +906,14 @@ export default function ChatBox({
                       borderRadius="full"
                       bg={avatarImage ? 'white' : avatarColor}
                       color="white"
-                      fontSize="lg"
+                      fontSize="27px"
                       fontWeight="semibold"
                       borderWidth={avatarImage ? '1px' : 0}
                       borderColor="borderSubtle"
                       overflow="hidden"
                     >
                       {avatarImage ? (
-                        <Image src={avatarImage} alt={displayName} boxSize="33px" objectFit="contain" />
+                        <AvatarThumbnail src={avatarImage} sizes={CHAT_AVATAR_SIZE} alt={displayName} boxSize="full" objectFit="cover" />
                       ) : (
                         avatarInitial
                       )}

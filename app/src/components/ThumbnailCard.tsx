@@ -2,6 +2,8 @@ import React from 'react';
 import { Box, Flex, HStack, LinkBox, LinkOverlay, Text, VStack } from '@chakra-ui/react';
 import NextLink from 'next/link';
 
+export const CARD_THUMBNAIL_SIZE = '76px';
+
 export type ThumbnailCardProps = {
   thumbnail: React.ReactNode;
   title: string;
@@ -46,8 +48,11 @@ export default function ThumbnailCard({
     </HStack>
   );
   const row = (
-    <Flex align="start" gap={2}>
-      {thumbnail}
+    <Flex align="start" gap={1}>
+      {/* Reclaim 8px of padding and 4px of gap so the title stays in place. */}
+      <Box flexShrink={0} ms="-8px" mt="-6px" mb={footer ? 0 : '-6px'}>
+        {thumbnail}
+      </Box>
       <Flex
         flex={1}
         minW={0}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, type ButtonProps } from '@chakra-ui/react';
-import ThumbnailCard, { type ThumbnailCardProps } from '@/src/components/ThumbnailCard';
+import ThumbnailCard, { CARD_THUMBNAIL_SIZE, type ThumbnailCardProps } from '@/src/components/ThumbnailCard';
 import { ProfileAvatarThumb } from '@/src/components/ProfileSummary';
 import type { UserProfile } from '@/src/types';
 
@@ -57,7 +57,7 @@ export default function UserCard({
   return (
     <ThumbnailCard
       {...cardProps}
-      thumbnail={<ProfileAvatarThumb avatar={profile.avatar} displayName={title} size="64px" testId={avatarTestId} />}
+      thumbnail={<ProfileAvatarThumb avatar={profile.avatar} displayName={title} size={CARD_THUMBNAIL_SIZE} testId={avatarTestId} />}
       title={title}
       titleTestId={nameTestId}
       titleBadge={nameBadge}
