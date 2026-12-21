@@ -64,7 +64,7 @@ Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock, wri
 
 // ── Module imports (after mocks are set up) ────────────────────────────────
 
-const { submitInvite, buildInvitedAnnouncementContent } = await import(
+const { inviteContacts, submitInvites, submitInvite, buildInvitedAnnouncementContent } = await import(
   '@/src/components/groups/InviteMemberModal'
 );
 
@@ -309,5 +309,54 @@ describe('AC-PROD-2: approving a join-request (approveJoinRequestImpl / inviteBy
       'utf8',
     );
     expect(source).toMatch(/invite_lifecycle/);
+  });
+});
+
+describe('group contact invites', () => {
+  const alice = 'a'.repeat(64);
+  const bob = 'b'.repeat(64);
+  const carol = 'c'.repeat(64);
+
+  it('hides blocked identities even if a legacy active variant exists, and offers each other peer once', () => {
+    localStorage.setItem('lp_contacts_v1', JSON.stringify({
+      [alice]: {}, [bob]: {}, [bob.toUpperCase()]: { archivedAt: '2026-01-01' },
+      [carol]: {}, [carol.toUpperCase()]: {},
+    }));
+    expect(inviteContacts(alice).map(c => c.pubkeyHex.toLowerCase())).toEqual([carol]);
+  });
+
+  it('rechecks blocks between sequential invites and announces only successful additions', async () => {
+    localStorage.setItem('lp_contacts_v1', JSON.stringify({ [alice]: {}, [bob]: {}, [carol]: {} }));
+    const announce = vi.fn().mockResolvedValue(undefined);
+    const send = vi.fn(async () => {
+      await Promise.resolve();
+      localStorage.setItem('lp_contacts_v1', JSON.stringify({
+        [alice]: {}, [bob]: { archivedAt: '2026-01-01' }, [carol]: {},
+      }));
+      return { ok: true };
+    });
+    const result = await submitInvites(
+      [alice, bob, carol],
+      key => inviteContacts(null).some(c => c.pubkeyHex === key),
+      key => submitInvite(key, GROUP_ID, send, announce),
+    );
+    expect(result).toEqual({ failures: [{ key: bob, error: 'unavailable' }], retry: [], sent: 2 });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(announce.mock.calls.map(([content]) => JSON.parse(content).pubkey)).toEqual([alice, carol]);
+  });
+
+  it('continues past exceptions, rejected invites and undelivered welcomes, identifying each failure', async () => {
+    const invite = vi.fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ ok: false, error: 'timeout' })
+      .mockResolvedValueOnce({ ok: false, undelivered: true })
+      .mockResolvedValueOnce({ ok: true });
+    const result = await submitInvites([alice, bob, carol, 'd'], () => true, invite);
+    expect(invite).toHaveBeenLastCalledWith('d');
+    expect(result.retry).toEqual([alice, bob]);
+    expect(result.sent).toBe(1);
+    expect(result.failures).toEqual([
+      { key: alice }, { key: bob, error: 'timeout' }, { key: carol, undelivered: true },
+    ]);
   });
 });

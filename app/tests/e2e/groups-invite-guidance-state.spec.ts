@@ -5,14 +5,7 @@
 // message + `/contacts` link INSTEAD OF the row-based `invite-contact-list`
 // picker.
 //
-// The zero-selectable precondition is constructed deliberately, not
-// incidentally: a contact IS seeded (proving listContacts() and the
-// predicate actually ran against real local storage, not an empty/unfetched
-// state), but that contact is then blocked, so the predicate's output has
-// exactly one entry with `selectable: false`. This is a stronger precondition
-// than "a brand-new user with literally zero contacts", which the guidance
-// state would also satisfy but which cannot distinguish "predicate correctly
-// filtered everyone out" from "contacts never loaded at all".
+// The only stored contact is blocked and must be omitted from the picker.
 //
 // Rule: all group/contact actions are driven through the app UI on a single
 // page — no raw WebSocket, no direct localStorage contact writes.
@@ -39,7 +32,7 @@ test.describe('Invite modal guidance state', () => {
 
   test('AC-E2E-7: zero selectable contacts shows guidance state, not the picker', async ({ page }) => {
     // Seed Bob as a contact, then block him — the ONLY contact Alice has is
-    // now disabled, so the predicate's output is zero-selectable.
+    // now hidden, leaving no selectable contacts.
     await seedContact(page, USER_B.npub);
 
     await page.goto(`/profile?pubkey=${USER_B.pubkeyHex}`);

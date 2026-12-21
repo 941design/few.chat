@@ -952,6 +952,7 @@ function GroupDetailView({ id }: { id: string }) {
       </Box>
 
       <InviteMemberModal
+        key={group.id}
         isOpen={inviteDisclosure.isOpen}
         onClose={inviteDisclosure.onClose}
         groupId={group.id}

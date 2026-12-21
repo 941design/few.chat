@@ -50,14 +50,7 @@ test.describe('Groups Error Cases', () => {
     await expect(page.getByTestId('invite-error')).toBeVisible({ timeout: 30_000 });
   });
 
-  // Replaces the removed "Invalid npub format shows error" test (AC-E2E-5):
-  // the npub free-text input this test used to drive no longer exists in
-  // InviteMemberModal (AC-UX-7), so there is no reachable UI surface for an
-  // "invalid npub string" scenario any more. The analogous "cannot invite
-  // this target" behavior under the picker is a disabled contact — this test
-  // blocks a seeded contact and asserts their <option> can neither be
-  // selected nor submitted.
-  test('AC-E2E-5: a blocked contact cannot be selected or submitted via the invite-contact-list row picker', async ({ page }) => {
+  test('AC-E2E-5: the group invite picker omits blocked contacts', async ({ page }) => {
     // Seed two contacts: Bob (blocked below) and Carol (stays selectable, so
     // the picker renders instead of the guidance state).
     await seedContact(page, USER_B.npub);
@@ -92,19 +85,8 @@ test.describe('Groups Error Cases', () => {
     const list = page.getByTestId('invite-contact-list');
     await expect(list).toBeVisible({ timeout: 10_000 });
 
-    // Bob's row is present but non-interactive, carrying the blocked reason suffix.
-    const bobRow = page.getByTestId(`invite-contact-row-${USER_B.pubkeyHex}`);
-    await expect(bobRow).toBeAttached({ timeout: 10_000 });
-
-    // Attempting to click the disabled row cannot lead to a submission.
-    // NOTE: a picker row is a plain Box, not a native <select>/<option>, so
-    // there is no DOM `disabled` attribute to assert against. A dispatched
-    // click on the row must not be trusted to be inert just because the row
-    // has no wired onClick handler — the load-bearing guarantee is that the
-    // app's own isSelectionValid guard (entries.some(e => e.selectable &&
-    // e.contact.pubkeyHex === selectedPubkeyHex)) keeps invite-submit-btn
-    // disabled regardless of what the click dispatch did — asserted below.
-    await bobRow.click().catch(() => {});
+    await expect(page.getByTestId(`invite-contact-row-${USER_C.pubkeyHex}`)).toBeVisible();
+    await expect(page.getByTestId(`invite-contact-row-${USER_B.pubkeyHex}`)).toHaveCount(0);
     await expect(page.getByTestId('invite-submit-btn')).toBeDisabled();
     await expect(page.getByTestId('invite-error')).not.toBeVisible();
     await expect(page.getByTestId('invite-success')).not.toBeVisible();

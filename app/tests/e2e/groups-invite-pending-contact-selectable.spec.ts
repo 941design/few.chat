@@ -21,13 +21,13 @@
 // specifically is disabled" from "Alice has no contacts at all."
 //
 // Rule: all group/contact/invite actions are driven through the app UI via
-// two real browser contexts — no raw WebSocket, no hand-signed events.
+// real browser contexts — no raw WebSocket, no hand-signed events.
 
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
-import { inviteContactViaPicker, seedContact } from './helpers/group-setup';
+import { createGroup, inviteContactViaPicker, seedContact } from './helpers/group-setup';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
 const GROUP_NAME = 'Pending Contact Selectable Group';
@@ -52,7 +52,7 @@ async function bootUser(
   return { context, page };
 }
 
-test.describe.serial('Pending invitee is treated as already-member', () => {
+test.describe.serial('Group invite picker', () => {
   let ctxA: BrowserContext;
   let ctxB: BrowserContext;
   let pageA: Page;
@@ -125,14 +125,48 @@ test.describe.serial('Pending invitee is treated as already-member', () => {
     await expect(carolRow).toBeAttached({ timeout: 10_000 });
     await expect(carolRow).toBeVisible();
 
-    // Attempting to click Bob's row cannot lead to a submission — see
-    // groups-error-cases.spec.ts's AC-E2E-5 test for why this asserts via
-    // the submit button (the app's isSelectionValid guard) rather than via
-    // DOM state on the row: a Box row has no native disabled attribute at
-    // all, so a dispatched click on it must not be trusted to be inert.
-    await bobRow.click().catch(() => {});
+    // Dispatch even though aria-disabled prevents a normal Playwright click.
+    await bobRow.dispatchEvent('click');
     await expect(pageA.getByTestId('invite-submit-btn')).toBeDisabled();
     await expect(pageA.getByTestId('invite-error')).not.toBeVisible();
     await expect(pageA.getByTestId('invite-success')).not.toBeVisible();
+  });
+
+  test('selects contacts independently and sends both invitations in one submission', async ({ browser }) => {
+    const carol = await bootUser(browser, USER_C);
+    try {
+      await seedContact(pageA, USER_B.npub);
+      await seedContact(pageA, USER_C.npub);
+      await pageA.goto('/groups/');
+      const name = 'Multiple invitees';
+      await createGroup(pageA, name);
+      await pageA.locator('[data-testid^="group-card-"]', { hasText: name }).click();
+      await pageA.getByTestId('invite-member-btn').click();
+      const row = (key: string) => pageA.getByTestId(`invite-contact-row-${key}`);
+      const bobRow = row(USER_B.pubkeyHex);
+      const carolRow = row(USER_C.pubkeyHex);
+      const submit = pageA.getByTestId('invite-submit-btn');
+      await expect(bobRow).toBeVisible();
+      await bobRow.click();
+      await carolRow.press('Space');
+      await bobRow.click();
+      await expect(bobRow).toHaveAttribute('aria-pressed', 'false');
+      await expect(carolRow).toHaveAttribute('aria-pressed', 'true');
+      await carolRow.press('Enter');
+      await expect(submit).toBeDisabled();
+      await bobRow.click();
+      await carolRow.click();
+      await expect(submit).toContainText('2');
+      await submit.click();
+      await expect(pageA.getByTestId('invite-success')).toBeVisible();
+      await expect(pageA.getByTestId('invite-member-modal-content')).toBeHidden();
+      await pageA.getByTestId('invite-member-btn').click();
+      await expect(pageA.getByTestId('invite-guidance-state')).toBeVisible();
+      for (const recipient of [pageB, carol.page]) {
+        await expect(recipient.locator('[data-testid^="invitation-card-"]', { hasText: name })).toBeVisible();
+      }
+    } finally {
+      await carol.context.close();
+    }
   });
 });

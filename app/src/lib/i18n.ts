@@ -178,7 +178,10 @@ export type Copy = {
     inviteGuidanceMessage: string;
     inviteGuidanceLink: string;
     inviteSubmit: string;
-    inviteSuccess: string;
+    inviteMultiple: (count: number) => string;
+    inviteUnavailable: string;
+    inviteUndelivered: string;
+    inviteSuccess: (count: number) => string;
     inviteErrorNoKeyPackage: string;
     inviteErrorInvalidNpub: string;
     inviteErrorOffline: string;
@@ -980,8 +983,8 @@ const copy: Record<LanguageCode, Copy> = {
       cancel: 'Cancel',
       memberCount: (count) => `${count} member${count !== 1 ? 's' : ''}`,
       inviteMember: 'Invite Member',
-      inviteTitle: 'Invite a contact',
-      inviteContactLabel: 'Choose a contact',
+      inviteTitle: 'Invite contacts',
+      inviteContactLabel: 'Choose one or more contacts',
       inviteReasonAlreadyMember: 'already in group',
       inviteReasonInvitePending: 'invitation pending',
       inviteReasonBlocked: 'blocked',
@@ -989,7 +992,10 @@ const copy: Record<LanguageCode, Copy> = {
       inviteGuidanceMessage: 'No contacts available to invite. Add contacts by sharing your profile card from the Contacts page.',
       inviteGuidanceLink: 'Go to Contacts',
       inviteSubmit: 'Send Invite',
-      inviteSuccess: 'Invitation sent successfully.',
+      inviteMultiple: count => `Send ${count} invites`,
+      inviteUnavailable: 'This contact is no longer available to invite.',
+      inviteUndelivered: 'Member added, but the invitation could not be delivered.',
+      inviteSuccess: count => count === 1 ? 'Invitation sent successfully.' : `${count} invitations sent.`,
       inviteErrorNoKeyPackage: 'This user has not set up their Few identity yet.',
       inviteErrorInvalidNpub: 'Invalid npub format.',
       inviteErrorOffline: 'You are offline. Please connect to invite members.',
@@ -1667,8 +1673,8 @@ const copy: Record<LanguageCode, Copy> = {
       cancel: 'Abbrechen',
       memberCount: (count) => `${count} Mitglied${count !== 1 ? 'er' : ''}`,
       inviteMember: 'Mitglied einladen',
-      inviteTitle: 'Kontakt einladen',
-      inviteContactLabel: 'Kontakt auswählen',
+      inviteTitle: 'Kontakte einladen',
+      inviteContactLabel: 'Einen oder mehrere Kontakte auswählen',
       inviteReasonAlreadyMember: 'bereits in der Gruppe',
       inviteReasonInvitePending: 'Einladung ausstehend',
       inviteReasonBlocked: 'blockiert',
@@ -1676,7 +1682,10 @@ const copy: Record<LanguageCode, Copy> = {
       inviteGuidanceMessage: 'Keine Kontakte zum Einladen verfügbar. Füge Kontakte hinzu, indem du deine Profilkarte über die Kontakte-Seite teilst.',
       inviteGuidanceLink: 'Zu den Kontakten',
       inviteSubmit: 'Einladung senden',
-      inviteSuccess: 'Einladung erfolgreich gesendet.',
+      inviteMultiple: count => `${count} Einladungen senden`,
+      inviteUnavailable: 'Dieser Kontakt kann nicht mehr eingeladen werden.',
+      inviteUndelivered: 'Mitglied hinzugefügt, aber die Einladung konnte nicht zugestellt werden.',
+      inviteSuccess: count => count === 1 ? 'Einladung erfolgreich gesendet.' : `${count} Einladungen gesendet.`,
       inviteErrorNoKeyPackage: 'Dieser Nutzer hat seine Few-Identität noch nicht eingerichtet.',
       inviteErrorInvalidNpub: 'Ungültiges npub-Format.',
       inviteErrorOffline: 'Du bist offline. Bitte verbinde dich, um Mitglieder einzuladen.',

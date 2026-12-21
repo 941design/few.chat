@@ -202,44 +202,25 @@ describe('submitInvite — forwards inviteByNpub failure results verbatim (AC-UX
   });
 });
 
-// ── computeSelectionState — hasSelectable / isSelectionValid predicates ────
-// (mutation-gate extraction, epic-invite-contact-picker-redesign S1)
+describe('computeSelectionState', () => {
+  const row = (pubkeyHex: string, selectable = true) => ({ selectable, contact: { pubkeyHex } });
 
-describe('computeSelectionState — derives picker enablement from entries + the current selection', () => {
-  const selectableEntry = (pubkeyHex: string) => ({ selectable: true, contact: { pubkeyHex } });
-  const disabledEntry = (pubkeyHex: string) => ({ selectable: false, contact: { pubkeyHex } });
-
-  it('reports neither selectable nor valid for an empty entries list', () => {
-    expect(computeSelectionState([], '')).toEqual({ hasSelectable: false, isSelectionValid: false });
+  it('shows guidance when no selectable contacts remain', () => {
+    for (const entries of [[], [row('a', false)]]) {
+      expect(computeSelectionState(entries, ['a'])).toEqual({ hasSelectable: false, targets: [] });
+    }
   });
 
-  it('reports hasSelectable true but isSelectionValid false when nothing is selected yet', () => {
-    const entries = [selectableEntry('a'.repeat(64))];
-    expect(computeSelectionState(entries, '')).toEqual({ hasSelectable: true, isSelectionValid: false });
+  it('keeps the picker open with no valid selection', () => {
+    for (const selection of [[], ['removed'], ['member']]) {
+      expect(computeSelectionState([row('a'), row('member', false)], selection))
+        .toEqual({ hasSelectable: true, targets: [] });
+    }
   });
 
-  it('reports hasSelectable false when every entry is disabled, even if one matches selectedPubkeyHex', () => {
-    const target = 'b'.repeat(64);
-    const entries = [disabledEntry(target)];
-    // The selection can never be valid if the matching row isn't selectable —
-    // this pins the `entry.selectable &&` half of the AND, not just the
-    // pubkeyHex equality (a stale selection on a now-disabled row, e.g. the
-    // invitee just got blocked mid-picker, must not read as valid).
-    expect(computeSelectionState(entries, target)).toEqual({ hasSelectable: false, isSelectionValid: false });
-  });
-
-  it('reports both true when selectedPubkeyHex matches a selectable entry', () => {
-    const target = 'c'.repeat(64);
-    const entries = [disabledEntry('d'.repeat(64)), selectableEntry(target)];
-    expect(computeSelectionState(entries, target)).toEqual({ hasSelectable: true, isSelectionValid: true });
-  });
-
-  it('reports isSelectionValid false when selectedPubkeyHex does not match any entry', () => {
-    const entries = [selectableEntry('e'.repeat(64))];
-    expect(computeSelectionState(entries, 'f'.repeat(64))).toEqual({
-      hasSelectable: true,
-      isSelectionValid: false,
-    });
+  it('retains eligible targets in selection order when others become unavailable', () => {
+    expect(computeSelectionState([row('a'), row('member', false), row('b')], ['b', 'removed', 'member', 'a']))
+      .toEqual({ hasSelectable: true, targets: ['b', 'a'] });
   });
 });
 

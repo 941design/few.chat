@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal,
   ModalOverlay,
@@ -17,7 +17,7 @@ import {
 } from '@chakra-ui/react';
 import NextLink from 'next/link';
 import { useCopy } from '@/src/context/LanguageContext';
-import { useMarmot } from '@/src/context/MarmotContext';
+import { useMarmot, type GroupActionResult } from '@/src/context/MarmotContext';
 import { useNostrIdentity } from '@/src/context/NostrIdentityContext';
 import { listContacts, selectableContactsForGroup } from '@/src/lib/contacts';
 import { pubkeyToNpub, truncateNpub } from '@/src/lib/nostrKeys';
@@ -66,9 +66,9 @@ export function resolveInviteTarget(pubkeyHex: string): ResolveInviteTargetResul
 export async function submitInvite(
   pubkeyHex: string,
   groupId: string,
-  inviteByNpub: (groupId: string, npub: string) => Promise<{ ok: boolean; error?: string }>,
+  inviteByNpub: (groupId: string, npub: string) => Promise<GroupActionResult>,
   sendAnnouncement?: (content: string) => Promise<void>,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<GroupActionResult> {
   const resolved = resolveInviteTarget(pubkeyHex);
   if (!resolved.ok) return resolved;
   const result = await inviteByNpub(groupId, resolved.npub);
@@ -94,36 +94,56 @@ export function buildInvitedAnnouncementContent(inviteeHex: string): string {
   });
 }
 
-/**
- * Pure selection-state predicate over the row-based contact picker's
- * entries (mutation-gate extraction, epic-invite-contact-picker-redesign
- * S1 — same hooks-via-pure-function-extraction convention as
- * resolveInviteTarget/submitInvite above). hasSelectable answers "is there
- * at least one row the user could click"; isSelectionValid answers "is the
- * CURRENTLY selected pubkeyHex still a selectable row" (guards against a
- * stale selection surviving a re-render where the entry became disabled,
- * e.g. the invitee left the group's pending members or got blocked
- * mid-picker).
- */
+// A legacy store may have several case variants of one peer. A block on
+// any of those records applies to the whole identity.
+export function inviteContacts(ownPubkeyHex: string | null | undefined) {
+  const contacts = listContacts(ownPubkeyHex, { includeArchived: true });
+  const excluded = new Set(contacts.filter(c => c.archivedAt != null).map(c => c.pubkeyHex.toLowerCase()));
+  return contacts.filter(contact => {
+    const key = contact.pubkeyHex.toLowerCase();
+    if (excluded.has(key)) return false;
+    excluded.add(key);
+    return true;
+  });
+}
+
 export function computeSelectionState(
   entries: { selectable: boolean; contact: { pubkeyHex: string } }[],
-  selectedPubkeyHex: string,
-): { hasSelectable: boolean; isSelectionValid: boolean } {
+  selected: readonly string[],
+) {
+  const eligible = new Set(entries.filter(e => e.selectable).map(e => e.contact.pubkeyHex));
   return {
-    hasSelectable: entries.some((entry) => entry.selectable),
-    isSelectionValid: entries.some(
-      (entry) => entry.selectable && entry.contact.pubkeyHex === selectedPubkeyHex,
-    ),
+    hasSelectable: eligible.size > 0,
+    targets: selected.filter(key => eligible.has(key)),
   };
 }
 
-/**
- * Pure error-code → user-facing copy mapping (mutation-gate extraction,
- * same rationale as computeSelectionState above). Previously an inline
- * closure inside the component, invisible to unit tests; the branch/default
- * shape is identical, this only lifts it to module scope and takes `copy`
- * as a parameter instead of closing over it.
- */
+type InviteFailure = { key: string; error?: string; undelivered?: boolean };
+
+export async function submitInvites(
+  targets: readonly string[],
+  isEligible: (key: string) => boolean,
+  invite: (key: string) => Promise<GroupActionResult>,
+) {
+  const failures: InviteFailure[] = [];
+  // Each invite advances the same group's membership. Recheck the next
+  // contact after each await, including blocks made while the picker is open.
+  for (const key of targets) {
+    try {
+      if (!isEligible(key)) {
+        failures.push({ key, error: 'unavailable' });
+        continue;
+      }
+      const result = await invite(key);
+      if (!result.ok) failures.push({ key, error: result.error, undelivered: result.undelivered });
+    } catch {
+      failures.push({ key });
+    }
+  }
+  const retry = failures.filter(f => !f.undelivered && f.error !== 'unavailable').map(f => f.key);
+  return { failures, retry, sent: targets.length - failures.length };
+}
+
 export function getErrorMessage(
   errorCode: string | undefined,
   copy: {
@@ -187,74 +207,94 @@ export default function InviteMemberModal({ isOpen, onClose, groupId, sendAnnoun
   const copy = useCopy();
   const { inviteByNpub, groups } = useMarmot();
   const { pubkeyHex: ownPubkeyHex } = useNostrIdentity();
-  const [selectedPubkeyHex, setSelectedPubkeyHex] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  const [failures, setFailures] = useState<InviteFailure[]>([]);
+  const [sent, setSent] = useState(0);
+  const success = sent > 0 && failures.length === 0;
 
-  // Guarded by isOpen: the component always mounts in groups.tsx, so this
-  // avoids running listContacts on every unrelated parent re-render
-  // (defense-in-depth for AC-SEC-1). Recomputed each render (no memoization)
-  // so hasSelectable/isSelectionValid can never drift from the live
-  // predicate output (AC-ERR-4).
-  const memberPubkeys = groups.find((g) => g.id === groupId)?.memberPubkeys ?? [];
-  const entries = isOpen
-    ? selectableContactsForGroup(listContacts(ownPubkeyHex, { includeArchived: true }), { memberPubkeys, confirmedPubkeys })
-    : [];
-  const { hasSelectable, isSelectionValid } = computeSelectionState(entries, selectedPubkeyHex);
+  const group = groups.find(g => g.id === groupId);
+  const latestGroup = useRef(group);
+  useEffect(() => { latestGroup.current = group; }, [group]);
+
+  function readEntries(current: typeof group) {
+    return current
+      ? selectableContactsForGroup(inviteContacts(ownPubkeyHex), { memberPubkeys: current.memberPubkeys, confirmedPubkeys })
+      : [];
+  }
+
+  const entries = isOpen ? readEntries(group) : [];
+  const { hasSelectable, targets } = computeSelectionState(entries, selected);
+  const locked = isLoading || success;
+
+  function toggle(key: string) {
+    setSelected(targets.includes(key) ? targets.filter(k => k !== key) : [...targets, key]);
+    setFailures([]);
+    setSent(0);
+  }
 
   async function handleInvite() {
-    if (!isSelectionValid) return;
-
+    if (!targets.length || locked) return;
     setIsLoading(true);
-    setError(null);
-    setSuccess(false);
-
+    setFailures([]);
+    setSent(0);
     try {
-      const result = await submitInvite(selectedPubkeyHex, groupId, inviteByNpub, sendAnnouncement);
-      if (result.ok) {
-        setSuccess(true);
-        setSelectedPubkeyHex('');
-        setTimeout(() => {
-          setSuccess(false);
-          onClose();
-        }, 1500);
-      } else {
-        setError(getErrorMessage(result.error, copy.groups));
-      }
-    } catch (err) {
-      setError(copy.groups.inviteErrorGeneric);
-      console.error('[InviteMemberModal] invite failed:', err);
+      const result = await submitInvites(
+        targets,
+        key => readEntries(latestGroup.current).some(e => e.selectable && e.contact.pubkeyHex === key),
+        key => submitInvite(key, groupId, inviteByNpub, sendAnnouncement),
+      );
+      setFailures(result.failures);
+      setSelected(result.retry);
+      setSent(result.sent);
     } finally {
       setIsLoading(false);
     }
   }
 
   function handleClose() {
-    setSelectedPubkeyHex('');
-    setError(null);
-    setSuccess(false);
+    if (isLoading) return;
+    setSelected([]);
+    setFailures([]);
+    setSent(0);
     onClose();
   }
+
+  useEffect(() => {
+    if (!success || !isOpen) return;
+    const timer = setTimeout(() => {
+      setSent(0);
+      onClose();
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [success, isOpen, onClose]);
 
   return (
     <Modal isOpen={isOpen} onClose={handleClose} isCentered size="lg" data-testid="invite-member-modal">
       <ModalOverlay />
       <ModalContent data-testid="invite-member-modal-content">
         <ModalHeader>{copy.groups.inviteTitle}</ModalHeader>
-        <LocalizedModalCloseButton />
+        <LocalizedModalCloseButton isDisabled={isLoading} />
         <ModalBody>
           <VStack spacing={4} align="stretch">
-            {error && (
+            {failures.length > 0 && (
               <Alert status="error" borderRadius="md" data-testid="invite-error">
                 <AlertIcon />
-                <AlertDescription>{error}</AlertDescription>
+                <AlertDescription maxH="9rem" overflowY="auto">
+                  {failures.map(({ key, error, undelivered }) => {
+                    const contact = entries.find(e => e.contact.pubkeyHex === key)?.contact;
+                    const message = undelivered ? copy.groups.inviteUndelivered
+                      : error === 'unavailable' ? copy.groups.inviteUnavailable
+                      : getErrorMessage(error, copy.groups);
+                    return <Text key={key}>{contact?.nickname || truncateNpub(pubkeyToNpub(key))} — {message}</Text>;
+                  })}
+                </AlertDescription>
               </Alert>
             )}
-            {success && (
-              <Alert status="success" borderRadius="md" data-testid="invite-success">
+            {sent > 0 && (
+              <Alert status="success" borderRadius="md" data-testid={success ? 'invite-success' : 'invite-partial-success'}>
                 <AlertIcon />
-                <AlertDescription>{copy.groups.inviteSuccess}</AlertDescription>
+                <AlertDescription>{copy.groups.inviteSuccess(sent)}</AlertDescription>
               </Alert>
             )}
             {hasSelectable ? (
@@ -270,7 +310,8 @@ export default function InviteMemberModal({ isOpen, onClose, groupId, sendAnnoun
                   data-testid="invite-contact-list"
                 >
                   {entries.map((entry) => {
-                    const isSelected = entry.selectable && entry.contact.pubkeyHex === selectedPubkeyHex;
+                    const isSelected = targets.includes(entry.contact.pubkeyHex);
+                    const enabled = entry.selectable && !locked;
                     const fallbackName = truncateNpub(pubkeyToNpub(entry.contact.pubkeyHex));
                     const reasonText = getInviteReasonText(entry.disabledReason, copy.groups);
                     return (
@@ -279,8 +320,8 @@ export default function InviteMemberModal({ isOpen, onClose, groupId, sendAnnoun
                         data-testid={`invite-contact-row-${entry.contact.pubkeyHex}`}
                         role="button"
                         aria-pressed={entry.selectable ? isSelected : undefined}
-                        aria-disabled={!entry.selectable}
-                        tabIndex={entry.selectable ? 0 : -1}
+                        aria-disabled={!enabled}
+                        tabIndex={enabled ? 0 : -1}
                         p={3}
                         borderWidth="1px"
                         borderRadius="lg"
@@ -288,15 +329,15 @@ export default function InviteMemberModal({ isOpen, onClose, groupId, sendAnnoun
                         boxShadow={isSelected ? '0 0 0 2px var(--chakra-colors-brand-400)' : undefined}
                         bg="surfaceBg"
                         transition="all 0.15s"
-                        cursor={entry.selectable ? 'pointer' : 'not-allowed'}
-                        _hover={entry.selectable ? { borderColor: 'brand.400', bg: 'surfaceMutedBg' } : undefined}
-                        {...(entry.selectable
+                        cursor={enabled ? 'pointer' : 'not-allowed'}
+                        _hover={enabled ? { borderColor: 'brand.400', bg: 'surfaceMutedBg' } : undefined}
+                        {...(enabled
                           ? {
-                              onClick: () => setSelectedPubkeyHex(entry.contact.pubkeyHex),
+                              onClick: () => toggle(entry.contact.pubkeyHex),
                               onKeyDown: (e: React.KeyboardEvent) => {
                                 if (e.key === 'Enter' || e.key === ' ') {
                                   e.preventDefault();
-                                  setSelectedPubkeyHex(entry.contact.pubkeyHex);
+                                  toggle(entry.contact.pubkeyHex);
                                 }
                               },
                             }
@@ -308,6 +349,7 @@ export default function InviteMemberModal({ isOpen, onClose, groupId, sendAnnoun
                             fallbackName={fallbackName}
                             size="sm"
                           />
+                          {isSelected && <Text aria-hidden="true" color="brand.400">✓</Text>}
                           {reasonText && (
                             <Text fontSize="xs" color="textMuted" flexShrink={0}>
                               {reasonText}
@@ -340,10 +382,10 @@ export default function InviteMemberModal({ isOpen, onClose, groupId, sendAnnoun
           <Button
             onClick={() => void handleInvite()}
             isLoading={isLoading}
-            isDisabled={!isSelectionValid || isLoading || success}
+            isDisabled={!targets.length || locked}
             data-testid="invite-submit-btn"
           >
-            {copy.groups.inviteSubmit}
+            {targets.length > 1 ? copy.groups.inviteMultiple(targets.length) : copy.groups.inviteSubmit}
           </Button>
         </ModalFooter>
       </ModalContent>
