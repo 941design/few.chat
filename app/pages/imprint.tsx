@@ -1,7 +1,6 @@
 import React from 'react';
 import Head from 'next/head';
-import NextLink from 'next/link';
-import { Box, Button, Heading } from '@chakra-ui/react';
+import { Box, Heading } from '@chakra-ui/react';
 import Mustache from 'mustache';
 import { useCopy, useLanguage } from '@/src/context/LanguageContext';
 import { IMPRINT } from '@/src/config/imprint';
@@ -32,11 +31,6 @@ export default function ImprintPage() {
         <title>{`${t.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Box data-testid="imprint-page" maxW="640px" mx="auto">
-        <NextLink href="/" passHref legacyBehavior>
-          <Button as="a" variant="ghost" size="sm" mb={2}>
-            ←
-          </Button>
-        </NextLink>
         <Heading as="h1" size="xl" mb={6}>
           {t.heading}
         </Heading>

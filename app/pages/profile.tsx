@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ThemeIcon from '@/src/components/ThemeIcon';
 import Head from 'next/head';
+import ProfileActions from '@/src/components/ProfileActions';
 import { useRouter } from 'next/router';
 import NextLink from 'next/link';
 import {
@@ -10,11 +12,12 @@ import {
   Box,
   Button,
   Divider,
+  FormLabel,
+  VisuallyHidden,
   HStack,
   Heading,
   Image,
   Input,
-  Select,
   Text,
   VStack,
   useDisclosure,
@@ -26,7 +29,8 @@ import { useProfile } from '@/src/context/ProfileContext';
 import AvatarBrowserModal from '@/src/components/AvatarBrowserModal';
 import ShareContactCard from '@/src/components/contacts/ShareContactCard';
 import { hasShareableName } from '@/src/lib/shareCard';
-import { addableGroupsForContact, eligibleGroupsForContact, getContact, listContacts } from '@/src/lib/contacts';
+import AddToGroupsButton from '@/src/components/contacts/AddToGroupsButton';
+import { getContact, listContacts } from '@/src/lib/contacts';
 import BlockContactButton from '@/src/components/contacts/BlockContactButton';
 import { ConfirmButton } from '@/src/components/UserCard';
 import { confirmPendingContact } from '@/src/components/contacts/PendingConfirmationPrompt';
@@ -427,10 +431,9 @@ function OwnProfileSection() {
         <Box>
           <VStack spacing={5} align="stretch">
             <Box>
-              <Heading as="h2" size="md" mb={3}>
-                {copy.settings.nicknameHeading}
-              </Heading>
+              <FormLabel htmlFor="profile-nickname">{copy.settings.nicknameHeading}</FormLabel>
               <Input
+                id="profile-nickname"
                 value={profile.nickname}
                 onChange={handleNicknameChange}
                 onBlur={handleNicknameBlur}
@@ -445,16 +448,15 @@ function OwnProfileSection() {
             </Box>
 
             <Box>
-              <Heading as="h2" size="md" mb={3}>
-                {copy.settings.avatarHeading}
-              </Heading>
+              <VisuallyHidden as="h2">{copy.settings.avatarHeading}</VisuallyHidden>
               <HStack
                 align={{ base: 'stretch', md: 'center' }}
                 spacing={4}
                 flexDirection={{ base: 'column', md: 'row' }}
               >
                 <Box
-                  w={{ base: '100%', md: '140px' }}
+                  w="full"
+                  maxW={{ base: '180px', md: '140px' }}
                   minW={{ md: '140px' }}
                   overflow="hidden"
                   borderWidth="1px"
@@ -482,7 +484,11 @@ function OwnProfileSection() {
 
                 <VStack align="stretch" spacing={3} flex={1}>
                   <HStack spacing={3} flexWrap="wrap">
-                    <Button onClick={avatarDisclosure.onOpen} data-testid="choose-avatar-btn">
+                    <Button
+                      leftIcon={<ThemeIcon name="image" size={18} aria-hidden />}
+                      onClick={avatarDisclosure.onOpen}
+                      data-testid="choose-avatar-btn"
+                    >
                       {copy.settings.changeAvatar}
                     </Button>
                   </HStack>
@@ -528,126 +534,20 @@ function OwnProfileSection() {
   );
 }
 
-/**
- * Code-level guard behind the profile page's "Add to group" action (epic:
- * pending-contact-profile-gate, AC-PEND-6). Returns `true` only for a contact
- * that may actually be invited to a group; `false` otherwise. This is the
- * enforcement that backs the disabled Add-to-group button on a pending
- * contact's profile — a bypassed click still cannot invite an unconfirmed
- * contact, because `handleAddToGroup` early-returns when this is `false`.
- *
- * A contact is not addable when:
- *   - it is null (no contact record), or
- *   - it is archived (blocked) — already gated by the blocked branch, but
- *     enforced here too so the guard is complete on its own, or
- *   - it is pending confirmation (unconfirmed) — the case this epic adds.
- *
- * Pure and synchronous; takes only the two boolean-bearing fields so it is
- * trivially unit-testable without a full `ContactListItem` (repo convention:
- * tests/unit only, no jsdom/renderHook — mirrors `planProfileAnnounceFanout`).
- */
-export function canAddContactToGroup(
-  contact: Pick<ContactListItem, 'isArchived' | 'isPendingConfirmation'> | null,
-): boolean {
-  if (!contact) return false;
-  if (contact.isArchived) return false;
-  if (contact.isPendingConfirmation) return false;
-  return true;
-}
-
-export type AddToGroupStatus = 'idle' | 'loading' | 'success' | 'error';
-
-/**
- * What the profile page's Add-to-group area renders (BACKLOG
- * profile-page-add-group-success-confirmation). The picker needs an addable
- * group; the success/error confirmation does NOT — a successful invite turns
- * the contact into a pending member, which empties the addable list in the
- * same render that sets `success`, so gating the confirmation on the picker
- * made it unreachable in the common single-group case. Pure for unit testing
- * (repo convention: no jsdom).
- */
-export function addToGroupView(params: {
-  isBlocked: boolean;
-  hasContact: boolean;
-  addableCount: number;
-  status: AddToGroupStatus;
-}): { showPicker: boolean; showStatus: boolean } {
-  const eligible = !params.isBlocked && params.hasContact;
-  return {
-    showPicker: eligible && params.addableCount > 0,
-    showStatus: eligible && (params.status === 'success' || params.status === 'error'),
-  };
-}
-
-/**
- * The add-to-group status shown for the contact currently being viewed. The
- * attempt is keyed by the contact it was made for, so navigating to another
- * contact's profile (same page instance, new `?pubkey=`) — or an invite that
- * resolves after navigating away — never shows a stale success/error there.
- */
-export function statusForViewedContact(
-  attempt: { pubkey: string | null; status: AddToGroupStatus },
-  viewedPubkey: string | null,
-): AddToGroupStatus {
-  return attempt.pubkey !== null && attempt.pubkey === viewedPubkey ? attempt.status : 'idle';
-}
-
-export async function resolveAdminGroupIds(
-  candidates: readonly { id: string }[],
-  ownPubkeyHex: string,
-  getGroup: (id: string) => Promise<Pick<import('@941design/marmot').MarmotGroup, 'activeAdmins'> | null>,
-): Promise<Set<string>> {
-  const own = ownPubkeyHex.toLowerCase();
-  const ids = await Promise.all(candidates.map(async ({ id }) => {
-    try {
-      const group = await getGroup(id);
-      return group?.activeAdmins().some((pubkey) => pubkey.toLowerCase() === own) ? id : null;
-    } catch {
-      // An abandoned handle must not discard valid results for other groups.
-      return null;
-    }
-  }));
-  return new Set(ids.filter((id): id is string => id !== null));
-}
-
 export default function ProfilePage() {
   const router = useRouter();
   const copy = useCopy();
   const { pubkeyHex: ownPubkeyHex } = useNostrIdentity();
-  const { activeGroups: groups, ready, inviteByNpub, getGroup, groupDataVersion } = useMarmot();
+  const sendMessageRef = useRef<HTMLButtonElement>(null);
+  const { contactsRevision, blockedPeersRevision } = useMarmot();
   const [version, setVersion] = useState(0);
   // const [npubCopied, setNpubCopied] = useState(false); // npub display hidden — see handleCopyNpub/JSX below
-  const [selectedGroupId, setSelectedGroupId] = useState('');
-  const [addToGroupAttempt, setAddToGroupAttempt] = useState<{ pubkey: string | null; status: AddToGroupStatus }>({
-    pubkey: null,
-    status: 'idle',
-  });
-  const [adminGroupIds, setAdminGroupIds] = useState<Set<string>>(new Set());
-
   const pubkeyHex = typeof router.query.pubkey === 'string' ? router.query.pubkey : null;
   const isOwnProfile = !pubkeyHex || pubkeyHex === ownPubkeyHex;
-  const addToGroupStatus = statusForViewedContact(addToGroupAttempt, pubkeyHex);
-
-  // Resolve admin groups only when viewing another user's profile
-  useEffect(() => {
-    if (!ready || isOwnProfile || !pubkeyHex || !ownPubkeyHex) {
-      setAdminGroupIds(new Set());
-      return;
-    }
-    let cancelled = false;
-    const candidates = eligibleGroupsForContact(groups, pubkeyHex);
-    void resolveAdminGroupIds(candidates, ownPubkeyHex, getGroup).then((ids) => {
-      if (!cancelled) setAdminGroupIds(ids);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [ready, groups, pubkeyHex, ownPubkeyHex, getGroup, groupDataVersion, isOwnProfile]);
-
   const contact: ContactListItem | null = useMemo(() => {
     if (isOwnProfile || !pubkeyHex || !ownPubkeyHex) return null;
     return getContact(pubkeyHex, ownPubkeyHex, { includeArchived: true });
-  }, [pubkeyHex, ownPubkeyHex, version, isOwnProfile]);
+  }, [pubkeyHex, ownPubkeyHex, version, isOwnProfile, contactsRevision, blockedPeersRevision]);
 
   if (isOwnProfile) {
     return (
@@ -684,45 +584,6 @@ export default function ProfilePage() {
   // DD-9), so this is only true when NOT blocked.
   const isPending = !isBlocked && !!contact?.isPendingConfirmation;
 
-  const addableGroups = ready ? addableGroupsForContact(groups, pubkeyHex!, adminGroupIds) : [];
-  const effectiveGroupId = selectedGroupId
-    ? addableGroups.find((group) => group.id === selectedGroupId)?.id ?? ''
-    : addableGroups[0]?.id ?? '';
-  const addToGroup = addToGroupView({
-    isBlocked,
-    hasContact: !!contact,
-    addableCount: addableGroups.length,
-    status: addToGroupStatus,
-  });
-
-  // function handleCopyNpub() {
-  //   navigator.clipboard.writeText(npub).catch(() => {});
-  //   setNpubCopied(true);
-  //   setTimeout(() => setNpubCopied(false), 2000);
-  // }
-
-  async function handleAddToGroup() {
-    if (!ready || !effectiveGroupId || !pubkeyHex) return;
-    // Code-level enforcement (AC-PEND-6): never invite a pending/unconfirmed
-    // (or blocked) contact to a group, even if the disabled button were
-    // bypassed. The UI already disables the control while pending; this is the
-    // guarantee behind it.
-    if (!canAddContactToGroup(contact)) return;
-    const target = pubkeyHex;
-    setAddToGroupAttempt({ pubkey: target, status: 'loading' });
-    try {
-      const result = await inviteByNpub(effectiveGroupId, pubkeyToNpub(target));
-      if (result.ok) {
-        setAddToGroupAttempt({ pubkey: target, status: 'success' });
-        setSelectedGroupId('');
-      } else {
-        setAddToGroupAttempt({ pubkey: target, status: 'error' });
-      }
-    } catch {
-      setAddToGroupAttempt({ pubkey: target, status: 'error' });
-    }
-  }
-
   // Confirm a pending contact directly from their profile (AC-PEND-5). Reuses
   // the shared confirm+reconcile bundle (confirmContact + clearPendingContact +
   // DM-count reconcile), then bumps `version` so the `contact` memo re-derives
@@ -740,12 +601,15 @@ export default function ProfilePage() {
         <title>{`${displayName} - ${copy.profile.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Box data-testid="profile-page">
-        <Button variant="ghost" size="sm" mb={2} onClick={() => router.back()}>
-          ← {copy.profile.backLabel}
+        <Button
+          leftIcon={<ThemeIcon name="back" size={16} aria-hidden />}
+          variant="ghost" size="sm" mb={2} onClick={() => router.back()}
+        >
+          {copy.profile.backLabel}
         </Button>
         <Text color="textMuted" mb={1}>{copy.profile.contactHeading}</Text>
         <VStack align="start" spacing={6}>
-          <HStack spacing={4} align="center" maxW="full" opacity={isBlocked ? 0.6 : 1}>
+          <HStack spacing={4} align="start" maxW="full" opacity={isBlocked ? 0.6 : 1}>
             <AvatarDisplay avatar={avatar} displayName={displayName} size="80px" />
             <VStack align="start" spacing={1} minW={0}>
               <HStack spacing={2} align="center" flexWrap="wrap" maxW="full">
@@ -801,108 +665,69 @@ export default function ProfilePage() {
           </HStack>
           */}
 
-          {!isBlocked && (
-            <Button
-              colorScheme="brand"
-              onClick={() => router.push(`/contacts?id=${pubkeyHex}`)}
-              isDisabled={isPending}
-              data-testid="profile-send-dm"
-            >
-              {copy.profile.sendDm}
-            </Button>
-          )}
+          <ProfileActions>
+            {!isBlocked && (
+              <Button
+                ref={sendMessageRef}
+                leftIcon={<ThemeIcon name="message" size={18} aria-hidden />}
+                colorScheme="brand"
+                onClick={() => router.push(`/contacts?id=${pubkeyHex}`)}
+                isDisabled={isPending}
+                data-testid="profile-send-dm"
+              >
+                {copy.profile.sendDm}
+              </Button>
+            )}
 
-          {/* The confirmation lives OUTSIDE the picker gate: a successful invite
-              empties addableGroups in the same render (see addToGroupView). */}
-          {addToGroup.showStatus && addToGroupStatus === 'success' && (
-            <Alert status="success" borderRadius="md" w="100%" maxW="sm" data-testid="profile-add-to-group-success">
-              <AlertIcon />
-              <AlertDescription>{copy.profile.addToGroupSuccess}</AlertDescription>
-            </Alert>
-          )}
-          {addToGroup.showStatus && addToGroupStatus === 'error' && (
-            <Alert status="error" borderRadius="md" w="100%" maxW="sm" data-testid="profile-add-to-group-error">
-              <AlertIcon />
-              <AlertDescription>{copy.profile.addToGroupError}</AlertDescription>
-            </Alert>
-          )}
+            {contact && !isBlocked && ownPubkeyHex && (
+              <AddToGroupsButton
+                key={`${ownPubkeyHex}:${contact.pubkeyHex}`}
+                ownPubkeyHex={ownPubkeyHex}
+                contact={contact}
+                fallbackFocusRef={sendMessageRef}
+                displayName={displayName}
+              />
+            )}
 
-          {addToGroup.showPicker && (
-            <Box w="100%" maxW="sm" data-testid="profile-add-to-group">
-              <Text fontWeight="medium" mb={2}>
-                {copy.profile.addToGroupLabel}
-              </Text>
-              <HStack spacing={3} align="stretch">
-                <Select
-                  value={effectiveGroupId}
-                  placeholder={effectiveGroupId ? undefined : copy.profile.addToGroupSelect}
-                  onChange={(e) => {
-                    setSelectedGroupId(e.target.value);
-                    setAddToGroupAttempt({ pubkey: pubkeyHex, status: 'idle' });
+            {/* Pending: the standalone Block button is REPLACED by the Confirm +
+                Reject pair (AC-PEND-1/AC-PEND-4) — the same inline actions the
+                contacts overview shows. Reject IS the block flow relabelled, so
+                no separate Block button is offered while pending. */}
+            {contact && isPending ? (
+              <HStack spacing={3} align="center" flexWrap="wrap" data-testid="profile-pending-actions">
+                <BlockContactButton
+                  peerPubkeyHex={contact.pubkeyHex}
+                  isArchived={false}
+                  label={copy.contacts.pendingRejectButton}
+                  danger
+                  onChanged={() => {
+                    // Reject-is-block: clear the pending-contact bell entry so no
+                    // stranded contribution remains in the badge total, then bump
+                    // version so the profile re-derives (the block itself flips
+                    // this branch to the blocked layout).
+                    clearPendingContact(contact.pubkeyHex);
+                    setVersion((v) => v + 1);
                   }}
-                  aria-label={copy.profile.addToGroupSelect}
-                  data-testid="profile-add-to-group-select"
-                  bg="surfaceBg"
-                  isDisabled={isPending}
+                  testId="profile-pending-reject"
+                />
+                <ConfirmButton
+                  size="md"
+                  onClick={() => void handleConfirmPending()}
+                  data-testid="profile-pending-confirm"
                 >
-                  {addableGroups.map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.name}
-                    </option>
-                  ))}
-                </Select>
-                <Button
-                  colorScheme="brand"
-                  flexShrink={0}
-                  onClick={() => void handleAddToGroup()}
-                  isLoading={addToGroupStatus === 'loading'}
-                  isDisabled={!effectiveGroupId || isPending}
-                  data-testid="profile-add-to-group-btn"
-                >
-                  {copy.profile.addToGroupBtn}
-                </Button>
+                  {copy.contacts.pendingConfirmButton}
+                </ConfirmButton>
               </HStack>
-            </Box>
-          )}
-
-          {/* Pending: the standalone Block button is REPLACED by the Confirm +
-              Reject pair (AC-PEND-1/AC-PEND-4) — the same inline actions the
-              contacts overview shows. Reject IS the block flow relabelled, so
-              no separate Block button is offered while pending. */}
-          {contact && isPending ? (
-            <HStack spacing={3} align="center" flexWrap="wrap" justify="flex-end" data-testid="profile-pending-actions">
+            ) : contact ? (
               <BlockContactButton
                 peerPubkeyHex={contact.pubkeyHex}
-                isArchived={false}
-                label={copy.contacts.pendingRejectButton}
+                isArchived={contact.isArchived}
+                prominent={isBlocked}
                 danger
-                onChanged={() => {
-                  // Reject-is-block: clear the pending-contact bell entry so no
-                  // stranded contribution remains in the badge total, then bump
-                  // version so the profile re-derives (the block itself flips
-                  // this branch to the blocked layout).
-                  clearPendingContact(contact.pubkeyHex);
-                  setVersion((v) => v + 1);
-                }}
-                testId="profile-pending-reject"
+                onChanged={() => setVersion((v) => v + 1)}
               />
-              <ConfirmButton
-                size="md"
-                onClick={() => void handleConfirmPending()}
-                data-testid="profile-pending-confirm"
-              >
-                {copy.contacts.pendingConfirmButton}
-              </ConfirmButton>
-            </HStack>
-          ) : contact ? (
-            <BlockContactButton
-              peerPubkeyHex={contact.pubkeyHex}
-              isArchived={contact.isArchived}
-              prominent={isBlocked}
-              danger
-              onChanged={() => setVersion((v) => v + 1)}
-            />
-          ) : null}
+            ) : null}
+          </ProfileActions>
         </VStack>
       </Box>
     </>

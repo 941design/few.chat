@@ -24,7 +24,7 @@ function CallFallback({ retry }: { retry?: () => void }) {
   return (
     <HStack position="fixed" bottom={4} right={4} zIndex={1400} data-testid="call-loading">
       {retry && <Button onClick={retry}>{copy.relayErrors.retry}</Button>}
-      <Button colorScheme="red" onClick={() => void getCallManager()?.hangup()}>
+      <Button colorScheme="danger" onClick={() => void getCallManager()?.hangup()}>
         {copy.calls.hangUp}
       </Button>
     </HStack>

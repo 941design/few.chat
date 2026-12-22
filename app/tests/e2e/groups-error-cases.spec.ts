@@ -48,7 +48,7 @@ test.describe('Groups Error Cases', () => {
       'npub1m6ksqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqhmhsmyk3s9',
     );
 
-    await expect(page.getByTestId('invite-error')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('invite-error')).toContainText('No invitation key was found', { timeout: 30_000 });
   });
 
   test('AC-E2E-5: the group invite picker omits blocked contacts', async ({ page }) => {

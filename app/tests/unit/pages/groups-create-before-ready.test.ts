@@ -19,9 +19,10 @@ const read = (...p: string[]) => fs.readFileSync(path.join(APP_ROOT, ...p), 'utf
 describe('create group before the client is ready', () => {
   it('the groups page Create button is disabled until ready', () => {
     const src = read('pages', 'groups.tsx');
-    expect(src).toMatch(
-      /<Button\s+onClick=\{createDisclosure\.onOpen\}\s+isDisabled=\{!ready\}\s+data-testid="create-group-btn"/,
-    );
+    const create = src.match(/<Button\b[\s\S]*?<\/Button>/g)
+      ?.find(button => button.includes('data-testid="create-group-btn"'));
+    expect(create).toContain('onClick={createDisclosure.onOpen}');
+    expect(create).toContain('isDisabled={!ready}');
   });
 
   it('the modal submit is disabled until ready', () => {

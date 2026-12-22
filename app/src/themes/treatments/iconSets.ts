@@ -85,6 +85,61 @@ export const ICON_SETS: Record<string, Record<IconSetName, string>> = {
     filled: 'ph:users-three-fill',
     pixel: 'pixelarticons:group',
   },
+  share: {
+    line: 'lucide:share',
+    filled: 'ph:export-fill',
+    pixel: 'pixelarticons:share',
+  },
+  plus: {
+    line: 'lucide:plus',
+    filled: 'ph:plus-fill',
+    pixel: 'pixelarticons:plus',
+  },
+  message: {
+    line: 'lucide:message-circle',
+    filled: 'ph:chat-circle-fill',
+    pixel: 'pixelarticons:message',
+  },
+  image: {
+    line: 'lucide:image',
+    filled: 'ph:image-fill',
+    pixel: 'pixelarticons:image',
+  },
+  invite: {
+    line: 'lucide:user-plus',
+    filled: 'ph:user-plus-fill',
+    pixel: 'pixelarticons:user-plus',
+  },
+  link: {
+    line: 'lucide:link',
+    filled: 'ph:link-fill',
+    pixel: 'pixelarticons:link',
+  },
+  edit: {
+    line: 'lucide:pencil',
+    filled: 'ph:pencil-fill',
+    pixel: 'pixelarticons:pencil',
+  },
+  back: {
+    line: 'lucide:arrow-left',
+    filled: 'ph:arrow-left-fill',
+    pixel: 'pixelarticons:arrow-left',
+  },
+  menu: {
+    line: 'lucide:menu',
+    filled: 'ph:list-fill',
+    pixel: 'pixelarticons:menu',
+  },
+  dismiss: {
+    line: 'lucide:x',
+    filled: 'ph:x-fill',
+    pixel: 'pixelarticons:cancel',
+  },
+  tick: {
+    line: 'lucide:check',
+    filled: 'ph:check-fill',
+    pixel: 'pixelarticons:check-double',
+  },
   scan: {
     // Scanner viewfinder — idiomatic "scan a QR" affordance, deliberately
     // distinct from the `qr-code` glyph used to *show* a QR (NpubQrButton).

@@ -1,6 +1,6 @@
 import { POLLS_ENABLED } from '@/src/config/features';
 import React, { useEffect, useState } from 'react';
-import { Alert, AlertIcon, Badge, Box, Button, Flex, Heading, HStack, Text, VStack } from '@chakra-ui/react';
+import { Alert, AlertIcon, Badge, Box, Button, Flex, Heading, HStack, Text, VisuallyHidden, VStack } from '@chakra-ui/react';
 import Head from 'next/head';
 import NextLink from 'next/link';
 import type { Group, MemberProfile } from '@/src/types';
@@ -49,17 +49,10 @@ export default function DeprecatedGroupDetail({ group, view }: { group: Group; v
       </Head>
       <Box data-testid="deprecated-group-detail">
         <HStack mb={4} justify="space-between" flexWrap="wrap" gap={3}>
-          <Box>
-            <NextLink href="/groups" passHref legacyBehavior>
-              <Button as="a" variant="ghost" size="sm" mb={2} display={{ base: 'none', md: 'inline-flex' }}>
-                ← {copy.groups.navLabel}
-              </Button>
-            </NextLink>
-            <HStack spacing={2} align="center">
-              <Heading as="h1" size="xl">{group.name}</Heading>
-              <Badge colorScheme="gray" variant="subtle" data-testid="deprecated-group-badge">{copy.groups.deprecatedBadge}</Badge>
-            </HStack>
-          </Box>
+          <HStack spacing={2} align="center" minW={0} flexWrap="wrap">
+            <Heading as="h1" size="xl" overflowWrap="anywhere">{group.name}</Heading>
+            <Badge colorScheme="gray" variant="subtle" data-testid="deprecated-group-badge">{copy.groups.deprecatedBadge}</Badge>
+          </HStack>
           <HStack spacing={2}>
             {view.recreate && <RecreateGroupButton groupId={group.id} offer={view.recreate} body={view.anywayBody} />}
             {view.deleteOffered && <DeleteDeprecatedGroupButton groupId={group.id} />}
@@ -92,7 +85,7 @@ export default function DeprecatedGroupDetail({ group, view }: { group: Group; v
 
         <VStack spacing={6} align="stretch">
           <Box>
-            <Heading as="h2" size="md" mb={3}>{copy.groups.chatHeading}</Heading>
+            <VisuallyHidden as="h2">{copy.groups.chatHeading}</VisuallyHidden>
             <ChatStoreProvider groupId={group.id} group={null} pubkey={accountPubkey ?? ''} chatVersion={chatVersion}>
               <Flex gap={4} direction={{ base: 'column', md: 'row' }}>
                 <Box flex="1" minW={0}>

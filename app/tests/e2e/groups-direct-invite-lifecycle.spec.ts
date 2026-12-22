@@ -3,7 +3,7 @@
 //
 // Covers the pending-direct-invite marker's full lifecycle through BOTH UI
 // entry points that write it (architecture.md: InviteMemberModal.submitInvite
-// and profile.tsx's handleAddToGroup — S7/S8 respectively):
+// and AddToGroupsButton — S7/S8 respectively):
 //   AC-SCEN-3: Cancel Invite -> Remove Member transition on accept, via BOTH
 //              entry points, observed live (no page reload).
 //   AC-SCEN-6: the marker (and its "Cancel Invite" label) survives an actual
@@ -179,9 +179,11 @@ test.describe.serial('Direct invite lifecycle — modal path, reload persistence
   // AC-SCEN-3 (profile-page path)
   // -------------------------------------------------------------------
 
-  test('A adds C via the profile-page handleAddToGroup control — C\'s row shows Cancel Invite', async () => {
+  test('A invites C to two groups from the profile — C\'s row shows Cancel Invite', async () => {
+    await pageA.goto('/groups/');
+    await createGroup(pageA, 'Second group');
     await seedContact(pageA, USER_C.npub);
-    // inviteByNpub (behind handleAddToGroup) needs C's KeyPackage on the relay,
+    // inviteByNpub needs C's KeyPackage on the relay,
     // exactly as the modal path and every other invite site gate for it. C booted
     // in beforeAll, but poll to eliminate the publish race before adding — omitting
     // this let the add resolve {ok:false} and the success Alert never rendered.
@@ -190,16 +192,20 @@ test.describe.serial('Direct invite lifecycle — modal path, reload persistence
     await expect(pageA.getByTestId('profile-page')).toBeVisible({ timeout: 30_000 });
     await dismissErrorOverlay(pageA);
 
-    await expect(pageA.getByTestId('profile-add-to-group')).toBeVisible({ timeout: 30_000 });
-    // Only one addable group exists (created above), so the select defaults to it.
-    await pageA.getByTestId('profile-add-to-group-btn').click();
-    // The success confirmation must be reachable in this single-addable-group
-    // case (BACKLOG profile-page-add-group-success-confirmation): the invite
-    // makes C a pending member, so the picker unmounts in the same render that
-    // sets success — the confirmation renders outside the picker gate. Waiting
-    // on it also awaits the in-flight invite before we navigate away.
-    await expect(pageA.getByTestId('profile-add-to-group-success')).toBeVisible({ timeout: 60_000 });
-    await expect(pageA.getByTestId('profile-add-to-group')).not.toBeVisible();
+    const add = pageA.getByTestId('profile-add-to-group-btn');
+    await add.click();
+    const list = pageA.getByTestId('invite-group-list');
+    const submit = pageA.getByTestId('invite-submit-btn');
+    await expect(submit).toBeDisabled();
+    await list.getByRole('button', { name: GROUP_NAME }).click();
+    await list.getByRole('button', { name: 'Second group' }).press('Space');
+    await expect(submit).toContainText('2');
+    await submit.click();
+    // The last eligible group disappears before the confirmation does.
+    await expect(pageA.getByTestId('invite-success')).toContainText('2', { timeout: 60_000 });
+    await expect(add).toBeHidden();
+    await expect(pageA.getByTestId('invite-group-modal-content')).toBeHidden();
+    await expect(pageA.getByTestId('profile-send-dm')).toBeFocused();
 
     await pageA.goto(groupDetailUrl);
     await expect(pageA.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
@@ -219,6 +225,8 @@ test.describe.serial('Direct invite lifecycle — modal path, reload persistence
     ).toBeVisible({ timeout: 60_000 });
     await expect(pageC.getByTestId('pending-invitations-section')).toBeVisible({ timeout: 60_000 });
     await acceptInvitationAndWaitJoined(pageC, GROUP_NAME);
+    await acceptInvitationAndWaitJoined(pageC, 'Second group');
+    await expect(pageC.locator('[data-testid^="group-card-"]', { hasText: GROUP_NAME })).toBeVisible();
 
     // A stays on the group-detail page from the previous test — no reload.
     const cPrefix = USER_C.pubkeyHex.slice(0, 8);

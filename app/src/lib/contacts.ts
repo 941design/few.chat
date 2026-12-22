@@ -398,8 +398,12 @@ export function getContact(
 ): ContactListItem | null {
   const contacts = listContacts(ownPubkeyHex, options);
   const normalizedPubkey = pubkeyHex.toLowerCase();
-  return contacts.find((contact) => contact.pubkeyHex === pubkeyHex)
-    ?? contacts.find((contact) => contact.pubkeyHex.toLowerCase() === normalizedPubkey)
+  // Management views need the blocked record even if the URL matches an
+  // active legacy spelling. This also targets Unblock at the correct key.
+  const matches = contacts.filter(contact => contact.pubkeyHex.toLowerCase() === normalizedPubkey);
+  return matches.find(contact => contact.isArchived)
+    ?? matches.find(contact => contact.pubkeyHex === pubkeyHex)
+    ?? matches[0]
     ?? null;
 }
 
@@ -471,90 +475,22 @@ export function addableGroupsForContact(
   );
 }
 
-/**
- * One partition entry per input contact, returned by
- * {@link selectableContactsForGroup}. Cross-story seam contract consumed by
- * `InviteMemberModal.tsx` (epic: invite-group-member-from-contacts, S2) to
- * build the contact-invite `<Select>` picker's options.
- *
- * `disabledReason` is present if and only if `selectable` is `false`.
- */
-export type ContactSelectabilityEntry = {
-  contact: ContactListItem;
-  selectable: boolean;
-  disabledReason?: 'already_member' | 'invite_pending' | 'blocked' | 'pending_confirmation';
-};
-
-/**
- * Partitions `contacts` into selectable / disabled-with-reason entries for a
- * given group's membership — the inverse of {@link eligibleGroupsForContact}
- * (which partitions groups for one contact; this partitions contacts for one
- * group). Pubkey comparison against `group.memberPubkeys` is case-insensitive,
- * consistent with {@link commonGroups}/{@link eligibleGroupsForContact} and
- * `listContacts` elsewhere in this module — stored contact keys and group
- * member keys are not case-normalised, so an exact-match `.includes()` would
- * wrongly treat an already-member contact as selectable.
- *
- * Precedence (epic: pending-contact-confirmation extends this to a third
- * tier — spec.md Design Decisions 6/9, AC-GROUP-1):
- * `'already_member'` > `'blocked'` > `'pending_confirmation'` > selectable.
- * A contact matching `group.memberPubkeys` is always
- * `{ selectable: false, disabledReason: 'already_member' }`, regardless of
- * `isArchived`/`isPendingConfirmation` — already-member wins over both. A
- * non-member contact with `isArchived === true` is `{ selectable: false,
- * disabledReason: 'blocked' }`, regardless of `isPendingConfirmation` —
- * blocking is a terminal decision that supersedes an undecided pending
- * state (spec.md Design Decision 9): a contact that is both pending AND
- * blocked resolves to `'blocked'`, never `'pending_confirmation'`. A
- * non-member, non-archived contact with `isPendingConfirmation === true` is
- * `{ selectable: false, disabledReason: 'pending_confirmation' }`. Every
- * other contact is `{ selectable: true }` — the `disabledReason` key is
- * omitted entirely, not set to `undefined`.
- *
- * `'invite_pending'` (bug: admin-and-invite-guards) splits the member case:
- * when `group.confirmedPubkeys` is supplied, a member who is NOT in it (the
- * "Pending" badge signal: invited, MLS commit applied, no confirmed profile
- * yet) is `{ selectable: false, disabledReason: 'invite_pending' }` instead of
- * `'already_member'`. Same precedence slot as `'already_member'` (membership
- * wins over blocked/pending_confirmation). Without `confirmedPubkeys` (signal
- * not loaded) every member stays `'already_member'`.
- *
- * Pure and synchronous: no storage or network access. Callers pass
- * `listContacts(ownPubkeyHex, { includeArchived: true })` output directly.
- *
- * @param contacts - Contacts to partition (typically the full
- *   `includeArchived: true` list, so blocked contacts are still shown,
- *   disabled).
- * @param group    - The group to check membership against.
- * @returns One {@link ContactSelectabilityEntry} per input contact,
- *   preserving `contacts`' order exactly (order-preservation, not just
- *   membership).
- */
+/** Exclude every member, including pending invitations. A block under
+ * any legacy spelling applies to the whole identity. */
 export function selectableContactsForGroup(
   contacts: ContactListItem[],
-  group: { memberPubkeys: string[]; confirmedPubkeys?: ReadonlySet<string> },
-): ContactSelectabilityEntry[] {
-  const memberPubkeys = new Set(group.memberPubkeys.map((pubkey) => pubkey.toLowerCase()));
-  const confirmedPubkeys = group.confirmedPubkeys
-    ? new Set([...group.confirmedPubkeys].map((pubkey) => pubkey.toLowerCase()))
-    : undefined;
-  return contacts.map((contact) => {
+  group: Pick<Group, 'memberPubkeys'>,
+) {
+  const excluded = new Set(group.memberPubkeys.map(key => key.toLowerCase()));
+  for (const contact of contacts) {
+    if (contact.isArchived) excluded.add(contact.pubkeyHex.toLowerCase());
+  }
+  return contacts.filter(contact => {
     const key = contact.pubkeyHex.toLowerCase();
-    if (memberPubkeys.has(key)) {
-      return {
-        contact,
-        selectable: false,
-        disabledReason: confirmedPubkeys && !confirmedPubkeys.has(key) ? 'invite_pending' : 'already_member',
-      };
-    }
-    if (contact.isArchived) {
-      return { contact, selectable: false, disabledReason: 'blocked' };
-    }
-    if (contact.isPendingConfirmation) {
-      return { contact, selectable: false, disabledReason: 'pending_confirmation' };
-    }
-    return { contact, selectable: true };
-  });
+    if (excluded.has(key)) return false;
+    excluded.add(key);
+    return true;
+  }).map(contact => ({ contact, selectable: !contact.isPendingConfirmation }));
 }
 
 export type AddContactResult =

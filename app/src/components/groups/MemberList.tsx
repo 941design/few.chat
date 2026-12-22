@@ -38,6 +38,7 @@ import { LocalizedModalCloseButton } from '@/src/components/LocalizedModalCloseB
 type MemberListProps = {
   memberPubkeys: string[];
   ownPubkeyHex: string | null;
+  ownMemberAction?: React.ReactNode;
   memberProfiles?: Record<string, MemberProfile>;
   /** Pubkeys that have confirmed membership (sent a profile in this group) */
   confirmedPubkeys?: Set<string>;
@@ -242,6 +243,7 @@ export function suggestSecondAdmin({
 export default function MemberList({
   memberPubkeys,
   ownPubkeyHex,
+  ownMemberAction,
   memberProfiles,
   confirmedPubkeys,
   pendingInviteMarkers,
@@ -341,6 +343,7 @@ export default function MemberList({
             pubkey={pubkey}
             npub={npub}
             isYou={isYou}
+            ownMemberAction={isYou ? ownMemberAction : undefined}
             isPending={isPending}
             affordance={affordance}
             profile={profile}
@@ -376,6 +379,7 @@ export default function MemberList({
 }
 
 type MemberListItemProps = {
+  ownMemberAction?: React.ReactNode;
   pubkey: string;
   npub: string;
   isYou: boolean;
@@ -425,6 +429,7 @@ type MemberListItemProps = {
 };
 
 function MemberListItem({
+  ownMemberAction,
   pubkey,
   npub,
   isYou,
@@ -543,6 +548,7 @@ function MemberListItem({
           {removeMemberLabel}
         </RejectButton>
       )}
+      {ownMemberAction}
       <IconButton
         aria-label={viewProfileLabel}
         icon={<ThemeIcon name="person" size={18} />}
@@ -561,6 +567,11 @@ function MemberListItem({
         fallbackName={fallbackName}
         cardTestId={`member-item-${prefix}`}
         nameTestId={`member-name-${prefix}`}
+        nameBadge={isYou && (
+          <Text fontSize="xs" fontWeight="semibold" color="actionText" data-testid="member-you-badge">
+            {youLabel}
+          </Text>
+        )}
         avatarTestId={`member-avatar-${prefix}`}
         actions={
           <>
@@ -583,16 +594,6 @@ function MemberListItem({
               >
                 {adminBadgeLabel}
               </Badge>
-            )}
-            {isYou && (
-              <Text
-                fontSize="xs"
-                fontWeight="semibold"
-                color="brand.500"
-                data-testid="member-you-badge"
-              >
-                {youLabel}
-              </Text>
             )}
             {useActionMenu ? (
               <>
@@ -642,6 +643,10 @@ function MemberListItem({
                   </Portal>
                 </Menu>
               </>
+            ) : isYou ? (
+              <HStack spacing={2} maxW="full" flexWrap="wrap" justify="flex-end">
+                {inlineActions}
+              </HStack>
             ) : (
               inlineActions
             )}

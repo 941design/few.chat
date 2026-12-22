@@ -22,6 +22,7 @@
 // `import type` only for ThemeManifest — no runtime dependency on schema.ts
 // (AC-BOUND-1 / zod boundary).
 import { extendTheme, type ThemeConfig } from '@chakra-ui/react';
+import { buttonTheme } from './treatments/buttonVariants';
 import type { ThemeManifest } from './schema';
 
 const CONFIG: ThemeConfig = {
@@ -212,7 +213,7 @@ const themeCache = new Map<string, ChakraTheme>();
 export function getChakraTheme(manifest: ThemeManifest): ChakraTheme {
   const cached = themeCache.get(manifest.id);
   if (cached) return cached;
-  const built = extendTheme(buildThemeOverride(manifest));
+  const built = extendTheme(buildThemeOverride(manifest), buttonTheme(manifest));
   themeCache.set(manifest.id, built);
   return built;
 }

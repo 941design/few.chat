@@ -31,11 +31,18 @@ async function expectDesktopChatToFillWindow(page: Page) {
   expect((await thread.boundingBox())!.x).toBeCloseTo((1280 - 800) / 2, 0);
   await expect(thread.locator('a[href="/contacts/"], a[href="/groups/"]')).toHaveCount(0);
   const heading = thread.getByRole('heading', { level: 1 });
+  const avatar = thread.getByTestId(/^(contact|group)-detail-avatar$/);
+  const action = thread.getByTestId(/^(contact-detail-view-profile|group-settings-btn)$/);
+  await expect(avatar).toHaveCSS('height', '56px');
   const headerTop = (await heading.boundingBox())!.y;
-  for (const width of [992, 991, 900, 768, 767, 1280]) {
+  for (const width of [992, 991, 900, 768, 767, 390, 320, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(heading).toHaveCSS('font-size', '30px');
     expect((await heading.boundingBox())!.y).toBeCloseTo(headerTop, 0);
+    const icon = (await action.boundingBox())!;
+    const picture = (await avatar.boundingBox())!;
+    expect(icon.y + icon.height / 2).toBeCloseTo(picture.y + picture.height / 2, 0);
+    expect(icon.x + icon.width).toBeCloseTo(picture.x + (await thread.boundingBox())!.width, 0);
     if (width >= 900) await expect(thread).toHaveCSS('width', '800px');
   }
   await expect(composer).toBeInViewport({ ratio: 1 });
@@ -163,6 +170,11 @@ test('mobile contact chat reclaims the bottom navigation space while typing', as
     await expect(page.getByTestId('feedback-page')).toBeVisible();
     await expect(history).toHaveCSS('mask-image', 'none');
     await expect(history.locator('..')).toHaveCSS('height', '400px');
+    await page.setViewportSize({ width: 320, height: 839 });
+    await expect(composer).toHaveCSS('font-size', '16px');
+    await expect.poll(() => composer.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    await page.getByRole('main').getByRole('link', { name: 'Settings' }).click();
+    await expect(page.getByTestId('settings-page')).toBeVisible();
   } finally {
     await context.close();
   }

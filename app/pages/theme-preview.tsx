@@ -113,7 +113,7 @@ export default function ThemePreviewPage() {
         <meta name="robots" content="noindex, nofollow" />
       </Head>
 
-      <VStack align="stretch" spacing={12} py={8} maxW="1100px" mx="auto">
+      <VStack align="stretch" spacing={12}>
         {/* ---- Theme switcher (the very first element) --------------- */}
         <Box>
           <Heading as="h1" size="xl" mb={1}>

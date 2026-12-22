@@ -73,25 +73,10 @@ const { readStoredContacts } = await import('@/src/lib/contacts');
 const { readContactEntry } = await import('@/src/lib/contactCache');
 const { loadKnownPeers } = await import('@/src/lib/knownPeers');
 const { pubkeyToNpub } = await import('@/src/lib/nostrKeys');
-// S2: pure/async core extracted from InviteMemberModal.tsx (this repo's
-// convention — see AddContactModal.tsx / dmMessageEdits.test.ts precedent).
-// Importing the component module does not mount React or touch the DOM.
-// computeSelectionState/getErrorMessage: extraction added during the
-// epic-invite-contact-picker-redesign S1 mutation gate (2026-07-14) — these
-// were inline closures inside the component (100% NoCoverage under Stryker,
-// 0 unit tests) with no behavior change; see their docstrings in
-// InviteMemberModal.tsx.
-// getInviteReasonText: gate-remediation extraction (Codex P3, 2026-07-15,
-// epic: pending-contact-confirmation) — same rationale as
-// computeSelectionState/getErrorMessage above; previously an inline ternary
-// that silently fell through to `null` (no explanation shown) for the
-// `'pending_confirmation'` disabledReason this epic added.
+const { computeSelectionState, getErrorMessage } = await import('@/src/components/groups/InvitePicker');
 const {
   resolveInviteTarget,
   submitInvite,
-  computeSelectionState,
-  getErrorMessage,
-  getInviteReasonText,
 } = await import('@/src/components/groups/InviteMemberModal');
 
 function makePubkeyHex(): string {
@@ -203,7 +188,7 @@ describe('submitInvite — forwards inviteByNpub failure results verbatim (AC-UX
 });
 
 describe('computeSelectionState', () => {
-  const row = (pubkeyHex: string, selectable = true) => ({ selectable, contact: { pubkeyHex } });
+  const row = (key: string, selectable = true) => ({ key, selectable });
 
   it('shows guidance when no selectable contacts remain', () => {
     for (const entries of [[], [row('a', false)]]) {
@@ -242,36 +227,23 @@ describe('getErrorMessage — maps each known error code to its own copy key, un
     ['offline', copy.inviteErrorOffline],
     ['timeout', copy.inviteErrorTimeout],
   ] as const)('maps %s to its own distinct copy string', (code, expected) => {
-    expect(getErrorMessage(code, copy)).toBe(expected);
+    expect(getErrorMessage({ error: code }, copy)).toBe(expected);
+  });
+
+  it.each([
+    ['none-found', copy.inviteErrorNoKeyPackage],
+    ['timed-out', copy.inviteErrorTimeout],
+    ['all-rejected', copy.inviteErrorGeneric],
+    ['unsupported-format', copy.inviteErrorGeneric],
+  ])('reports a key lookup failure for %s', (reason, expected) => {
+    expect(getErrorMessage({ error: 'no usable key package', reason }, copy)).toBe(expected);
   });
 
   it('falls back to the generic copy for an unrecognized error code', () => {
-    expect(getErrorMessage('some_future_error_code', copy)).toBe(copy.inviteErrorGeneric);
+    expect(getErrorMessage({ error: 'some_future_error_code' }, copy)).toBe(copy.inviteErrorGeneric);
   });
 
   it('falls back to the generic copy for undefined (e.g. a thrown, code-less error)', () => {
-    expect(getErrorMessage(undefined, copy)).toBe(copy.inviteErrorGeneric);
-  });
-});
-
-describe('getInviteReasonText — maps each disabledReason to its own copy key, including pending_confirmation (Codex P3, gate-remediation 2026-07-15)', () => {
-  const copy = {
-    inviteReasonAlreadyMember: 'already-member-copy',
-    inviteReasonBlocked: 'blocked-copy',
-    inviteReasonPendingConfirmation: 'pending-confirmation-copy',
-    inviteReasonInvitePending: 'invite-pending-copy',
-  };
-
-  it.each([
-    ['already_member', copy.inviteReasonAlreadyMember],
-    ['blocked', copy.inviteReasonBlocked],
-    ['pending_confirmation', copy.inviteReasonPendingConfirmation],
-    ['invite_pending', copy.inviteReasonInvitePending],
-  ] as const)('maps %s to its own distinct copy string', (reason, expected) => {
-    expect(getInviteReasonText(reason, copy)).toBe(expected);
-  });
-
-  it('returns null for undefined (a selectable row has no disabledReason)', () => {
-    expect(getInviteReasonText(undefined, copy)).toBeNull();
+    expect(getErrorMessage({}, copy)).toBe(copy.inviteErrorGeneric);
   });
 });

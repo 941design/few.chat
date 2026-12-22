@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import ThemeIcon from '@/src/components/ThemeIcon';
 import Head from 'next/head';
 import NextLink from 'next/link';
 import { Alert, AlertDescription, AlertIcon, Box, Button, Heading, Text } from '@chakra-ui/react';
@@ -85,14 +86,17 @@ export default function FeedbackPage() {
       </Head>
       <Box data-testid="feedback-page">
         <NextLink href="/settings" passHref legacyBehavior>
-          <Button as="a" variant="ghost" size="sm" mb={2}>
-            ←
+          <Button
+            leftIcon={<ThemeIcon name="back" size={16} aria-hidden />}
+            as="a" variant="ghost" size="sm" mb={2}
+          >
+            {copy.layout.nav.settings}
           </Button>
         </NextLink>
-        <Heading as="h1" size="xl" mb={1}>
+        <Heading as="h1" size="xl" mb={2}>
           {copy.feedback.pageTitle}
         </Heading>
-        <Text color="textMuted" fontSize="sm" mb={4}>
+        <Text color="textMuted" fontSize="sm" mb={6}>
           {copy.feedback.encryptedSubtitle}
         </Text>
         {maintainerBlocked ? (

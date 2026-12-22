@@ -303,7 +303,7 @@ export default function Layout({ children }: LayoutProps) {
                           <Link
                             aria-label={item.label}
                             {...headerIconChipStyle}
-                            color={isActive ? 'brand.500' : 'textMuted'}
+                            color={isActive ? 'actionText' : 'textMuted'}
                             aria-current={isActive ? 'page' : undefined}
                           >
                             <ThemeIcon name={item.domain} size={20} aria-hidden />
@@ -318,7 +318,7 @@ export default function Layout({ children }: LayoutProps) {
                   <Link
                     aria-label={copy.layout.nav.info}
                     {...headerIconChipStyle}
-                    color={router.pathname === '/info' ? 'brand.500' : 'textMuted'}
+                    color={router.pathname === '/info' ? 'actionText' : 'textMuted'}
                     data-testid="header-info-link"
                   >
                     <ThemeIcon name="info" size={20} aria-hidden />
@@ -328,7 +328,7 @@ export default function Layout({ children }: LayoutProps) {
                   <Link
                     aria-label={copy.layout.nav.settings}
                     {...headerIconChipStyle}
-                    color={router.pathname === '/settings' ? 'brand.500' : 'textMuted'}
+                    color={router.pathname === '/settings' ? 'actionText' : 'textMuted'}
                     data-testid="header-settings-link"
                   >
                     <ThemeIcon name="settings" size={20} aria-hidden />
@@ -355,11 +355,7 @@ export default function Layout({ children }: LayoutProps) {
                   aria-controls={isOpen ? 'mobile-menu' : undefined}
                   minW="40px"
                   boxSize="clamp(40px, 2.5rem, 48px)"
-                  icon={
-                    <Text fontSize="xl" lineHeight="1">
-                      {isOpen ? '✕' : '☰'}
-                    </Text>
-                  }
+                  icon={<ThemeIcon name={isOpen ? 'dismiss' : 'menu'} size={22} aria-hidden />}
                 />
                 {!isOpen && <BackupDot placement="toggle" />}
               </Box>
@@ -425,7 +421,7 @@ export default function Layout({ children }: LayoutProps) {
                         px={3}
                         borderRadius="md"
                         fontWeight={isActive ? 'semibold' : 'normal'}
-                        color={isActive ? 'brand.500' : 'textMuted'}
+                        color={isActive ? 'actionText' : 'textMuted'}
                         bg={isActive ? 'surfaceMutedBg' : 'transparent'}
                         _hover={{ bg: 'surfaceMutedBg', textDecoration: 'none' }}
                         aria-current={isActive ? 'page' : undefined}
@@ -451,7 +447,7 @@ export default function Layout({ children }: LayoutProps) {
                     px={3}
                     borderRadius="md"
                     fontWeight={router.pathname === '/info' ? 'semibold' : 'normal'}
-                    color={router.pathname === '/info' ? 'brand.500' : 'textMuted'}
+                    color={router.pathname === '/info' ? 'actionText' : 'textMuted'}
                     bg={router.pathname === '/info' ? 'surfaceMutedBg' : 'transparent'}
                     _hover={{ bg: 'surfaceMutedBg', textDecoration: 'none' }}
                     aria-current={router.pathname === '/info' ? 'page' : undefined}
@@ -474,7 +470,7 @@ export default function Layout({ children }: LayoutProps) {
                     borderRadius="md"
                     position="relative"
                     fontWeight={router.pathname === '/settings' ? 'semibold' : 'normal'}
-                    color={router.pathname === '/settings' ? 'brand.500' : 'textMuted'}
+                    color={router.pathname === '/settings' ? 'actionText' : 'textMuted'}
                     bg={router.pathname === '/settings' ? 'surfaceMutedBg' : 'transparent'}
                     _hover={{ bg: 'surfaceMutedBg', textDecoration: 'none' }}
                     aria-current={router.pathname === '/settings' ? 'page' : undefined}
@@ -551,7 +547,7 @@ export default function Layout({ children }: LayoutProps) {
           {...contentPanelStyle}
           {...(contentPanelStyle ? surfaceStyle : undefined)}
           w="full"
-          maxW="800px"
+          maxW={router.pathname === '/' ? undefined : '800px'}
           mx="auto"
           display={isChat ? 'flex' : undefined}
           flexDirection="column"
@@ -595,8 +591,8 @@ export default function Layout({ children }: LayoutProps) {
                       py="var(--tab-padding, 0.5rem)"
                       minH="44px"
                       position="relative"
-                      color={isActive ? 'brand.500' : 'textMuted'}
-                      _hover={{ color: 'brand.500', textDecoration: 'none' }}
+                      color={isActive ? 'actionText' : 'textMuted'}
+                      _hover={{ color: 'actionText', textDecoration: 'none' }}
                     >
                       <Box position="relative">
                         <ThemeIcon name={item.domain} size={22} aria-hidden />
@@ -627,7 +623,7 @@ export default function Layout({ children }: LayoutProps) {
                 <Link
                   fontSize="sm"
                   color="textMuted"
-                  _hover={{ color: 'brand.500', textDecoration: 'underline' }}
+                  _hover={{ color: 'actionText', textDecoration: 'underline' }}
                   data-testid="footer-imprint-link"
                 >
                   {copy.layout.imprintLink}

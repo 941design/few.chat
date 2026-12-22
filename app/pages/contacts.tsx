@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ChatHeader from '@/src/components/ChatHeader';
+import { OverviewHeader } from '@/src/components/OverviewHeader';
 import Head from 'next/head';
 import NextLink from 'next/link';
 import Router, { useRouter } from 'next/router';
@@ -11,7 +13,6 @@ import {
   Button,
   Divider,
   Flex,
-  Heading,
   HStack,
   IconButton,
   Image,
@@ -55,7 +56,7 @@ function ContactListView() {
   // list re-derives live without a reload. Aliased to avoid colliding with the
   // page-local `contactsRevision` state for manual actions.
   const {
-    activeGroups: groups, ready, waitingForLease, unsupported, unavailableReason, contactsRevision: contactsSignal,
+    activeGroups: groups, ready, waitingForLease, unsupported, unavailableReason, contactsRevision: contactsSignal, blockedPeersRevision,
   } = useMarmot();
   const unreadSlices = useUnreadCounts();
   const [showHidden, setShowHidden] = useState(false);
@@ -76,7 +77,7 @@ function ContactListView() {
     () => hydrated ? listContacts(pubkeyHex, { includeArchived: true })
       .filter((contact) => !isMaintainerPubkey(contact.pubkeyHex)) : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hydrated, pubkeyHex, rememberedGroups, contactsRevision, contactsSignal],
+    [hydrated, pubkeyHex, rememberedGroups, contactsRevision, contactsSignal, blockedPeersRevision],
   );
   const visibleContacts = useMemo(() => allContacts.filter((contact) => !contact.isArchived), [allContacts]);
   useEffect(() => {
@@ -89,6 +90,9 @@ function ContactListView() {
   }, [visibleContacts, pubkeyHex, privateKeyHex, inboxRevision]);
   const contacts = showHidden ? allContacts : visibleContacts;
   const hiddenCount = allContacts.length - visibleContacts.length;
+  useEffect(() => {
+    if (hiddenCount === 0) setShowHidden(false);
+  }, [hiddenCount]);
   const hasAnyContacts = allContacts.length > 0;
   const loadingContacts = !hydrated || (ready
     ? rememberedGroups !== groups
@@ -129,17 +133,9 @@ function ContactListView() {
         <title>{`${copy.contacts.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Box data-testid="contacts-page">
-        <Heading as="h1" size="xl" mb={6}>
-          {copy.contacts.heading}
-        </Heading>
-
-        {/* The same "Share contact card" surface the profile page offers,
-            duplicated here because handing out your own card is what a user
-            comes to this page to do when the list is still short or empty. */}
-        <Box mb={6}>
+        <OverviewHeader title={copy.contacts.heading}>
           <ShareContactCard context="contacts" />
-          <Divider mt={6} />
-        </Box>
+        </OverviewHeader>
 
         {!hasAnyContacts && loadingContacts ? (
           <Text color="textMuted" role="status">{copy.groups.loading}</Text>
@@ -287,27 +283,16 @@ function ContactListView() {
         {hasAnyContacts ? (
           <Box mt={6} pt={4} borderTopWidth="1px" borderColor="borderSubtle">
             <HStack spacing={4} flexWrap="wrap" data-testid="contacts-hidden-filter">
-              {showHidden ? (
-                <Button
-                  variant="outline"
-                  colorScheme="success"
-                  onClick={() => setShowHidden(false)}
-                  data-testid="contacts-filter-hide-hidden"
-                  size="md"
-                >
-                  {copy.contacts.hideHiddenOption}
-                </Button>
-              ) : (
-                <Button
-                  variant="outline"
-                  colorScheme="success"
-                  onClick={() => setShowHidden(true)}
-                  data-testid="contacts-filter-show-hidden"
-                  size="md"
-                >
-                  {copy.contacts.showHiddenOption(hiddenCount)}
-                </Button>
-              )}
+              <Button
+                variant="outline"
+                colorScheme="brand"
+                isDisabled={hiddenCount === 0}
+                onClick={() => setShowHidden(value => !value)}
+                data-testid={showHidden ? 'contacts-filter-hide-hidden' : 'contacts-filter-show-hidden'}
+                size="md"
+              >
+                {showHidden ? copy.contacts.hideHiddenOption : copy.contacts.showHiddenOption(hiddenCount)}
+              </Button>
             </HStack>
           </Box>
         ) : null}
@@ -428,63 +413,32 @@ function ContactDetailView({ contactPubkeyHex }: { contactPubkeyHex: string }) {
         <title>{`${displayName} - ${copy.contacts.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Flex data-testid="contact-detail-page" direction="column" flex="1 0 auto">
-        <Flex align="center" justify="space-between" gap={3} wrap="wrap" flexShrink={0}>
-          <HStack spacing={3} align="center" minW={0}>
-            {/* Contact's avatar image at the top of the DM thread — mirrors the
-                round avatar treatment used in the contacts list (ProfileSummary):
-                the shared image when the contact has one, otherwise the display
-                name's initial on a muted disc. */}
-            <Box
-              w="56px"
-              h="56px"
-              borderRadius="full"
-              overflow="hidden"
-              bg="surfaceMutedBg"
-              display="flex"
-              alignItems="center"
-              justifyContent="center"
-              borderWidth="1px"
-              borderColor="borderSubtle"
+        <ChatHeader
+          title={displayName}
+          avatarTestId="contact-detail-avatar"
+          avatar={contact.avatar ? (
+            <Image src={contact.avatar.imageUrl} alt={displayName} w="100%" h="100%" objectFit="cover" />
+          ) : (
+            <Text fontWeight="bold" fontSize="xl">{displayName.slice(0, 1).toUpperCase()}</Text>
+          )}
+        >
+          {/* Voice/video call icons — rendered only while the call feature
+              is enabled (CALLS_ENABLED); feature code retained when off. */}
+          {CALLS_ENABLED && !restricted && <ContactCallToolbar peerPubkeyHex={peerPubkeyHex} />}
+          {/* Link to the contact's profile — same affordance as the
+              contacts-list row's view-profile icon. */}
+          {!restricted && (
+            <IconButton
+              aria-label={copy.profile.viewProfile}
+              icon={<ThemeIcon name="person" size={18} />}
+              variant="ghost"
+              size="sm"
               flexShrink={0}
-              data-testid="contact-detail-avatar"
-            >
-              {contact.avatar ? (
-                <Image
-                  src={contact.avatar.imageUrl}
-                  alt={displayName}
-                  w="100%"
-                  h="100%"
-                  objectFit="cover"
-                />
-              ) : (
-                <Text fontWeight="bold" color="textMuted" fontSize="xl">
-                  {displayName.slice(0, 1).toUpperCase()}
-                </Text>
-              )}
-            </Box>
-            <Heading as="h1" size="xl" noOfLines={1}>
-              {displayName}
-            </Heading>
-          </HStack>
-          <HStack spacing={2}>
-            {/* Voice/video call icons — rendered only while the call feature
-                is enabled (CALLS_ENABLED); feature code retained when off. */}
-            {CALLS_ENABLED && !restricted && <ContactCallToolbar peerPubkeyHex={peerPubkeyHex} />}
-            {/* Link to the contact's profile — same affordance as the
-                contacts-list row's view-profile icon. */}
-            {!restricted && (
-              <IconButton
-                aria-label={copy.profile.viewProfile}
-                icon={<ThemeIcon name="person" size={18} />}
-                variant="ghost"
-                size="sm"
-                flexShrink={0}
-                data-testid="contact-detail-view-profile"
-                onClick={() => router.push(`/profile?pubkey=${contact.pubkeyHex}`)}
-              />
-            )}
-          </HStack>
-        </Flex>
+              data-testid="contact-detail-view-profile"
+              onClick={() => router.push(`/profile?pubkey=${contact.pubkeyHex}`)}
+            />
+          )}
+        </ChatHeader>
         {justAdded && !restricted ? (
           <Alert status="success" borderRadius="md" mt={4} flexShrink={0} data-testid="contact-added-success">
             <AlertIcon />

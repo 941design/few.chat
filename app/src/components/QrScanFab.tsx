@@ -59,8 +59,8 @@ export default function QrScanFab({ placement = 'tab' }: { placement?: 'tab' | '
             w="100%"
             bg="transparent"
             color="textMuted"
-            _hover={{ color: 'brand.500' }}
-            _active={{ color: 'brand.500' }}
+            _hover={{ color: 'actionText' }}
+            _active={{ color: 'actionText' }}
           >
             <ThemeIcon name="scan" size={22} aria-hidden />
             <Text fontSize="2xs">{copy.scanner.tabLabel}</Text>

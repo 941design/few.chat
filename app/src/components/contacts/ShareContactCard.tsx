@@ -1,4 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
+import ThemeIcon from '@/src/components/ThemeIcon';
 import NextLink from 'next/link';
 import {
   Alert,
@@ -6,9 +7,9 @@ import {
   AlertIcon,
   Box,
   Button,
-  Flex,
   useDisclosure,
 } from '@chakra-ui/react';
+import { OverviewActions } from '@/src/components/OverviewHeader';
 import QrScanFab from '@/src/components/QrScanFab';
 import NpubQrModal from '@/src/components/groups/NpubQrModal';
 import { useCopy } from '@/src/context/LanguageContext';
@@ -96,9 +97,10 @@ export default function ShareContactCard({
   return (
     <>
       <Box>
-        <Flex gap={3} wrap="wrap">
+        <OverviewActions>
           {context === 'contacts' && <QrScanFab placement="contacts" />}
           <Button
+            leftIcon={<ThemeIcon name="share" size={18} aria-hidden />}
             colorScheme="brand"
             onClick={() => void handleShareCard()}
             isLoading={shareCardLoading}
@@ -107,7 +109,7 @@ export default function ShareContactCard({
           >
             {copy.profile.shareCardButton}
           </Button>
-        </Flex>
+        </OverviewActions>
         {!canShareCard && (
           <Alert status="warning" borderRadius="md" mt={3} data-testid="profile-share-card-needs-name">
             <AlertIcon />

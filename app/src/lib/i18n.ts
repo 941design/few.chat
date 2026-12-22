@@ -178,9 +178,6 @@ export type Copy = {
     inviteMember: string;
     inviteTitle: string;
     inviteContactLabel: string;
-    inviteReasonAlreadyMember: string;
-    inviteReasonInvitePending: string;
-    inviteReasonBlocked: string;
     inviteReasonPendingConfirmation: string;
     inviteGuidanceMessage: string;
     inviteGuidanceLink: string;
@@ -552,11 +549,11 @@ export type Copy = {
     viewProfile: string;
     contactHeading: string;
     notFound: string;
-    addToGroupLabel: string;
+    addToGroupLabel: (name: string) => string;
     addToGroupSelect: string;
     addToGroupBtn: string;
-    addToGroupSuccess: string;
-    addToGroupError: string;
+    noGroupsAvailable: string;
+    groupUnavailable: string;
     ownHeading: string;
     ownDescription: string;
     backupNeededHint: string;
@@ -1004,9 +1001,6 @@ const copy: Record<LanguageCode, Copy> = {
       inviteMember: 'Invite Member',
       inviteTitle: 'Invite contacts',
       inviteContactLabel: 'Choose one or more contacts',
-      inviteReasonAlreadyMember: 'already in group',
-      inviteReasonInvitePending: 'invitation pending',
-      inviteReasonBlocked: 'blocked',
       inviteReasonPendingConfirmation: 'not yet confirmed',
       inviteGuidanceMessage: 'No contacts available to invite. Add contacts by sharing your profile card from the Contacts page.',
       inviteGuidanceLink: 'Go to Contacts',
@@ -1015,7 +1009,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteUnavailable: 'This contact is no longer available to invite.',
       inviteUndelivered: 'Member added, but the invitation could not be delivered.',
       inviteSuccess: count => count === 1 ? 'Invitation sent successfully.' : `${count} invitations sent.`,
-      inviteErrorNoKeyPackage: 'This user has not set up their Few identity yet.',
+      inviteErrorNoKeyPackage: 'No invitation key was found for this contact.',
       inviteErrorInvalidNpub: 'Invalid npub format.',
       inviteErrorOffline: 'You are offline. Please connect to invite members.',
       inviteErrorTimeout: 'Relay timed out. Please try again.',
@@ -1283,11 +1277,11 @@ const copy: Record<LanguageCode, Copy> = {
       viewProfile: 'View profile',
       contactHeading: 'Contact profile',
       notFound: 'Profile not found.',
-      addToGroupLabel: 'Add to a group',
-      addToGroupSelect: 'Choose a group',
+      addToGroupLabel: name => `Invite ${name} to groups`,
+      addToGroupSelect: 'Choose one or more groups',
       addToGroupBtn: 'Add to group',
-      addToGroupSuccess: 'Contact added to the group.',
-      addToGroupError: 'Could not add the contact to the group. Please try again.',
+      noGroupsAvailable: 'No groups available for this contact.',
+      groupUnavailable: 'This invitation is no longer available.',
       ownHeading: 'My Profile',
       ownDescription: 'This is how others see you.',
       backupNeededHint: 'Your identity is not backed up yet. Go to Settings to back it up.',
@@ -1344,7 +1338,7 @@ const copy: Record<LanguageCode, Copy> = {
       settingsRowLabel: 'Send feedback to the maintainers',
       pageTitle: 'Feedback to the Few team',
       encryptedSubtitle: 'End-to-end encrypted · only the team can read this',
-      composerPlaceholder: 'Describe a bug, suggest a feature, or say hello…',
+      composerPlaceholder: 'Write feedback…',
       unavailableState: 'Feedback is currently unavailable.',
     },
     advanced: {
@@ -1706,9 +1700,6 @@ const copy: Record<LanguageCode, Copy> = {
       inviteMember: 'Mitglied einladen',
       inviteTitle: 'Kontakte einladen',
       inviteContactLabel: 'Einen oder mehrere Kontakte auswählen',
-      inviteReasonAlreadyMember: 'bereits in der Gruppe',
-      inviteReasonInvitePending: 'Einladung ausstehend',
-      inviteReasonBlocked: 'blockiert',
       inviteReasonPendingConfirmation: 'noch nicht bestätigt',
       inviteGuidanceMessage: 'Keine Kontakte zum Einladen verfügbar. Füge Kontakte hinzu, indem du deine Profilkarte über die Kontakte-Seite teilst.',
       inviteGuidanceLink: 'Zu den Kontakten',
@@ -1717,7 +1708,7 @@ const copy: Record<LanguageCode, Copy> = {
       inviteUnavailable: 'Dieser Kontakt kann nicht mehr eingeladen werden.',
       inviteUndelivered: 'Mitglied hinzugefügt, aber die Einladung konnte nicht zugestellt werden.',
       inviteSuccess: count => count === 1 ? 'Einladung erfolgreich gesendet.' : `${count} Einladungen gesendet.`,
-      inviteErrorNoKeyPackage: 'Dieser Nutzer hat seine Few-Identität noch nicht eingerichtet.',
+      inviteErrorNoKeyPackage: 'Für diesen Kontakt wurde kein Einladungsschlüssel gefunden.',
       inviteErrorInvalidNpub: 'Ungültiges npub-Format.',
       inviteErrorOffline: 'Du bist offline. Bitte verbinde dich, um Mitglieder einzuladen.',
       inviteErrorTimeout: 'Relay-Zeitüberschreitung. Bitte erneut versuchen.',
@@ -1984,11 +1975,11 @@ const copy: Record<LanguageCode, Copy> = {
       viewProfile: 'Profil ansehen',
       contactHeading: 'Kontaktprofil',
       notFound: 'Profil nicht gefunden.',
-      addToGroupLabel: 'Zu einer Gruppe hinzufügen',
-      addToGroupSelect: 'Gruppe auswählen',
+      addToGroupLabel: name => `${name} in Gruppen einladen`,
+      addToGroupSelect: 'Eine oder mehrere Gruppen auswählen',
       addToGroupBtn: 'Zur Gruppe hinzufügen',
-      addToGroupSuccess: 'Kontakt zur Gruppe hinzugefügt.',
-      addToGroupError: 'Kontakt konnte nicht zur Gruppe hinzugefügt werden. Bitte versuche es erneut.',
+      noGroupsAvailable: 'Für diesen Kontakt sind keine Gruppen verfügbar.',
+      groupUnavailable: 'Diese Einladung ist nicht mehr möglich.',
       ownHeading: 'Mein Profil',
       ownDescription: 'So sehen dich andere.',
       backupNeededHint: 'Deine Identität ist noch nicht gesichert. Gehe zu Einstellungen, um sie zu sichern.',
@@ -2045,7 +2036,7 @@ const copy: Record<LanguageCode, Copy> = {
       settingsRowLabel: 'Feedback an die Entwickler senden',
       pageTitle: 'Feedback an das Few-Team',
       encryptedSubtitle: 'Ende-zu-Ende verschlüsselt · nur das Team kann dies lesen',
-      composerPlaceholder: 'Fehler beschreiben, Feature vorschlagen oder einfach hallo sagen…',
+      composerPlaceholder: 'Feedback geben…',
       unavailableState: 'Feedback ist momentan nicht verfügbar.',
     },
     advanced: {

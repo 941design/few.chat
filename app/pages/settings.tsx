@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import ThemeIcon from '@/src/components/ThemeIcon';
 import NextLink from 'next/link';
 import {
   Box,
@@ -742,14 +743,14 @@ export default function SettingsPage() {
                         position="absolute"
                         top={2}
                         right={2}
-                        bg={brand500}
-                        color={c.surfaceBg}
+                        bg={c.brand[8]}
+                        color="white"
                         borderRadius="full"
-                        px={2}
-                        fontSize="0.65rem"
+                        p={1}
+                        display="flex"
                         zIndex={1}
                       >
-                        ✓
+                        <ThemeIcon name="tick" size={16} aria-hidden />
                       </Badge>
                     )}
                     {/* Frosted footer: text sits on the theme's own surface
@@ -812,7 +813,7 @@ export default function SettingsPage() {
           {/* Nostr Identity Section */}
           <Box>
             {identityHydrated && npub ? (
-              <VStack align="stretch" spacing={5}>
+              <VStack align="stretch" spacing={6}>
                 {/* Without the app's own key no relay backup is scheduled (BackupContext). */}
                 {!isLocalMode && (
                   <Alert status="info" borderRadius="md" size="sm" data-testid="external-signer-backup-off">
@@ -993,11 +994,11 @@ export default function SettingsPage() {
               </Button>
             </HStack>
             <Collapse in={advancedDisclosure.isOpen} animateOpacity>
-              <Box pt={4}>
+              <Box pt={6}>
                 {/* npub (public key) — a technical identity detail, shown here
                     under Advanced. Backup/restore live in the Identity section. */}
                 {identityHydrated && npub && (
-                  <Box mb={6} pb={4} borderBottom="1px solid" borderColor="borderSubtle">
+                  <Box mb={6} pb={6} borderBottom="1px solid" borderColor="borderSubtle">
                     <Text fontSize="sm" color="textMuted" mb={1}>
                       {copy.identity.npubLabel}
                     </Text>
@@ -1152,7 +1153,7 @@ export default function SettingsPage() {
                 </HStack>
 
                 {/* NIP-46 Remote Signer */}
-                <Box mt={6} pt={4} borderTop="1px solid" borderColor="borderSubtle">
+                <Box mt={6} pt={6} borderTop="1px solid" borderColor="borderSubtle">
                   <Heading as="h3" size="sm" mb={2}>
                     {copy.advanced.nip46.sectionTitle}
                   </Heading>
@@ -1372,7 +1373,7 @@ export default function SettingsPage() {
                 </Box>
 
                 {/* NIP-07 Browser Extension */}
-                <Box mt={6} pt={4} borderTop="1px solid" borderColor="borderSubtle">
+                <Box mt={6} pt={6} borderTop="1px solid" borderColor="borderSubtle">
                   <Heading as="h3" size="sm" mb={2}>
                     {copy.advanced.nip07.sectionTitle}
                   </Heading>
@@ -1452,7 +1453,7 @@ export default function SettingsPage() {
                 {CALLS_ENABLED && (
                 <Box
                   mt={6}
-                  pt={4}
+                  pt={6}
                   borderTop="1px solid"
                   borderColor="borderSubtle"
                   data-testid="call-settings-section"
@@ -1531,7 +1532,7 @@ export default function SettingsPage() {
                 )}
 
                 {/* Danger Zone */}
-                <Box mt={6} pt={4} borderTop="1px solid" borderColor="red.200">
+                <Box mt={6} pt={6} borderTop="1px solid" borderColor="red.200">
                   <Heading as="h3" size="sm" mb={2} color="red.500">
                     {copy.advanced.dangerZone.title}
                   </Heading>

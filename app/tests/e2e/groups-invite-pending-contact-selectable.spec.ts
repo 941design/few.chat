@@ -1,34 +1,13 @@
-// E2E: a pending invitee cannot be re-selected (epic: invite-group-member-from-contacts, S3)
-//
-// Covers AC-E2E-8. Originally written to assert the opposite (a pending
-// invitee stays selectable so the admin can re-invite) — that assertion was
-// FALSIFIED by running this test live against the real app: `inviteByNpub`
-// (MarmotContext.tsx) commits the invitee into `group.memberPubkeys`
-// synchronously as part of the MLS `inviteByKeyPackageEvent` call, before the
-// invitee ever accepts. So from the picker's `already_member` check
-// (AC-ERR-1, matched against `group.memberPubkeys`), a just-invited contact
-// is indistinguishable from a fully-joined one — confirmed with the user
-// 2026-07-14 (see spec.md DD-4) to ship as the correct, intended behavior
-// rather than build out the additional data-flow needed to restore a
-// re-invite path (tracked as a follow-up finding).
-//
-// This test now asserts the corrected, verified-real behavior: after Alice
-// invites Bob, Bob's picker option becomes disabled with the "invitation
-// pending" reason (bug run admin-and-invite-guards, 2026-10-17: a member who
-// has not yet confirmed is labelled apart from a joined member), and Alice
-// cannot re-select or resubmit him. Carol is also seeded so the
-// picker still renders (not the guidance state) — this isolates "Bob
-// specifically is disabled" from "Alice has no contacts at all."
-//
-// Rule: all group/contact/invite actions are driven through the app UI via
-// real browser contexts — no raw WebSocket, no hand-signed events.
+// Direct invitations add the recipient to the roster before acceptance.
+// Keep another eligible contact so the open picker can verify that the
+// pending member is absent independently of the empty state.
 
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
 import { openGroupSettings } from './helpers/group-settings';
-import { createGroup, inviteContactViaPicker, seedContact } from './helpers/group-setup';
+import { acceptInvitationAndWaitJoined, createGroup, inviteContactViaPicker, seedContact } from './helpers/group-setup';
 
 const BASE_URL = process.env.BASE_URL || 'http://localhost:3100';
 const GROUP_NAME = 'Pending Contact Selectable Group';
@@ -62,8 +41,6 @@ test.describe.serial('Group invite picker', () => {
   test.beforeAll(async ({ browser }) => {
     await computeTestKeypairs();
     ({ context: ctxA, page: pageA } = await bootUser(browser, USER_A));
-    // Bob's context only exists so his identity publishes a KeyPackage —
-    // he never accepts the invitation, staying pending throughout.
     ({ context: ctxB, page: pageB } = await bootUser(browser, USER_B));
   });
 
@@ -81,9 +58,6 @@ test.describe.serial('Group invite picker', () => {
     await expect(pageA.getByTestId('create-group-modal-content')).not.toBeVisible({ timeout: 10_000 });
     await dismissErrorOverlay(pageA);
 
-    // Seed Carol as a second contact so the picker still has a selectable
-    // option after Bob becomes already-member — isolates "Bob is disabled"
-    // from "the guidance state shows because Alice has zero contacts".
     await seedContact(pageA, USER_C.npub);
 
     // seedContact leaves the page on /add's post-add redirect, not /groups/
@@ -106,31 +80,25 @@ test.describe.serial('Group invite picker', () => {
     await expect(pageA.getByTestId('invite-member-modal-content')).not.toBeVisible({ timeout: 10_000 });
   });
 
-  test("AC-E2E-8: B's option becomes disabled (invitation pending) and cannot be re-submitted", async () => {
-    // B never accepted — reopen the invite modal on A's side.
+  test('hides an invited member while other contacts remain selectable', async () => {
     await pageA.getByTestId('invite-member-btn').click();
-    await expect(pageA.getByTestId('invite-member-modal-content')).toBeVisible();
-
     const list = pageA.getByTestId('invite-contact-list');
-    await expect(list).toBeVisible({ timeout: 10_000 });
-
-    // Bob is now a member (memberPubkeys updated synchronously by the
-    // successful invite) who has not confirmed yet — disabled as pending.
-    const bobRow = pageA.getByTestId(`invite-contact-row-${USER_B.pubkeyHex}`);
-    await expect(bobRow).toBeAttached({ timeout: 10_000 });
-    await expect(bobRow).toContainText('invitation pending', { timeout: 10_000 });
-
-    // Carol remains selectable — confirms the picker itself still renders
-    // (this isn't the zero-selectable guidance state).
-    const carolRow = pageA.getByTestId(`invite-contact-row-${USER_C.pubkeyHex}`);
-    await expect(carolRow).toBeAttached({ timeout: 10_000 });
+    const carolRow = list.getByTestId(`invite-contact-row-${USER_C.pubkeyHex}`);
     await expect(carolRow).toBeVisible();
+    await expect(list.getByTestId(`invite-contact-row-${USER_B.pubkeyHex}`)).toHaveCount(0);
+    const submit = pageA.getByTestId('invite-submit-btn');
+    await expect(submit).toBeDisabled();
+    await carolRow.click();
+    await expect(submit).toBeEnabled();
+  });
 
-    // Dispatch even though aria-disabled prevents a normal Playwright click.
-    await bobRow.dispatchEvent('click');
-    await expect(pageA.getByTestId('invite-submit-btn')).toBeDisabled();
-    await expect(pageA.getByTestId('invite-error')).not.toBeVisible();
-    await expect(pageA.getByTestId('invite-success')).not.toBeVisible();
+  test('keeps a confirmed member out of the picker', async () => {
+    await pageA.keyboard.press('Escape');
+    await acceptInvitationAndWaitJoined(pageB, GROUP_NAME);
+    await expect(pageA.getByTestId(`remove-member-${USER_B.pubkeyHex.slice(0, 8)}`)).toBeVisible({ timeout: 60_000 });
+    await pageA.getByTestId('invite-member-btn').click();
+    await expect(pageA.getByTestId(`invite-contact-row-${USER_C.pubkeyHex}`)).toBeVisible();
+    await expect(pageA.getByTestId(`invite-contact-row-${USER_B.pubkeyHex}`)).toHaveCount(0);
   });
 
   test('selects contacts independently and sends both invitations in one submission', async ({ browser }) => {

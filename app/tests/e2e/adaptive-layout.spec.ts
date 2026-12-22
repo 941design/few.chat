@@ -1,8 +1,14 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { USER_A, USER_B, computeTestKeypairs } from './helpers/auth-helpers';
 import { BASE_URL, newIdentityPage } from './helpers/contact-card';
 import { seedChatHistory } from './helpers/chat-history';
-import { createGroup } from './helpers/group-setup';
+import { openGroupChat, openGroupSettings } from './helpers/group-settings';
+import { createGroup, seedContact } from './helpers/group-setup';
+
+async function expectOutline(button: Locator) {
+  await expect(button).toHaveCSS('border-top-width', '1px');
+  await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+}
 
 async function expectReflow(page: Page) {
   await expect.poll(() => page.evaluate(() => {
@@ -35,12 +41,166 @@ async function expectMenuAccess(page: Page) {
 test('desktop pages center their content and preserve narrower reading widths', async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  for (const [route, width] of [['contacts', 800], ['groups', 800], ['settings', 800], ['info', 640], ['imprint', 640]] as const) {
+  await page.goto('/');
+  await expect(page.getByTestId('home-subheading')).toBeVisible();
+  expect((await page.locator('main > div').first().boundingBox())!.width).toBeGreaterThan(800);
+  await expectReflow(page);
+  let titleTop: number | undefined;
+  for (const [route, width] of [
+    ['contacts', 800], ['groups', 800], ['settings', 800], ['profile', 800],
+    ['info', 640], ['imprint', 640], ['add', 480],
+  ] as const) {
     await page.goto('/' + route);
     const content = page.getByTestId(route + '-page');
     await expect(content).toHaveCSS('width', `${width}px`, { timeout: 20_000 });
+    const heading = content.getByRole('heading', { level: 1 });
+    const top = (await heading.boundingBox())!.y;
+    titleTop ??= top;
+    expect(top).toBeCloseTo(titleTop, 0);
     expect((await content.boundingBox())!.x).toBeCloseTo((1440 - width) / 2, 0);
     await expectReflow(page);
+  }
+});
+
+test('contacts and groups overviews align their actions and separators', async ({ browser }) => {
+  await computeTestKeypairs({ perTest: true });
+  const { page, context } = await newIdentityPage(browser, USER_A, 'Alex');
+  try {
+    for (const [route, button] of [['contacts', 'profile-share-card-btn'], ['groups', 'create-group-btn']] as const) {
+      await page.goto('/' + route);
+      const overview = page.getByTestId(route + '-page');
+      const heading = overview.getByRole('heading', { level: 1 });
+      const scan = overview.getByRole('button', { name: /^Scan / });
+      const action = overview.getByTestId(button);
+      const divider = overview.getByRole('separator').first();
+      await expect(scan).toBeVisible();
+      for (const buttonWithIcon of [scan, action]) {
+        await expect(buttonWithIcon.locator('svg[aria-hidden="true"]')).toBeVisible();
+      }
+      for (const width of [1280, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        const title = (await heading.boundingBox())!;
+        const first = (await scan.boundingBox())!;
+        const second = (await action.boundingBox())!;
+        expect(first.y - title.y - title.height).toBeCloseTo(24, 0);
+        expect(second.y - first.y).toBeCloseTo(width === 1280 ? 0 : first.height + 12, 0);
+        expect((await divider.boundingBox())!.y - second.y - second.height).toBeCloseTo(24, 0);
+        await expectReflow(page);
+      }
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test('group settings keep actions below the identity and leave room for renaming', async ({ browser }) => {
+  test.setTimeout(90_000);
+  await computeTestKeypairs({ perTest: true });
+  const { page, context } = await newIdentityPage(browser, USER_A, 'Alex');
+  try {
+    await page.goto('/groups');
+    const name = 'LongGroupName'.repeat(3);
+    await createGroup(page, name);
+    await page.getByText(name, { exact: true }).click();
+    await openGroupSettings(page);
+    const settings = page.getByTestId('group-settings-page');
+    await expectOutline(settings.getByTestId('invite-link-btn'));
+    const avatar = settings.getByTestId('group-thumbnail');
+    await expect(avatar).toHaveCSS('width', '80px');
+    for (const buttonWithIcon of [settings.getByTestId('invite-member-btn'), settings.getByTestId('invite-link-btn')]) {
+      await expect(buttonWithIcon.locator('svg[aria-hidden="true"]')).toBeVisible();
+    }
+    for (const width of [1280, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      const picture = (await avatar.boundingBox())!;
+      const heading = (await settings.getByRole('heading', { level: 1 }).boundingBox())!;
+      expect(heading.y).toBeCloseTo(picture.y, 0);
+      const invite = (await settings.getByTestId('invite-member-btn').boundingBox())!;
+      const share = (await settings.getByTestId('invite-link-btn').boundingBox())!;
+      expect(invite.x).toBeCloseTo(picture.x, 0);
+      expect(invite.y).toBeGreaterThanOrEqual(picture.y + picture.height + 24);
+      if (width === 1280) {
+        expect(share.y).toBeCloseTo(invite.y, 0);
+        expect(share.x).toBeGreaterThan(invite.x + invite.width);
+      }
+      const divider = (await settings.getByRole('separator').first().boundingBox())!;
+      expect(divider.y - share.y - share.height).toBeCloseTo(24, 0);
+      const members = settings.getByRole('heading', { name: 'Members', exact: true });
+      await expect(members).toHaveCSS('position', 'absolute');
+      const firstMember = settings.getByTestId(/^member-item-/).first();
+      await expect(firstMember).toBeVisible();
+      const you = (await firstMember.getByTestId('member-you-badge').boundingBox())!;
+      const admin = (await firstMember.getByTestId(/^admin-badge-/).boundingBox())!;
+      const leave = (await firstMember.getByTestId('leave-group-btn').boundingBox())!;
+      const profile = (await firstMember.getByTestId(/^member-view-profile-/).boundingBox())!;
+      expect(profile.y).toBeCloseTo(leave.y, 0);
+      if (width === 1280) {
+        expect(admin.x).toBeGreaterThan(you.x + you.width);
+        expect(admin.x + admin.width).toBeCloseTo(leave.x - 8, 0);
+      }
+      expect((await firstMember.boundingBox())!.y - divider.y - divider.height).toBeCloseTo(24, 0);
+      await expectReflow(page);
+    }
+    const ownCard = settings.getByTestId(/^member-item-/).filter({ has: page.getByTestId('member-you-badge') });
+    await expect(settings.getByTestId('leave-group-btn')).toHaveCount(1);
+    await ownCard.getByTestId('leave-group-btn').click();
+    await expect(page.getByTestId('abandon-group-notice')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('abandon-group-notice')).toBeHidden();
+    await settings.getByTestId('rename-group-btn').click();
+    await expect(settings.getByTestId('rename-group-input')).toHaveValue(name);
+    await expectReflow(page);
+    await settings.getByTestId('rename-group-cancel').click();
+    await openGroupChat(page);
+  } finally {
+    await context.close();
+  }
+});
+
+test('profile actions share a row and wrap on narrow screens', async ({ browser }) => {
+  test.setTimeout(90_000);
+  await computeTestKeypairs({ perTest: true });
+  const { page, context } = await newIdentityPage(browser, USER_A, 'Alex');
+  try {
+    await page.goto('/profile');
+    await expect(page.getByRole('textbox', { name: 'Name', exact: true })).toHaveValue('Alex');
+    await expect(page.getByRole('heading', { name: 'Avatar', exact: true })).toHaveCSS('position', 'absolute');
+    await seedContact(page, USER_B.npub);
+    await page.goto('/groups');
+    await createGroup(page, 'Book club');
+    await page.goto('/profile?pubkey=' + USER_B.pubkeyHex);
+    const send = page.getByTestId('profile-send-dm');
+    const add = page.getByTestId('profile-add-to-group-btn');
+    const block = page.getByTestId('profile-archive');
+    await expect(add).toBeVisible({ timeout: 20_000 });
+    for (const buttonWithIcon of [send, add]) {
+      await expect(buttonWithIcon.locator('svg[aria-hidden="true"]')).toBeVisible();
+    }
+    await expectOutline(add);
+    await expect(page.getByTestId('profile-page').getByRole('combobox')).toHaveCount(0);
+    const first = (await send.boundingBox())!;
+    for (const action of [add, block]) {
+      const box = (await action.boundingBox())!;
+      expect(box.y).toBeCloseTo(first.y, 0);
+      expect(box.x).toBeGreaterThan(first.x + first.width);
+    }
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expectReflow(page);
+      await add.click();
+      const picker = page.getByTestId('invite-group-modal-content');
+      const submit = picker.getByTestId('invite-submit-btn');
+      await expect(submit).toBeDisabled();
+      const row = picker.getByRole('button', { name: 'Book club' });
+      await row.press('Enter');
+      await expect(row).toHaveAttribute('aria-pressed', 'true');
+      await expect(submit).toBeEnabled();
+      expect(await picker.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.keyboard.press('Escape');
+      await expect(picker).toBeHidden();
+    }
+  } finally {
+    await context.close();
   }
 });
 

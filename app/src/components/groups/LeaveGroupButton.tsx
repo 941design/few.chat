@@ -10,6 +10,7 @@ import {
   Text,
   useDisclosure,
 } from '@chakra-ui/react';
+import { RejectButton } from '@/src/components/UserCard';
 import { useRouter } from 'next/router';
 import { useCopy } from '@/src/context/LanguageContext';
 import { useMarmot } from '@/src/context/MarmotContext';
@@ -70,15 +71,12 @@ export default function LeaveGroupButton({ groupId, adminPubkeys, ownPubkeyHex }
 
   return (
     <>
-      <Button
-        colorScheme="danger"
-        variant="outline"
-        size="sm"
+      <RejectButton
         onClick={() => void handleOpen()}
         data-testid="leave-group-btn"
       >
         {copy.groups.leaveGroup}
-      </Button>
+      </RejectButton>
 
       {modalState === 'abandon' ? (
         /* Last-member state: leaving deletes the group permanently, no MLS send */

@@ -1114,7 +1114,7 @@ export default function ChatBox({
                     </Flex>
 
                     {isSelf && rowStatuses?.get(msg.id) === 'failed' && retryMessage && (
-                      <Box as="button" fontSize="xs" color="red.500" data-testid={`message-retry-${msg.id}`}
+                      <Box as="button" fontSize="xs" color="dangerText" data-testid={`message-retry-${msg.id}`}
                         onClick={() => void retryMessage(msg.id).catch(() => {})}>
                         {copy.groups.messageSendFailed} · {copy.groups.imageRetry}
                       </Box>
@@ -1148,12 +1148,12 @@ export default function ChatBox({
               px={4}
               py={1}
               borderRadius="full"
-              bg="brand.500"
+              bg="actionBg"
               color="white"
               fontSize="xs"
               fontWeight="medium"
               boxShadow="lg"
-              _hover={{ opacity: 0.9 }}
+              _hover={{ bg: 'actionHoverBg' }}
             >
               {copy.groups.chatNewMessages}
             </Box>
@@ -1211,7 +1211,7 @@ export default function ChatBox({
               as="button"
               data-testid="image-retry-button"
               fontSize="xs"
-              color="brand.500"
+              color="actionText"
               onClick={() => void handleSend()}
               _hover={{ textDecoration: 'underline' }}
             >
@@ -1229,7 +1229,7 @@ export default function ChatBox({
               as="button"
               data-testid="message-retry-button"
               fontSize="xs"
-              color="brand.500"
+              color="actionText"
               onClick={() => void handleSend()}
               _hover={{ textDecoration: 'underline' }}
             >
@@ -1278,7 +1278,7 @@ export default function ChatBox({
             } : '128px'}
             resize="none"
             overflowY="auto"
-            fontSize={fillViewport ? { base: 'max(16px, 1rem)', lg: 'sm' } : 'sm'}
+            fontSize={{ base: 'max(16px, 1rem)', lg: 'sm' }}
             bg="white"
             _dark={{ bg: 'gray.800' }}
             borderColor="borderSubtle"

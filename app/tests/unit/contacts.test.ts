@@ -123,6 +123,16 @@ describe('contacts', () => {
     expect(getContact('bob', 'self')?.pubkeyHex).toBe('bob');
   });
 
+  it('keeps a legacy block effective on the active spelling of the same profile', () => {
+    localStorageMock.setItem(STORAGE_KEYS.contacts, JSON.stringify({
+      abcd: {}, ABCD: { archivedAt: '2026-05-01T11:00:00.000Z' },
+    }));
+    const profile = () => getContact('abcd', null, { includeArchived: true });
+    expect(profile()).toMatchObject({ isArchived: true, pubkeyHex: 'ABCD' });
+    unarchiveContact(profile()!.pubkeyHex);
+    expect(profile()).toMatchObject({ isArchived: false, pubkeyHex: 'abcd' });
+  });
+
   it('hides archived contacts by default and can reveal or unarchive them', () => {
     rememberContact('alice', '2026-05-01T10:00:00.000Z');
     rememberContact('bob', '2026-05-01T11:00:00.000Z');

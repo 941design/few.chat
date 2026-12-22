@@ -22,6 +22,9 @@ implementation-state.json
 # Wrangler local state (per-machine)
 .wrangler/
 
+# Host-accessible review artifacts
+/artifacts/
+
 # Test artifacts
 app/test-results/
 /test-results/

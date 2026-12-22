@@ -378,7 +378,7 @@ export default function AddPage(): JSX.Element {
         <title>{`${copy.add.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Box data-testid="add-page" maxW="480px" mx="auto">
-        <Heading as="h1" size="xl" mb={4}>
+        <Heading as="h1" size="xl" mb={6}>
           {copy.add.heading}
         </Heading>
         {body}

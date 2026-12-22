@@ -1,3 +1,4 @@
+import ThemeIcon from '@/src/components/ThemeIcon';
 import WaitingGroupThread, { GroupDeliveryWarning } from '@/src/components/groups/WaitingGroupThread';
 import { mirrorGroups } from '@/src/lib/marmot/groupTabs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,6 +9,7 @@ import {
   Heading,
   Text,
   VStack,
+  VisuallyHidden,
   HStack,
   Button,
   Input,
@@ -19,7 +21,10 @@ import {
   useDisclosure,
   useToast,
 } from '@chakra-ui/react';
+import ChatHeader from '@/src/components/ChatHeader';
+import { OverviewHeader, OverviewActions } from '@/src/components/OverviewHeader';
 import Head from 'next/head';
+import ProfileActions from '@/src/components/ProfileActions';
 import { useRouter } from 'next/router';
 import NextLink from 'next/link';
 import { useCopy } from '@/src/context/LanguageContext';
@@ -30,6 +35,7 @@ import { useProfile } from '@/src/context/ProfileContext';
 import { readContactCache } from '@/src/lib/contactCache';
 import { buildMemberProfileMap } from '@/src/lib/marmot/memberProfileMap';
 import GroupSettingsButton, { groupSettingsHref } from '@/src/components/groups/GroupSettingsButton';
+import GroupThumbnail from '@/src/components/groups/GroupThumbnail';
 import GroupCard from '@/src/components/groups/GroupCard';
 import DeviceRecovery from '@/src/components/groups/DeviceRecovery';
 import QrScanFab from '@/src/components/QrScanFab';
@@ -765,32 +771,31 @@ function GroupDetailView({ id }: { id: string }) {
         </Head>
         <Flex data-testid="group-detail-page" direction="column" flex="1 0 auto">
           <GroupDeliveryWarning key={group.id} group={group} />
-          <Flex align="center" justify="space-between" gap={3} flexShrink={0}>
-            <Heading as="h1" size="xl" noOfLines={1} minW={0}>
-              <NextLink href={groupSettingsHref(group.id)}>{group.name}</NextLink>
-            </Heading>
-            <HStack spacing={2}>
-              {/* Voice/video call icons — rendered only while the call
-                  feature is enabled (CALLS_ENABLED); code retained when off. */}
-              {CALLS_ENABLED && pubkeyHex && (
-                <GroupCallToolbar
-                  groupId={group.id}
-                  memberPubkeys={group.memberPubkeys}
-                  ownPubkeyHex={pubkeyHex}
-                />
-              )}
-              {POLLS_ENABLED && (
-                <Button
-                  size="xs"
-                  onClick={pollDisclosure.onOpen}
-                  data-testid="create-poll-btn"
-                >
-                  {copy.polls.pollButton}
-                </Button>
-              )}
-              <GroupSettingsButton groupId={group.id} />
-            </HStack>
-          </Flex>
+          <ChatHeader
+            title={<NextLink href={groupSettingsHref(group.id)}>{group.name}</NextLink>}
+            avatarTestId="group-detail-avatar"
+            avatar={<ThemeIcon name="groups" size={24} />}
+          >
+            {/* Voice/video call icons — rendered only while the call
+                feature is enabled (CALLS_ENABLED); code retained when off. */}
+            {CALLS_ENABLED && pubkeyHex && (
+              <GroupCallToolbar
+                groupId={group.id}
+                memberPubkeys={group.memberPubkeys}
+                ownPubkeyHex={pubkeyHex}
+              />
+            )}
+            {POLLS_ENABLED && (
+              <Button
+                size="xs"
+                onClick={pollDisclosure.onOpen}
+                data-testid="create-poll-btn"
+              >
+                {copy.polls.pollButton}
+              </Button>
+            )}
+            <GroupSettingsButton groupId={group.id} />
+          </ChatHeader>
           <Divider my="var(--chat-spacing, 1.5rem)" flexShrink={0} />
           {mlsGroup && <PendingRotation key={pubkeyHex + group.id} group={mlsGroup} />}
           <ChatStoreProvider
@@ -836,15 +841,19 @@ function GroupDetailView({ id }: { id: string }) {
       <Box data-testid="group-settings-page">
         <GroupDeliveryWarning key={group.id} group={group} />
         <NextLink href={`/groups?id=${group.id}`} passHref legacyBehavior>
-          <Button as="a" variant="ghost" size="sm" mb={2} data-testid="group-back-to-chat">
-            ← {copy.groups.chatHeading}
+          <Button
+            leftIcon={<ThemeIcon name="back" size={16} aria-hidden />}
+            as="a" variant="ghost" size="sm" mb={2} data-testid="group-back-to-chat"
+          >
+            {copy.groups.chatHeading}
           </Button>
         </NextLink>
         <Text color="textMuted" mb={1}>{copy.groups.settings}</Text>
-        <HStack mb={4} justify="space-between" flexWrap="wrap" gap={3}>
-          <Box minW={0} maxW="full">
+        <HStack align="start" spacing={4} mb={6}>
+          <GroupThumbnail size="80px" />
+          <Box minW={0} flex="1">
             {editingName ? (
-              <HStack spacing={2} align="center">
+              <Flex gap={2} align="center" wrap="wrap">
                 <Input
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
@@ -857,6 +866,8 @@ function GroupDetailView({ id }: { id: string }) {
                   autoFocus
                   bg="surfaceBg"
                   maxW="360px"
+                  flex="1 1 160px"
+                  minW={0}
                   aria-label={copy.groups.createGroupNameLabel}
                   data-testid="rename-group-input"
                 />
@@ -868,7 +879,7 @@ function GroupDetailView({ id }: { id: string }) {
                   aria-label={copy.groups.renameGroupCancel}
                   data-testid="rename-group-cancel"
                 >
-                  ✕
+                  <ThemeIcon name="dismiss" size={16} aria-hidden />
                 </Button>
                 <Button
                   size="sm"
@@ -878,12 +889,12 @@ function GroupDetailView({ id }: { id: string }) {
                   aria-label={copy.groups.renameGroupSave}
                   data-testid="rename-group-save"
                 >
-                  ✓
+                  <ThemeIcon name="tick" size={16} aria-hidden />
                 </Button>
-              </HStack>
+              </Flex>
             ) : (
               <HStack spacing={1} align="center">
-                <Heading as="h1" size="xl" overflowWrap="anywhere">
+                <Heading as="h1" size="xl" minW={0} overflowWrap="anywhere">
                   {group.name}
                 </Heading>
                 {isAdmin && (
@@ -894,12 +905,12 @@ function GroupDetailView({ id }: { id: string }) {
                     aria-label={copy.groups.renameGroupButton}
                     data-testid="rename-group-btn"
                   >
-                    ✎
+                    <ThemeIcon name="edit" size={16} aria-hidden />
                   </Button>
                 )}
               </HStack>
             )}
-            <HStack mt={1} spacing={2}>
+            <HStack mt={1} spacing={2} flexWrap="wrap">
               <Badge colorScheme="brand" variant="subtle">
                 {copy.groups.memberCount(memberCount)}
               </Badge>
@@ -910,46 +921,49 @@ function GroupDetailView({ id }: { id: string }) {
               )}
             </HStack>
           </Box>
-          <HStack spacing={2} flexWrap="wrap">
-            <Button
-              size="sm"
-              onClick={inviteDisclosure.onOpen}
-              isDisabled={!isAdmin}
-              data-testid="invite-member-btn"
-            >
-              {copy.groups.inviteMember}
-            </Button>
-            <Button
-              size="sm"
-              onClick={inviteLinkDisclosure.onOpen}
-              isDisabled={!isAdmin}
-              data-testid="invite-link-btn"
-            >
-              {copy.groups.inviteLinkButton}
-            </Button>
-            {MANAGE_LINKS_ENABLED && isAdmin && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={manageLinksDisclosure.onOpen}
-                data-testid="manage-links-btn"
-              >
-                {copy.groups.manageLinksButton}
-              </Button>
-            )}
-            <LeaveGroupButton groupId={group.id} adminPubkeys={adminPubkeys} ownPubkeyHex={pubkeyHex} />
-          </HStack>
         </HStack>
 
-        <Divider mb={6} />
+        <ProfileActions>
+          <Button
+            leftIcon={<ThemeIcon name="invite" size={18} aria-hidden />}
+            onClick={inviteDisclosure.onOpen}
+            isDisabled={!isAdmin}
+            data-testid="invite-member-btn"
+          >
+            {copy.groups.inviteMember}
+          </Button>
+          <Button
+            variant="outline"
+            leftIcon={<ThemeIcon name="link" size={18} aria-hidden />}
+            onClick={inviteLinkDisclosure.onOpen}
+            isDisabled={!isAdmin}
+            data-testid="invite-link-btn"
+          >
+            {copy.groups.inviteLinkButton}
+          </Button>
+          {MANAGE_LINKS_ENABLED && isAdmin && (
+            <Button
+              variant="outline"
+              onClick={manageLinksDisclosure.onOpen}
+              data-testid="manage-links-btn"
+            >
+              {copy.groups.manageLinksButton}
+            </Button>
+          )}
+        </ProfileActions>
 
-        <Heading as="h2" size="md" mb={3}>{copy.groups.membersHeading}</Heading>
+        <Divider my={6} />
+
+        <VisuallyHidden as="h2">{copy.groups.membersHeading}</VisuallyHidden>
         <VStack spacing={4} align="stretch">
           {/* AC-GATE-3: onCancelInvite/onRemoveMember are admin-only actions */}
           <MemberList
             key={`${pubkeyHex}:${group.id}`}
             memberPubkeys={group.memberPubkeys}
             ownPubkeyHex={pubkeyHex}
+            ownMemberAction={
+              <LeaveGroupButton groupId={group.id} adminPubkeys={adminPubkeys} ownPubkeyHex={pubkeyHex} />
+            }
             memberProfiles={profileMap}
             confirmedPubkeys={confirmedPubkeys}
             pendingInviteMarkers={new Set(pendingInviteMarkers.keys())}
@@ -979,10 +993,6 @@ function GroupDetailView({ id }: { id: string }) {
         onClose={inviteDisclosure.onClose}
         groupId={group.id}
         sendAnnouncement={(content) => sendGroupNotice(group.id, content)}
-        // An empty set means the member-profile load has not completed (it always
-        // contains the viewer once loaded): degrade to the plain "already in
-        // group" label rather than labelling every member "invitation pending".
-        confirmedPubkeys={confirmedPubkeys.size > 0 ? confirmedPubkeys : undefined}
       />
 
       <GenerateInviteLinkModal
@@ -1052,8 +1062,11 @@ function InvitationPreviewView({ id }: { id: string }) {
         <title>{`${invitation ? displayName : copy.groups.pageTitle} - ${copy.appName}`}</title>
       </Head>
       <Box data-testid="invitation-preview">
-        <Button variant="ghost" size="sm" mb={4} onClick={() => void router.replace('/groups')}>
-          ← {copy.groups.backToGroups}
+        <Button
+          leftIcon={<ThemeIcon name="back" size={16} aria-hidden />}
+          variant="ghost" size="sm" mb={4} onClick={() => void router.replace('/groups')}
+        >
+          {copy.groups.backToGroups}
         </Button>
         {waitingForLease ? (
           <GroupsLeaseHeldAlert mb={4} />
@@ -1263,21 +1276,22 @@ export default function GroupsPage() {
           <InviteAwaitingBanner key={joinNonce} nonce={joinNonce} adminNpub={joinAdmin} groupName={joinName} linkKey={joinLinkKey} relayHint={relayHint} />
         )}
 
-        <Box mb={6}>
-          <Heading as="h1" size="xl" mb={4}>
-            {copy.groups.heading}
-          </Heading>
-
+        <OverviewHeader title={copy.groups.heading}>
           {GROUP_DEVICE_RECOVERY_ENABLED && ready && <DeviceRecovery key={accountPubkey} />}
           {!unsupported && (
-            <Flex gap={3} wrap="wrap">
+            <OverviewActions>
               <QrScanFab placement="groups" />
-              <Button onClick={createDisclosure.onOpen} isDisabled={!ready} data-testid="create-group-btn">
+              <Button
+                leftIcon={<ThemeIcon name="plus" size={18} aria-hidden />}
+                onClick={createDisclosure.onOpen}
+                isDisabled={!ready}
+                data-testid="create-group-btn"
+              >
                 {copy.groups.createGroup}
               </Button>
-            </Flex>
+            </OverviewActions>
           )}
-        </Box>
+        </OverviewHeader>
 
         <GroupsUnavailableAlert reason={unavailableReason} unsupported={unsupported} />
 
