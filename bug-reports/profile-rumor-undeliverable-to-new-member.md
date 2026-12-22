@@ -1,11 +1,25 @@
-# Bug: PROFILE_RUMOR_KIND from one peer never reaches a newly-joined member
+# New members intermittently missed an existing member’s profile
 
-**Date:** 2026-05-10
-**Severity:** Medium-High — directly visible UX (newly-joined group members see truncated npubs instead of nicknames for one of the existing members, randomly).
-**Surfaced by:** `app/tests/e2e/groups-member-profiles.spec.ts:170` (`A invites C — C sees both Alice and Bob profiles`).
-**Status:** Test marked `test.fixme` pending root-cause investigation. The test currently fails on ~33–60% of runs.
+**Superseded on 2026-12-22.** The current group client, adopted in commit `2b42346`, uses a different delivery path. We could not reproduce the May failure. The original cause remains unconfirmed.
 
-## Summary
+## Verification on the current client
+
+We ran each scenario three times with the original assertions on the same local strfry relay. Carol saw both existing members’ names in all six runs, including Alice’s updated nickname in the rename scenario.
+
+We repeated each scenario three more times with fresh identities and inspected Carol’s group-specific IndexedDB records. Immediately after joining, Carol had neither peer’s signed profile. Opening the group triggered two requests. In all six runs we observed both profiles 1.09–1.18 seconds after starting to open the group. These timings reflect the polling interval. The tests allow up to 45 seconds for delivery.
+
+Both regressions now run in the relay suite. They check the signed profiles and the visible names because the contact cache alone can populate the member list.
+
+- [Group member profiles](../app/tests/e2e/groups-member-profiles.spec.ts) checks Alice and Bob after Carol joins.
+- [Profile updates](../app/tests/e2e/groups-profile-reactive.spec.ts) first checks that Bob received Alice’s rename, then verifies that Carol sees Alicia and Bob.
+
+All ten tests in these two files passed after the update. Each restored scenario also passed three further repetitions with fresh identities on the same relay.
+
+## Original investigation from 2026-05-10
+
+The following observations and hypotheses describe the former client. At the time, the failure rate was estimated at 33–60%. Affected new members saw truncated npubs in place of nicknames.
+
+### Summary
 
 When user A invites a new user C into an existing 2-member group {A, B}, C is supposed to end up with both A's and B's profiles. The post-b58b21e flow relies on:
 
@@ -15,7 +29,7 @@ When user A invites a new user C into an existing 2-member group {A, B}, C is su
 
 In practice, **one of A or B's profile rumors never reaches C's `applicationRumorDispatcher` listener**, even after waiting 60 s. Which peer is missing varies between runs; the failing pattern is approximately 33 % when `strfry` is fresh, climbing to ~60–70 % when its database has accumulated state from prior runs.
 
-## Evidence
+### Evidence
 
 Per-page dispatcher events captured by adding a `console.log` inside `applicationRumorDispatcher.ts`'s listener (one log per successfully-decrypted application rumor):
 
@@ -37,14 +51,14 @@ A's and B's `applicationRumorDispatcher` listener does fire for C's `PROFILE_REQ
 
 Symmetric variant: in other failing runs, **A's** profile is missing on C and B's is present, with the same shape — C never sees A's PROFILE_RUMOR_KIND in the dispatcher even though A clearly publishes it (logs from `[DIAG-INVITER] publishing republish profile rumor`, `[DIAG-INVITER] republish OK`, plus the `sendSelfProfile` reply, plus the `onHistorySynced` republish).
 
-## What we ruled out
+### What we ruled out
 
 - **Test timeout too short.** Bumping the assertion timeout from 30 s to 60 s did NOT fix it (4 of 6 runs still failed). So this is not the relay-on-behalf 5–30 s `pickBackoffMs` window biting the test budget — even the relay path's reply doesn't reach C.
 - **`closeOnEose` gap in `subscribeToGroupMessages`.** Both the historical-fetch sub and the subsequent live sub use the same NDK pool; events emitted into the gap should be queued by the relay and delivered to the live sub. Confirmed via the dispatcher logs showing live events for the OTHER peer arriving fine.
 - **`futureBuffer` failing to flush — STRONGER REFUTATION.** Originally suspected the buffer was sitting on the missing rumor between commits. As of 2026-05-10, `EpochResolver.processEvent` was changed to call `flushFutureBuffer()` after every successfully-processed application message (in addition to commits) so any out-of-order rumor that becomes readable mid-batch gets retried immediately. **8-run sample after that change: 5 failed, 3 passed — same flake rate.** So the missing rumor is not sitting in `futureBuffer` at all; the additional flush is harmless but irrelevant to this bug.
 - **Inviter republish failing silently.** `[DIAG-INVITER] republish OK` logs every run, including failing ones. The publish goes out. It just doesn't reach C decryptable.
 
-## Updated hypothesis (2026-05-10): the rumor isn't reaching ingest at all
+### Updated hypothesis (2026-05-10): the rumor isn't reaching ingest at all
 
 Now that the futureBuffer angle has been ruled out empirically, the failure has to live upstream of `EpochResolver.processEvent`. Two candidates remain:
 
@@ -53,20 +67,19 @@ Now that the futureBuffer angle has been ruled out empirically, the failure has 
 
 The earlier per-leaf ratchet hypothesis is still possible but loses force given that flush-on-app-msg didn't move the needle.
 
-## What I haven't confirmed
+### What I haven't confirmed
 
 - Whether the missing rumor is reaching C's NDK subscription at all (would need WebSocket frame logging on C — `page.on('websocket')` + `ws.on('framereceived')` — to count kind-445 frames vs. dispatcher fires).
 - Whether the relay actually has the missing event when C asks for it (would need a direct strfry query mid-test, e.g. `nak req -k 445 wss://...` from inside the docker network).
 - Whether ts-mls would reject the rumor with a specific error (would need instrumentation around `mlsGroup.ingest()` to surface the thrown error per-event).
 
-## Suggested next steps for whoever picks this up
+### Historical debugging proposals
 
 1. **Confirm whether the rumor reaches C.** On the page where C runs, attach a `page.on('websocket')` listener and count incoming kind-445 frames during the failing window. Compare with dispatcher fires. If frame count > dispatcher fire count, the gap is in NDK→ingest. If frame count == dispatcher fire count (and excludes the missing rumor), the gap is on the wire.
 2. **Cross-check on the relay.** Spawn a parallel `nak req -k 445 -t h=<groupIdHex> wss://localhost:7777` against strfry while the test is running. Confirms whether the missing rumor was actually published.
 3. **Decouple the dispatcher subscription from the `groups`-array dependency in `MarmotContext.tsx:555`** regardless of the eventual fix. Re-subscribing the entire group every time `memberPubkeys` changes triggers redundant historical fetches and re-publishes; even if it's not the proximate cause here, it's a clear correctness/perf liability that magnifies any underlying fragility.
-4. **Once the underlying flake is fixed**, re-enable the test (drop the `test.fixme` and remove this report's pointer).
 
-## Related
+### Related
 
 - 2026-05-08 e2e iteration report § B3 (profile-request retry attempts stuck at 0) — likely the same class of flake on a different test surface.
 - `specs/epic-member-profile-discovery-and-relay-on-behalf/` — the epic that introduced the request/response + relay-on-behalf flow this test exercises.

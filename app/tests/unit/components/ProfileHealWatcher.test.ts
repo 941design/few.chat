@@ -400,11 +400,10 @@ describe('AC-WATCH-2 — dedicated subscription + strict unwrap, isolation', () 
     'utf8',
   );
 
-  it('imports openDmPlaneRumor (strict unwrap + DM-plane skip) and never unwrapGiftWrap / welcomeSubscription.ts', () => {
+  it('imports openDmPlaneRumor (strict unwrap + DM-plane skip) and never unwrapGiftWrap', () => {
     expect(WATCHER_SOURCE).toMatch(/openDmPlaneRumor/);
     expect(WATCHER_SOURCE).not.toMatch(/unwrapAndOpen\s*\(/);
     expect(WATCHER_SOURCE).not.toMatch(/unwrapGiftWrap\s*\(/);
-    expect(WATCHER_SOURCE).not.toMatch(/from ['"][^'"]*welcomeSubscription['"]/);
   });
 
   it('opens its own dedicated GIFT_WRAP_KIND subscription filtered on "#p" only (never an "authors" filter — gift-wrap outer keys are ephemeral)', () => {
@@ -420,38 +419,9 @@ describe('AC-WATCH-2 — dedicated subscription + strict unwrap, isolation', () 
     expect(SESSION_SOURCE).toMatch(/<IncomingCallWatcher\s*\/>/);
   });
 
-  it.skip('regression: the pre-existing kind-1059 consumers keep their own subscription filters unchanged by this story', () => {
-    // DirectMessageNotificationsWatcher.tsx delegates its actual subscribe
-    // call to directMessageNotifications.ts#subscribeDirectMessageNotifications
-    // — that library file, not the component, is where the literal filter lives.
-    const dmNotificationsLibSource = fs.readFileSync(
-      path.join(APP_ROOT, 'src', 'lib', 'directMessageNotifications.ts'),
-      'utf8',
-    );
-    expect(dmNotificationsLibSource).toMatch(/kinds:\s*\[GIFT_WRAP_KIND\]/);
-    expect(dmNotificationsLibSource).toMatch(/'#p':\s*\[ownPubkeyHex\]/);
-
-    const callWatcherSource = fs.readFileSync(
-      path.join(APP_ROOT, 'src', 'components', 'calls', 'IncomingCallWatcher.tsx'),
-      'utf8',
-    );
-    // The call watcher's own subscription lives in callSignaling.ts, not
-    // inline — assert THIS file was not given a second, competing
-    // GIFT_WRAP_KIND subscription of its own.
-    expect(callWatcherSource).not.toMatch(/GIFT_WRAP_KIND/);
-
-    const welcomeSubSource = fs.readFileSync(
-      path.join(APP_ROOT, 'src', 'lib', 'marmot', 'welcomeSubscription.ts'),
-      'utf8',
-    );
-    expect(welcomeSubSource).toMatch(/kinds:\s*\[1059 as import\('@nostr-dev-kit\/ndk'\)\.NDKKind\]/);
-    expect(welcomeSubSource).toMatch(/'#p':\s*\[pubkeyHex\]/);
-  });
-
-  it('ProfileHealWatcher.tsx never IMPORTS from DirectMessageNotificationsWatcher.tsx, IncomingCallWatcher.tsx, or welcomeSubscription.ts (no reach into their subscriptions) — prose mentions in doc comments are fine, only real import statements are checked', () => {
+  it('does not import the DM notification or incoming call watcher', () => {
     expect(WATCHER_SOURCE).not.toMatch(/from ['"][^'"]*DirectMessageNotificationsWatcher['"]/);
     expect(WATCHER_SOURCE).not.toMatch(/from ['"][^'"]*(calls\/)?IncomingCallWatcher['"]/);
-    expect(WATCHER_SOURCE).not.toMatch(/from ['"][^'"]*welcomeSubscription['"]/);
   });
 
   it('holds no backoff math of its own — never imports Math.random-jitter constants or re-derives LADDER_HOURS/JITTER_FRACTION; delegates entirely to scheduler.ts', () => {

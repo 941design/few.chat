@@ -81,7 +81,7 @@ export async function readIdbRecord<T = unknown>(
             return;
           }
           const objStore = tx.objectStore(store);
-          const get = objStore.get(k);
+          const get = objStore.get(k as IDBValidKey);
           get.onsuccess = () => {
             database.close();
             if (db === 'few-invite-links' && store === 'links' && get.result) {
@@ -96,7 +96,9 @@ export async function readIdbRecord<T = unknown>(
         req.onerror = () => reject(req.error);
         req.onblocked = () => { try { req.result?.close(); } catch {} resolve(null); };
       }),
-    { dbName, storeName, key },
+    // Playwright recursively unwraps argument types. Keep the recursive
+    // IDBValidKey opaque across this boundary and restore it at the read.
+    { dbName, storeName, key: key as unknown },
   ) as Promise<T | null>;
 }
 

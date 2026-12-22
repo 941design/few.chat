@@ -31,9 +31,9 @@ import { createHash, randomUUID } from 'node:crypto';
  * leftovers of every previous run (BACKLOG: e2e-pending-confirmation-relay-
  * pollution). `perTest` additionally salts with the test id, repeat index,
  * retry and a random nonce, so each test execution starts with an empty relay
- * history for all three users. Use it for specs whose tests are independent
- * (each boots its own contexts); do NOT use it in a `describe.serial` whose
- * tests share state across test boundaries.
+ * history for all users. For independent tests use it in each test. A serial
+ * scenario sharing contexts can derive fresh identities once in beforeAll.
+ * Never regenerate them between steps of the same scenario.
  *
  * Exception: `dm-feedback-channel.spec.ts` must keep the BASE USER_B because
  * that identity's npub is baked into the dev server as NEXT_PUBLIC_MAINTAINER_
@@ -54,28 +54,31 @@ const BASE = {
   D: { seedHex: 'dd'.repeat(16), privateKeyHex: '2022a166ffc35b0cd2ead0d288c2d97822945719de7a7660882a4271d0dd9e09' },
 } as const;
 
-export const USER_A = {
+// Runtime identities can be re-derived with a different salt for each test.
+type TestIdentity = { seedHex: string; privateKeyHex: string; pubkeyHex: string; npub: string };
+
+export const USER_A: TestIdentity = {
   seedHex: BASE.A.seedHex,
   privateKeyHex: BASE.A.privateKeyHex,
   pubkeyHex: '', // filled at runtime via computeTestKeypairs()
   npub: '',      // filled at runtime via computeTestKeypairs()
 };
 
-export const USER_B = {
+export const USER_B: TestIdentity = {
   seedHex: BASE.B.seedHex,
   privateKeyHex: BASE.B.privateKeyHex,
   pubkeyHex: '',
   npub: '',
 };
 
-export const USER_C = {
+export const USER_C: TestIdentity = {
   seedHex: BASE.C.seedHex,
   privateKeyHex: BASE.C.privateKeyHex,
   pubkeyHex: '',
   npub: '',
 };
 
-export const USER_D = {
+export const USER_D: TestIdentity = {
   seedHex: BASE.D.seedHex,
   privateKeyHex: BASE.D.privateKeyHex,
   pubkeyHex: '',

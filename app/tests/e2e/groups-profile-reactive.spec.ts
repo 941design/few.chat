@@ -1,6 +1,8 @@
 import { openGroupSettings } from './helpers/group-settings';
 import { test, expect, BrowserContext, Page } from '@playwright/test';
 import { USER_A, USER_B, USER_C, computeTestKeypairs } from './helpers/auth-helpers';
+import { openGroupDetail, waitForKeyPackages } from './helpers/cross-admin';
+import { expectSignedProfiles, inviteBobAndWaitForProfile, inviteCarolAndCheckProfiles } from './helpers/group-profiles';
 import { clearAppState } from './helpers/clear-state';
 import { dismissErrorOverlay, suppressErrorOverlay } from './helpers/dismiss-error-overlay';
 import { inviteContactViaPicker, acceptInvitationAndWaitJoined } from './helpers/group-setup';
@@ -69,34 +71,6 @@ async function createGroupAndOpen(page: Page, groupName: string): Promise<void> 
   await expect(page.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
 }
 
-/** Invite a user by npub and wait for the invitee to see the group. */
-async function inviteAndJoin(
-  inviterPage: Page,
-  inviteePubNpub: string,
-  inviteePage: Page,
-  groupName: string,
-): Promise<void> {
-  await dismissErrorOverlay(inviterPage);
-  await inviteContactViaPicker(inviterPage, inviteePubNpub);
-  await expect(inviterPage.getByTestId('invite-success')).toBeVisible({ timeout: 60_000 });
-
-  // Invitee receives Welcome and joins
-  await inviteePage.goto('/groups/');
-  // Pull-only invitations (Walled Garden v2): accept THIS group's invitation
-  // and wait for the real joined group-card before continuing.
-  await acceptInvitationAndWaitJoined(inviteePage, groupName);
-
-  // Wait for profile exchange to complete
-  await inviteePage.waitForTimeout(10_000);
-}
-
-/** Navigate to group detail page. */
-async function openGroupDetail(page: Page, groupName: string): Promise<void> {
-  await page.goto('/groups/');
-  await page.locator(`[data-testid^="group-card-"]`, { hasText: groupName }).click();
-  await expect(page.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
-}
-
 /** Update profile nickname on the profile page and save. */
 async function updateProfileNickname(page: Page, newNickname: string): Promise<void> {
   await page.goto('/profile');
@@ -139,7 +113,7 @@ test.describe.serial('Pending member indicator', () => {
     await createGroupAndOpen(pgA, GROUP_NAME);
 
     // Wait for B to publish KeyPackages
-    await pgB.waitForTimeout(5_000);
+    await waitForKeyPackages(pgA, USER_B);
 
     // Take B offline by navigating away — tears down React app and
     // Welcome subscription while preserving IndexedDB/localStorage.
@@ -166,9 +140,6 @@ test.describe.serial('Pending member indicator', () => {
     // Pull-only invitations (Walled Garden v2): accept THIS group's invitation
     // and wait for the real joined group-card before continuing.
     await acceptInvitationAndWaitJoined(pgB, GROUP_NAME);
-
-    // Wait for profile exchange
-    await pgB.waitForTimeout(10_000);
 
     // A navigates to group detail — B should no longer be pending
     await openGroupDetail(pgA, GROUP_NAME);
@@ -206,8 +177,7 @@ test.describe.serial('Live nickname update without navigation', () => {
 
   test('A creates group and invites B', async () => {
     await createGroupAndOpen(pgA, GROUP_NAME);
-    await pgB.waitForTimeout(5_000);
-    await inviteAndJoin(pgA, USER_B.npub, pgB, GROUP_NAME);
+    await inviteBobAndWaitForProfile(pgA, pgB, GROUP_NAME);
   });
 
   test('B changes nickname — A sees update on current page without navigating', async () => {
@@ -235,6 +205,7 @@ test.describe.serial('Live nickname update without navigation', () => {
 // ---------------------------------------------------------------------------
 
 test.describe.serial('Profile re-send uses current nickname after change', () => {
+  let groupId: string;
   let ctxA: BrowserContext;
   let ctxB: BrowserContext;
   let ctxC: BrowserContext;
@@ -244,7 +215,7 @@ test.describe.serial('Profile re-send uses current nickname after change', () =>
   const GROUP_NAME = 'Stale Closure Fix Test';
 
   test.beforeAll(async ({ browser }) => {
-    await computeTestKeypairs();
+    await computeTestKeypairs({ perTest: true });
     ({ context: ctxA, page: pgA } = await bootUserWithProfile(browser, USER_A, 'Alice'));
     ({ context: ctxB, page: pgB } = await bootUserWithProfile(browser, USER_B, 'Bob'));
     ({ context: ctxC, page: pgC } = await bootUserWithProfile(browser, USER_C, 'Carol'));
@@ -258,48 +229,13 @@ test.describe.serial('Profile re-send uses current nickname after change', () =>
 
   test('A creates group and invites B', async () => {
     await createGroupAndOpen(pgA, GROUP_NAME);
-    await pgB.waitForTimeout(5_000);
-    await inviteAndJoin(pgA, USER_B.npub, pgB, GROUP_NAME);
+    groupId = await inviteBobAndWaitForProfile(pgA, pgB, GROUP_NAME);
   });
 
-  // FIXME: same delivery flake as groups-member-profiles "A invites C" (~33–60% failure rate).
-  // C never receives A's PROFILE_RUMOR_KIND even after 30s — the stale-closure fix itself
-  // (localProfileRef.current = "Alicia" in inviteByNpub) is correct; the delivery gap is the
-  // same NDK subscription gap / strfry asymmetry documented in
-  // bug-reports/profile-rumor-undeliverable-to-new-member.md. Failure rate climbed after
-  // 4df6284 made the relay persist between runs (accumulated state → higher flake).
-  test.fixme('A changes nickname, then invites C — C sees updated nickname', async () => {
-    // A changes nickname from "Alice" to "Alicia"
+  test('A changes nickname, then invites C — C sees updated nickname', async () => {
     await updateProfileNickname(pgA, 'Alicia');
-
-    // Wait for the profile update to propagate (to B and to relays)
-    await pgA.waitForTimeout(5_000);
-
-    // Wait for C to publish KeyPackages
-    await pgC.waitForTimeout(5_000);
-
-    // A invites C (A's onMembersChanged should use localProfileRef with "Alicia")
+    await expectSignedProfiles(pgB, groupId, { [USER_A.pubkeyHex]: 'Alicia' });
     await openGroupDetail(pgA, GROUP_NAME);
-    await inviteAndJoin(pgA, USER_C.npub, pgC, GROUP_NAME);
-
-    // C opens group detail
-    await pgC.locator(`[data-testid^="group-card-"]`, { hasText: GROUP_NAME }).click();
-    await expect(pgC.getByTestId('group-detail-page')).toBeVisible({ timeout: 30_000 });
-
-    // C should see "Alicia" (the current nickname), NOT "Alice" (the stale one)
-    const alicePrefix = USER_A.pubkeyHex.slice(0, 8);
-    await openGroupSettings(pgC);
-    await expect(pgC.getByTestId(`member-name-${alicePrefix}`)).toBeVisible({ timeout: 30_000 });
-    await expect(pgC.getByTestId(`member-name-${alicePrefix}`)).toHaveText('Alicia');
-
-    // C should also see Bob
-    const bobPrefix = USER_B.pubkeyHex.slice(0, 8);
-    await expect(pgC.getByTestId(`member-name-${bobPrefix}`)).toBeVisible({ timeout: 30_000 });
-    await expect(pgC.getByTestId(`member-name-${bobPrefix}`)).toHaveText('Bob');
-
-    // C sees own profile
-    const carolPrefix = USER_C.pubkeyHex.slice(0, 8);
-    await expect(pgC.getByTestId(`member-name-${carolPrefix}`)).toBeVisible({ timeout: 30_000 });
-    await expect(pgC.getByTestId(`member-name-${carolPrefix}`)).toHaveText('Carol');
+    await inviteCarolAndCheckProfiles(pgA, pgC, GROUP_NAME, 'Alicia');
   });
 });
